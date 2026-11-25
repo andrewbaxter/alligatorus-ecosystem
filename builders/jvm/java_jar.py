@@ -116,7 +116,7 @@ def static_member_type(builder):
         entry("name", string_type(builder)),
         entry("ty", eval_type(builder)),
         entry("is_field", target_builder.bool_type(builder)),
-        entry("is_iface", target_builder.bool_type(builder)),
+        entry("is_interface", target_builder.bool_type(builder)),
     )
 
 
@@ -170,7 +170,9 @@ def jar_objects(builder, statements, shorthands):
         builder.record(
             entry("id", target_builder.unique_type(builder)),
             entry("bytes", shorthands.bytes),
-            entry("entries", builder.map_type(string_type(builder), builder.field(builder.use("zr"), "entry_type"))),
+            entry(
+                "entries", builder.map_type(string_type(builder), builder.field(builder.use("zip_read"), "entry_type"))
+            ),
             entry("classes", builder.map_type(string_type(builder), eval_type(builder))),
             entry("views", builder.map_type(string_type(builder), view_type(builder))),
             entry("supers", builder.map_type(string_type(builder), string_type(builder))),
@@ -293,7 +295,7 @@ def _plain_static_member(builder, member):
         entry("name", builder.field(member, "name")),
         entry("ty", builder.field(member, "ty")),
         entry("is_field", builder.field(member, "is_field")),
-        entry("is_iface", builder.field(member, "is_iface")),
+        entry("is_interface", builder.field(member, "is_interface")),
     )
 
 
@@ -310,10 +312,10 @@ def define_jar(builder, statements, shorthands):
     """The jar object's methods (`load`: a class decoded at its first use, memoized) and `host_jar_skip`."""
 
     def zip_read_field(*fields):
-        return builder.lower(builder.field(builder.use("zr"), *fields))
+        return builder.lower(builder.field(builder.use("zip_read"), *fields))
 
     def class_file_field(*fields):
-        return builder.lower(builder.field(builder.use("cf"), *fields))
+        return builder.lower(builder.field(builder.use("class_file"), *fields))
 
     int_type = builder.module_builder.types_int()
     byte_type = builder.module_builder.types_byte()
@@ -379,7 +381,7 @@ def define_jar(builder, statements, shorthands):
         statements,
         "type_jar",
         "entries",
-        builder.map_type(string_type(builder), builder.field(builder.use("zr"), "entry_type")),
+        builder.map_type(string_type(builder), builder.field(builder.use("zip_read"), "entry_type")),
     )
     accessor(builder, statements, "type_jar", "supers", builder.map_type(string_type(builder), string_type(builder)))
     # unit(loc): the jar's unit, made at the first class access
@@ -746,7 +748,7 @@ def define_jar(builder, statements, shorthands):
             entry("name", name_value),
             entry("ty", type_value),
             entry("is_field", builder.module_builder.as_(builder.boolean(is_field), target_builder.bool_type(builder))),
-            entry("is_iface", is_interface),
+            entry("is_interface", is_interface),
         )
 
     class_method = builder.use("__method")
@@ -790,7 +792,7 @@ def define_jar(builder, statements, shorthands):
                         class_file_field("error_type"),
                         jar_error(
                             builder.call(
-                                builder.lower(builder.field(builder.use("ibd"), "error", "text")),
+                                builder.lower(builder.field(builder.use("inarybay_dynamic"), "error", "text")),
                                 builder.use("__error"),
                             )
                         ),
@@ -886,7 +888,9 @@ def define_jar(builder, statements, shorthands):
                                                 jar_error(
                                                     builder.call(
                                                         builder.lower(
-                                                            builder.field(builder.use("ibd"), "error", "text")
+                                                            builder.field(
+                                                                builder.use("inarybay_dynamic"), "error", "text"
+                                                            )
                                                         ),
                                                         builder.use("__attribute_error"),
                                                     )
@@ -1660,7 +1664,7 @@ def jar_views(builder, statements):
                         construct(
                             builder,
                             "type_host_new",
-                            entry("cls", builder.field(builder.use("__loaded"), "ty")),
+                            entry("class", builder.field(builder.use("__loaded"), "ty")),
                             entry(
                                 "parameters",
                                 aspect_call(
@@ -1729,7 +1733,7 @@ def jar_views(builder, statements):
                             entry("name", builder.field(found, "member", "name")),
                             entry("ty", builder.field(found, "member", "ty")),
                             entry("is_field", builder.field(found, "member", "is_field")),
-                            entry("is_iface", builder.field(found, "member", "is_iface")),
+                            entry("is_interface", builder.field(found, "member", "is_interface")),
                             entry(
                                 "unit",
                                 builder.option_some(
@@ -1758,7 +1762,7 @@ def fat_jar_statements(builder, shorthands, jar_records, entries, application_er
     in `apc`) at the jar's location, as is a jar whose entry cannot be read."""
 
     def zip_read_field(*fields):
-        return builder.lower(builder.field(builder.use("zr"), *fields))
+        return builder.lower(builder.field(builder.use("zip_read"), *fields))
 
     names = builder.use("__names")
     jar_record = builder.use("__jar_record")
@@ -2008,7 +2012,7 @@ def maven_functions(builder, statements):
     `open`)."""
 
     def specification_field(field_name):
-        return builder.field(builder.use("df"), field_name)
+        return builder.field(builder.use("definition"), field_name)
 
     coordinates = [("group", "string"), ("artifact", "string"), ("version", "string")]
 
@@ -2021,7 +2025,11 @@ def maven_functions(builder, statements):
             body(
                 builder,
                 *target_builder.const_argument(
-                    builder, "java " + kind, argument(builder, "argument"), ("record", coordinates + fields), "df"
+                    builder,
+                    "java " + kind,
+                    argument(builder, "argument"),
+                    ("record", coordinates + fields),
+                    "definition",
                 ),
                 *body_statements,
             ),
@@ -2091,7 +2099,7 @@ def jar_functions(builder, statements, shorthands):
                     entry(
                         "entries",
                         builder.call(
-                            builder.lower(builder.field(builder.use("zr"), "entries")), argument(builder, "bytes")
+                            builder.lower(builder.field(builder.use("zip_read"), "entries")), argument(builder, "bytes")
                         ),
                     ),
                     entry("classes", builder.map_new(string_type(builder), eval_type(builder))),
@@ -2105,6 +2113,6 @@ def jar_functions(builder, statements, shorthands):
             ),
             builder.return_(_self_value(builder, builder.use("__jar"))),
         ),
-        exception_type=builder.field(builder.use("zr"), "error", "type"),
+        exception_type=builder.field(builder.use("zip_read"), "error", "type"),
     )
     maven_functions(builder, statements)

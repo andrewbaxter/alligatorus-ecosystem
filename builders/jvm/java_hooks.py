@@ -118,7 +118,7 @@ def _arms_layout(builder, shorthands, *prefix, cast_conditions):
                     builder.sequence(
                         (
                             builder.let(
-                                "c",
+                                "arm_condition",
                                 target_builder.unwrap_or(
                                     builder,
                                     cast_value(
@@ -134,10 +134,12 @@ def _arms_layout(builder, shorthands, *prefix, cast_conditions):
                                 ),
                             )
                             if cast_conditions
-                            else builder.let("c", builder.field(builder.use("br"), "condition"))
+                            else builder.let("arm_condition", builder.field(builder.use("br"), "condition"))
                         ),
-                        append_code(builder, builder.use("out"), code_value_code(builder, builder.use("c"))),
-                        load(builder, builder.use("out"), builder.use("c")),
+                        append_code(
+                            builder, builder.use("out"), code_value_code(builder, builder.use("arm_condition"))
+                        ),
+                        load(builder, builder.use("out"), builder.use("arm_condition")),
                         target_builder.push(builder, builder.use("out"), shorthands.jump("ifeq", builder.use("next"))),
                     ),
                 ),
@@ -145,17 +147,17 @@ def _arms_layout(builder, shorthands, *prefix, cast_conditions):
                     "__arm_body",
                     builder.sequence(
                         builder.let("bo", builder.use("out")),
-                        builder.let("b", builder.field(builder.use("br"), "body")),
+                        builder.let("arm_body", builder.field(builder.use("br"), "body")),
                         _arm_statements(
                             builder,
                             shorthands,
-                            "b",
+                            "arm_body",
                             target_builder.fail_collect(
                                 builder, "__arm_errors", builder.module_builder.return_label("__arm_body")
                             ),
                         ),
                         builder.if_only(
-                            builder.not_(code_value_ended(builder, builder.use("b"))),
+                            builder.not_(code_value_ended(builder, builder.use("arm_body"))),
                             target_builder.push(
                                 builder, builder.use("out"), shorthands.jump("goto", builder.use("end"))
                             ),
@@ -171,11 +173,11 @@ def _arms_layout(builder, shorthands, *prefix, cast_conditions):
                 "__arm_else",
                 builder.sequence(
                     builder.let("bo", builder.use("out")),
-                    builder.let("b", builder.field(builder.use("els"), "value")),
+                    builder.let("arm_body", builder.field(builder.use("els"), "value")),
                     _arm_statements(
                         builder,
                         shorthands,
-                        "b",
+                        "arm_body",
                         target_builder.fail_collect(
                             builder, "__arm_errors", builder.module_builder.return_label("__arm_else")
                         ),
@@ -245,14 +247,14 @@ def exception_hooks(builder, shorthands):
             "guarded",
             body(
                 builder,
-                builder.let("ins", host_call(builder, "host_instructions", argument(builder, "inner"))),
+                builder.let("inner_instructions", host_call(builder, "host_instructions", argument(builder, "inner"))),
                 builder.if_only(
-                    builder.equal(builder.field(builder.use("ins"), "len"), builder.int_of(0)),
+                    builder.equal(builder.field(builder.use("inner_instructions"), "len"), builder.int_of(0)),
                     return_method(builder, builder.eresult_ok(code_type(builder), argument(builder, "inner"))),
                 ),
                 builder.let("module", inner_field(builder, "module")),
-                builder.let("s", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
-                builder.let("en", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
+                builder.let("start_label", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
+                builder.let("end_label", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
                 builder.let("out", instructions_new(builder)),
                 builder.call_method(builder.use("module"), "dest_used", argument(builder, "dest")),
                 target_builder.push(
@@ -260,17 +262,19 @@ def exception_hooks(builder, shorthands):
                     builder.use("out"),
                     shorthands.symbolic_instruction(
                         "guard",
-                        start=builder.use("s"),
-                        end=builder.use("en"),
+                        start=builder.use("start_label"),
+                        end=builder.use("end_label"),
                         handler=_label_of(builder, argument(builder, "dest")),
                         dest=argument(builder, "dest"),
                     ),
                 ),
-                target_builder.push(builder, builder.use("out"), shorthands.mark(builder.use("s"))),
+                target_builder.push(builder, builder.use("out"), shorthands.mark(builder.use("start_label"))),
                 builder.foreach(
-                    builder.use("ins"), "i0", target_builder.push(builder, builder.use("out"), builder.use("i0"))
+                    builder.use("inner_instructions"),
+                    "instruction",
+                    target_builder.push(builder, builder.use("out"), builder.use("instruction")),
                 ),
-                target_builder.push(builder, builder.use("out"), shorthands.mark(builder.use("en"))),
+                target_builder.push(builder, builder.use("out"), shorthands.mark(builder.use("end_label"))),
                 builder.return_(builder.eresult_ok(code_type(builder), code_of(builder, builder.use("out")))),
             ),
         ),
@@ -281,14 +285,14 @@ def exception_hooks(builder, shorthands):
             body(
                 builder,
                 builder.let("module", inner_field(builder, "module")),
-                builder.let("xl", _exception_local(builder, argument(builder, "key"))),
+                builder.let("exception_local", _exception_local(builder, argument(builder, "key"))),
                 builder.let(
-                    "cvv",
+                    "exception_code_value",
                     java_code_value(
                         builder,
                         code_none(builder, loc(builder)),
                         argument(builder, "callee_exc"),
-                        shorthands.operand("local", index=builder.use("xl")),
+                        shorthands.operand("local", index=builder.use("exception_local")),
                         True,
                     ),
                 ),
@@ -296,7 +300,11 @@ def exception_hooks(builder, shorthands):
                     "v",
                     builder.match_eresult(
                         cast_value(
-                            builder, xx(builder), loc(builder), argument(builder, "caller_exc"), builder.use("cvv")
+                            builder,
+                            xx(builder),
+                            loc(builder),
+                            argument(builder, "caller_exc"),
+                            builder.use("exception_code_value"),
                         ),
                         "__result_value",
                         builder.use("__result_value"),
@@ -314,14 +322,16 @@ def exception_hooks(builder, shorthands):
                     "land_cls",
                     builder.record(
                         entry("key", argument(builder, "key")),
-                        entry("cls", class_of(builder, xx(builder), argument(builder, "callee_exc"))),
+                        entry("class", class_of(builder, xx(builder), argument(builder, "callee_exc"))),
                     ),
                 ),
                 builder.let("out", instructions_new(builder)),
                 target_builder.push(
                     builder, builder.use("out"), shorthands.mark(_label_of(builder, argument(builder, "key")))
                 ),
-                target_builder.push(builder, builder.use("out"), shorthands.local("astore", builder.use("xl"))),
+                target_builder.push(
+                    builder, builder.use("out"), shorthands.local("astore", builder.use("exception_local"))
+                ),
                 append_code(builder, builder.use("out"), code_value_code(builder, builder.use("v"))),
                 load(builder, builder.use("out"), builder.use("v")),
                 exception_transfer(
@@ -347,13 +357,17 @@ def exception_hooks(builder, shorthands):
                         entry("key", argument(builder, "key")), entry("parent", argument(builder, "parent"))
                     ),
                 ),
-                builder.let("k", _label_of(builder, argument(builder, "key"))),
-                builder.let("xl", _exception_local(builder, argument(builder, "key"))),
+                builder.let("key_label", _label_of(builder, argument(builder, "key"))),
+                builder.let("exception_local", _exception_local(builder, argument(builder, "key"))),
                 builder.let("out", instructions_new(builder)),
-                target_builder.push(builder, builder.use("out"), shorthands.mark(builder.use("k"))),
-                target_builder.push(builder, builder.use("out"), shorthands.local("astore", builder.use("xl"))),
+                target_builder.push(builder, builder.use("out"), shorthands.mark(builder.use("key_label"))),
+                target_builder.push(
+                    builder, builder.use("out"), shorthands.local("astore", builder.use("exception_local"))
+                ),
                 append_code(builder, builder.use("out"), argument(builder, "cleanup")),
-                target_builder.push(builder, builder.use("out"), shorthands.local("aload", builder.use("xl"))),
+                target_builder.push(
+                    builder, builder.use("out"), shorthands.local("aload", builder.use("exception_local"))
+                ),
                 exception_transfer(
                     builder, shorthands, builder.use("out"), argument(builder, "parent"), builder.use("module")
                 ),
@@ -438,14 +452,14 @@ def try_hook(builder, shorthands):
         builder.let("join", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
         target_builder.arms_state(builder, entry("res", builder.int_of(-1))),
         builder.let("bo", instructions_new(builder)),
-        builder.let("b", argument(builder, "body")),
+        builder.let("try_body", argument(builder, "body")),
         target_builder.gather_let(builder, "__try_errors"),
         builder.module_builder.labeled(
             "__try_body",
             _arm_statements(
                 builder,
                 shorthands,
-                "b",
+                "try_body",
                 target_builder.fail_collect(builder, "__try_errors", builder.module_builder.return_label("__try_body")),
             ),
         ),
@@ -466,17 +480,19 @@ def try_hook(builder, shorthands):
             builder.module_builder.labeled(
                 "__try_catch",
                 builder.sequence(
-                    builder.let("cc", builder.field(catch_, "value")),
-                    builder.let("hk", builder.field(argument(builder, "catch_handler"), "value")),
-                    builder.let("h", _label_of(builder, builder.use("hk"))),
-                    builder.let("slot", reinterpret(builder, builder.field(builder.use("cc"), "slot"), "java_binding")),
+                    builder.let("catch_case", builder.field(catch_, "value")),
+                    builder.let("handler_key", builder.field(argument(builder, "catch_handler"), "value")),
+                    builder.let("handler_label", _label_of(builder, builder.use("handler_key"))),
+                    builder.let(
+                        "slot", reinterpret(builder, builder.field(builder.use("catch_case"), "slot"), "java_binding")
+                    ),
                     builder.call_method(
                         builder.use("module"),
                         "land_cls",
                         builder.record(
-                            entry("key", builder.use("hk")),
+                            entry("key", builder.use("handler_key")),
                             entry(
-                                "cls",
+                                "class",
                                 class_of(
                                     builder,
                                     xx(builder),
@@ -485,14 +501,14 @@ def try_hook(builder, shorthands):
                             ),
                         ),
                     ),
-                    target_builder.push(builder, builder.use("bo"), shorthands.mark(builder.use("h"))),
+                    target_builder.push(builder, builder.use("bo"), shorthands.mark(builder.use("handler_label"))),
                     store_into(
                         builder,
                         builder.use("bo"),
                         builder.call_method(builder.use("slot"), "index", builder.tuple()),
                         builder.call_method(builder.use("slot"), "ty", builder.tuple()),
                     ),
-                    builder.let("cb", builder.field(builder.use("cc"), "body")),
+                    builder.let("cb", builder.field(builder.use("catch_case"), "body")),
                     _arm_statements(
                         builder,
                         shorthands,
@@ -547,11 +563,11 @@ def target_implementation(builder, statements, shorthands):
                     builder.let("seen_state", builder.record(entry("seen", builder.int_of(0)))),
                     builder.foreach(
                         argument(builder, "entries"),
-                        "en",
+                        "entry_code",
                         builder.sequence(
-                            append_code(builder, builder.use("out"), builder.use("en")),
+                            append_code(builder, builder.use("out"), builder.use("entry_code")),
                             builder.if_only(
-                                is_target_code(builder, builder.use("en")),
+                                is_target_code(builder, builder.use("entry_code")),
                                 builder.module_builder.set(
                                     builder.field(builder.use("seen_state"), "seen"), builder.int_of(1)
                                 ),
