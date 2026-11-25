@@ -3316,10 +3316,10 @@ def _borrow_type_implementation(builder, out):
                 # the thread aspects are the borrow's own (below), whatever it is a borrow of
                 *[
                     (
-                        builder.equal(argument(builder, "key"), tid),
+                        builder.equal(argument(builder, "key"), thread_aspect_id),
                         builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                     )
-                    for tid in target_builder.thread_ids(builder)
+                    for thread_aspect_id in target_builder.thread_ids(builder)
                 ],
                 # a reference carries its under's view (h_wrap applies it where the reference is made) and has none
                 # of its own: a composite's bind/initial_bind seeing no view binds the borrowed value whole
@@ -3828,25 +3828,28 @@ def _borrow_type_implementation(builder, out):
             entry("escape", escape_refused(builder, outer(builder))),
         )
     )
+
     # The thread aspects (values.atz): a borrow refers to a binding of the function (its root, or the loans of the
     # value it was reached through), so it never detaches; a mutable borrow moves to another thread when its under
     # does (the thread then has the only access), a shared one when the under may be shared, and either is shared
     # between threads when the under is.
     # (what the borrow refers to: the owned type when it borrows an owned thing, else its under)
-    thread_check = lambda name: builder.call(
-        builder.lower(builder.field(builder.use("values"), name + "_check")),
-        record_xx_loc(
-            builder,
-            entry(
-                "type",
-                builder.if_else(
-                    has_owned(builder, inner_field(builder, "owned")),
-                    builder.field(inner_field(builder, "owned"), "value"),
-                    under(),
+    def thread_check(name):
+        return builder.call(
+            builder.lower(builder.field(builder.use("values"), name + "_check")),
+            record_xx_loc(
+                builder,
+                entry(
+                    "type",
+                    builder.if_else(
+                        has_owned(builder, inner_field(builder, "owned")),
+                        builder.field(inner_field(builder, "owned"), "value"),
+                        under(),
+                    ),
                 ),
             ),
-        ),
-    )
+        )
+
     out.append(
         builder.implement_interface(
             builder.use("borrow_type"),

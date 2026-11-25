@@ -416,14 +416,14 @@ class AppTest:
         return counted_loop(self.builder, self.loop(), self.lower_use("type_i32"), label, limit, body)
 
 
-def bytes_same(builder, lowered, v, data):
+def bytes_same(builder, lowered, value, data):
     """Whether the byte vec expression `v` holds `data` (bytes or text); `lo(name)` a module binding."""
     data = data.encode() if isinstance(data, str) else data
-    condition = builder.equal(builder.field(v, "len"), builder.number(len(data)))
-    for i, b in enumerate(data):
+    condition = builder.equal(builder.field(value, "len"), builder.number(len(data)))
+    for i, byte in enumerate(data):
         condition = builder.if_else(
             condition,
-            builder.equal(builder.call(builder.field(v, "at"), builder.number(i)), builder.number(b)),
+            builder.equal(builder.call(builder.field(value, "at"), builder.number(i)), builder.number(byte)),
             builder.module_builder.as_(builder.boolean(False), lowered("type_i1")),
         )
     return condition

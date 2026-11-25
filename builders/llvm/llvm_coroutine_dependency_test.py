@@ -1,13 +1,14 @@
-"""llvm_coroutine_dependency_library.atz and llvm_coroutine_dependency_test.atz: a library defining coroutines as dependencies (`llvm.coroutine_dependency`)
-and an app checking them. The library (no module of its own) yields `count` (0 + 1 + ... + (limit - 1), suspending after
-each addition), `held` (holding an owned token while it suspends `limit` times; the token's drop counts into the
-library's `drops` global) and `thrower` (`llvm.function_throws`: suspends once, then throws `limit` when it is over 2)
-with the token type. The app drives `count` from `main` through `init`/`resume`/`result` over a frame it allocates from
-the dependency's frame type, awaits it from a coroutine of its own (`outer`: a `new` frame in a binding, awaited in
-place through `llvm.address_of`, twice), destroys `held` mid-way (the token drops once; a finished frame resumes true at
-once), catches `thrower`'s exception out of `resume`, and calls `resume` through a function pointer
-(`function_to_pointer` of the dependency, as an executor stores it), and drives a coroutine of its own whose record
-parameter's fields are read after a suspension; the exit status is the number of failed checks.
+"""llvm_coroutine_dependency_library.atz and llvm_coroutine_dependency_test.atz: a library defining coroutines as
+dependencies (`llvm.coroutine_dependency`) and an app checking them. The library (no module of its own) yields `count`
+(0 + 1 + ... + (limit - 1), suspending after each addition), `held` (holding an owned token while it suspends `limit`
+times; the token's drop counts into the library's `drops` global) and `thrower` (`llvm.function_throws`: suspends once,
+then throws `limit` when it is over 2) with the token type. The app drives `count` from `main` through
+`init`/`resume`/`result` over a frame it allocates from the dependency's frame type, awaits it from a coroutine of its
+own (`outer`: a `new` frame in a binding, awaited in place through `llvm.address_of`, twice), destroys `held` mid-way
+(the token drops once; a finished frame resumes true at once), catches `thrower`'s exception out of `resume`, and calls
+`resume` through a function pointer (`function_to_pointer` of the dependency, as an executor stores it), and drives a
+coroutine of its own whose record parameter's fields are read after a suspension; the exit status is the number of
+failed checks.
 """
 
 from ..source_builder import entry

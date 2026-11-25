@@ -17,19 +17,19 @@ OUT = os.environ["OUT"]
 CONNECTIONS = 16
 MESSAGES = 4
 SIZE = 20000
-fails = []
+failures = []
 
 
-def check(cond, what):
-    if not cond:
-        fails.append(what)
+def check(condition, what):
+    if not condition:
+        failures.append(what)
         print("FAIL", what)
 
 
 def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
 
 
 def connect(port):
@@ -44,18 +44,18 @@ def connect(port):
 
 
 def client(port, i):
-    with connect(port) as s:
-        for m in range(MESSAGES):
-            data = bytes((i * 31 + m * 7 + j) % 251 for j in range(SIZE))
-            s.sendall(data)
+    with connect(port) as connection:
+        for message_index in range(MESSAGES):
+            data = bytes((i * 31 + message_index * 7 + j) % 251 for j in range(SIZE))
+            connection.sendall(data)
             got = b""
             while len(got) < SIZE:
-                chunk = s.recv(SIZE - len(got))
+                chunk = connection.recv(SIZE - len(got))
                 if not chunk:
                     return "connection %d: closed after %d of %d bytes" % (i, len(got), SIZE)
                 got += chunk
             if got != data:
-                return "connection %d message %d: echo differs" % (i, m)
+                return "connection %d message %d: echo differs" % (i, message_index)
     return None
 
 
@@ -81,6 +81,6 @@ finally:
         status = "timeout"
 check(status == 0, "server exit status %r" % (status,))
 shutil.rmtree(work)
-if fails:
+if failures:
     sys.exit(1)
 print("ALL PASS")

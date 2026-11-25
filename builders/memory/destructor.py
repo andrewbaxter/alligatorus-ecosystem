@@ -3922,7 +3922,7 @@ def _constructor_functions(builder, out):
     `destructor.local`), whose destroy does nothing and whose references read as a copy of the value; its `ref` and
     `mut` are the plain borrow types over `T`.
     """
-    for name, with_new, local, thread, elems in [
+    for name, with_new, local, thread, elements in [
         ("host_type", False, False, False, False),
         ("c_type_thread", False, False, True, False),
         ("c_type_elems", False, False, False, True),
@@ -3932,7 +3932,7 @@ def _constructor_functions(builder, out):
     ]:
         send = argument(builder, "send") if thread else builder.boolean(False)
         sync = argument(builder, "sync") if thread else builder.boolean(False)
-        elem_types = argument(builder, "elems") if elems else builder.list_new(eval_type(builder))
+        element_types = argument(builder, "elems") if elements else builder.list_new(eval_type(builder))
         if local:
             argument_type = eval_type(builder)
             under = builder.use("arg")
@@ -3943,7 +3943,7 @@ def _constructor_functions(builder, out):
                 entry("destroy", builder.module_builder.types_expr()),
                 *([entry("new", builder.module_builder.eval_value())] if with_new else []),
                 *([entry("send", bool_type(builder)), entry("sync", bool_type(builder))] if thread else []),
-                *([entry("elems", builder.list_type(eval_type(builder)))] if elems else []),
+                *([entry("elems", builder.list_type(eval_type(builder)))] if elements else []),
             )
             under = argument(builder, "under")
             destroy = argument(builder, "destroy")
@@ -3969,7 +3969,7 @@ def _constructor_functions(builder, out):
                             entry("loans", builder.list_new(lower_use(builder, "loan_type"))),
                             entry("send", send),
                             entry("sync", sync),
-                            entry("elems", elem_types),
+                            entry("elems", element_types),
                         ),
                         builder.module_builder.eval_type(),
                     ),

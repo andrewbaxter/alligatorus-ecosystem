@@ -976,7 +976,7 @@ def type_definitions(builder, statements):
         exception_type=throws_of(inner_field(builder, "resume")),
     )
 
-    def frame_arg_stmts(fn_ty, n_single):
+    def frame_argument_statements(callee, single_count):
         """Host statements binding `ps` (the parameters of the callable type `fn_ty`, a host expression) and `elems`
         (the call's arguments as code values: the argument itself when the callee takes `n_single` parameters, else
         its tuple's parts)."""
@@ -987,12 +987,12 @@ def type_definitions(builder, statements):
                     builder,
                     "aspect_function",
                     "parameters",
-                    aspect_of(builder, xx(builder), callee_function_type(builder, fn_ty), "aspect_function"),
+                    aspect_of(builder, xx(builder), callee_function_type(builder, callee), "aspect_function"),
                 ),
             ),
             builder.let("elements", builder.list_new(target_builder.code_value_type(builder))),
             builder.if_else(
-                builder.equal(builder.field(builder.use("parameter_types"), "len"), builder.int_of(n_single)),
+                builder.equal(builder.field(builder.use("parameter_types"), "len"), builder.int_of(single_count)),
                 builder.push(builder.use("elements"), argument(builder, "argument")),
                 builder.sequence(
                     builder.let(
@@ -1016,7 +1016,7 @@ def type_definitions(builder, statements):
             ),
         ]
 
-    def escape_check_stmts(offset):
+    def escape_check_statements(offset):
         """Host statements refusing (the gathered errors `__esc`) an argument in `elems` that a reference parameter
         of `ps` (one with values.atz's `under_i`: a borrow type; element `i` converts to parameter `i + offset`)
         would keep in the frame while it refers to the caller's places: (a) a reference the borrow checker tracks
@@ -1122,7 +1122,7 @@ def type_definitions(builder, statements):
             target_builder.fail_gathered(builder, "__escape_errors", target_builder.fail_return(builder)),
         ]
 
-    def new_frame_stmts(init_ty):
+    def new_frame_statements(init_type):
         """Host statements (after `frame_arg_stmts(_, 2)`: `ps` are `init`'s parameters, `elems` the coroutine's
         arguments) binding `__nf` to the frame made: a fresh slot of the frame type (the pointee of `init`'s first
         parameter) in the current function, `init` (the callable type `init_ty`) called on its address and the
@@ -1175,7 +1175,7 @@ def type_definitions(builder, statements):
                 "nty",
                 llvm_ir._composite_type(builder, builder.use("ntys"), builder.use("nkeys"), llvm_ir._held_new(builder)),
             ),
-            builder.let("init_v", empty(init_ty)),
+            builder.let("init_v", empty(init_type)),
             # a callee of one parameter takes its argument itself (a coroutine without parameters: the pointer alone,
             # carrying the argument's code), any other the tuple
             builder.let(
@@ -1269,8 +1269,8 @@ def type_definitions(builder, statements):
         ),
         "binding_empty_value",
         [
-            *frame_arg_stmts(inner_field(builder, "init"), 2),
-            *new_frame_stmts(inner_field(builder, "init")),
+            *frame_argument_statements(inner_field(builder, "init"), 2),
+            *new_frame_statements(inner_field(builder, "init")),
             builder.let(
                 "await_here_value",
                 empty(
@@ -1325,8 +1325,8 @@ def type_definitions(builder, statements):
         ),
         "binding_empty_value",
         [
-            *frame_arg_stmts(inner_field(builder, "fn"), 1),
-            *escape_check_stmts(0),
+            *frame_argument_statements(inner_field(builder, "fn"), 1),
+            *escape_check_statements(0),
             builder.let("function_value", empty(inner_field(builder, "fn"))),
             builder.return_(
                 const_eval_in(
@@ -1357,9 +1357,9 @@ def type_definitions(builder, statements):
         ),
         "binding_empty_value",
         [
-            *frame_arg_stmts(inner_field(builder, "fn"), 2),
-            *escape_check_stmts(1),
-            *new_frame_stmts(inner_field(builder, "fn")),
+            *frame_argument_statements(inner_field(builder, "fn"), 2),
+            *escape_check_statements(1),
+            *new_frame_statements(inner_field(builder, "fn")),
             builder.return_(ok_code_value(builder, builder.use("__nf"))),
         ],
     )
@@ -1396,8 +1396,8 @@ def type_definitions(builder, statements):
         ),
         "binding_empty_value",
         [
-            *frame_arg_stmts(inner_field(builder, "fn"), 2),
-            *new_frame_stmts(inner_field(builder, "fn")),
+            *frame_argument_statements(inner_field(builder, "fn"), 2),
+            *new_frame_statements(inner_field(builder, "fn")),
             builder.let("dep_v", empty(inner_field(builder, "dep"))),
             builder.let(
                 "__bp",
@@ -3157,13 +3157,13 @@ def outer_stage_definitions(builder, statements, exported, module_type):
             eval_type(builder),
         )
 
-    def coroutine_in(obj, function_name):
+    def coroutine_in(object_name, function_name):
         """Host expression: the checked `init` (`lco_in_t`) or the frame constructor `new` (`lco_new_t`) over the
         global `function_name`, `init`'s."""
         return lower_wrapper(
             builder,
             builder.call(
-                builder.field(builder.lower_use("type_stage"), obj + "_new"),
+                builder.field(builder.lower_use("type_stage"), object_name + "_new"),
                 builder.record(entry("fn", builder.use(function_name))),
             ),
         )

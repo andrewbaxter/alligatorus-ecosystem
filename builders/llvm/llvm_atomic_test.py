@@ -14,35 +14,36 @@ STORED = 11
 
 
 def module(builder, mode=APP):
-    k = Kit(builder)
+    kit = Kit(builder)
     top = []
-    k.bind(top)
-    v = builder.use
-    top.append(builder.let("ll", builder.call(k.llvm("new"), builder.tuple())))
+    kit.bind(top)
+    use = builder.use
+    top.append(builder.let("ll", builder.call(kit.llvm("new"), builder.tuple())))
     top.append(builder.let("c", builder.import_local("libc", "libc_hosted.atz")))
-    top.append(builder.let("type_pointer_i32", k.pointer_type("type_i32")))
-    top.append(builder.let("main_fn_t", k.function_type([], "type_i32")))
-    k.global_zeroed(top, "counter", "type_i32")
-    k.atomic(top, "add", "rmw", ["t_pi32", "t_i32"], "type_i32", op="add")
-    k.atomic(top, "swap", "cmpxchg", ["t_pi32", "t_i32", "t_i32"], "type_i32", failure="monotonic")
-    k.atomic(top, "put", "store", ["t_pi32", "t_i32"], "type_void", ordering="release")
-    k.atomic(top, "sync", "fence", [], "type_void")
-    k.atomic(top, "get", "load", ["t_pi32"], "type_i32", ordering="acquire")
-    k.text(top, "s_fmt", "%d %d %d %d\n")
+    top.append(builder.let("type_pointer_i32", kit.pointer_type("type_i32")))
+    top.append(builder.let("main_fn_t", kit.function_type([], "type_i32")))
+    kit.global_zeroed(top, "counter", "type_i32")
+    kit.atomic(top, "add", "rmw", ["t_pi32", "t_i32"], "type_i32", operation="add")
+    kit.atomic(top, "swap", "cmpxchg", ["t_pi32", "t_i32", "t_i32"], "type_i32", failure="monotonic")
+    kit.atomic(top, "put", "store", ["t_pi32", "t_i32"], "type_void", ordering="release")
+    kit.atomic(top, "sync", "fence", [], "type_void")
+    kit.atomic(top, "get", "load", ["t_pi32"], "type_i32", ordering="acquire")
+    kit.text(top, "s_fmt", "%d %d %d %d\n")
     body = builder.sequence(
-        builder.let("cp", k.global_pointer("counter")),
-        k.set(k.at(v("cp")), k.i32(0)),
-        k.for_("i", 0, k.i32(STEPS), "steps", k.call("add", v("cp"), k.i32(1))),
-        builder.let("n1", k.call("add", v("cp"), k.i32(0))),
-        builder.let("old", k.call("swap", v("cp"), k.i32(STEPS), k.i32(EXCHANGED))),
-        builder.let("old2", k.call("swap", v("cp"), k.i32(STEPS), k.i32(EXCHANGED + 2))),
-        k.call("put", v("cp"), k.i32(STORED)),
-        k.call("sync", builder.tuple()),
-        builder.let("got", k.call("get", v("cp"))),
+        builder.let("cp", kit.global_pointer("counter")),
+        kit.set(kit.at(use("cp")), kit.i32(0)),
+        kit.for_("i", 0, kit.i32(STEPS), "steps", kit.call("add", use("cp"), kit.i32(1))),
+        builder.let("n1", kit.call("add", use("cp"), kit.i32(0))),
+        builder.let("old", kit.call("swap", use("cp"), kit.i32(STEPS), kit.i32(EXCHANGED))),
+        builder.let("old2", kit.call("swap", use("cp"), kit.i32(STEPS), kit.i32(EXCHANGED + 2))),
+        kit.call("put", use("cp"), kit.i32(STORED)),
+        kit.call("sync", builder.tuple()),
+        builder.let("got", kit.call("get", use("cp"))),
         builder.call(
-            k.lower_field("c", "printf"), builder.tuple(k.c_string("s_fmt"), v("n1"), v("old"), v("old2"), v("got"))
+            kit.lower_field("c", "printf"),
+            builder.tuple(kit.c_string("s_fmt"), use("n1"), use("old"), use("old2"), use("got")),
         ),
-        builder.return_(k.i32(0)),
+        builder.return_(kit.i32(0)),
     )
     top.append(platform_let(builder))
     top.append(
@@ -51,13 +52,13 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("platform"), "main_function"),
                 builder.record(
-                    entry("mod", v("ll")),
+                    entry("mod", use("ll")),
                     entry("parameters", builder.tuple()),
-                    entry("ty", v("main_fn_t")),
+                    entry("ty", use("main_fn_t")),
                     entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(mode, builder, builder.use("platform"), v("ll")))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), use("ll")))
     return top

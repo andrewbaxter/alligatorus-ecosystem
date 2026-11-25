@@ -77,7 +77,7 @@ def module(builder):
         local=True,
     )
 
-    def l0():
+    def loop_zero_clone():
         return io.executor_call("loop_clone", use("l0"))
 
     body = tasks.main_body(
@@ -87,11 +87,15 @@ def module(builder):
         let("g", io.executor_call("group", kit.number(1, "type_i32"))),
         let("l0", io.executor_call("loop_at", use("g"), kit.number(0, "type_i32"))),
         let("event", io.executor_call("event_new", builder.tuple())),
-        tasks.spawn(builder, kit, "outer", use("l0"), l0(), io.executor_call("event_clone", use("event"))),
+        tasks.spawn(builder, kit, "outer", use("l0"), loop_zero_clone(), io.executor_call("event_clone", use("event"))),
         count(kit.equal(io.executor_call("run", use("g")), builder.number(1))),
         let("event_again", io.executor_call("event_new", builder.tuple())),
-        tasks.spawn(builder, kit, "outer", use("l0"), l0(), io.executor_call("event_clone", use("event_again"))),
-        tasks.spawn(builder, kit, "setter", use("l0"), l0(), io.executor_call("event_clone", use("event_again"))),
+        tasks.spawn(
+            builder, kit, "outer", use("l0"), loop_zero_clone(), io.executor_call("event_clone", use("event_again"))
+        ),
+        tasks.spawn(
+            builder, kit, "setter", use("l0"), loop_zero_clone(), io.executor_call("event_clone", use("event_again"))
+        ),
         count(kit.equal(io.executor_call("run", use("g")), builder.number(0))),
         builder.module_builder.return_to("main", fails()),
     )

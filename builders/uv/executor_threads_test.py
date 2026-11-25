@@ -33,8 +33,8 @@ from . import tasks
 LOOPS = 4
 BUMPS = 1000
 # libuv's UV_ECANCELED: what a send yields once the receiver is gone
-E_CANCELED = -125
-ERRS = [
+ERROR_CANCELED = -125
+ERRORS = [
     "raw",
     "shared",
     "borrow",
@@ -58,64 +58,65 @@ def expected():
         sum(i * i for i in range(LOOPS)),
         LOOPS * BUMPS,
         LOOPS * BUMPS,
-        E_CANCELED,
+        ERROR_CANCELED,
     )
 
 
 def module(builder, mode=APP):
-    err = mode[4:] if mode.startswith("error_") else None
-    k = Kit(builder)
+    error = mode[4:] if mode.startswith("error_") else None
+    kit = Kit(builder)
     top = []
-    k.bind(top)
-    top.append(builder.let("ll", builder.call(k.llvm("new"), builder.tuple())))
-    tasks.bind_libraries(builder, k, top)
+    kit.bind(top)
+    top.append(builder.let("ll", builder.call(kit.llvm("new"), builder.tuple())))
+    tasks.bind_libraries(builder, kit, top)
     top.append(builder.let("mutexm", builder.import_local("mutex", "mutex_uv.atz")))
     top.append(builder.let("arcm", builder.import_local("shared_atomic", "shared_atomic_llvm.atz")))
     top.append(builder.let("staticm", builder.import_local("static", "static_llvm.atz")))
-    v = builder.use
+    use = builder.use
     let = builder.let
 
-    def i32(n):
-        return k.number(n, "type_i32")
+    def i32(value):
+        return kit.number(value, "type_i32")
 
-    def ex(name):
+    def executor_field(name):
         return builder.field(builder.use("ex"), name)
 
-    def get(x):
-        return builder.call(builder.field(x, "get"), builder.tuple())
+    def get(value):
+        return builder.call(builder.field(value, "get"), builder.tuple())
 
-    def move(x):
-        return builder.call(builder.field(x, "move"), builder.tuple())
+    def move(value):
+        return builder.call(builder.field(value, "move"), builder.tuple())
 
-    def printf(*args):
-        return builder.call(k.lower_field("c", "printf"), builder.tuple(*args))
+    def printf(*arguments):
+        return builder.call(kit.lower_field("c", "printf"), builder.tuple(*arguments))
 
-    def recv(ch, rx):
+    def receive(channel, receiver):
         """Awaits a receive on the receiver binding `rx` of the channel record `ch` (the body's loop `l`): the
         received option."""
         return builder.call(
             builder.call(
-                k.lower_field("llvm", "await_function"),
+                kit.lower_field("llvm", "await_function"),
                 builder.record(
-                    entry("resume", k.lower_field(ch, "recv_ready")), entry("result", k.lower_field(ch, "recv_take"))
+                    entry("resume", kit.lower_field(channel, "recv_ready")),
+                    entry("result", kit.lower_field(channel, "recv_take")),
                 ),
             ),
-            builder.call(k.lower_field(ch, "recv"), builder.tuple(v("l"), v(rx))),
+            builder.call(kit.lower_field(channel, "recv"), builder.tuple(use("l"), use(receiver))),
         )
 
-    def received(opt, none):
+    def received(option, none):
         """The value of the received option `opt`, `none` when the channel closed."""
-        return builder.match_of(opt, "__r", None, entry("some", v("__r")), entry("none", none))
+        return builder.match_of(option, "__r", None, entry("some", use("__r")), entry("none", none))
 
-    def li(i):
+    def loop_handle(i):
         """A fresh handle of loop `i` of the group `g` (in the staged main body)."""
-        return k.library_call("ex", "loop_at", v("g"), i32(i))
+        return kit.library_call("ex", "loop_at", use("g"), i32(i))
 
     # the channels: loop indices, done signals; the counter behind a mutex, shared atomically
-    for name, elem in [("ch", "t_i32"), ("done", "t_i32")]:
-        top.append(builder.let(name, builder.call(ex("channel"), builder.use(elem))))
-        for f in ["sender", "receiver", "send"]:
-            top.append(builder.let(name + "_" + f, builder.field(builder.use(name), f)))
+    for name, element in [("ch", "t_i32"), ("done", "t_i32")]:
+        top.append(builder.let(name, builder.call(executor_field("channel"), builder.use(element))))
+        for field_name in ["sender", "receiver", "send"]:
+            top.append(builder.let(name + "_" + field_name, builder.field(builder.use(name), field_name)))
     top.append(builder.let("mx", builder.call(builder.field(builder.use("mutexm"), "type"), builder.use("type_i32"))))
     top.append(builder.let("mx_t", builder.field(builder.use("mx"), "type")))
     top.append(builder.let("ar", builder.call(builder.field(builder.use("arcm"), "type"), builder.use("mx_t"))))
@@ -123,11 +124,11 @@ def module(builder, mode=APP):
     # a second counter in a static slot: a mutex nobody passes around
     top.append(builder.let("st", builder.call(builder.field(builder.use("staticm"), "type"), builder.use("mx_t"))))
     top.append(builder.let("t_loop", builder.field(builder.use("ex"), "loop")))
-    main_params = ["l", "rx", "d_rx", "a"] + ["j%d" % i for i in range(LOOPS)]
-    top.append(builder.let("worker_fn_t", k.function_type(["t_loop", "ch_sender", "t_i32"], "type_void")))
-    top.append(builder.let("square_fn_t", k.function_type(["t_loop", "t_i32"], "type_i32")))
-    top.append(builder.let("bumper_fn_t", k.function_type(["t_loop", "ar_t", "done_sender"], "type_void")))
-    top.append(builder.let("main_fn_t", k.function_type([], "type_i32")))
+    main_parameters = ["l", "rx", "d_rx", "a"] + ["j%d" % i for i in range(LOOPS)]
+    top.append(builder.let("worker_fn_t", kit.function_type(["t_loop", "ch_sender", "t_i32"], "type_void")))
+    top.append(builder.let("square_fn_t", kit.function_type(["t_loop", "t_i32"], "type_i32")))
+    top.append(builder.let("bumper_fn_t", kit.function_type(["t_loop", "ar_t", "done_sender"], "type_void")))
+    top.append(builder.let("main_fn_t", kit.function_type([], "type_i32")))
     for name, text in [
         ("s_sum", "sum %d\n"),
         ("s_squares", "squares %d\n"),
@@ -135,131 +136,156 @@ def module(builder, mode=APP):
         ("s_static", "static %d\n"),
         ("s_late", "late %d\n"),
     ]:
-        k.text(top, name, text)
+        kit.text(top, name, text)
 
     # worker(l, tx, i): sends its index; the sender drops with the frame
     tasks.coroutine(
         builder,
-        k,
+        kit,
         top,
         "worker",
         ["l", "tx", "i"],
         "worker_fn_t",
-        builder.sequence(let("__st", k.call("ch_send", v("tx"), v("i")))),
+        builder.sequence(let("__st", kit.call("ch_send", use("tx"), use("i")))),
     )
     # square(l, i): a result, delivered through its join receiver
     tasks.coroutine(
         builder,
-        k,
+        kit,
         top,
         "square",
         ["l", "i"],
         "square_fn_t",
-        builder.sequence(builder.return_(k.multiply(v("i"), v("i")))),
+        builder.sequence(builder.return_(kit.multiply(use("i"), use("i")))),
         spawned=False,
     )
-    top.append(builder.let("sq", builder.call(ex("spawn_join"), builder.use("square"))))
+    top.append(builder.let("sq", builder.call(executor_field("spawn_join"), builder.use("square"))))
     top.append(builder.let("sq_spawn", builder.field(builder.use("sq"), "spawn")))
     top.append(builder.let("sq_ch", builder.field(builder.use("sq"), "channel")))
     top.append(builder.let("sq_receiver", builder.field(builder.use("sq_ch"), "receiver")))
     top.append(
-        builder.let("square_frame_p", builder.call(k.llvm("ptr"), builder.field(builder.use("square"), "frame_type")))
+        builder.let("square_frame_p", builder.call(kit.llvm("ptr"), builder.field(builder.use("square"), "frame_type")))
     )
     # bumper(l, a, tx): BUMPS times, the shared counter and the static one each locked and raised; then the done signal
     bumper = builder.sequence(
-        let("sh", builder.call(k.lower_field("st", "at"), builder.tuple())),
-        k.for_(
+        let("sh", builder.call(kit.lower_field("st", "at"), builder.tuple())),
+        kit.for_(
             "n",
             0,
             i32(BUMPS),
             "bumps",
             builder.sequence(
-                let("g", builder.call(k.lower_field("mx", "lock"), get(v("a")))),
-                k.set(get(v("g")), k.add(get(v("g")), builder.number(1))),
+                let("g", builder.call(kit.lower_field("mx", "lock"), get(use("a")))),
+                kit.set(get(use("g")), kit.add(get(use("g")), builder.number(1))),
             ),
             builder.sequence(
-                let("g2", builder.call(k.lower_field("mx", "lock"), get(v("sh")))),
-                k.set(get(v("g2")), k.add(get(v("g2")), builder.number(1))),
+                let("g2", builder.call(kit.lower_field("mx", "lock"), get(use("sh")))),
+                kit.set(get(use("g2")), kit.add(get(use("g2")), builder.number(1))),
             ),
         ),
-        let("__st", k.call("done_send", v("tx"), i32(1))),
+        let("__st", kit.call("done_send", use("tx"), i32(1))),
     )
-    tasks.coroutine(builder, k, top, "bumper", ["l", "a", "tx"], "bumper_fn_t", bumper)
+    tasks.coroutine(builder, kit, top, "bumper", ["l", "a", "tx"], "bumper_fn_t", bumper)
     # main_task: the four indices summed, the four squares summed, the four done signals, then the count
     top.append(
         builder.let(
             "main_task_fn_t",
-            k.function_type(["t_loop", "ch_receiver", "done_receiver", "ar_t"] + ["sq_receiver"] * LOOPS, "type_void"),
+            kit.function_type(
+                ["t_loop", "ch_receiver", "done_receiver", "ar_t"] + ["sq_receiver"] * LOOPS, "type_void"
+            ),
         )
     )
     main_task = builder.sequence(
         let("sum", i32(0)),
-        k.for_("i", 0, i32(LOOPS), "rxs", k.set(v("sum"), k.add(v("sum"), received(recv("ch", "rx"), i32(0))))),
-        printf(k.c_string("s_sum"), v("sum")),
-        let("squares", i32(0)),
-        *[k.set(v("squares"), k.add(v("squares"), received(recv("sq_ch", "j%d" % i), i32(0)))) for i in range(LOOPS)],
-        printf(k.c_string("s_squares"), v("squares")),
-        k.for_("i", 0, i32(LOOPS), "dones", let("__d", received(recv("done", "d_rx"), i32(0)))),
-        builder.sequence(
-            let("g", builder.call(k.lower_field("mx", "lock"), get(v("a")))), printf(k.c_string("s_count"), get(v("g")))
+        kit.for_(
+            "i", 0, i32(LOOPS), "rxs", kit.set(use("sum"), kit.add(use("sum"), received(receive("ch", "rx"), i32(0))))
         ),
-        let("sh", builder.call(k.lower_field("st", "at"), builder.tuple())),
+        printf(kit.c_string("s_sum"), use("sum")),
+        let("squares", i32(0)),
+        *[
+            kit.set(use("squares"), kit.add(use("squares"), received(receive("sq_ch", "j%d" % i), i32(0))))
+            for i in range(LOOPS)
+        ],
+        printf(kit.c_string("s_squares"), use("squares")),
+        kit.for_("i", 0, i32(LOOPS), "dones", let("__d", received(receive("done", "d_rx"), i32(0)))),
         builder.sequence(
-            let("g2", builder.call(k.lower_field("mx", "lock"), get(v("sh")))),
-            printf(k.c_string("s_static"), get(v("g2"))),
+            let("g", builder.call(kit.lower_field("mx", "lock"), get(use("a")))),
+            printf(kit.c_string("s_count"), get(use("g"))),
+        ),
+        let("sh", builder.call(kit.lower_field("st", "at"), builder.tuple())),
+        builder.sequence(
+            let("g2", builder.call(kit.lower_field("mx", "lock"), get(use("sh")))),
+            printf(kit.c_string("s_static"), get(use("g2"))),
         ),
         # a sender outliving its receiver: the send is refused with e_canceled (the element dropped)
-        let("tx_late", builder.call(k.lower_field("ch", "sender_of"), v("rx"))),
-        builder.sequence(let("__rx_gone", move(v("rx")))),
-        printf(k.c_string("s_late"), k.call("ch_send", v("tx_late"), i32(9))),
+        let("tx_late", builder.call(kit.lower_field("ch", "sender_of"), use("rx"))),
+        builder.sequence(let("__rx_gone", move(use("rx")))),
+        printf(kit.c_string("s_late"), kit.call("ch_send", use("tx_late"), i32(9))),
     )
-    tasks.coroutine(builder, k, top, "main_task", main_params, "main_task_fn_t", main_task)
+    tasks.coroutine(builder, kit, top, "main_task", main_parameters, "main_task_fn_t", main_task)
 
     spawns = [
-        let("g", k.library_call("ex", "group", i32(LOOPS))),
-        *[let("l%d" % i, li(i)) for i in range(LOOPS)],
-        let("rx", builder.call(k.lower_field("ch", "new"), builder.tuple())),
-        let("d_rx", builder.call(k.lower_field("done", "new"), builder.tuple())),
-        let("a", builder.call(k.lower_field("ar", "new"), builder.call(k.lower_field("mx", "new"), i32(0)))),
+        let("g", kit.library_call("ex", "group", i32(LOOPS))),
+        *[let("l%d" % i, loop_handle(i)) for i in range(LOOPS)],
+        let("rx", builder.call(kit.lower_field("ch", "new"), builder.tuple())),
+        let("d_rx", builder.call(kit.lower_field("done", "new"), builder.tuple())),
+        let("a", builder.call(kit.lower_field("ar", "new"), builder.call(kit.lower_field("mx", "new"), i32(0)))),
         # the static counter, filled before the threads start and taken out (dropped) once they are done
-        builder.call(k.lower_field("st", "init"), builder.call(k.lower_field("mx", "new"), i32(0))),
+        builder.call(kit.lower_field("st", "init"), builder.call(kit.lower_field("mx", "new"), i32(0))),
     ]
     for i in range(LOOPS):
-        l = v("l%d" % i)
+        loop = use("l%d" % i)
         spawns.append(
-            tasks.spawn(builder, k, "worker", l, li(i), builder.call(k.lower_field("ch", "sender_of"), v("rx")), i32(i))
+            tasks.spawn(
+                builder,
+                kit,
+                "worker",
+                loop,
+                loop_handle(i),
+                builder.call(kit.lower_field("ch", "sender_of"), use("rx")),
+                i32(i),
+            )
         )
         # (a spawn takes the frame's address: the frame is a place, `tasks.spawn`)
-        square = builder.call(k.lower_field("square", "new"), builder.tuple(li(i), i32(i)))
+        square = builder.call(kit.lower_field("square", "new"), builder.tuple(loop_handle(i), i32(i)))
         spawns.append(
             let(
                 "j%d" % i,
-                k.call(
+                kit.call(
                     "sq_spawn",
-                    l,
-                    convert(builder, k.lower_field("llvm", "address_of"), square, k.lower_use("square_frame_p")),
+                    loop,
+                    convert(builder, kit.lower_field("llvm", "address_of"), square, kit.lower_use("square_frame_p")),
                 ),
             )
         )
         spawns.append(
             tasks.spawn(
                 builder,
-                k,
+                kit,
                 "bumper",
-                l,
-                li(i),
-                builder.call(k.lower_field("ar", "clone"), v("a")),
-                builder.call(k.lower_field("done", "sender_of"), v("d_rx")),
+                loop,
+                loop_handle(i),
+                builder.call(kit.lower_field("ar", "clone"), use("a")),
+                builder.call(kit.lower_field("done", "sender_of"), use("d_rx")),
             )
         )
-    spawns.append(tasks.spawn(builder, k, "main_task", v("l0"), li(0), *[move(v(n)) for n in main_params[1:]]))
-    if err in ("raw", "shared", "slice"):
-        if err == "raw":
-            top.append(builder.let("bad_t", k.record_type([("p", "t_pv"), ("n", "t_i32")])))
-            bad_arg = builder.module_builder.as_(
-                builder.record(entry("p", k.null()), entry("n", i32(1))), k.lower_use("bad_t")
+    spawns.append(
+        tasks.spawn(
+            builder,
+            kit,
+            "main_task",
+            use("l0"),
+            loop_handle(0),
+            *[move(use(parameter_name)) for parameter_name in main_parameters[1:]],
+        )
+    )
+    if error in ("raw", "shared", "slice"):
+        if error == "raw":
+            top.append(builder.let("bad_t", kit.record_type([("p", "t_pv"), ("n", "t_i32")])))
+            bad_argument = builder.module_builder.as_(
+                builder.record(entry("p", kit.null()), entry("n", i32(1))), kit.lower_use("bad_t")
             )
-        elif err == "shared":
+        elif error == "shared":
             top.append(builder.let("sharedm", builder.import_local("shared", "shared_llvm.atz")))
             top.append(
                 builder.let(
@@ -267,34 +293,34 @@ def module(builder, mode=APP):
                 )
             )
             top.append(builder.let("bad_t", builder.field(builder.use("bad_r"), "type")))
-            bad_arg = builder.call(k.lower_field("bad_r", "new"), i32(1))
+            bad_argument = builder.call(kit.lower_field("bad_r", "new"), i32(1))
         else:
             top.append(builder.let("bad_t", builder.field(builder.use("ex"), "span")))
-            bad_arg = builder.module_builder.as_(
-                builder.tuple(k.null("type_pointer_u8"), k.number(0, "type_usize")), k.lower_use("ex_str_of")
+            bad_argument = builder.module_builder.as_(
+                builder.tuple(kit.null("type_pointer_u8"), kit.number(0, "type_usize")), kit.lower_use("ex_str_of")
             )
-        top.append(builder.let("bad_fn_t", k.function_type(["t_loop", "bad_t"], "type_void")))
-        tasks.coroutine(builder, k, top, "bad", ["l", "x"], "bad_fn_t", builder.sequence())
-        spawns.append(tasks.spawn(builder, k, "bad", v("l1"), li(1), bad_arg))
-    if err == "borrow":
+        top.append(builder.let("bad_fn_t", kit.function_type(["t_loop", "bad_t"], "type_void")))
+        tasks.coroutine(builder, kit, top, "bad", ["l", "x"], "bad_fn_t", builder.sequence())
+        spawns.append(tasks.spawn(builder, kit, "bad", use("l1"), loop_handle(1), bad_argument))
+    if error == "borrow":
         top.append(builder.let("lt", builder.import_local("lifetimes", "lifetimes.atz")))
-        top.append(builder.let("i32_mut", builder.call(builder.field(v("lt"), "mut_type"), v("type_i32"))))
-        top.append(builder.let("bad_fn_t", k.function_type(["t_loop", "i32_mut"], "type_void")))
+        top.append(builder.let("i32_mut", builder.call(builder.field(use("lt"), "mut_type"), use("type_i32"))))
+        top.append(builder.let("bad_fn_t", kit.function_type(["t_loop", "i32_mut"], "type_void")))
         tasks.coroutine(
             builder,
-            k,
+            kit,
             top,
             "bad",
             ["l", "m"],
             "bad_fn_t",
-            builder.sequence(k.set(v("m"), k.add(v("m"), builder.number(1)))),
+            builder.sequence(kit.set(use("m"), kit.add(use("m"), builder.number(1)))),
         )
-        spawns.extend([let("q", i32(1)), tasks.spawn(builder, k, "bad", v("l1"), li(1), v("q"))])
-    if err == "chan_raw":
-        top.append(builder.let("bad_t", k.record_type([("p", "t_pv"), ("n", "t_i32")])))
-        top.append(builder.let("bad_ch", builder.call(ex("channel"), builder.use("bad_t"))))
-    if err == "arc_raw":
-        top.append(builder.let("bad_t", k.record_type([("p", "t_pv"), ("n", "t_i32")])))
+        spawns.extend([let("q", i32(1)), tasks.spawn(builder, kit, "bad", use("l1"), loop_handle(1), use("q"))])
+    if error == "chan_raw":
+        top.append(builder.let("bad_t", kit.record_type([("p", "t_pv"), ("n", "t_i32")])))
+        top.append(builder.let("bad_ch", builder.call(executor_field("channel"), builder.use("bad_t"))))
+    if error == "arc_raw":
+        top.append(builder.let("bad_t", kit.record_type([("p", "t_pv"), ("n", "t_i32")])))
         top.append(
             builder.let("bad_mx", builder.call(builder.field(builder.use("mutexm"), "type"), builder.use("bad_t")))
         )
@@ -304,92 +330,99 @@ def module(builder, mode=APP):
                 builder.call(builder.field(builder.use("arcm"), "type"), builder.field(builder.use("bad_mx"), "type")),
             )
         )
-    if err == "arc_sender":
+    if error == "arc_sender":
         top.append(
             builder.let("bad_ar", builder.call(builder.field(builder.use("arcm"), "type"), builder.use("ch_sender")))
         )
-    if err == "join_throws":
+    if error == "join_throws":
         top.append(
             builder.let(
                 "throw_fn_t",
                 builder.call(
-                    k.llvm("fn_throws"),
+                    kit.llvm("fn_throws"),
                     builder.record(
-                        entry("parameters", builder.tuple(v("t_loop"), v("type_i32"))),
-                        entry("ret", v("type_i32")),
-                        entry("throws", v("type_i32")),
+                        entry("parameters", builder.tuple(use("t_loop"), use("type_i32"))),
+                        entry("ret", use("type_i32")),
+                        entry("throws", use("type_i32")),
                     ),
                 ),
             )
         )
         tasks.coroutine(
             builder,
-            k,
+            kit,
             top,
             "bad",
             ["l", "n"],
             "throw_fn_t",
-            builder.sequence(builder.call(k.lower_field("llvm", "throw"), v("n"))),
+            builder.sequence(builder.call(kit.lower_field("llvm", "throw"), use("n"))),
             spawned=False,
         )
-        top.append(builder.let("bad_sj", builder.call(ex("spawn_join"), builder.use("bad"))))
-    if err == "guard":
+        top.append(builder.let("bad_sj", builder.call(executor_field("spawn_join"), builder.use("bad"))))
+    if error == "guard":
         # a mutex guard live across a suspension (an awaited sleep): refused at the suspension
-        top.append(builder.let("bad_fn_t", k.function_type(["t_loop", "ar_t"], "type_void")))
+        top.append(builder.let("bad_fn_t", kit.function_type(["t_loop", "ar_t"], "type_void")))
         tasks.coroutine(
             builder,
-            k,
+            kit,
             top,
             "bad",
             ["l", "a"],
             "bad_fn_t",
             builder.sequence(
-                let("g", builder.call(k.lower_field("mx", "lock"), get(v("a")))),
+                let("g", builder.call(kit.lower_field("mx", "lock"), get(use("a")))),
                 builder.call(
                     builder.call(
-                        k.lower_field("llvm", "await_function"),
+                        kit.lower_field("llvm", "await_function"),
                         builder.record(
-                            entry("resume", k.lower_field("ex", "operation_ready")),
-                            entry("result", k.lower_field("ex", "operation_take")),
+                            entry("resume", kit.lower_field("ex", "operation_ready")),
+                            entry("result", kit.lower_field("ex", "operation_take")),
                         ),
                     ),
-                    k.library_call("ex", "sleep", v("l"), k.number(10, "type_u64")),
+                    kit.library_call("ex", "sleep", use("l"), kit.number(10, "type_u64")),
                 ),
-                k.set(get(v("g")), k.add(get(v("g")), builder.number(1))),
+                kit.set(get(use("g")), kit.add(get(use("g")), builder.number(1))),
             ),
         )
         spawns.append(
-            tasks.spawn(builder, k, "bad", v("l1"), li(1), builder.call(k.lower_field("ar", "clone"), v("a")))
+            tasks.spawn(
+                builder, kit, "bad", use("l1"), loop_handle(1), builder.call(kit.lower_field("ar", "clone"), use("a"))
+            )
         )
-    if err == "guard_temp":
+    if error == "guard_temp":
         # the guard an unnamed intermediate of the statement that suspends: the lock's result and an awaited sleep as
         # the arguments of one call taking the guard by value
         top.append(builder.let("mx_guard", builder.field(builder.use("mx"), "guard")))
-        top.append(builder.let("bad_fn_t", k.function_type(["t_loop", "ar_t"], "type_void")))
-        k.dependency(
-            top, "hold", ["g", "n"], ["mx_guard", "t_i32"], "type_void", k.set(get(v("g")), k.add(get(v("g")), v("n")))
+        top.append(builder.let("bad_fn_t", kit.function_type(["t_loop", "ar_t"], "type_void")))
+        kit.dependency(
+            top,
+            "hold",
+            ["g", "n"],
+            ["mx_guard", "t_i32"],
+            "type_void",
+            kit.set(get(use("g")), kit.add(get(use("g")), use("n"))),
         )
         tasks.coroutine(
             builder,
-            k,
+            kit,
             top,
             "bad",
             ["l", "a"],
             "bad_fn_t",
             builder.sequence(
-                k.call(
+                kit.call(
                     "hold",
-                    builder.call(k.lower_field("mx", "lock"), get(v("a"))),
-                    k.numeric_cast(
+                    builder.call(kit.lower_field("mx", "lock"), get(use("a"))),
+                    kit.numeric_cast(
                         builder.call(
                             builder.call(
-                                k.lower_field("llvm", "await_function"),
+                                kit.lower_field("llvm", "await_function"),
                                 builder.record(
-                                    entry("resume", k.lower_field("ex", "operation_ready")),
-                                    entry("result", k.lower_field("ex", "operation_take")),
+                                    entry("resume", kit.lower_field("ex", "operation_ready")),
+                                    entry("result", kit.lower_field("ex", "operation_take")),
                                 ),
                             ),
-                            k.library_call("ex", "sleep", v("l"), k.number(10, "type_u64")),
+                            kit.library_call("ex", "sleep", use("l"), kit.number(10, "type_u64")),
                         ),
                         "type_i32",
                     ),
@@ -397,20 +430,22 @@ def module(builder, mode=APP):
             ),
         )
         spawns.append(
-            tasks.spawn(builder, k, "bad", v("l1"), li(1), builder.call(k.lower_field("ar", "clone"), v("a")))
+            tasks.spawn(
+                builder, kit, "bad", use("l1"), loop_handle(1), builder.call(kit.lower_field("ar", "clone"), use("a"))
+            )
         )
-    if err == "static":
+    if error == "static":
         # a static of a record holding a raw pointer: not shareable between threads
-        top.append(builder.let("bad_t", k.record_type([("p", "t_pv"), ("n", "t_i32")])))
+        top.append(builder.let("bad_t", kit.record_type([("p", "t_pv"), ("n", "t_i32")])))
         top.append(
             builder.let("bad_st", builder.call(builder.field(builder.use("staticm"), "type"), builder.use("bad_t")))
         )
-    if err == "join_raw":
-        top.append(builder.let("bad_t", k.record_type([("p", "t_pv"), ("n", "t_i32")])))
-        top.append(builder.let("raw_fn_t", k.function_type(["t_loop", "t_i32"], "bad_t")))
+    if error == "join_raw":
+        top.append(builder.let("bad_t", kit.record_type([("p", "t_pv"), ("n", "t_i32")])))
+        top.append(builder.let("raw_fn_t", kit.function_type(["t_loop", "t_i32"], "bad_t")))
         tasks.coroutine(
             builder,
-            k,
+            kit,
             top,
             "bad",
             ["l", "n"],
@@ -418,29 +453,31 @@ def module(builder, mode=APP):
             builder.sequence(
                 builder.return_(
                     builder.module_builder.as_(
-                        builder.record(entry("p", k.null()), entry("n", v("n"))), k.lower_use("bad_t")
+                        builder.record(entry("p", kit.null()), entry("n", use("n"))), kit.lower_use("bad_t")
                     )
                 )
             ),
             spawned=False,
         )
-        top.append(builder.let("bad_sj", builder.call(ex("spawn_join"), builder.use("bad"))))
-    if err == "task_stream":
+        top.append(builder.let("bad_sj", builder.call(executor_field("spawn_join"), builder.use("bad"))))
+    if error == "task_stream":
         top.append(builder.let("ex_stream", builder.field(builder.use("ex"), "stream")))
-        top.append(builder.let("bad_fn_t", k.function_type(["t_loop", "ex_stream"], "type_void")))
-        tasks.coroutine(builder, k, top, "bad", ["l", "s"], "bad_fn_t", builder.sequence())
-        spawns.append(tasks.spawn(builder, k, "bad", v("l1"), li(1), k.library_call("ex", "tcp_new", v("l1"))))
-    if err == "join_void":
-        top.append(builder.let("void_function_type", k.function_type(["t_loop", "t_i32"], "type_void")))
-        tasks.coroutine(builder, k, top, "bad", ["l", "n"], "void_function_type", builder.sequence(), spawned=False)
-        top.append(builder.let("bad_sj", builder.call(ex("spawn_join"), builder.use("bad"))))
+        top.append(builder.let("bad_fn_t", kit.function_type(["t_loop", "ex_stream"], "type_void")))
+        tasks.coroutine(builder, kit, top, "bad", ["l", "s"], "bad_fn_t", builder.sequence())
+        spawns.append(
+            tasks.spawn(builder, kit, "bad", use("l1"), loop_handle(1), kit.library_call("ex", "tcp_new", use("l1")))
+        )
+    if error == "join_void":
+        top.append(builder.let("void_function_type", kit.function_type(["t_loop", "t_i32"], "type_void")))
+        tasks.coroutine(builder, kit, top, "bad", ["l", "n"], "void_function_type", builder.sequence(), spawned=False)
+        top.append(builder.let("bad_sj", builder.call(executor_field("spawn_join"), builder.use("bad"))))
     body = tasks.main_body(
         builder,
-        k,
+        kit,
         *spawns,
-        let("left", k.library_call("ex", "run", v("g"))),
-        let("__taken", builder.call(k.lower_field("st", "take"), builder.tuple())),
-        builder.module_builder.return_to("main", v("left")),
+        let("left", kit.library_call("ex", "run", use("g"))),
+        let("__taken", builder.call(kit.lower_field("st", "take"), builder.tuple())),
+        builder.module_builder.return_to("main", use("left")),
     )
     top.append(platform_let(builder))
     top.append(
@@ -449,13 +486,13 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("platform"), "main_function"),
                 builder.record(
-                    entry("mod", v("ll")),
+                    entry("mod", use("ll")),
                     entry("parameters", builder.tuple()),
-                    entry("ty", v("main_fn_t")),
+                    entry("ty", use("main_fn_t")),
                     entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, builder, builder.use("platform"), v("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), use("ll")))
     return top

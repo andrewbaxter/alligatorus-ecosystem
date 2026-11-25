@@ -17,7 +17,7 @@ call them). Each call makes one slot (a zeroed global of the element type) and i
 The slot's functions (`static_<elem>_elem`, `_init`, `_take`, `_at`) are dependencies defined once per slot.
 """
 
-from .. import target_builder as tm
+from .. import target_builder as target_builder
 from . import destructor
 from .box import _handle, _raw_of, SHARE
 from ..core import values
@@ -45,64 +45,73 @@ from .destructor import floor_join, floor_none
 
 FILE = "static_llvm.atz"
 # the dependency bodies are staged in the const function's host body (as in box.py)
-BODY_MOD = 2
+BODY_MODULE = 2
 BODY_HOST = 1
 
 
 def module(builder):
     label = "static.type"
-    tg = tm.TargetLlvm()
-    x = []
-    tg.imports(builder, x)
-    x.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
-    x.append(builder.let("values", builder.import_local("values", values.FILE)))
-    x.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
-    bind_value_aspects(builder, x)
-    x.append(builder.let("d", builder.define()))
-    x.append(builder.option_type_let())
+    target = target_builder.TargetLlvm()
+    top = []
+    target.imports(builder, top)
+    top.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
+    top.append(builder.let("values", builder.import_local("values", values.FILE)))
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
+    bind_value_aspects(builder, top)
+    top.append(builder.let("d", builder.define()))
+    top.append(builder.option_type_let())
     for name in ["i32", "u8", "void"]:
-        x.append(builder.let(name, builder.field(builder.use("lib"), name)))
+        top.append(builder.let(name, builder.field(builder.use("lib"), name)))
     for name, to in [("pv", "void"), ("pi32", "i32"), ("pu8", "u8")]:
-        x.append(builder.let(name, builder.call(builder.field(builder.use("lib"), "ptr"), builder.use(to))))
+        top.append(builder.let(name, builder.call(builder.field(builder.use("lib"), "ptr"), builder.use(to))))
     for name in ["ptr_cast", "ptr_to_int"]:
-        x.append(builder.let(name, builder.field(builder.use("lib"), name)))
-    _handle(builder, x, "st", "static", SHARE, threads=True)
+        top.append(builder.let(name, builder.field(builder.use("lib"), name)))
+    _handle(builder, top, "st", "static", SHARE, threads=True)
 
-    def h1(name):
+    def host_use(name):
         return builder.lower(builder.use(name))
 
-    def m2(name):
-        return lower_times(builder, builder.use(name), BODY_MOD)
+    def module_use(name):
+        return lower_times(builder, builder.use(name), BODY_MODULE)
 
-    def lib2(lib, name):
-        return lower_times(builder, builder.field(builder.use(lib), name), BODY_MOD)
+    def module_field(library, name):
+        return lower_times(builder, builder.field(builder.use(library), name), BODY_MODULE)
 
-    def dep(suffix, params, param_types, ret, body_):
+    def dependency(suffix, parameters, parameter_types, result_type, body_):
         return function_dependency(
             builder,
             builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
             builder.concatenate(builder.use("name"), builder.string(suffix)),
-            params,
-            function_type_of(builder, builder.lower(builder.use("lib")), param_types, ret),
+            parameters,
+            function_type_of(builder, builder.lower(builder.use("lib")), parameter_types, result_type),
             body_,
         )
 
-    def slot_addr():
+    def slot_address():
         """The slot's address (a `pv`), in a body."""
-        return convert(builder, lib2("lib", "pointer_cast"), builder.call(h1("slot"), builder.tuple()), m2("pv"))
+        return convert(
+            builder,
+            module_field("lib", "pointer_cast"),
+            builder.call(host_use("slot"), builder.tuple()),
+            module_use("pv"),
+        )
 
     def flag():
         """The initialized flag's place, in a body."""
-        return tm.pointer_at(builder, builder.call(h1("flag_dep"), builder.tuple()), builder.number(0))
+        return target_builder.pointer_at(
+            builder, builder.call(host_use("flag_dep"), builder.tuple()), builder.number(0)
+        )
 
     def place():
         """The element's place in the slot, in a body."""
-        return tm.pointer_at(
-            builder, convert(builder, lib2("lib", "pointer_cast"), slot_addr(), h1("pelem")), builder.number(0)
+        return target_builder.pointer_at(
+            builder,
+            convert(builder, module_field("lib", "pointer_cast"), slot_address(), host_use("pelem")),
+            builder.number(0),
         )
 
     def trap():
-        return builder.call(lib2("lib", "trap"), builder.tuple())
+        return builder.call(module_field("lib", "trap"), builder.tuple())
 
     parts = [
         builder.let("argv", argument(builder, "argument")),
@@ -114,7 +123,7 @@ def module(builder):
         # the slot is no function's (`detach`), readers on several threads reach it (`sync`), `init` and `take` move
         # the element between threads (`send`)
         *[
-            tm.unwrap_or(
+            target_builder.unwrap_or(
                 builder,
                 builder.call(
                     builder.lower(builder.field(builder.use("values"), check)),
@@ -122,7 +131,7 @@ def module(builder):
                         entry("xx", xx(builder)), entry("loc", loc(builder)), entry("type", builder.use("element"))
                     ),
                 ),
-                tm.fail_return(builder),
+                target_builder.fail_return(builder),
             )
             for check in ["detach_check", "sync_check", "send_check"]
         ],
@@ -159,7 +168,7 @@ def module(builder):
         ),
         builder.let(
             "m_elem",
-            dep(
+            dependency(
                 "_elem",
                 ("b",),
                 [builder.use("pv")],
@@ -202,7 +211,7 @@ def module(builder):
         builder.let("handle_t", _raw_of(builder, "st")),
         builder.let(
             "at_dep",
-            dep(
+            dependency(
                 "_at",
                 (),
                 [],
@@ -210,14 +219,14 @@ def module(builder):
                 builder.stage(
                     builder.sequence(
                         builder.if_only(builder.equal(flag(), builder.number(0)), trap()),
-                        builder.return_(builder.module_builder.as_(slot_addr(), h1("handle_t"))),
+                        builder.return_(builder.module_builder.as_(slot_address(), host_use("handle_t"))),
                     )
                 ),
             ),
         ),
         builder.let(
             "init_dep",
-            dep(
+            dependency(
                 "_init",
                 ("x",),
                 [builder.use("element")],
@@ -225,15 +234,17 @@ def module(builder):
                 builder.stage(
                     builder.sequence(
                         builder.if_only(builder.not_(builder.equal(flag(), builder.number(0))), trap()),
-                        builder.module_builder.set(flag(), builder.module_builder.as_(builder.number(1), m2("i32"))),
-                        builder.call(lib2("values", "element_put"), builder.tuple(place(), builder.use("x"))),
+                        builder.module_builder.set(
+                            flag(), builder.module_builder.as_(builder.number(1), module_use("i32"))
+                        ),
+                        builder.call(module_field("values", "element_put"), builder.tuple(place(), builder.use("x"))),
                     )
                 ),
             ),
         ),
         builder.let(
             "take_dep",
-            dep(
+            dependency(
                 "_take",
                 (),
                 [],
@@ -241,13 +252,15 @@ def module(builder):
                 builder.stage(
                     builder.sequence(
                         builder.if_only(builder.equal(flag(), builder.number(0)), trap()),
-                        builder.module_builder.set(flag(), builder.module_builder.as_(builder.number(0), m2("i32"))),
-                        builder.return_(builder.call(lib2("values", "element_take"), place())),
+                        builder.module_builder.set(
+                            flag(), builder.module_builder.as_(builder.number(0), module_use("i32"))
+                        ),
+                        builder.return_(builder.call(module_field("values", "element_take"), place())),
                     )
                 ),
             ),
         ),
-        tm.const_result(
+        target_builder.const_result(
             builder,
             ("type", builder.use("handle_t")),
             ("at", builder.use("at_dep")),
@@ -257,13 +270,13 @@ def module(builder):
     ]
     const_function(
         builder,
-        x,
+        top,
         "static_b",
         label,
         body(builder, *parts),
         result=("record", [("type", "type"), ("at", "wrapper"), ("init", "wrapper"), ("take", "wrapper")]),
         argument_spec="type",
     )
-    x.append(builder.finish(builder.use("d")))
-    x.append(builder.return_(builder.record(entry("type", builder.field(builder.use("static_b"), "func")))))
-    return x
+    top.append(builder.finish(builder.use("d")))
+    top.append(builder.return_(builder.record(entry("type", builder.field(builder.use("static_b"), "func")))))
+    return top

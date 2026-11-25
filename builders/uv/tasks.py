@@ -115,7 +115,7 @@ class Io:
     def executor_call(self, name, *arguments):
         return self.kit.library_call("executor", name, *arguments)
 
-    def l(self):
+    def loop_handle(self):
         """The body's loop handle."""
         return self.builder.use(self.loop)
 
@@ -185,7 +185,7 @@ class Io:
 
     def event_wait(self, event):
         """Waits for `event` (an `ex.event`) to be set: 0, or `uv.e_busy` while another wait on it is pending."""
-        return self.await_pending("event_wait", self.executor_call("event_wait", self.l(), event))
+        return self.await_pending("event_wait", self.executor_call("event_wait", self.loop_handle(), event))
 
     def open(self, path, flags, mode):
         """Opens `path` (a text: a byte vec, borrowed; one holding a NUL byte is `error` `uv.e_inval`): an
@@ -194,7 +194,7 @@ class Io:
         return self._await(
             kit.lower_field("executor", "fs_open_ready"),
             kit.lower_field("executor", "fs_open_take"),
-            self.executor_call("fs_open", self.l(), path, flags, mode),
+            self.executor_call("fs_open", self.loop_handle(), path, flags, mode),
         )
 
     def resolve(self, host, port, milliseconds):
@@ -205,7 +205,7 @@ class Io:
         return self._await(
             kit.lower_field("executor", "resolve_ready"),
             kit.lower_field("executor", "resolve_take"),
-            self.executor_call("resolve", self.l(), host, port, milliseconds),
+            self.executor_call("resolve", self.loop_handle(), host, port, milliseconds),
         )
 
     def tcp_connect(self, stream, addresses, i, milliseconds):
@@ -246,11 +246,11 @@ class Io:
     def real_path(self, path, buffer):
         """The canonical form of `path` (a text: a byte vec, borrowed; a NUL byte in it `uv.e_inval`) into `buffer`
         (which must hold it with its NUL): its length or an error."""
-        return self.await_pending("fs_realpath", self.executor_call("fs_realpath", self.l(), path, buffer))
+        return self.await_pending("fs_realpath", self.executor_call("fs_realpath", self.loop_handle(), path, buffer))
 
     def stdout_write(self, buffer, at, length):
         """Writes `len_` bytes of `buf` (an `ex.buf`) from `at` to stdout (awaited)."""
-        return self.await_operation(self.executor_call("stdout_write", self.l(), buffer, at, length))
+        return self.await_operation(self.executor_call("stdout_write", self.loop_handle(), buffer, at, length))
 
     def print_(self, text):
         """Writes the text dependency `text` to stdout (awaited)."""

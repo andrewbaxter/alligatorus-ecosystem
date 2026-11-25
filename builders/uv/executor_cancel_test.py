@@ -323,7 +323,7 @@ def module(builder, mode=APP):
         builder, kit, top, "end_of_file", ["l", "descriptor"], "descriptor_function_type", end_of_file, local=True
     )
 
-    def l0():
+    def loop_zero_clone():
         return io.executor_call("loop_clone", use("l0"))
 
     def descriptor_at(i):
@@ -349,7 +349,13 @@ def module(builder, mode=APP):
         let("l0", io.executor_call("loop_at", use("g"), i32(0))),
         let("event", io.executor_call("event_new", builder.tuple())),
         tasks.spawn(
-            builder, kit, "holder", use("l0"), l0(), io.executor_call("event_clone", use("event")), descriptor_at(1)
+            builder,
+            kit,
+            "holder",
+            use("l0"),
+            loop_zero_clone(),
+            io.executor_call("event_clone", use("event")),
+            descriptor_at(1),
         ),
         count(kit.equal(io.executor_call("run", use("g")), builder.number(1))),
         tasks.spawn(
@@ -357,17 +363,17 @@ def module(builder, mode=APP):
             kit,
             "reader",
             use("l0"),
-            l0(),
+            loop_zero_clone(),
             io.executor_call("event_clone", use("event")),
             descriptor_at(0),
             descriptor_at(2),
             descriptor_at(3),
         ),
         count(kit.equal(io.executor_call("run", use("g")), builder.number(0))),
-        tasks.spawn(builder, kit, "stopper", use("l0"), l0(), i32(0)),
-        tasks.spawn(builder, kit, "forever", use("l0"), l0(), descriptor_at(5)),
+        tasks.spawn(builder, kit, "stopper", use("l0"), loop_zero_clone(), i32(0)),
+        tasks.spawn(builder, kit, "forever", use("l0"), loop_zero_clone(), descriptor_at(5)),
         count(kit.equal(io.executor_call("run", use("g")), builder.number(0))),
-        tasks.spawn(builder, kit, "end_of_file", use("l0"), l0(), descriptor_at(4)),
+        tasks.spawn(builder, kit, "end_of_file", use("l0"), loop_zero_clone(), descriptor_at(4)),
         count(kit.equal(io.executor_call("run", use("g")), builder.number(0))),
         builder.module_builder.return_to("main", fails()),
     )

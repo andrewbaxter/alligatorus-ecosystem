@@ -153,7 +153,7 @@ def _count(builder, block):
     return header_cell(builder, block, 0, "pointer_i32", BODY_MODULE)
 
 
-def _count_ptr(builder, block):
+def _count_pointer(builder, block):
     """The address of the count of the block `blk`, a `pi32` (the atomic operations' operand)."""
     return convert(
         builder,
@@ -163,18 +163,19 @@ def _count_ptr(builder, block):
     )
 
 
-def _atomic(builder, name, *args):
+def _atomic(builder, name, *arguments):
     """A call of the module's atomic callable `name` (`shared_atomic`'s `at_add`, `at_sub`, `at_load`) in a body."""
     return builder.call(
-        lower_times(builder, builder.use(name), BODY_MODULE), args[0] if len(args) == 1 else builder.tuple(*args)
+        lower_times(builder, builder.use(name), BODY_MODULE),
+        arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
     )
 
 
-def _uv(builder, name, *args):
+def _uv(builder, name, *arguments):
     """A call of libuv's `name` (the mutex variant binds libuv as `uv`) in a body."""
     return builder.call(
         lower_times(builder, builder.field(builder.use("uv"), name), BODY_MODULE),
-        args[0] if len(args) == 1 else builder.tuple(*args),
+        arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
     )
 
 
@@ -281,7 +282,7 @@ def _free_body(builder, target, variant):
                     _atomic(
                         builder,
                         "at_sub",
-                        _count_ptr(builder, builder.use("block")),
+                        _count_pointer(builder, builder.use("block")),
                         builder.module_builder.as_(
                             builder.number(1), lower_times(builder, builder.use("i32"), BODY_MODULE)
                         ),
@@ -314,7 +315,7 @@ def _clone_body(builder, variant):
         count = _atomic(
             builder,
             "at_add",
-            _count_ptr(builder, builder.use("block")),
+            _count_pointer(builder, builder.use("block")),
             builder.module_builder.as_(builder.number(1), lower_times(builder, builder.use("i32"), BODY_MODULE)),
         )
     else:
@@ -345,7 +346,7 @@ def _count_body(builder, variant):
         lower_times(builder, builder.field(builder.use("destructor"), "raw_key"), BODY_MODULE),
     )
     if variant == ARC:
-        return builder.sequence(builder.return_(_atomic(builder, "at_load", _count_ptr(builder, block))))
+        return builder.sequence(builder.return_(_atomic(builder, "at_load", _count_pointer(builder, block))))
     return builder.sequence(builder.return_(_count(builder, block)))
 
 
@@ -460,7 +461,11 @@ def _handle(builder, out, object_name, description, kinds, suspend_refused=None,
             if suspend_refused
             else []
         )
-        + ([(tid, outer(builder)) for tid in target_builder.thread_ids(builder)] if threads else []),
+        + (
+            [(thread_aspect_id, outer(builder)) for thread_aspect_id in target_builder.thread_ids(builder)]
+            if threads
+            else []
+        ),
     )
     levels_implementation(builder, out, object_name)
     if threads:
@@ -612,10 +617,13 @@ def _declare(builder, variant, label):
     destroy = entry(
         "destroy", builder.stage(builder.call(builder.lower(builder.use("dependency_free")), builder.use("self")))
     )
-    thread_check = lambda name: builder.call(
-        builder.lower(builder.use(name + "_check")),
-        builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), entry("type", builder.use("element"))),
-    )
+
+    def thread_check(name):
+        return builder.call(
+            builder.lower(builder.use(name + "_check")),
+            builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), entry("type", builder.use("element"))),
+        )
+
     if variant == ARC:
         # owners on several threads reach the element at once: it must move to and be shared between threads
         out += [thread_check("send"), thread_check("sync")]
@@ -1017,7 +1025,7 @@ def module(builder, variant=BOX, mutex_size=0):
         target_builder.fails_imported(builder, name + "_check", builder.tuple())
     if variant == ARC:
         # the count's atomic operations (`llvm.atomic_fn`): add and sub yield the old count
-        for name, kind, op, parameters, ordering in [
+        for name, kind, operation, parameters, ordering in [
             ("at_add", "rmw", "add", ["pointer_i32", "i32"], "seq_cst"),
             ("at_sub", "rmw", "sub", ["pointer_i32", "i32"], "seq_cst"),
             ("at_load", "load", "", ["pointer_i32"], "acquire"),
@@ -1029,7 +1037,7 @@ def module(builder, variant=BOX, mutex_size=0):
                         builder.field(builder.use("lib"), "atomic_fn"),
                         builder.record(
                             entry("kind", builder.string(kind)),
-                            entry("op", builder.string(op)),
+                            entry("op", builder.string(operation)),
                             entry("ordering", builder.string(ordering)),
                             entry("failure", builder.string("")),
                             entry(

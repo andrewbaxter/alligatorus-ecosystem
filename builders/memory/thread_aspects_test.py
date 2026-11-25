@@ -48,35 +48,35 @@ CASES = [
 
 def expected():
     """The stdout the app prints."""
-    return "".join(f"{i}:{s}{y}{d}\n" for i, (_, _, s, y, d) in enumerate(CASES))
+    return "".join(f"{i}:{send}{sync}{detach}\n" for i, (_, _, send, sync, detach) in enumerate(CASES))
 
 
 def module(builder, mode=APP):
-    k = Kit(builder)
+    kit = Kit(builder)
     top = []
-    k.bind(top)
-    v = builder.use
-    top.append(builder.let("ll", builder.call(k.llvm("new"), builder.tuple())))
+    kit.bind(top)
+    use = builder.use
+    top.append(builder.let("ll", builder.call(kit.llvm("new"), builder.tuple())))
     top.append(builder.let("c", builder.import_local("libc", "libc_hosted.atz")))
     top.append(builder.let("values", builder.import_local("values", "values.atz")))
     top.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
     top.append(builder.let("box", builder.import_local("box", "box_llvm.atz")))
     top.append(builder.let("shared", builder.import_local("shared", "shared_llvm.atz")))
-    top.append(builder.let("t_nums", k.struct_type("ta.nums", [("a", "t_i32"), ("b", "t_f64")])))
-    top.append(builder.let("t_tnums", k.tuple_type(["t_i32", "t_u8"])))
-    top.append(builder.let("t_holder", k.struct_type("ta.holder", [("p", "t_pv"), ("n", "t_i32")])))
-    top.append(builder.let("t_tptr", k.tuple_type(["t_i32", "t_pu8"])))
-    top.append(builder.let("t_fn", k.function_type(["t_i32"], "type_i32")))
-    top.append(builder.let("main_fn_t", k.function_type([], "type_i32")))
+    top.append(builder.let("t_nums", kit.struct_type("ta.nums", [("a", "t_i32"), ("b", "t_f64")])))
+    top.append(builder.let("t_tnums", kit.tuple_type(["t_i32", "t_u8"])))
+    top.append(builder.let("t_holder", kit.struct_type("ta.holder", [("p", "t_pv"), ("n", "t_i32")])))
+    top.append(builder.let("t_tptr", kit.tuple_type(["t_i32", "t_pu8"])))
+    top.append(builder.let("t_fn", kit.function_type(["t_i32"], "type_i32")))
+    top.append(builder.let("main_fn_t", kit.function_type([], "type_i32")))
     top.append(
         builder.let(
             "blk_r",
             builder.call(
-                builder.field(v("destructor"), "type"),
+                builder.field(use("destructor"), "type"),
                 builder.record(
-                    entry("under", v("type_pointer_void")),
-                    entry("destroy", builder.stage(k.library_call("c", "free", v("self")))),
+                    entry("under", use("type_pointer_void")),
+                    entry("destroy", builder.stage(kit.library_call("c", "free", use("self")))),
                 ),
             ),
         )
@@ -85,25 +85,25 @@ def module(builder, mode=APP):
         builder.let(
             "tblk_r",
             builder.call(
-                builder.field(v("destructor"), "type_thread"),
+                builder.field(use("destructor"), "type_thread"),
                 builder.record(
-                    entry("under", v("type_pointer_void")),
-                    entry("destroy", builder.stage(k.library_call("c", "free", v("self")))),
+                    entry("under", use("type_pointer_void")),
+                    entry("destroy", builder.stage(kit.library_call("c", "free", use("self")))),
                     entry("send", builder.boolean(True)),
                     entry("sync", builder.boolean(True)),
                 ),
             ),
         )
     )
-    for r in ["blk", "tblk"]:
-        for f, part in [("_t", "type"), ("_ref", "ref"), ("_mut", "mut")]:
-            top.append(builder.let(r + f, builder.field(v(r + "_r"), part)))
-    k.dependency(top, "noop", ["x"], ["t_i32"], "type_void", k.return_())
+    for block_name in ["blk", "tblk"]:
+        for suffix, part in [("_t", "type"), ("_ref", "ref"), ("_mut", "mut")]:
+            top.append(builder.let(block_name + suffix, builder.field(use(block_name + "_r"), part)))
+    kit.dependency(top, "noop", ["x"], ["t_i32"], "type_void", kit.return_())
     top.append(
         builder.let(
             "lt",
             builder.call(
-                builder.field(v("lifetimes"), "set"),
+                builder.field(use("lifetimes"), "set"),
                 builder.record(entry("name", builder.string("lt")), entry("count", builder.number(2))),
             ),
         )
@@ -112,90 +112,103 @@ def module(builder, mode=APP):
         builder.let(
             "L0",
             builder.call(
-                builder.field(v("lifetimes"), "at"),
+                builder.field(use("lifetimes"), "at"),
                 builder.record(
-                    entry("set", v("lt")), entry("index", builder.number(0)), entry("under", v("type_pointer_void"))
+                    entry("set", use("lt")), entry("index", builder.number(0)), entry("under", use("type_pointer_void"))
                 ),
             ),
         )
     )
     top.append(
         builder.let(
-            "rec_u", builder.call(k.llvm("record"), builder.record(entry("b", v("L0")), entry("x", v("type_i32"))))
+            "rec_u",
+            builder.call(kit.llvm("record"), builder.record(entry("b", use("L0")), entry("x", use("type_i32")))),
         )
     )
     top.append(
         builder.let(
             "rec_r",
             builder.call(
-                builder.field(v("destructor"), "type"),
+                builder.field(use("destructor"), "type"),
                 builder.record(
-                    entry("under", v("rec_u")),
-                    entry("destroy", builder.stage(k.call("noop", builder.field(v("self"), "x")))),
+                    entry("under", use("rec_u")),
+                    entry("destroy", builder.stage(kit.call("noop", builder.field(use("self"), "x")))),
                 ),
             ),
         )
     )
-    top.append(builder.let("rec_t", builder.field(v("rec_r"), "type")))
+    top.append(builder.let("rec_t", builder.field(use("rec_r"), "type")))
     top.append(
         builder.let(
             "rec_l1",
             builder.field(
                 builder.call(
-                    builder.field(v("destructor"), "leveled"),
-                    builder.record(entry("type", v("rec_t")), entry("set", v("lt")), entry("level", builder.number(1))),
+                    builder.field(use("destructor"), "leveled"),
+                    builder.record(
+                        entry("type", use("rec_t")), entry("set", use("lt")), entry("level", builder.number(1))
+                    ),
                 ),
                 "type",
             ),
         )
     )
     top.append(
-        builder.let("sh_t", builder.field(builder.call(builder.field(v("shared"), "type"), v("type_i32")), "type"))
+        builder.let("sh_t", builder.field(builder.call(builder.field(use("shared"), "type"), use("type_i32")), "type"))
     )
-    top.append(builder.let("bx_t", builder.field(builder.call(builder.field(v("box"), "type"), v("type_i32")), "type")))
-    top.append(builder.let("t_hrec", k.record_type([("p", "t_pv"), ("n", "t_i32")])))
-    top.append(builder.let("bxp_t", builder.field(builder.call(builder.field(v("box"), "type"), v("t_hrec")), "type")))
+    top.append(
+        builder.let("bx_t", builder.field(builder.call(builder.field(use("box"), "type"), use("type_i32")), "type"))
+    )
+    top.append(builder.let("t_hrec", kit.record_type([("p", "t_pv"), ("n", "t_i32")])))
+    top.append(
+        builder.let("bxp_t", builder.field(builder.call(builder.field(use("box"), "type"), use("t_hrec")), "type"))
+    )
     top.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
-    top.append(builder.let("vc_t", builder.field(builder.call(builder.field(v("vec"), "type"), v("type_i32")), "type")))
-    top.append(builder.let("vcp_t", builder.field(builder.call(builder.field(v("vec"), "type"), v("t_hrec")), "type")))
+    top.append(
+        builder.let("vc_t", builder.field(builder.call(builder.field(use("vec"), "type"), use("type_i32")), "type"))
+    )
+    top.append(
+        builder.let("vcp_t", builder.field(builder.call(builder.field(use("vec"), "type"), use("t_hrec")), "type"))
+    )
     top.append(builder.let("mutex", builder.import_local("mutex", "mutex_uv.atz")))
     top.append(builder.let("arc", builder.import_local("shared_atomic", "shared_atomic_llvm.atz")))
     top.append(
-        builder.let("mx_t", builder.field(builder.call(builder.field(v("mutex"), "type"), v("type_i32")), "type"))
+        builder.let("mx_t", builder.field(builder.call(builder.field(use("mutex"), "type"), use("type_i32")), "type"))
     )
     top.append(
-        builder.let("mxp_t", builder.field(builder.call(builder.field(v("mutex"), "type"), v("t_hrec")), "type"))
+        builder.let("mxp_t", builder.field(builder.call(builder.field(use("mutex"), "type"), use("t_hrec")), "type"))
     )
-    top.append(builder.let("arc_t", builder.field(builder.call(builder.field(v("arc"), "type"), v("mx_t")), "type")))
+    top.append(
+        builder.let("arc_t", builder.field(builder.call(builder.field(use("arc"), "type"), use("mx_t")), "type"))
+    )
     top.append(builder.let("static", builder.import_local("static", "static_llvm.atz")))
     top.append(
-        builder.let("sti_t", builder.field(builder.call(builder.field(v("static"), "type"), v("type_i32")), "type"))
+        builder.let("sti_t", builder.field(builder.call(builder.field(use("static"), "type"), use("type_i32")), "type"))
     )
     top.append(
-        builder.let("sta_t", builder.field(builder.call(builder.field(v("static"), "type"), v("arc_t")), "type"))
+        builder.let("sta_t", builder.field(builder.call(builder.field(use("static"), "type"), use("arc_t")), "type"))
     )
-    k.text(top, "s_case", "%d:")
-    k.text(top, "s_one", "1")
-    k.text(top, "s_zero", "0")
-    k.text(top, "s_nl", "\n")
+    kit.text(top, "s_case", "%d:")
+    kit.text(top, "s_one", "1")
+    kit.text(top, "s_zero", "0")
+    kit.text(top, "s_nl", "\n")
 
-    def printf(*args):
-        return builder.call(k.lower_field("c", "printf"), builder.tuple(*args))
+    def printf(*arguments):
+        return builder.call(kit.lower_field("c", "printf"), builder.tuple(*arguments))
 
-    def digit(aspect, ty):
+    def digit(aspect, type_name):
         return builder.if_else(
-            builder.call(k.lower_field("values", "is_" + aspect), k.lower_use(ty)),
-            printf(k.c_string("s_one")),
-            printf(k.c_string("s_zero")),
+            builder.call(kit.lower_field("values", "is_" + aspect), kit.lower_use(type_name)),
+            printf(kit.c_string("s_one")),
+            printf(kit.c_string("s_zero")),
         )
 
     body = []
-    for i, (_, ty, _, _, _) in enumerate(CASES):
-        body.append(printf(k.c_string("s_case"), k.i32(i)))
+    for i, (_, type_name, _, _, _) in enumerate(CASES):
+        body.append(printf(kit.c_string("s_case"), kit.i32(i)))
         for aspect in ["send", "sync", "detach"]:
-            body.append(digit(aspect, ty))
-        body.append(printf(k.c_string("s_nl")))
-    body.append(builder.return_(k.i32(0)))
+            body.append(digit(aspect, type_name))
+        body.append(printf(kit.c_string("s_nl")))
+    body.append(builder.return_(kit.i32(0)))
     top.append(platform_let(builder))
     top.append(
         builder.let(
@@ -203,13 +216,13 @@ def module(builder, mode=APP):
             builder.call(
                 builder.field(builder.use("platform"), "main_function"),
                 builder.record(
-                    entry("mod", v("ll")),
+                    entry("mod", use("ll")),
                     entry("parameters", builder.tuple()),
-                    entry("ty", v("main_fn_t")),
+                    entry("ty", use("main_fn_t")),
                     entry("body", builder.stage(builder.sequence(*body))),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(mode, builder, builder.use("platform"), v("ll")))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), use("ll")))
     return top

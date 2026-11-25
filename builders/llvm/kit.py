@@ -12,7 +12,7 @@ from ..target_builder import convert, library_function_dependency
 from .extern import bind_types, llvm_field_accessor
 
 
-def _co_fields(builder, function_type):
+def _coroutine_fields(builder, function_type):
     """The coroutine record's fields, its functions typed `fn_t()` (a fresh type expression each)."""
     return [
         entry("frame_type", builder.module_builder.eval_type()),
@@ -30,13 +30,13 @@ def co_record_t(builder):
     """The host record type of a coroutine (`llvm.coro_fn`/`coro_dep` results, coro.py's `co_result_t` field for
     field; its functions `eval_value`s): what host functions taking a coroutine declare (executor_uv's `task`,
     good_ormning_pg_uv's `migration`)."""
-    return builder.record(*_co_fields(builder, builder.module_builder.eval_value))
+    return builder.record(*_coroutine_fields(builder, builder.module_builder.eval_value))
 
 
 def co_record_const_t(builder):
     """The host type of a coroutine record a constant function yielded (lowered into its result: the functions are
     `types.lower_empty`), as a host function's parameter."""
-    return builder.record(*_co_fields(builder, builder.module_builder.types_lower_empty))
+    return builder.record(*_coroutine_fields(builder, builder.module_builder.types_lower_empty))
 
 
 class Kit:
@@ -155,7 +155,7 @@ class Kit:
             builder.record(*[entry(field_name, builder.use(type_name)) for field_name, type_name in fields]),
         )
 
-    def atomic(self, out, name, kind, parameters, result, op="", ordering="seq_cst", failure=""):
+    def atomic(self, out, name, kind, parameters, result, operation="", ordering="seq_cst", failure=""):
         """An atomic callable `name` (`llvm.atomic_fn`) of `kind` (`load`, `store`, `rmw`, `cmpxchg`, `fence`) over
         the parameter type bindings `params` and the result type binding `ret`; `op` the rmw operation, `ordering`
         the memory ordering (`failure` a cmpxchg's on failure)."""
@@ -167,7 +167,7 @@ class Kit:
                     self.llvm("atomic_fn"),
                     builder.record(
                         entry("kind", builder.string(kind)),
-                        entry("op", builder.string(op)),
+                        entry("op", builder.string(operation)),
                         entry("ordering", builder.string(ordering)),
                         entry("failure", builder.string(failure)),
                         entry("type", self.function_type(parameters, result)),
@@ -563,9 +563,9 @@ def library(builder, statements, type_exports, exports):
     ]
 
 
-def eq_any(builder, statements, consts, or_):
+def eq_any(builder, value, candidates, or_):
     """Whether `x` equals one of the expressions `consts` (at least one), the comparisons joined by `or_(a, b)`."""
-    condition = builder.equal(statements, consts[0])
-    for c in consts[1:]:
-        condition = or_(condition, builder.equal(statements, c))
+    condition = builder.equal(value, candidates[0])
+    for candidate in candidates[1:]:
+        condition = or_(condition, builder.equal(value, candidate))
     return condition

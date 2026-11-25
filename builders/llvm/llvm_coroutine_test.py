@@ -1,28 +1,27 @@
-"""llvm_coroutine_test.atz: an app checking llvm coroutines (`llvm.coroutine_function`): a coroutine summing 0..limit-1 one step per
-resume (its bindings live in the frame across suspends), driven to completion by `init`/`resume`/`result` from
-`main`, then from another coroutine awaiting it twice through one frame (the awaiting coroutine's own frame
-pointer register is live across its suspends), a coroutine suspending inside a `foreach` over `llvm.range` (the
-desugared loop's cursor binding lives in the frame), and a coroutine holding an owned value (destructor.atz)
-destroyed mid-way (`destroy` drops the value once; the frame is then finished, a resume returns true at once, a
-destroy of a finished frame does nothing), at its start (the parameter drops), and run to completion (the value drops
-with the body); a coroutine holding an owned value inside a `foreach` body destroyed there (the loop body's binding
-drops); a throwing coroutine (`llvm.function_throws`) whose exception leaves through `resume` after its bindings drop,
-caught by `main`, and awaited by another throwing coroutine whose exception the awaiter's `resume` raises in turn;
-a coroutine with an owned parameter destroyed before its first step (the parameter drops once) and run to
-completion; `new` frames (places in a binding) awaited in place through `llvm.address_of` and `init`ed again; the exit
-status is the number of failed checks. The failing variants misuse a frame as a value, which its type refuses (a frame
-is a place, never a register): ERR_REBIND rebinds a frame binding (`let b = a`), ERR_PASS passes one by value to a
-declared function taking the frame type, ERR_TEMP uses a `new` temporary as a value (a part of a tuple literal); each
-must fail to compile.
+"""llvm_coroutine_test.atz: an app checking llvm coroutines (`llvm.coroutine_function`): a coroutine summing 0..limit-1
+one step per resume (its bindings live in the frame across suspends), driven to completion by `init`/`resume`/`result`
+from `main`, then from another coroutine awaiting it twice through one frame (the awaiting coroutine's own frame pointer
+register is live across its suspends), a coroutine suspending inside a `foreach` over `llvm.range` (the desugared loop's
+cursor binding lives in the frame), and a coroutine holding an owned value (destructor.atz) destroyed mid-way (`destroy`
+drops the value once; the frame is then finished, a resume returns true at once, a destroy of a finished frame does
+nothing), at its start (the parameter drops), and run to completion (the value drops with the body); a coroutine holding
+an owned value inside a `foreach` body destroyed there (the loop body's binding drops); a throwing coroutine
+(`llvm.function_throws`) whose exception leaves through `resume` after its bindings drop, caught by `main`, and awaited
+by another throwing coroutine whose exception the awaiter's `resume` raises in turn; a coroutine with an owned parameter
+destroyed before its first step (the parameter drops once) and run to completion; `new` frames (places in a binding)
+awaited in place through `llvm.address_of` and `init`ed again; the exit status is the number of failed checks. The
+failing variants misuse a frame as a value, which its type refuses (a frame is a place, never a register): ERR_REBIND
+rebinds a frame binding (`let b = a`), ERR_PASS passes one by value to a declared function taking the frame type,
+ERR_TEMP uses a `new` temporary as a value (a part of a tuple literal); each must fail to compile.
 """
 
 from .. import target_builder
 from .app import fails_check, frame_dependency, module_function, llvm_setup
 from ..root_mode import APP, IR, root_mode_finish
 
-ERR_REBIND = "err_rebind"
-ERR_PASS = "error_pass"
-ERR_TEMP = "error_temporary"
+ERROR_REBIND = "err_rebind"
+ERROR_PASS = "error_pass"
+ERROR_TEMPORARY = "error_temporary"
 
 
 def module(builder, mode=APP):
@@ -652,9 +651,9 @@ def module(builder, mode=APP):
         ),
         check(builder.equal(builder.use("moved_steps"), builder.number(5))),
     ]
-    if mode == ERR_REBIND:
+    if mode == ERROR_REBIND:
         inplace_checks.append(builder.let("mf2", builder.use("moved_frame_value")))
-    if mode == ERR_PASS:
+    if mode == ERROR_PASS:
         top.append(
             builder.let(
                 "take_frame_fn_t",
@@ -687,7 +686,7 @@ def module(builder, mode=APP):
                 )
             )
         )
-    if mode == ERR_TEMP:
+    if mode == ERROR_TEMPORARY:
         inplace_checks.append(
             builder.let("mt", builder.tuple(builder.call(lower_field("count", "new"), i32(1)), i32(2)))
         )

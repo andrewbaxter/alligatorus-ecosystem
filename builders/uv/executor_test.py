@@ -25,8 +25,8 @@ ERROR_RETURN = "error_return"
 ERROR_THROW = "error_throw"
 ERROR_PENDING = "error_pending"
 ERROR_BORROW = "error_borrow"
-ERR_LEVELED = "err_leveled"
-ERR_LOANED = "err_loaned"
+ERROR_LEVELED = "err_leveled"
+ERROR_LOANED = "err_loaned"
 
 
 def module(builder, mode=APP):
@@ -219,14 +219,18 @@ def module(builder, mode=APP):
     )
     tasks.coroutine(builder, kit, top, "files", ["l", "count"], "files_function_type", files, local=True)
 
-    def l0():
+    def loop_zero_clone():
         """A fresh handle of loop 0 (for a spawned frame)."""
         return io.executor_call("loop_clone", use("l0"))
 
     spawns = [
-        tasks.spawn(builder, kit, "ticker", use("l0"), l0(), io.executor_call("event_clone", use("event")), i32(3)),
-        tasks.spawn(builder, kit, "waiter", use("l0"), l0(), io.executor_call("event_clone", use("event"))),
-        tasks.spawn(builder, kit, "files", use("l0"), l0(), i32(0)),
+        tasks.spawn(
+            builder, kit, "ticker", use("l0"), loop_zero_clone(), io.executor_call("event_clone", use("event")), i32(3)
+        ),
+        tasks.spawn(
+            builder, kit, "waiter", use("l0"), loop_zero_clone(), io.executor_call("event_clone", use("event"))
+        ),
+        tasks.spawn(builder, kit, "files", use("l0"), loop_zero_clone(), i32(0)),
     ]
     if mode == ERROR_RETURN:
         top.append(builder.let("return_function_type", kit.function_type(["t_loop", "type_i32"], "type_i32")))
@@ -240,7 +244,7 @@ def module(builder, mode=APP):
             builder.sequence(builder.return_(use("count"))),
             local=True,
         )
-        spawns.append(tasks.spawn(builder, kit, "bad", use("l0"), l0(), i32(1)))
+        spawns.append(tasks.spawn(builder, kit, "bad", use("l0"), loop_zero_clone(), i32(1)))
     if mode == ERROR_THROW:
         top.append(
             builder.let(
@@ -265,7 +269,7 @@ def module(builder, mode=APP):
             builder.sequence(builder.call(kit.lower_field("llvm", "throw"), use("count"))),
             local=True,
         )
-        spawns.append(tasks.spawn(builder, kit, "bad", use("l0"), l0(), i32(1)))
+        spawns.append(tasks.spawn(builder, kit, "bad", use("l0"), loop_zero_clone(), i32(1)))
     if mode == ERROR_BORROW:
         top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")))
         top.append(builder.let("i32_mut", builder.call(builder.field(use("lifetimes"), "mut_type"), use("type_i32"))))
@@ -280,8 +284,10 @@ def module(builder, mode=APP):
             builder.sequence(kit.set(use("borrowed"), kit.add(use("borrowed"), builder.number(1)))),
             local=True,
         )
-        spawns.extend([let("local", i32(1)), tasks.spawn(builder, kit, "bad", use("l0"), l0(), use("local"))])
-    if mode in (ERR_LEVELED, ERR_LOANED):
+        spawns.extend(
+            [let("local", i32(1)), tasks.spawn(builder, kit, "bad", use("l0"), loop_zero_clone(), use("local"))]
+        )
+    if mode in (ERROR_LEVELED, ERROR_LOANED):
         # a heap block owned by `main` (destructor_sys's `type`: the probes make an owned type over a raw pointer)
         top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
         top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
@@ -297,8 +303,8 @@ def module(builder, mode=APP):
                 ),
             )
         )
-        for f in ["own", "ref"]:
-            top.append(builder.let("block_" + f, builder.field(use("blk_r"), f)))
+        for field_name in ["own", "ref"]:
+            top.append(builder.let("block_" + field_name, builder.field(use("blk_r"), field_name)))
         kit.dependency(top, "noop", ["x"], ["type_i32"], "type_void", kit.return_())
         spawns.append(
             let(
@@ -308,7 +314,7 @@ def module(builder, mode=APP):
                 ),
             )
         )
-    if mode == ERR_LEVELED:
+    if mode == ERROR_LEVELED:
         top.append(
             builder.let(
                 "lifetimes",
@@ -392,10 +398,12 @@ def module(builder, mode=APP):
                         kit.lower_use("rec_l1"),
                     ),
                 ),
-                tasks.spawn(builder, kit, "bad", use("l0"), l0(), builder.call_method_no_argument(use("r"), "move")),
+                tasks.spawn(
+                    builder, kit, "bad", use("l0"), loop_zero_clone(), builder.call_method_no_argument(use("r"), "move")
+                ),
             ]
         )
-    if mode == ERR_LOANED:
+    if mode == ERROR_LOANED:
         # the lifetime function `pend` yields an owned record holding the block's plain pointer: its loan on the
         # block's binding
         top.append(
@@ -419,8 +427,8 @@ def module(builder, mode=APP):
                 ),
             )
         )
-        for f in ["type", "own"]:
-            top.append(builder.let("prec_" + f, builder.field(use("prec_r"), f)))
+        for field_name in ["type", "own"]:
+            top.append(builder.let("prec_" + field_name, builder.field(use("prec_r"), field_name)))
         top.extend(
             lifetime_function_dependencies(
                 builder,
@@ -463,7 +471,12 @@ def module(builder, mode=APP):
             [
                 let("local", kit.call("pend", use("a"))),
                 tasks.spawn(
-                    builder, kit, "bad", use("l0"), l0(), builder.call_method_no_argument(use("local"), "move")
+                    builder,
+                    kit,
+                    "bad",
+                    use("l0"),
+                    loop_zero_clone(),
+                    builder.call_method_no_argument(use("local"), "move"),
                 ),
             ]
         )

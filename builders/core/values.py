@@ -448,7 +448,7 @@ def _thread_check(builder, top, name):
     the walk accepts the type."""
     check = name + "_check"
     label = "values." + check
-    iface = builder.lower(builder.field(builder.use(name + "_i"), "type"))
+    thread_interface = builder.lower(builder.field(builder.use(name + "_i"), "type"))
     parts_aspect = builder.lower(builder.field(builder.use("parts_aspect"), "type"))
     unit = builder.tuple()
     function_definition(
@@ -478,16 +478,19 @@ def _thread_check(builder, top, name):
         body(
             builder,
             builder.if_only(
-                builder.field(aspect_lookup(builder, xx(builder), argument(builder, "type"), iface), "is_some"),
+                builder.field(
+                    aspect_lookup(builder, xx(builder), argument(builder, "type"), thread_interface), "is_some"
+                ),
                 builder.sequence(
                     target_builder.must_ok(
                         builder,
                         interface_call(
                             builder,
-                            iface,
+                            thread_interface,
                             name,
                             builder.field(
-                                aspect_lookup(builder, xx(builder), argument(builder, "type"), iface), "value"
+                                aspect_lookup(builder, xx(builder), argument(builder, "type"), thread_interface),
+                                "value",
                             ),
                             builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
                         ),
@@ -586,10 +589,10 @@ def _suspend_check(builder, top):
     a composite binding too) whose held type (`held_i`) refuses that walk is an error, as is every temporary the scope
     keeps alive (`eval.scope_temp_types`: a statement's unnamed intermediates) whose type refuses it."""
     unit = builder.tuple()
-    suspend_i = builder.lower(builder.field(builder.use("suspend_i"), "type"))
-    held_i = builder.lower(builder.field(builder.use("held_i"), "type"))
+    suspend_interface = builder.lower(builder.field(builder.use("suspend_i"), "type"))
+    held_interface = builder.lower(builder.field(builder.use("held_i"), "type"))
     parts_aspect = builder.lower(builder.field(builder.use("binding_parts"), "type"))
-    type_parts_i = builder.lower(builder.field(builder.use("parts_aspect"), "type"))
+    type_parts_aspect = builder.lower(builder.field(builder.use("parts_aspect"), "type"))
     function_definition(
         builder,
         top,
@@ -604,10 +607,10 @@ def _suspend_check(builder, top):
     )
     target_builder.function_fails(builder, "suspend_type_check")
 
-    def type_check(t):
+    def type_check(type_):
         return builder.call(
             builder.lower(builder.use("suspend_type_check")),
-            builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), entry("type", t)),
+            builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), entry("type", type_)),
         )
 
     function_implementation(
@@ -617,16 +620,19 @@ def _suspend_check(builder, top):
         body(
             builder,
             builder.if_only(
-                builder.field(aspect_lookup(builder, xx(builder), argument(builder, "type"), suspend_i), "is_some"),
+                builder.field(
+                    aspect_lookup(builder, xx(builder), argument(builder, "type"), suspend_interface), "is_some"
+                ),
                 builder.sequence(
                     target_builder.must_ok(
                         builder,
                         interface_call(
                             builder,
-                            suspend_i,
+                            suspend_interface,
                             "suspend",
                             builder.field(
-                                aspect_lookup(builder, xx(builder), argument(builder, "type"), suspend_i), "value"
+                                aspect_lookup(builder, xx(builder), argument(builder, "type"), suspend_interface),
+                                "value",
                             ),
                             builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
                         ),
@@ -635,14 +641,16 @@ def _suspend_check(builder, top):
                 ),
             ),
             builder.if_only(
-                builder.field(aspect_lookup(builder, xx(builder), argument(builder, "type"), type_parts_i), "is_some"),
+                builder.field(
+                    aspect_lookup(builder, xx(builder), argument(builder, "type"), type_parts_aspect), "is_some"
+                ),
                 builder.foreach(
                     interface_call(
                         builder,
-                        type_parts_i,
+                        type_parts_aspect,
                         "part_types",
                         builder.field(
-                            aspect_lookup(builder, xx(builder), argument(builder, "type"), type_parts_i), "value"
+                            aspect_lookup(builder, xx(builder), argument(builder, "type"), type_parts_aspect), "value"
                         ),
                         unit,
                     ),
@@ -715,14 +723,19 @@ def _suspend_check(builder, top):
                             ),
                         ),
                         builder.let(
-                            "__h", target_builder.reinterpret_option(builder, builder.use("__sb"), held_i, "__hv")
+                            "__h",
+                            target_builder.reinterpret_option(builder, builder.use("__sb"), held_interface, "__hv"),
                         ),
                         builder.if_only(
                             builder.field(builder.use("__h"), "is_some"),
                             builder.sequence(
                                 type_check(
                                     interface_call(
-                                        builder, held_i, "held_type", builder.field(builder.use("__h"), "value"), unit
+                                        builder,
+                                        held_interface,
+                                        "held_type",
+                                        builder.field(builder.use("__h"), "value"),
+                                        unit,
                                     )
                                 )
                             ),
@@ -1037,17 +1050,17 @@ def module(builder):
         ),
         id_name="loans_aspect_id",
     )
-    for iface in THREAD_ASPECTS + ["suspend"]:
+    for aspect_name in THREAD_ASPECTS + ["suspend"]:
         define_interface(
             builder,
             top,
-            iface + "_i",
+            aspect_name + "_i",
             (
-                iface,
+                aspect_name,
                 builder.record(entry("xx", xx_type(builder)), entry("loc", loc_type(builder))),
                 builder.call(builder.module_builder.types_eresult(), builder.tuple()),
             ),
-            id_name=iface + "_id",
+            id_name=aspect_name + "_id",
         )
     define_interface(
         builder, top, "held_i", ("held_type", builder.tuple(), builder.module_builder.eval_type()), id_name="held_id"
@@ -1297,8 +1310,8 @@ def module(builder):
             builder.return_(builder.field(builder.use("__loans_ended"), "count")),
         ),
     )
-    for iface in THREAD_ASPECTS:
-        _thread_check(builder, top, iface)
+    for aspect_name in THREAD_ASPECTS:
+        _thread_check(builder, top, aspect_name)
     _suspend_check(builder, top)
     # `arg_hold({xx, loc, type})`: a call's argument of `type` (converted to its parameter) holds its borrow for the
     # call's duration (`arg_i`); its id, -1 for a value holding none. `arg_release({xx, loc, type, id})` ends it.
@@ -1598,10 +1611,19 @@ def module(builder):
         entry("under_aspect", builder.field(builder.use("under_aspect"), "type")),
         entry("parts_aspect", builder.field(builder.use("parts_aspect"), "type")),
         entry("loans_aspect", builder.field(builder.use("loans_aspect"), "type")),
-        *[entry(n + "_i", builder.field(builder.use(n + "_i"), "type")) for n in THREAD_ASPECTS + ["suspend", "held"]],
-        *[entry(n + "_id", builder.use(n + "_id")) for n in THREAD_ASPECTS + ["suspend", "held"]],
-        *[entry(n + "_check", builder.use(n + "_check")) for n in THREAD_ASPECTS + ["suspend", "suspend_type"]],
-        *[entry("is_" + n, builder.field(builder.use("is_" + n + "_definition"), "func")) for n in THREAD_ASPECTS],
+        *[
+            entry(name + "_i", builder.field(builder.use(name + "_i"), "type"))
+            for name in THREAD_ASPECTS + ["suspend", "held"]
+        ],
+        *[entry(name + "_id", builder.use(name + "_id")) for name in THREAD_ASPECTS + ["suspend", "held"]],
+        *[
+            entry(name + "_check", builder.use(name + "_check"))
+            for name in THREAD_ASPECTS + ["suspend", "suspend_type"]
+        ],
+        *[
+            entry("is_" + name, builder.field(builder.use("is_" + name + "_definition"), "func"))
+            for name in THREAD_ASPECTS
+        ],
         entry("borrow_kind_type", builder.field(builder.use("borrow_kind_union"), "type")),
         entry("borrow_kind_ref", builder.use("borrow_kind_ref")),
         entry("borrow_kind_mut", builder.use("borrow_kind_mut")),

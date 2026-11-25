@@ -131,7 +131,7 @@ SYS_IMPORTERS = (
     }
     | {
         ("llvm", "scratch"),
-        ("llvm", "coro_dyn"),
+        ("llvm", "coroutine_dynamic"),
         ("llvm", "llvm_coroutine_test"),
         ("llvm", "llvm_coroutine_dependency_test"),
         ("llvm", "llvm_exception_test"),
@@ -145,7 +145,7 @@ SYS_IMPORTERS = (
         ("uv", "executor_test"),
         # the executor's cancellation test: libc's `pipe` fills descriptor pairs in vec storage through vec's `data_key`
         ("uv", "executor_cancel_test"),
-        ("uv", "coro_dyn_test"),
+        ("uv", "coroutine_dynamic_test"),
         ("sqlite", "sqlite_rarray"),
         ("sqlite", "sqlite"),
         ("net", "socket"),
@@ -352,7 +352,7 @@ LIBS = {
         ("llvm_arch.atz", "llvm_arch", (), (ARCH_X86_64, ARCH_WASM32)),
         ("llvm_x86_64.atz", "llvm_x86_64", (), (ARCH_X86_64,)),
         ("llvm_wasm32.atz", "llvm_wasm32", (), (ARCH_WASM32,)),
-        ("coroutine_dyn_llvm.atz", "coro_dyn", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("coroutine_dyn_llvm.atz", "coroutine_dynamic", (), (ARCH_X86_64, ARCH_WASM32)),
     ],
     "libc": [("libc_core.atz", "libc_core", (), (ARCH_X86_64, ARCH_WASM32))],
     "numeric": [
@@ -543,8 +543,8 @@ LINUX = {
         ("executor_uv_cancel_test.atz", "executor_cancel_test", ()),
         ("executor_uv_cancel_test_error_pending_stream.atz", "executor_cancel_test", ("error_pending_stream",)),
         ("executor_uv_destroy_test.atz", "executor_destroy_test", ()),
-        ("coroutine_dyn_uv_test.atz", "coro_dyn_test", ()),
-        ("coroutine_dyn_uv_test_error_borrow.atz", "coro_dyn_test", ("error_borrow",)),
+        ("coroutine_dyn_uv_test.atz", "coroutine_dynamic_test", ()),
+        ("coroutine_dyn_uv_test_error_borrow.atz", "coroutine_dynamic_test", ("error_borrow",)),
         ("executor_uv_threads_test.atz", "executor_threads_test", ()),
         ("executor_uv_threads_test_error_raw.atz", "executor_threads_test", ("error_raw",)),
         ("executor_uv_threads_test_error_shared.atz", "executor_threads_test", ("err_shared",)),

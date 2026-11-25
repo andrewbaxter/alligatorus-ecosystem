@@ -998,7 +998,7 @@ def module(builder, mode=APP):
     )
     tasks.coroutine(builder, kit, top, "stopper", ["l", "signal_number"], "stopper_function_type", stopper, local=True)
 
-    def l0():
+    def first_loop_clone():
         return io.executor_call("loop_clone", use("l0"))
 
     body = tasks.main_body(
@@ -1026,19 +1026,19 @@ def module(builder, mode=APP):
             ),
             builder.module_builder.return_to("main", i32(1)),
         ),
-        tasks.spawn(builder, kit, "ticker", use("l0"), l0(), u64(TICK_MS)),
+        tasks.spawn(builder, kit, "ticker", use("l0"), first_loop_clone(), u64(TICK_MS)),
         tasks.spawn(
             builder,
             kit,
             "acceptor",
             use("l0"),
-            l0(),
+            first_loop_clone(),
             builder.call_method_no_argument(use("listener"), "move"),
             use("port"),
             use("timeout"),
         ),
-        tasks.spawn(builder, kit, "stopper", use("l0"), l0(), kit.lower_field("uv", "sig_term")),
-        tasks.spawn(builder, kit, "stopper", use("l0"), l0(), kit.lower_field("uv", "sig_int")),
+        tasks.spawn(builder, kit, "stopper", use("l0"), first_loop_clone(), kit.lower_field("uv", "sig_term")),
+        tasks.spawn(builder, kit, "stopper", use("l0"), first_loop_clone(), kit.lower_field("uv", "sig_int")),
         let("run_status", io.executor_call("run", use("g"))),
         # a task that stopped the executor over a failure set the status
         builder.module_builder.return_to(
