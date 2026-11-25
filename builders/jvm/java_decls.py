@@ -1,13 +1,15 @@
-"""java.atz, part three: the declared types. A function dependency (`func_declare`/`func_impl`) is a class holding
-a static `call`; a static (`static_fn`, `static_field`) names a JDK member; a record (`record`, `record_declare` /
-`record_impl`) is a class with a public field per key in canonical order (`f0`, `f1`, ...); a tagged union
-(`tagged_declare`/`tagged_impl`, options too) a class with an `int tag` and a field per variant with a payload
-(`v0`, ...), its constructors `variant{ty, key}`; an interface (`object{name}` then `members{object, methods}`) a JVM
-interface, `method_ref{object, name}` its method called with the receiver first, `o.m(args)` a bound method; an
-implementation (`impl{name, object, inner, methods}`) a class implementing the interface over an `inner` field, each
-method a function dependency over the inner value and the arguments, made by `impl_new{ty}`; `host_class{name}` a
-JDK class whose members `members` declares (`java/io/PrintStream`'s `println`). Every declared class is a unit built
-when its members are given; a body using the type records the unit among its needs."""
+"""java.atz, part three: the declared types. A function dependency (`func_declare`/`func_impl`) is a static method
+(a `fn` unit); a static (`static_fn`, `static_field`) names a JDK member; a record (`record`, `record_declare` /
+`record_impl`) is a final class with a named public field per key, a canonical constructor and `equals`/`hashCode`/
+`toString` bootstrapped by `ObjectMethods`; an exception (`exception_declare`/`exception_impl`) the same extending
+`java/lang/Exception`; a tagged union (`tagged_declare`/`tagged_impl`, options too) an abstract class with a final
+subclass per variant holding `value`, its constructors `variant{ty, key}`; an interface (`object{name}` then
+`members{object, methods, fields}`) a JVM interface, `method_ref{object, name}` its method called with the receiver
+first, `o.m(args)` a bound method; an implementation (`impl{name, object, inner, methods}`) a final class implementing
+the interface over an `inner` field, each method an instance method, made by `impl_new{ty}`; `host_class{name}` /
+`host_interface{name}` a JDK type whose members `members` declares (`o.f` an instance field place), `host_new{cls,
+params}` its constructor. Every declared class is a unit built when its members are given; a body using the type
+records the unit among its needs."""
 
 from .. import target_mb as tm
 from ..eco_mb import p
@@ -54,30 +56,41 @@ from ..target_mb import (
     type_can_cast_from,
     xx,
 )
-from .asm_tables import ACCESS
+from .asm_tables import ACCESS, HANDLE_KINDS
 from .java_core import (
     DEP,
+    ERROR,
     OBJECT,
-    PANIC,
+    OBJECT_METHODS,
+    OBJECT_METHODS_DESC,
     SORT_REF,
-    THROWN,
     append_code,
+    class_of,
     code_of,
+    ctor_desc,
+    ctor_insns,
     cv_of_val,
     default_init,
     desc_of,
     empty_needs,
+    ensure_local,
     fresh_local,
     hf,
     insts_new,
+    is_throwable,
     load,
+    mdesc_of,
     store_into,
     unit_of,
+    use_unit_opt,
+    vclass_rec,
+    vconst,
+    vmethod_rec,
     vv,
     vval,
     xmod,
 )
-from .java_types import _binop, _bool_of_jump, _java_type, bool_t, stand_in_dispatch, string_t
+from .java_types import _binop, _bool_of_jump, _java_type, bool_t, empty_callable, stand_in_dispatch, string_t
 
 PUBLIC = ACCESS["public"]
 
@@ -88,6 +101,53 @@ def member_t(e):
 
 def members_t(e):
     return e.list_type(member_t(e))
+
+
+def named_hint(e, key, member_lists):
+    """The tail of a "no member" error: when `key` is a string key, the qualified keys of the members of
+    `member_lists` (lists of records with `name` and `key`) named by it ("; the members named X are keyed a, b"),
+    empty when none."""
+    return e.mb.labeled(
+        "__nh",
+        e.seq(
+            e.match_of(
+                e.call(e.eval_builtin("constkey_str"), key),
+                "__nk",
+                None,
+                p(
+                    "some",
+                    e.seq(
+                        e.let("__nks", e.list_new(e.mb.types_constkey())),
+                        *[
+                            e.foreach(
+                                members,
+                                "__nm",
+                                e.if_only(
+                                    e.eq(e.fld(e.v("__nm"), "name"), e.v("__nk")),
+                                    tm.push(e, e.v("__nks"), e.fld(e.v("__nm"), "key")),
+                                ),
+                            )
+                            for members in member_lists
+                        ],
+                        e.if_only(
+                            e.mb.operator_gt(e.fld(e.v("__nks"), "len"), e.int_of(0)),
+                            e.mb.return_to(
+                                "__nh",
+                                e.cat(
+                                    e.s("; the members named "),
+                                    e.v("__nk"),
+                                    e.s(" are keyed "),
+                                    tm.keys_joined(e, e.v("__nks"), ", "),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+                p("none", e.seq()),
+            ),
+            e.mb.return_to("__nh", e.mb.as_(e.s(""), str_(e))),
+        ),
+    )
 
 
 def variant_t(e):
@@ -111,31 +171,6 @@ def _use_unit(e, mod, unit_opt, what):
             ret_m(e, err_cve(e, loc(e), e.cat(e.s("java: "), what, e.s(" is used before its members are given")))),
         ),
     )
-
-
-def _ensure_local(e, j, out, mod, cv, typ):
-    """Statements binding `__ol` to a local holding the value `cv` (its own local, or a fresh one it is stored into);
-    the value's code is appended by the caller."""
-    return [
-        e.let("__ov", vv(e, cv)),
-        e.let(
-            "__ol",
-            j.match(
-                e.call_m(e.v("__ov"), "src", e.tup()),
-                "__os",
-                [("local", e.fld(e.v("__os"), "index"))],
-                e.mb.labeled(
-                    "__el",
-                    e.seq(
-                        e.let("__nl", fresh_local(e, mod, typ)),
-                        load(e, out, cv),
-                        store_into(e, out, e.v("__nl"), typ),
-                        e.mb.return_to("__el", e.v("__nl")),
-                    ),
-                ),
-            ),
-        ),
-    ]
 
 
 # --- function dependencies and statics ---
@@ -169,10 +204,18 @@ def fdep_type(e, x, j):
 
 
 def static_type(e, x, j):
-    """`vstatic{owner, name, ty, is_field}`: a JDK static method (its type `ty` a fn type) or static field (a place
-    of type `ty`), standing in for `ty`."""
-    fields = [("owner", str_(e)), ("name", str_(e)), ("ty", ty(e)), ("is_field", tm.bool_t(e))]
-    def_obj(e, x, "vstatic", "java static", e.rec(*[p(f, ft) for f, ft in fields]))
+    """`vstatic{owner, name, ty, is_field, is_iface}`: a JDK static method (its type `ty` a fn type) or static field (a
+    place of type `ty`), standing in for `ty`; `is_iface`: the method is declared on an interface (its `invokestatic`
+    and method handle refer to it through an `InterfaceMethodref`)."""
+    fields = [
+        ("owner", str_(e)),
+        ("name", str_(e)),
+        ("ty", ty(e)),
+        ("is_field", tm.bool_t(e)),
+        ("is_iface", tm.bool_t(e)),
+    ]
+    unit = p("unit", e.call(e.mb.types_option(), t(e, "vunit")))
+    def_obj(e, x, "vstatic", "java static", e.rec(*[p(f, ft) for f, ft in fields], unit))
     x.append(e.impl_interface(e.v("vstatic"), t(e, "vstatic_m"), *[p(f, in_(e, f)) for f, _ in fields]))
     self_type(
         e,
@@ -195,6 +238,7 @@ def static_type(e, x, j):
         body(
             e,
             e.if_only(is_equal(e, xx(e), outer(e), a(e, "dest_type")), ret_m(e, ok_cve(e, a(e, "cv")))),
+            use_unit_opt(e, xmod(e), in_(e, "unit")),
             e.ret(
                 cast_value(
                     e,
@@ -220,7 +264,7 @@ def static_type(e, x, j):
                             e,
                             cve_code(e, a(e, "cv")),
                             in_(e, "ty"),
-                            j.src("smethod", owner=in_(e, "owner"), name=in_(e, "name")),
+                            j.src("smethod", owner=in_(e, "owner"), name=in_(e, "name"), itf=in_(e, "is_iface")),
                         ),
                     ),
                 )
@@ -247,10 +291,12 @@ def static_type(e, x, j):
 
 
 def record_type(e, x, j):
-    """`vt_rec{id, sym, named, impl, keys, elems, unit}`: a record class; a record with exactly its keys converts to it
-    field by field (a new object), `r.k` reads a field (a place)."""
+    """`vt_rec{id, sym, named, impl, keys, elems, names, super_name, ctor, unit}`: a record class (an exception class when
+    `super_name` is `java/lang/Exception`); a record with exactly its keys converts to it field by field (a new object
+    through the canonical constructor), `r.k` reads the named field (a place), `==`/`!=` are `equals`."""
     keys = in_(e, "keys")
     elems = in_(e, "elems")
+    names = in_(e, "names")
     _java_type(
         e,
         x,
@@ -262,7 +308,7 @@ def record_type(e, x, j):
         "vrec_m",
         SORT_REF,
         e.cat(e.s("L"), in_(e, "sym"), e.s(";")),
-        [asp_id(e, "field"), asp_id(e, "record")],
+        [asp_id(e, "field"), asp_id(e, "record"), op_id(e, "eq"), op_id(e, "ne")],
         body(
             e,
             e.if_only(is_equal(e, xx(e), outer(e), src_type(e)), ret_m(e, e.not_(dfalse(e)))),
@@ -331,32 +377,9 @@ def record_type(e, x, j):
             e.let("__rl", fresh_local(e, e.v("mod"), outer(e))),
             tm.push(e, e.v("out"), j.type_op("new", in_(e, "sym"))),
             tm.push(e, e.v("out"), j.op("dup")),
-            tm.push(e, e.v("out"), j.invoke("invokespecial", in_(e, "sym"), e.s("<init>"), e.s("()V"))),
+            e.foreach(e.v("fvs"), "fv", load(e, e.v("out"), e.v("fv"))),
+            tm.push(e, e.v("out"), j.invoke("invokespecial", in_(e, "sym"), e.s("<init>"), in_(e, "ctor"))),
             tm.push(e, e.v("out"), j.local("astore", e.v("__rl"))),
-            count_let(e, "fi"),
-            tm.zip_lists(
-                e,
-                e.v("fvs"),
-                elems,
-                "fv",
-                "fty",
-                ty(e),
-                e.seq(
-                    tm.push(e, e.v("out"), j.local("aload", e.v("__rl"))),
-                    load(e, e.v("out"), e.v("fv")),
-                    tm.push(
-                        e,
-                        e.v("out"),
-                        j.field(
-                            "putfield",
-                            in_(e, "sym"),
-                            e.cat(e.s("f"), e.to_str(e.fld(e.v("fi"), "v"))),
-                            desc_of(e, xx(e), e.v("fty")),
-                        ),
-                    ),
-                    e.incr(e.fld(e.v("fi"), "v")),
-                ),
-            ),
             e.ret(ok_cve(e, cv_of_val(e, code_of(e, e.v("out")), outer(e), j.src("local", index=e.v("__rl")), True))),
         ),
         body(
@@ -364,8 +387,19 @@ def record_type(e, x, j):
             e.if_only(e.not_(has(e, xx(e), a(e, "other"), "vrec_m")), ret_m(e, dfalse(e))),
             e.ret(e.eq(in_(e, "id"), acc(e, xx(e), a(e, "other"), "vrec_m", "id"))),
         ),
-        [("keys", keys), ("elems", elems), ("id", in_(e, "id")), ("sym", in_(e, "sym"))],
+        [
+            ("keys", keys),
+            ("elems", elems),
+            ("id", in_(e, "id")),
+            ("sym", in_(e, "sym")),
+            ("super_name", in_(e, "super_name")),
+        ],
     )
+    equals = lambda out: [  # noqa: E731
+        tm.push(e, out, j.invoke("invokevirtual", in_(e, "sym"), e.s("equals"), e.s("(Ljava/lang/Object;)Z")))
+    ]
+    _binop(e, x, j, "vt_rec", "eq", bool_t(e), equals)
+    _binop(e, x, j, "vt_rec", "ne", bool_t(e), lambda out: equals(out) + [push_ixor1(e, j, out)])
     x.append(
         e.impl_interface(
             e.v("vt_rec"),
@@ -410,7 +444,7 @@ def record_type(e, x, j):
                                                 "field",
                                                 obj=e.v("ol"),
                                                 owner=in_(e, "sym"),
-                                                name=e.cat(e.s("f"), e.to_str(e.fld(e.v("ri"), "v"))),
+                                                name=e.call_m(names, "get", e.fld(e.v("ri"), "v")),
                                                 desc=desc_of(e, xx(e), e.v("pt")),
                                             ),
                                         ),
@@ -430,7 +464,11 @@ def record_type(e, x, j):
             e.v("vt_rec"),
             "set_fields",
             e.rec(
-                p("keys", e.list_type(e.mb.types_constkey())), p("elems", e.list_type(ty(e))), p("unit", t(e, "vunit"))
+                p("keys", e.list_type(e.mb.types_constkey())),
+                p("elems", e.list_type(ty(e))),
+                p("names", e.list_type(str_(e))),
+                p("ctor", str_(e)),
+                p("unit", t(e, "vunit")),
             ),
             e.option_type_none(),
             e.mb.opt_none_type(),
@@ -442,6 +480,8 @@ def record_type(e, x, j):
                     ),
                     e.mb.set(in_(e, "keys"), a(e, "keys")),
                     e.mb.set(in_(e, "elems"), a(e, "elems")),
+                    e.mb.set(in_(e, "names"), a(e, "names")),
+                    e.mb.set(in_(e, "ctor"), a(e, "ctor")),
                     e.mb.set(in_(e, "unit"), e.opt_some(lt(e, "vunit"), a(e, "unit"))),
                     e.mb.set(in_(e, "impl"), e.mb.as_(e.b(True), tm.bool_t(e))),
                 )
@@ -450,7 +490,7 @@ def record_type(e, x, j):
     )
     accessor(e, x, "vt_rec", "sym", str_(e))
     accessor(e, x, "vt_rec", "unit", e.call(e.mb.types_option(), t(e, "vunit")))
-    # `r.k`: the field, a place over the record's local
+    # `r.k`: the named field, a place over the record's local
     x.append(
         e.impl_interface(
             e.v("vt_rec"),
@@ -474,7 +514,7 @@ def record_type(e, x, j):
                     _use_unit(e, e.v("mod"), in_(e, "unit"), ty_desc(e, outer(e))),
                     e.let("out", insts_new(e)),
                     append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-                    *_ensure_local(e, j, e.v("out"), e.v("mod"), e.v("v"), outer(e)),
+                    *ensure_local(e, j, e.v("out"), e.v("mod"), e.v("v"), outer(e)),
                     e.ret(
                         ok_cve(
                             e,
@@ -486,7 +526,7 @@ def record_type(e, x, j):
                                     "field",
                                     obj=e.v("__ol"),
                                     owner=in_(e, "sym"),
-                                    name=e.cat(e.s("f"), e.to_str(e.v("ix"))),
+                                    name=e.call_m(names, "get", e.v("ix")),
                                     desc=desc_of(e, xx(e), e.fld(e.v("pt"), "value")),
                                 ),
                                 False,
@@ -500,76 +540,167 @@ def record_type(e, x, j):
     )
 
 
-def record_unit(e, j, sym, descs):
-    """The class unit of a record `sym` whose fields have the descriptors `descs` (a list of str)."""
+def push_ixor1(e, j, out):
+    """The instruction negating the bool (an int 0/1) on the stack, pushed to `out`: `iconst_1; ixor` as two pushes
+    would be; one statement."""
+    return e.seq(tm.push(e, out, j.op("iconst_1")), tm.push(e, out, j.op("ixor")))
+
+
+def record_unit(e, j, sym, super_name, names, elems, descs):
+    """The class unit of a record `sym` extending `super_name`: a public field per member (`names`, the descriptors
+    `descs`), the canonical constructor `<init>(descs)V`, and `equals`/`hashCode`/`toString` bootstrapped by
+    `java/lang/runtime/ObjectMethods` over the fields' getter handles."""
+    self_desc = e.cat(e.s("L"), sym, e.s(";"))
+    bsm = vconst(
+        j,
+        "handle",
+        kind=j.n(HANDLE_KINDS["invoke_static"]),
+        owner=e.s(OBJECT_METHODS),
+        name=e.s("bootstrap"),
+        desc=e.s(OBJECT_METHODS_DESC),
+        itf=j.L.false(),
+    )
+
+    def indy_method(name, args_desc, ret_desc, loads, ret_op):
+        return vmethod_rec(
+            e,
+            e.s(name),
+            e.s("(" + args_desc + ")" + ret_desc),
+            e.int_of(PUBLIC),
+            e.list_new(
+                e.lower(e.v("vinsn_t")),
+                *[j.local("aload", j.n(i)) for i in range(loads)],
+                j.insn(
+                    "indy",
+                    name=e.s(name),
+                    desc=e.cat(e.s("("), self_desc, e.s(args_desc + ")" + ret_desc)),
+                    handle=bsm,
+                    args=e.v("__bargs"),
+                ),
+                j.op(ret_op),
+            ),
+        )
+
     return unit_of(
         e,
         j,
         sym,
+        "cls",
         e.mb.labeled(
             "__ru",
             e.seq(
                 e.let("__fs", e.list_new(e.lower(e.v("vfield_r_t")))),
+                e.let("__bnames", e.rec(p("v", e.mb.as_(e.s(""), str_(e))))),
+                e.let("__getters", e.list_new(e.lower(e.v("vconst_t")))),
                 count_let(e, "__fi"),
-                e.foreach(
+                tm.zip_lists(
+                    e,
+                    names,
                     descs,
+                    "__n",
                     "__d",
+                    str_(e),
                     e.seq(
                         tm.push(
                             e,
                             e.v("__fs"),
                             e.mb.as_(
-                                e.rec(
-                                    p("name", e.cat(e.s("f"), e.to_str(e.fld(e.v("__fi"), "v")))),
-                                    p("desc", e.v("__d")),
-                                    p("flags", e.int_of(PUBLIC)),
-                                ),
+                                e.rec(p("name", e.v("__n")), p("desc", e.v("__d")), p("flags", e.int_of(PUBLIC))),
                                 e.lower(e.v("vfield_r_t")),
+                            ),
+                        ),
+                        e.mb.set(
+                            e.fld(e.v("__bnames"), "v"),
+                            e.cat(
+                                e.fld(e.v("__bnames"), "v"),
+                                e.if_else(
+                                    e.eq(e.fld(e.v("__fi"), "v"), e.int_of(0)),
+                                    e.mb.as_(e.s(""), str_(e)),
+                                    e.mb.as_(e.s(";"), str_(e)),
+                                ),
+                                e.v("__n"),
+                            ),
+                        ),
+                        tm.push(
+                            e,
+                            e.v("__getters"),
+                            vconst(
+                                j,
+                                "handle",
+                                kind=j.n(HANDLE_KINDS["get_field"]),
+                                owner=sym,
+                                name=e.v("__n"),
+                                desc=e.v("__d"),
+                                itf=j.L.false(),
                             ),
                         ),
                         e.incr(e.fld(e.v("__fi"), "v")),
                     ),
                 ),
+                e.let(
+                    "__bargs",
+                    e.list_new(
+                        e.lower(e.v("vconst_t")),
+                        vconst(j, "cls", name=sym),
+                        vconst(j, "str", v=e.fld(e.v("__bnames"), "v")),
+                    ),
+                ),
+                e.foreach(e.v("__getters"), "__g", tm.push(e, e.v("__bargs"), e.v("__g"))),
                 e.mb.return_to(
                     "__ru",
-                    e.mb.as_(
-                        e.rec(
-                            p("name", sym),
-                            p("super_name", e.s(OBJECT)),
-                            p("interfaces", e.list_new(str_(e))),
-                            p("flags", e.int_of(PUBLIC | ACCESS["super"])),
-                            p("fields", e.v("__fs")),
-                            p(
-                                "methods",
-                                e.list_new(
-                                    e.lower(e.v("vmethod_r_t")),
-                                    e.mb.as_(
-                                        e.rec(
-                                            p("name", e.s("<init>")),
-                                            p("desc", e.s("()V")),
-                                            p("flags", e.int_of(PUBLIC)),
-                                            p("insns", default_init(e, j, e.s(OBJECT))),
-                                        ),
-                                        e.lower(e.v("vmethod_r_t")),
-                                    ),
+                    vclass_rec(
+                        e,
+                        sym,
+                        e.s(super_name) if isinstance(super_name, str) else super_name,
+                        e.list_new(str_(e)),
+                        e.int_of(PUBLIC | ACCESS["final"] | ACCESS["super"]),
+                        e.v("__fs"),
+                        e.list_new(
+                            e.lower(e.v("vmethod_r_t")),
+                            vmethod_rec(
+                                e,
+                                e.s("<init>"),
+                                ctor_desc(e, descs),
+                                e.int_of(PUBLIC),
+                                ctor_insns(
+                                    e,
+                                    j,
+                                    xx(e),
+                                    sym,
+                                    e.s(super_name) if isinstance(super_name, str) else super_name,
+                                    names,
+                                    elems,
                                 ),
                             ),
+                            indy_method("equals", "Ljava/lang/Object;", "Z", 2, "ireturn"),
+                            indy_method("hashCode", "", "I", 1, "ireturn"),
+                            indy_method("toString", "", "Ljava/lang/String;", 1, "areturn"),
                         ),
-                        e.lower(e.v("vclass_r_t")),
                     ),
                 ),
             ),
         ),
         empty_needs(e),
+        loc(e),
     )
 
 
 # --- tagged unions ---
 
 
+def variant_cls(e, sym, key):
+    """The class name of the variant `key` of the union class `sym`: `sym$<field name of key>`."""
+    return e.cat(sym, e.s("$"), hf(e, "h_field_name", key))
+
+
+def is_unit(e, typ):
+    return has(e, xx(e), typ, "vunitt_m")
+
+
 def tagged_type(e, x, j):
-    """`vt_tagged{id, sym, named, impl, variants, unit}`: a tagged union class (`int tag`, a payload field per variant
-    with one); made by its variant constructors, converting only from itself; `match` compares the tag."""
+    """`vt_tagged{id, sym, named, impl, variants, unit, vunits}`: a tagged union: an abstract class whose permitted
+    subclasses are one final class per variant holding the payload in `value`; made by its variant constructors,
+    converting only from itself; `match` tests with `instanceof` and extracts with `checkcast; getfield value`."""
     variants = in_(e, "variants")
     _java_type(
         e,
@@ -595,11 +726,12 @@ def tagged_type(e, x, j):
     accessor(e, x, "vt_tagged", "variants", variants_t(e))
     accessor(e, x, "vt_tagged", "sym", str_(e))
     accessor(e, x, "vt_tagged", "unit", e.call(e.mb.types_option(), t(e, "vunit")))
+    accessor(e, x, "vt_tagged", "vunits", e.list_type(t(e, "vunit")))
     x.append(
         e.method_impl(
             e.v("vt_tagged"),
             "set_variants",
-            e.rec(p("variants", variants_t(e)), p("unit", t(e, "vunit"))),
+            e.rec(p("variants", variants_t(e)), p("unit", t(e, "vunit")), p("vunits", e.list_type(t(e, "vunit")))),
             e.option_type_none(),
             e.mb.opt_none_type(),
             e.stage(
@@ -610,6 +742,7 @@ def tagged_type(e, x, j):
                     ),
                     e.mb.set(in_(e, "variants"), a(e, "variants")),
                     e.mb.set(in_(e, "unit"), e.opt_some(lt(e, "vunit"), a(e, "unit"))),
+                    e.mb.set(in_(e, "vunits"), a(e, "vunits")),
                     e.mb.set(in_(e, "impl"), e.mb.as_(e.b(True), tm.bool_t(e))),
                 )
             ),
@@ -618,11 +751,12 @@ def tagged_type(e, x, j):
     picked = [
         e.let("b", tm.unwrap_cve_m(e, cast_value(e, xx(e), loc(e), outer(e), a(e, "base")))),
         e.let("vr", e.call_m(variants, "get", a(e, "variant_index"))),
+        e.let("vcls", variant_cls(e, in_(e, "sym"), e.fld(e.v("vr"), "key"))),
         e.let("mod", xmod(e)),
-        _use_unit(e, e.v("mod"), in_(e, "unit"), ty_desc(e, outer(e))),
+        *use_units(e, e.v("mod"), in_(e, "unit"), in_(e, "vunits"), ty_desc(e, outer(e))),
         e.let("out", insts_new(e)),
         append_code(e, e.v("out"), cve_code(e, e.v("b"))),
-        *_ensure_local(e, j, e.v("out"), e.v("mod"), e.v("b"), outer(e)),
+        *ensure_local(e, j, e.v("out"), e.v("mod"), e.v("b"), outer(e)),
     ]
     x.append(
         e.impl_interface(
@@ -655,16 +789,7 @@ def tagged_type(e, x, j):
                     e.let("bt", bool_t(e)),
                     e.let("__rl", fresh_local(e, e.v("mod"), e.v("bt"))),
                     tm.push(e, e.v("out"), j.local("aload", e.v("__ol"))),
-                    tm.push(e, e.v("out"), j.field("getfield", in_(e, "sym"), e.s("tag"), e.s("I"))),
-                    tm.push(e, e.v("out"), j.insn("push_int", v=a(e, "variant_index"))),
-                    e.let("__lt", e.call_m(e.v("mod"), "label_fresh", e.tup())),
-                    e.let("__le", e.call_m(e.v("mod"), "label_fresh", e.tup())),
-                    tm.push(e, e.v("out"), j.jump("if_icmpeq", e.v("__lt"))),
-                    tm.push(e, e.v("out"), j.op("iconst_0")),
-                    tm.push(e, e.v("out"), j.jump("goto", e.v("__le"))),
-                    tm.push(e, e.v("out"), j.mark(e.v("__lt"))),
-                    tm.push(e, e.v("out"), j.op("iconst_1")),
-                    tm.push(e, e.v("out"), j.mark(e.v("__le"))),
+                    tm.push(e, e.v("out"), j.type_op("instanceof", e.v("vcls"))),
                     store_into(e, e.v("out"), e.v("__rl"), e.v("bt")),
                     e.ret(
                         ok_cve(
@@ -678,19 +803,31 @@ def tagged_type(e, x, j):
                 body(
                     e,
                     *picked,
+                    e.let("pt", e.fld(e.v("vr"), "ty")),
+                    e.if_only(
+                        is_unit(e, e.v("pt")),
+                        ret_m(
+                            e,
+                            ok_cve(e, cv_of_val(e, code_of(e, e.v("out")), e.v("pt"), j.src("cint", v=e.int_of(0)))),
+                        ),
+                    ),
+                    e.let("__rl", fresh_local(e, e.v("mod"), outer(e))),
+                    tm.push(e, e.v("out"), j.local("aload", e.v("__ol"))),
+                    tm.push(e, e.v("out"), j.type_op("checkcast", e.v("vcls"))),
+                    tm.push(e, e.v("out"), j.local("astore", e.v("__rl"))),
                     e.ret(
                         ok_cve(
                             e,
                             cv_of_val(
                                 e,
                                 code_of(e, e.v("out")),
-                                e.fld(e.v("vr"), "ty"),
+                                e.v("pt"),
                                 j.src(
                                     "field",
-                                    obj=e.v("__ol"),
-                                    owner=in_(e, "sym"),
-                                    name=e.cat(e.s("v"), e.to_str(a(e, "variant_index"))),
-                                    desc=desc_of(e, xx(e), e.fld(e.v("vr"), "ty")),
+                                    obj=e.v("__rl"),
+                                    owner=e.v("vcls"),
+                                    name=e.s("value"),
+                                    desc=desc_of(e, xx(e), e.v("pt")),
                                 ),
                             ),
                         )
@@ -701,85 +838,132 @@ def tagged_type(e, x, j):
     )
 
 
-def tagged_unit(e, j, sym, descs):
-    """The class unit of a tagged union `sym`: `int tag` and a field per variant whose descriptor is not `V`."""
+def use_units(e, mod, unit_opt, vunits, what):
+    """Statements recording a union's units on the module: the base class (`_use_unit`: given, or the error) and every
+    variant class."""
+    return [
+        _use_unit(e, mod, unit_opt, what),
+        e.foreach(vunits, "__vu", e.seq(e.let("__vuu", e.call_m(mod, "use_unit", e.v("__vu"))))),
+    ]
+
+
+def tagged_unit(e, j, sym, keys):
+    """The base class unit of a tagged union `sym`: public abstract, its permitted subclasses the variant classes."""
     return unit_of(
         e,
         j,
         sym,
+        "cls",
         e.mb.labeled(
             "__tu",
             e.seq(
-                e.let(
-                    "__fs",
-                    e.list_new(
-                        e.lower(e.v("vfield_r_t")),
-                        e.mb.as_(
-                            e.rec(p("name", e.s("tag")), p("desc", e.s("I")), p("flags", e.int_of(PUBLIC))),
-                            e.lower(e.v("vfield_r_t")),
-                        ),
-                    ),
-                ),
-                count_let(e, "__fi"),
-                e.foreach(
-                    descs,
-                    "__d",
-                    e.seq(
-                        e.if_only(
-                            e.not_(e.eq(e.v("__d"), e.s("V"))),
-                            tm.push(
-                                e,
-                                e.v("__fs"),
-                                e.mb.as_(
-                                    e.rec(
-                                        p("name", e.cat(e.s("v"), e.to_str(e.fld(e.v("__fi"), "v")))),
-                                        p("desc", e.v("__d")),
-                                        p("flags", e.int_of(PUBLIC)),
-                                    ),
-                                    e.lower(e.v("vfield_r_t")),
-                                ),
-                            ),
-                        ),
-                        e.incr(e.fld(e.v("__fi"), "v")),
-                    ),
-                ),
+                e.let("__pm", e.list_new(str_(e))),
+                e.foreach(keys, "__k", tm.push(e, e.v("__pm"), variant_cls(e, sym, e.v("__k")))),
                 e.mb.return_to(
                     "__tu",
-                    e.mb.as_(
-                        e.rec(
-                            p("name", sym),
-                            p("super_name", e.s(OBJECT)),
-                            p("interfaces", e.list_new(str_(e))),
-                            p("flags", e.int_of(PUBLIC | ACCESS["super"])),
-                            p("fields", e.v("__fs")),
-                            p(
-                                "methods",
-                                e.list_new(
-                                    e.lower(e.v("vmethod_r_t")),
-                                    e.mb.as_(
-                                        e.rec(
-                                            p("name", e.s("<init>")),
-                                            p("desc", e.s("()V")),
-                                            p("flags", e.int_of(PUBLIC)),
-                                            p("insns", default_init(e, j, e.s(OBJECT))),
-                                        ),
-                                        e.lower(e.v("vmethod_r_t")),
-                                    ),
-                                ),
+                    vclass_rec(
+                        e,
+                        sym,
+                        e.s(OBJECT),
+                        e.list_new(str_(e)),
+                        e.int_of(PUBLIC | ACCESS["abstract"] | ACCESS["super"]),
+                        e.list_new(e.lower(e.v("vfield_r_t"))),
+                        e.list_new(
+                            e.lower(e.v("vmethod_r_t")),
+                            vmethod_rec(
+                                e, e.s("<init>"), e.s("()V"), e.int_of(PUBLIC), default_init(e, j, e.s(OBJECT))
                             ),
                         ),
-                        e.lower(e.v("vclass_r_t")),
+                        e.v("__pm"),
                     ),
                 ),
             ),
         ),
         empty_needs(e),
+        loc(e),
+    )
+
+
+def variant_units(e, j, sym, keys, elems):
+    """The variant class units of the tagged union `sym`: `public final class sym$<variant> extends sym`, a
+    `public final value` field of the payload type (none for `unit`) and the constructor `(payload)V` or `()V`."""
+    return e.mb.labeled(
+        "__vus",
+        e.seq(
+            e.let("__vus", e.list_new(lt(e, "vunit"))),
+            tm.zip_lists(
+                e,
+                keys,
+                elems,
+                "__k",
+                "__t",
+                ty(e),
+                e.seq(
+                    e.let("__vc", variant_cls(e, sym, e.v("__k"))),
+                    e.let("__pn", e.list_new(str_(e))),
+                    e.let("__pt", e.list_new(ty(e))),
+                    e.let("__pd", e.list_new(str_(e))),
+                    e.let("__pf", e.list_new(e.lower(e.v("vfield_r_t")))),
+                    e.if_only(
+                        e.not_(is_unit(e, e.v("__t"))),
+                        e.seq(
+                            tm.push(e, e.v("__pn"), e.s("value")),
+                            tm.push(e, e.v("__pt"), e.v("__t")),
+                            tm.push(e, e.v("__pd"), desc_of(e, xx(e), e.v("__t"))),
+                            tm.push(
+                                e,
+                                e.v("__pf"),
+                                e.mb.as_(
+                                    e.rec(
+                                        p("name", e.s("value")),
+                                        p("desc", desc_of(e, xx(e), e.v("__t"))),
+                                        p("flags", e.int_of(PUBLIC | ACCESS["final"])),
+                                    ),
+                                    e.lower(e.v("vfield_r_t")),
+                                ),
+                            ),
+                        ),
+                    ),
+                    tm.push(
+                        e,
+                        e.v("__vus"),
+                        unit_of(
+                            e,
+                            j,
+                            e.v("__vc"),
+                            "cls",
+                            vclass_rec(
+                                e,
+                                e.v("__vc"),
+                                sym,
+                                e.list_new(str_(e)),
+                                e.int_of(PUBLIC | ACCESS["final"] | ACCESS["super"]),
+                                e.v("__pf"),
+                                e.list_new(
+                                    e.lower(e.v("vmethod_r_t")),
+                                    vmethod_rec(
+                                        e,
+                                        e.s("<init>"),
+                                        ctor_desc(e, e.v("__pd")),
+                                        e.int_of(PUBLIC),
+                                        ctor_insns(e, j, xx(e), e.v("__vc"), sym, e.v("__pn"), e.v("__pt")),
+                                    ),
+                                ),
+                            ),
+                            empty_needs(e),
+                            loc(e),
+                        ),
+                    ),
+                ),
+            ),
+            e.mb.return_to("__vus", e.v("__vus")),
+        ),
     )
 
 
 def variant_type(e, x, j):
-    """`vt_variant{ty, key, index, payload}`: the constructor of a variant: a new object with the tag and, for a payload
-    not `void`, the converted argument in its field."""
+    """`vt_variant{ty, key, index, payload}`: the constructor of a variant: a new object of the variant's class over
+    the converted argument (none for a `unit` payload)."""
     marker = "vvariant_m"
     empty_callable(
         e,
@@ -808,65 +992,42 @@ def variant_type(e, x, j):
             e.let("mod", xmod(e)),
             e.let("tt", reinterpret(e, in_(e, "ty"), "vt_tagged")),
             e.let("sym", e.call_m(e.v("tt"), "sym", e.tup())),
-            _use_unit(e, e.v("mod"), e.call_m(e.v("tt"), "unit", e.tup()), ty_desc(e, in_(e, "ty"))),
+            e.let("vcls", variant_cls(e, e.v("sym"), in_(e, "key"))),
+            *use_units(
+                e,
+                e.v("mod"),
+                e.call_m(e.v("tt"), "unit", e.tup()),
+                e.call_m(e.v("tt"), "vunits", e.tup()),
+                ty_desc(e, in_(e, "ty")),
+            ),
             e.let("out", insts_new(e)),
             append_code(e, e.v("out"), cve_code(e, e.v("v"))),
             e.let("__rl", fresh_local(e, e.v("mod"), in_(e, "ty"))),
-            tm.push(e, e.v("out"), j.type_op("new", e.v("sym"))),
+            tm.push(e, e.v("out"), j.type_op("new", e.v("vcls"))),
             tm.push(e, e.v("out"), j.op("dup")),
-            tm.push(e, e.v("out"), j.invoke("invokespecial", e.v("sym"), e.s("<init>"), e.s("()V"))),
-            tm.push(e, e.v("out"), j.local("astore", e.v("__rl"))),
-            tm.push(e, e.v("out"), j.local("aload", e.v("__rl"))),
-            tm.push(e, e.v("out"), j.insn("push_int", v=in_(e, "index"))),
-            tm.push(e, e.v("out"), j.field("putfield", e.v("sym"), e.s("tag"), e.s("I"))),
-            e.if_only(
-                e.not_(has(e, xx(e), in_(e, "payload"), "vvoid_m")),
+            e.if_else(
+                is_unit(e, in_(e, "payload")),
+                tm.push(e, e.v("out"), j.invoke("invokespecial", e.v("vcls"), e.s("<init>"), e.s("()V"))),
                 e.seq(
-                    tm.push(e, e.v("out"), j.local("aload", e.v("__rl"))),
                     load(e, e.v("out"), e.v("v")),
                     tm.push(
                         e,
                         e.v("out"),
-                        j.field(
-                            "putfield",
-                            e.v("sym"),
-                            e.cat(e.s("v"), e.to_str(in_(e, "index"))),
-                            desc_of(e, xx(e), in_(e, "payload")),
+                        j.invoke(
+                            "invokespecial",
+                            e.v("vcls"),
+                            e.s("<init>"),
+                            e.cat(e.s("("), desc_of(e, xx(e), in_(e, "payload")), e.s(")V")),
                         ),
                     ),
                 ),
             ),
+            tm.push(e, e.v("out"), j.local("astore", e.v("__rl"))),
             e.ret(
                 ok_cve(e, cv_of_val(e, code_of(e, e.v("out")), in_(e, "ty"), j.src("local", index=e.v("__rl")), True))
             ),
         ),
     )
-
-
-def empty_callable(e, x, obj, marker, desc, is_equal_, fields, call):
-    """A callable type whose value is empty (a const function yields its lowering wrapper)."""
-    self_type(
-        e,
-        x,
-        obj,
-        desc,
-        e.aspect_dispatch(lv(e, marker + "_id"), asp_id(e, "function"), asp_id(e, "bind")),
-        tm.no_cast_from(e),
-        tm.cast_from_panic(e),
-        no_cast_to(e),
-        cast_to_panic(e),
-        is_equal_,
-    )
-    x.append(e.impl_interface(e.v(obj), t(e, marker), *[p(k, v) for k, v in fields]))
-    x.append(e.impl_interface(e.v(obj), e.mb.eval_aspect_bind(), p("bind", tm.bind_empty(e, "vebinding"))))
-    x.append(
-        e.impl_interface(
-            e.v(obj), asp_iface(e, "function"), p("call", call), p("exception_type", e.option_type_lowered_none())
-        )
-    )
-
-
-# --- interfaces, methods, implementations ---
 
 
 def _member_key(e, m):
@@ -878,9 +1039,11 @@ def _member_in(e, members, key):
 
 
 def object_type(e, x, j):
-    """`vt_obj{id, name, host, methods, unit}`: a declared interface (`object{name}`, its unit built by `members`) or
-    a JDK class (`host_class{name}`, no unit); `o.m` yields the bound method; an implementation converts to it."""
+    """`vt_obj{id, name, host, itf, methods, fields, unit}`: a declared interface (`object{name}`, its unit built by
+    `members`), a JDK class (`host_class{name}`) or a JDK interface (`host_interface{name}`); `o.m` yields the bound
+    method, `o.f` a declared instance field (a place); an implementation converts to it."""
     methods = in_(e, "methods")
+    fields = in_(e, "fields")
     _java_type(
         e,
         x,
@@ -903,26 +1066,37 @@ def object_type(e, x, j):
                 )
             ),
         ),
-        [("id", in_(e, "id")), ("name", in_(e, "name"))],
+        [("id", in_(e, "id")), ("name", in_(e, "name")), ("host", in_(e, "host")), ("itf", in_(e, "itf"))],
     )
     for o, jump in [("eq", "if_acmpeq"), ("ne", "if_acmpne")]:
         _binop(e, x, j, "vt_obj", o, bool_t(e), lambda out, jump=jump: _bool_of_jump(e, j, out, jump))
     accessor(e, x, "vt_obj", "id", tm.unique_t(e))
     accessor(e, x, "vt_obj", "name", str_(e))
     accessor(e, x, "vt_obj", "host", tm.bool_t(e))
+    accessor(e, x, "vt_obj", "itf", tm.bool_t(e))
     accessor(e, x, "vt_obj", "methods", members_t(e))
     accessor(e, x, "vt_obj", "unit", e.call(e.mb.types_option(), t(e, "vunit")))
     x.append(
         e.method_impl(
             e.v("vt_obj"),
-            "set_methods",
-            e.rec(p("methods", members_t(e)), p("unit", e.call(e.mb.types_option(), t(e, "vunit")))),
+            "set_members",
+            e.rec(
+                p("methods", members_t(e)),
+                p("fields", members_t(e)),
+                p("unit", e.call(e.mb.types_option(), t(e, "vunit"))),
+            ),
             e.option_type_none(),
             e.mb.opt_none_type(),
-            e.stage(e.seq(e.mb.set(in_(e, "methods"), a(e, "methods")), e.mb.set(in_(e, "unit"), a(e, "unit")))),
+            e.stage(
+                e.seq(
+                    e.mb.set(in_(e, "methods"), a(e, "methods")),
+                    e.mb.set(in_(e, "fields"), a(e, "fields")),
+                    e.mb.set(in_(e, "unit"), a(e, "unit")),
+                )
+            ),
         )
     )
-    # `o.m`: the method bound to its receiver
+    # `o.m`: the method bound to its receiver; `o.f`: the instance field, a place over the object's local
     x.append(
         e.impl_interface(
             e.v("vt_obj"),
@@ -952,10 +1126,44 @@ def object_type(e, x, j):
                                                 p("owner", in_(e, "name")),
                                                 p("name", e.fld(e.v("mm"), "name")),
                                                 p("sig", e.fld(e.v("mm"), "ty")),
-                                                p("itf", e.not_(in_(e, "host"))),
+                                                p("itf", in_(e, "itf")),
                                                 p("unit", in_(e, "unit")),
                                                 p("recv", tm.cv_of(e, code_none(e, loc(e)), cve_value(e, e.v("v")))),
                                             ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    e.foreach(
+                        fields,
+                        "ff",
+                        e.if_only(
+                            e.eq(_member_key(e, e.v("ff")), a(e, "key")),
+                            e.seq(
+                                e.let("mod", xmod(e)),
+                                use_unit_opt(e, e.v("mod"), in_(e, "unit")),
+                                e.let("out", insts_new(e)),
+                                append_code(e, e.v("out"), cve_code(e, e.v("v"))),
+                                *ensure_local(e, j, e.v("out"), e.v("mod"), e.v("v"), outer(e)),
+                                ret_m(
+                                    e,
+                                    ok_cve(
+                                        e,
+                                        cv_of_val(
+                                            e,
+                                            code_of(e, e.v("out")),
+                                            e.fld(e.v("ff"), "ty"),
+                                            j.src(
+                                                "field",
+                                                obj=e.v("__ol"),
+                                                owner=in_(e, "name"),
+                                                name=e.fld(e.v("ff"), "name"),
+                                                desc=desc_of(e, xx(e), e.fld(e.v("ff"), "ty")),
+                                            ),
+                                            False,
+                                            True,
                                         ),
                                     ),
                                 ),
@@ -966,7 +1174,13 @@ def object_type(e, x, j):
                         err_cve(
                             e,
                             loc(e),
-                            e.cat(e.s("java: "), in_(e, "name"), e.s(" has no method "), tm.key_str(e, a(e, "key"))),
+                            e.cat(
+                                e.s("java: "),
+                                in_(e, "name"),
+                                e.s(" has no member "),
+                                tm.key_str(e, a(e, "key")),
+                                named_hint(e, a(e, "key"), [methods, fields]),
+                            ),
                         )
                     ),
                 ),
@@ -990,7 +1204,7 @@ def _method_call(e, x, j, obj, params, ret, owner, name, itf, unit_opt, receiver
                     opcode=e.if_else(itf, j.n(185), j.n(182)),
                     owner=owner,
                     name=name,
-                    desc=desc_of(e, xx(e), e.v("__sig")),
+                    desc=mdesc_of(e, xx(e), e.v("__sig")),
                     itf=itf,
                 ),
             ),
@@ -1005,13 +1219,7 @@ def _method_call(e, x, j, obj, params, ret, owner, name, itf, unit_opt, receiver
         [
             e.let("__sig", in_(e, "sig")),
             e.let("mod", xmod(e)),
-            e.match_of(
-                unit_opt,
-                "__u",
-                None,
-                p("some", e.seq(e.let("__uu", e.call_m(e.v("mod"), "use_unit", e.v("__u"))))),
-                p("none", e.seq()),
-            ),
+            use_unit_opt(e, e.v("mod"), unit_opt),
         ]
         + (
             [
@@ -1113,7 +1321,7 @@ def mref_type(e, x, j):
         acc(e, xx(e), in_(e, "sig"), "vfn_m", "ret"),
         e.call_m(oo, "name", e.tup()),
         in_(e, "name"),
-        e.not_(e.call_m(oo, "host", e.tup())),
+        e.call_m(oo, "itf", e.tup()),
         e.call_m(oo, "unit", e.tup()),
         True,
     )
@@ -1207,11 +1415,18 @@ def inew_type(e, x, j):
             e.let("__rl", fresh_local(e, e.v("mod"), impl)),
             tm.push(e, e.v("out"), j.type_op("new", e.v("sym"))),
             tm.push(e, e.v("out"), j.op("dup")),
-            tm.push(e, e.v("out"), j.invoke("invokespecial", e.v("sym"), e.s("<init>"), e.s("()V"))),
-            tm.push(e, e.v("out"), j.local("astore", e.v("__rl"))),
-            tm.push(e, e.v("out"), j.local("aload", e.v("__rl"))),
             load(e, e.v("out"), e.v("v")),
-            tm.push(e, e.v("out"), j.field("putfield", e.v("sym"), e.s("inner"), desc_of(e, xx(e), e.v("inner_t")))),
+            tm.push(
+                e,
+                e.v("out"),
+                j.invoke(
+                    "invokespecial",
+                    e.v("sym"),
+                    e.s("<init>"),
+                    e.cat(e.s("("), desc_of(e, xx(e), e.v("inner_t")), e.s(")V")),
+                ),
+            ),
+            tm.push(e, e.v("out"), j.local("astore", e.v("__rl"))),
             e.ret(ok_cve(e, cv_of_val(e, code_of(e, e.v("out")), impl, j.src("local", index=e.v("__rl")), True))),
         ),
     )
@@ -1221,9 +1436,9 @@ def inew_type(e, x, j):
 
 
 def raise_types(e, x, j):
-    """`throw(v)`: the value, converted to the function's exception type, boxed into an `AtThrown`, moves along the
-    exception destination (the landing's label, or `athrow` out of the function); `panic(message)` throws an
-    `AtPanic` (`tm.raise_types`)."""
+    """`throw(v)`: the value, converted to the function's exception type (a class type), moves along the exception
+    destination (the landing's label, or `athrow` out of the function); `panic(message)` throws a `java/lang/Error`
+    (`tm.raise_types`)."""
     exc = e.fld(xx(e), "current_exception_type")
     throw_call = body(
         e,
@@ -1245,6 +1460,12 @@ def raise_types(e, x, j):
                                     "java throw: the enclosing function declares no exception type",
                                 ),
                             ),
+                            e.if_only(
+                                e.not_(is_throwable(e, xx(e), e.fld(exc, "value"))),
+                                tm.fail_err(
+                                    e, loc(e), "java throw: the exception type must be a class or exception type"
+                                ),
+                            ),
                             e.mb.return_to(
                                 "__thv",
                                 tm.must_ok(e, cast_value(e, xx(e), loc(e), e.fld(exc, "value"), a(e, "argument"))),
@@ -1259,7 +1480,7 @@ def raise_types(e, x, j):
         e.let("mod", xmod(e)),
         e.let("out", insts_new(e)),
         append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-        *wrap_thrown(e, j, e.v("out"), e.v("v")),
+        load(e, e.v("out"), e.v("v")),
         exc_transfer(e, j, e.v("out"), e.v("dest"), e.v("mod")),
         e.ret(ok_cve(e, e.call(e.eval_builtin("codevalue_control_ended"), code_of(e, e.v("out"))))),
     )
@@ -1268,13 +1489,13 @@ def raise_types(e, x, j):
         e.let("v", tm.unwrap_cve_m(e, cast_value(e, xx(e), loc(e), string_t(e), a(e, "argument")))),
         e.let("out", insts_new(e)),
         append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-        tm.push(e, e.v("out"), j.type_op("new", e.s(PANIC))),
+        tm.push(e, e.v("out"), j.type_op("new", e.s(ERROR))),
         tm.push(e, e.v("out"), j.op("dup")),
         load(e, e.v("out"), e.v("v")),
         tm.push(
             e,
             e.v("out"),
-            j.invoke("invokespecial", e.s(PANIC), e.s("<init>"), e.s("(Ljava/lang/String;)V")),
+            j.invoke("invokespecial", e.s(ERROR), e.s("<init>"), e.s("(Ljava/lang/String;)V")),
         ),
         tm.push(e, e.v("out"), j.op("athrow")),
         e.ret(ok_cve(e, e.call(e.eval_builtin("codevalue_control_ended"), code_of(e, e.v("out"))))),
@@ -1282,38 +1503,85 @@ def raise_types(e, x, j):
     tm.raise_types(e, x, "java", "v", "vebinding", throw_call, panic_call)
 
 
-def wrap_thrown(e, j, out, cv):
-    """Statements appending the construction of an `AtThrown` over the value `cv` (boxed) to `out`: the exception
-    object is left on the stack."""
-    return [
-        tm.push(e, out, j.type_op("new", e.s(THROWN))),
-        tm.push(e, out, j.op("dup")),
-        load(e, out, cv),
-        e.foreach(hf(e, "h_box", desc_of(e, xx(e), cve_type(e, cv))), "__bi", tm.push(e, out, e.v("__bi"))),
-        tm.push(e, out, j.invoke("invokespecial", e.s(THROWN), e.s("<init>"), e.s("(L" + OBJECT + ";)V"))),
-    ]
-
-
 def exc_transfer(e, j, out, next_opt, mod):
-    """Appends the transfer of the exception on the stack: to the landing `next_opt` (`goto` its label), or, with
-    none, out of the function (`athrow`)."""
+    """Appends the transfer of the exception on the stack: to the landing `next_opt` (`goto` its label, the
+    destination recorded on the builder), or, with none, out of the function (`athrow`)."""
     return e.if_else(
         e.fld(next_opt, "is_some"),
-        tm.push(e, out, j.jump("goto", e.call_m(mod, "label_of", e.fld(next_opt, "value")))),
+        e.seq(
+            e.call_m(mod, "dest_used", e.fld(next_opt, "value")),
+            tm.push(e, out, j.jump("goto", e.call_m(mod, "label_of", e.fld(next_opt, "value")))),
+        ),
         tm.push(e, out, j.op("athrow")),
     )
 
 
-def unwrap_thrown(e, j, out, mod, exc_local, typ):
-    """Statements binding `__ul` to a fresh local holding the exception value of type `typ` unboxed from the
-    `AtThrown` in local `exc_local`."""
-    return [
-        e.let("__ul", fresh_local(e, mod, typ)),
-        tm.push(e, out, j.local("aload", exc_local)),
-        tm.push(e, out, j.field("getfield", e.s(THROWN), e.s("value"), e.s("L" + OBJECT + ";"))),
-        e.foreach(hf(e, "h_unbox", desc_of(e, xx(e), typ)), "__ui", tm.push(e, out, e.v("__ui"))),
-        store_into(e, out, e.v("__ul"), typ),
-    ]
+def hnew_type(e, x, j):
+    """`vt_hnew{cls, params}`: a JDK class's constructor: the arguments converted to `params`, then `new; dup; loads;
+    invokespecial <init>`, the object in a fresh local."""
+    marker = "vhnew_m"
+    cls = in_(e, "cls")
+    self_type(
+        e,
+        x,
+        "vt_hnew",
+        e.cat(e.s("java constructor of "), ty_desc(e, cls)),
+        e.aspect_dispatch(lv(e, marker + "_id"), asp_id(e, "function"), asp_id(e, "bind")),
+        tm.no_cast_from(e),
+        tm.cast_from_panic(e),
+        no_cast_to(e),
+        cast_to_panic(e),
+        body(
+            e,
+            e.ret(
+                and_b(
+                    e,
+                    has(e, xx(e), a(e, "other"), marker),
+                    is_equal(e, xx(e), cls, acc(e, xx(e), a(e, "other"), marker, "cls")),
+                )
+            ),
+        ),
+    )
+    x.append(e.impl_interface(e.v("vt_hnew"), t(e, marker), p("cls", cls), p("params", in_(e, "params"))))
+    x.append(e.impl_interface(e.v("vt_hnew"), e.mb.eval_aspect_bind(), p("bind", tm.bind_empty(e, "vebinding"))))
+    tm.fn_call_impl(
+        e,
+        x,
+        "vt_hnew",
+        in_(e, "params"),
+        cls,
+        [
+            e.let("mod", xmod(e)),
+            use_unit_opt(e, e.v("mod"), e.call_m(reinterpret(e, cls, "vt_obj"), "unit", e.tup())),
+            e.let("__cn", class_of(e, xx(e), cls)),
+        ],
+        False,
+        insts_new=lambda: insts_new(e),
+        append_code=lambda out, code: append_code(e, out, code),
+        code_of=lambda insts: code_of(e, insts),
+        xmod=lambda: xmod(e),
+        val_t=cve_t(e),
+        val_of=lambda cv: cv,
+        operand=lambda xx_, loc_, mod_, ty_, cv: tm.must_ok(e, cast_value(e, xx_, loc_, ty_, cv)),
+        varargs=None,
+        is_void=lambda ty_: dfalse(e),
+        call_void=lambda: [],
+        call_valued=lambda: (
+            [
+                e.let("__rl", fresh_local(e, xmod(e), cls)),
+                tm.push(e, e.v("out"), j.type_op("new", e.v("__cn"))),
+                tm.push(e, e.v("out"), j.op("dup")),
+                e.foreach(e.v("args"), "__ac", load(e, e.v("out"), e.v("__ac"))),
+                e.let("__pds", e.list_new(str_(e))),
+                e.foreach(in_(e, "params"), "__pt", tm.push(e, e.v("__pds"), desc_of(e, xx(e), e.v("__pt")))),
+                tm.push(
+                    e, e.v("out"), j.invoke("invokespecial", e.v("__cn"), e.s("<init>"), ctor_desc(e, e.v("__pds")))
+                ),
+                tm.push(e, e.v("out"), j.local("astore", e.v("__rl"))),
+            ],
+            vval(e, cls, j.src("local", index=e.v("__rl")), True),
+        ),
+    )
 
 
 def decls_x(e, x, j):
@@ -1327,4 +1595,5 @@ def decls_x(e, x, j):
     mref_type(e, x, j)
     impl_type(e, x, j)
     inew_type(e, x, j)
+    hnew_type(e, x, j)
     raise_types(e, x, j)

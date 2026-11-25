@@ -1,18 +1,25 @@
-"""jvm-classfile-test.atz: compiles a Java source with `javac` (builtins.exec) as the module compiles, reads the class
-file with jvm-classfile.atz, logs what it holds (the pool, each member with its attributes, each method's
-instruction count and frames, decoded attribute by attribute) and writes it back: the bytes must be identical, as
-must each method's re-encoded bytecode. tests/jvm/jvm-classfile-test.att compares the log (the expected text is
-JDK 21's javac output, which is what the test environment has)."""
+"""jvm-classfile-test.atz: compiles a Java source with `javac` (builtins.exec) as the module compiles, reads each of
+its class files with jvm-classfile.atz, logs what it holds (the pool, each member with its attributes, each method's
+instruction count and frames, decoded attribute by attribute, each re-encoded and compared) and writes it back: the
+bytes must be identical, as must each method's re-encoded bytecode. tests/jvm/jvm-classfile-test.att compares the
+log (the expected text is JDK 21's javac output, which is what the test environment has)."""
 
 from ..eco_mb import p
 from ..model import inarybay_dynamic
 from ..model.inarybay_dynamic_test import hex_, hex_fn
 from . import classfile, opcodes
+from .test_util import check, class_bytes, exec_
 
 # Every constant pool kind javac emits for plain code (Long and Double take two slots), both switch forms, a
 # handler, invokedynamic for a lambda and a string concatenation, nested loops, a static field with a ConstantValue
-# and a `wide` instruction (iinc with a large constant).
+# and a `wide` instruction (iinc with a large constant); and every modeled attribute: a `throws` clause
+# (Exceptions), a generic field and method (Signature) and a generic local (LocalVariableTypeTable), a record
+# (Record, in T$Point), a sealed interface (PermittedSubclasses, in T$Shape), an anonymous class (EnclosingMethod, in
+# T$1), the nest (NestHost, NestMembers, InnerClasses), `-parameters` (MethodParameters) and an annotation
+# (RuntimeVisibleAnnotations and Deprecated: not modeled, `Other`).
 JAVA = r"""
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.IntUnaryOperator;
 
 public class T {
@@ -21,6 +28,45 @@ public class T {
     static final float HALF = 0.5f;
     static final int LIMIT = 17;
     static int counter;
+    static List<String> names;
+
+    record Point(int x, int y) {}
+
+    sealed interface Shape permits Circle, Square {
+        double area();
+    }
+
+    record Circle(double r) implements Shape {
+        public double area() { return Math.PI * r * r; }
+    }
+
+    static final class Square implements Shape {
+        final double side;
+        Square(double side) { this.side = side; }
+        public double area() { return side * side; }
+    }
+
+    static int parse(String s) throws java.io.IOException {
+        if (s.isEmpty()) throw new java.io.IOException("empty");
+        return Integer.parseInt(s);
+    }
+
+    static <E extends Comparable<E>> E max(E a, E b) {
+        return a.compareTo(b) >= 0 ? a : b;
+    }
+
+    @Deprecated
+    static int sizes() {
+        List<Integer> sizes = new ArrayList<>();
+        sizes.add(LIMIT);
+        return sizes.size();
+    }
+
+    static Runnable bump() {
+        return new Runnable() {
+            public void run() { counter++; }
+        };
+    }
 
     static int dense(int x) {
         switch (x) {
@@ -68,10 +114,20 @@ public class T {
 
     public static void main(String[] args) {
         counter = dense(3) + sparse(1000) + (int) loop(5);
+        Shape shape = args.length > 0 ? new Circle(1) : new Square(2);
+        counter += new Point(1, 2).x() + (int) shape.area() + sizes() + max(3, 4);
+        bump().run();
+        try {
+            counter += parse("7");
+        } catch (java.io.IOException e) {
+            counter = -1;
+        }
         System.out.println(show(counter, args.length) + " " + safe("4"));
     }
 }
 """
+# the class files read back (javac's names for the nested classes; `T$1` the anonymous Runnable)
+CLASSES = ["T", "T$Point", "T$Shape", "T$1"]
 
 QUAL = "jvm_classfile_test"
 
@@ -79,8 +135,6 @@ QUAL = "jvm_classfile_test"
 def module(e):
     cf = lambda *fs: e.fld(e.v("cf"), *fs)  # noqa: E731
     ibd = lambda *fs: e.fld(e.v("ibd"), *fs)  # noqa: E731
-    ub = e.mb.builtin("types", "ubyte")
-    int_t = e.mb.types_int()
     log = lambda *parts: e.call(e.mb.log(), e.cat(*parts) if len(parts) > 1 else parts[0])  # noqa: E731
     read = lambda prefix, bytes_: e.call(cf("read_" + prefix), bytes_)  # noqa: E731
     write = lambda prefix, v: e.call(cf("write_" + prefix), v)  # noqa: E731
@@ -88,48 +142,39 @@ def module(e):
     same = lambda a, b: e.if_else(e.eq(hex_(e, a), hex_(e, b)), e.dstr("same"), e.dstr("differs"))  # noqa: E731
     # the checks run in a lowered block (code run on the dynamic target as the module compiles); a codec error is
     # caught there and panics with its text
-    checks = []
-    top = checks
-    top.append(
+    checks = [
         e.let(
             "r",
-            e.call(
-                e.mb.builtin("exec"),
-                e.rec(
-                    p("command", e.s("javac")),
-                    p("args", e.str_list(e.s("-g"), e.s("T.java"))),
-                    p("env", e.map_new(e.mb.types_string(), e.mb.types_string())),
-                    p(
-                        "files",
-                        e.map_new(
-                            e.mb.types_string(),
-                            e.call(e.mb.types_array(), e.mb.types_byte()),
-                            p("T.java", e.call(e.mb.eval_str_utf8(), e.s(JAVA))),
-                        ),
-                    ),
-                    p("success_codes", e.opt_none(e.list_type(int_t))),
-                ),
+            exec_(e, "javac", ["-g", "-parameters", "T.java"], [("T.java", e.call(e.mb.eval_str_utf8(), e.s(JAVA)))]),
+        ),
+        check(e, e.v("r"), "javac"),
+    ]
+    for name in CLASSES:
+        checks.append(e.seq(*_class_checks(e, name, cf, log, read, write, utf8, same)))
+    body = [
+        e.let("cf", e.import_local("cf", classfile.FILE)),
+        e.let("ibd", e.import_local("ibd", inarybay_dynamic.FILE)),
+    ]
+    hex_fn(e, body)
+    body.append(
+        e.mb.try_catch_finally(
+            e.seq(*checks),
+            (
+                "__err",
+                ibd("error", "type"),
+                e.mb.panic(e.cat(e.s("codec error: "), e.call(ibd("error", "text"), e.v("__err")))),
             ),
+            None,
         )
     )
-    top.append(
-        e.if_only(
-            e.not_(e.eq(e.call_m0(e.v("r"), "exit_code"), e.int_of(0))),
-            e.mb.panic(e.cat(e.s("javac failed: "), e.call_m0(e.v("r"), "stderr"))),
-        )
-    )
-    top.append(e.let("f", e.call_m(e.call_m0(e.v("r"), "dir"), "open", e.s("T.class"))))
-    top.append(
-        e.let(
-            "raw",
-            e.call(
-                e.eval_builtin("bytes_to_list"),
-                e.call_m(e.v("f"), "read", e.rec(p("offset", e.int_of(0)), p("len", e.fld(e.v("f"), "len")))),
-            ),
-        )
-    )
-    top.append(e.let("bytes", e.list_new(ub)))
-    top.append(e.foreach(e.v("raw"), "b", e.push(e.v("bytes"), e.call_m(e.v("b"), "wrap", ub))))
+    body.append(e.ret(e.int_of(0)))
+    return [e.let("k", e.lower(e.seq(*body)))]
+
+
+def _class_checks(e, name, cf, log, read, write, utf8, same):
+    """The statements reading, logging and writing back the class file `name`."""
+    top = [log(e.s("file " + name + ".class"))]
+    top.append(e.let("bytes", class_bytes(e, e.v("r"), name)))
     top.append(e.let("c", read("class", e.v("bytes"))))
     top.append(e.let("pool", e.fld(e.v("c"), "constant_pool")))
     top.append(log(e.s("version "), e.to_str(e.fld(e.v("c"), "major")), e.s("."), e.to_str(e.fld(e.v("c"), "minor"))))
@@ -165,24 +210,7 @@ def module(e):
     top.append(log(e.s("class attributes")))
     top.append(e.foreach(e.fld(e.v("c"), "attributes"), "attr", _attr(e, cf, log, read, write, utf8, same, "  ")))
     top.append(log(e.s("class bytes "), same(write("class", e.v("c")), e.v("bytes"))))
-    body = [
-        e.let("cf", e.import_local("cf", classfile.FILE)),
-        e.let("ibd", e.import_local("ibd", inarybay_dynamic.FILE)),
-    ]
-    hex_fn(e, body)
-    body.append(
-        e.mb.try_catch_finally(
-            e.seq(*checks),
-            (
-                "__err",
-                ibd("error", "type"),
-                e.mb.panic(e.cat(e.s("codec error: "), e.call(ibd("error", "text"), e.v("__err")))),
-            ),
-            None,
-        )
-    )
-    body.append(e.ret(e.int_of(0)))
-    return [e.let("k", e.lower(e.seq(*body)))]
+    return top
 
 
 def _class_name(e, pool, index):
@@ -276,25 +304,24 @@ def _attr(e, cf, log, read, write, utf8, same, indent, in_code=False):
             e.s("Other"),
             log(
                 e.s(indent + "other "),
-                utf8(e.fld(e.v("attr"), "name_index")),
+                utf8(e.fld(e.v(key), "name_index")),
                 e.s(" "),
-                e.to_str(e.fld(e.v("attr"), "info", "len")),
+                e.to_str(e.fld(e.v(key), "info", "len")),
             ),
         ),
     ]
     return e.seq(
         e.let("__body", body),
         e.mb.match_of(e.v("__body"), e.s(key), arms, None),
-        e.let(
-            "__back",
-            e.mb.match_of(
-                e.v("__body"),
-                e.s("__o"),
-                [(e.s("Other"), e.v("attr"))],
-                e.call(cf("attr", "attr_encode"), e.tup(e.v("pool"), e.v("__body"))),
+        e.let("__back", e.call(cf("attr", "attr_encode"), e.tup(e.v("pool"), e.v("__body")))),
+        log(
+            e.s(indent + "  attr bytes "),
+            e.if_else(
+                e.eq(e.fld(e.v("__back"), "name_index"), e.fld(e.v("attr"), "name_index")),
+                same(e.fld(e.v("__back"), "info"), e.fld(e.v("attr"), "info")),
+                e.dstr("differs"),
             ),
         ),
-        log(e.s(indent + "  attr bytes "), same(e.fld(e.v("__back"), "info"), e.fld(e.v("attr"), "info"))),
     )
 
 

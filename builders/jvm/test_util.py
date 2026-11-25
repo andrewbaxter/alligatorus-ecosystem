@@ -1,7 +1,8 @@
-"""Helpers of the jvm project's tests: running a program as the module compiles (`builtins.exec`) and checking it
-succeeded."""
+"""Helpers of the jvm project's tests: running a program as the module compiles (`builtins.exec`), checking it
+succeeded and reading a class file it wrote."""
 
 from ..eco_mb import p
+from ..target_mb import ubytes
 
 
 def exec_(e, command, args, files):
@@ -29,4 +30,26 @@ def check(e, run, what):
     return e.if_only(
         e.not_(e.eq(e.call_m0(run, "exit_code"), e.int_of(0))),
         e.mb.panic(e.cat(e.s(what + " failed: "), e.call_m0(run, "stderr"))),
+    )
+
+
+def class_bytes(e, run, name):
+    """The bytes (`list(ubyte)`) of the class file `<name>.class` in the directory of `run` (an exec)."""
+    return e.mb.labeled(
+        "class_bytes",
+        e.seq(
+            e.let("__f", e.call_m(e.call_m0(run, "dir"), "open", e.s(name + ".class"))),
+            e.mb.return_to(
+                "class_bytes",
+                ubytes(
+                    e,
+                    e.call(
+                        e.eval_builtin("bytes_to_list"),
+                        e.call_m(
+                            e.v("__f"), "read", e.rec(p("offset", e.int_of(0)), p("len", e.fld(e.v("__f"), "len")))
+                        ),
+                    ),
+                ),
+            ),
+        ),
     )

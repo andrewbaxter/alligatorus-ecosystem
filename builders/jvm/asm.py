@@ -1,40 +1,57 @@
 """jvm-asm.atz: an assembler over jvm-classfile.atz on the dynamic target: what ASM's ClassWriter does for the
 compiler today (docs/java-target.md). A class is built from fields and methods whose instructions name labels,
 constants and members; `bytes` interns the constant pool, resolves the labels (widening jumps that leave the 16-bit
-range), computes `max_stack`, `max_locals` and the `StackMapTable` frames by one data-flow pass, and writes the
-class file.
+range), computes `max_stack`, `max_locals` and the `StackMapTable` frames by a worklist fixpoint over the
+instructions' frames, and writes the class file.
 
-`class_new({name, super_name, interfaces, flags, major})` -> a class builder (names are internal names, `a/b/C`):
+`class_new({name, super_name, interfaces, flags, major, supers})` -> a class builder (names are internal names,
+`a/b/C`; `major` is 50 or more; `supers` maps a class name to its superclass for every class the caller knows, so
+that two object types joining at a control-flow merge get their nearest common superclass):
 - `c.field({name, desc, flags})`; `c.method({name, desc, flags})` -> a method builder; `c.source(file)` sets the
-  SourceFile attribute; `c.bytes(())` -> list(ubyte) (throws jvm-classfile's codec error, `error_type`).
-A method builder `m` (an abstract or native method gets no Code attribute; it has no instructions):
+  SourceFile attribute; `c.permitted(name)` adds a PermittedSubclasses entry; `c.pool_slots(())` -> the constant
+  pool slots interned so far; `c.bytes(())` -> list(ubyte), throwing `error_type` (`{message}`) when the class
+  exceeds a class file limit: code length, `max_stack`, `max_locals`, exception table and line number entries (each
+  65535), pool slots (65534), interfaces, fields and methods (65535 each), parameter slots (255), a local index
+  (65535), an `iinc` delta (16 bits), a line number (65535); the class file codec's own refusal is folded in.
+A method builder `m` (an abstract or native method gets no Code attribute and must have no instructions):
 - `m.label(())` -> a label (an int); `m.mark(label)` places it at the current position; `m.line(n)` records the
-  source line of what follows;
+  source line of what follows; `m.throws(name)` adds an Exceptions entry;
 - `m.op(opcode)`: an instruction without operands (`ops.<mnemonic>` are the opcodes); `m.local((opcode, index))`:
-  `iload`..`astore`, `ret` (the `wide` form when the index needs it); `m.iinc((index, delta))`; `m.push_int(n)`:
+  `iload`..`astore` (the `wide` form when the index needs it); `m.iinc((index, delta))`; `m.push_int(n)`:
   the shortest of `iconst_*`, `bipush`, `sipush`, `ldc`; `m.push_long(n)`, `m.push_float(bits)`,
   `m.push_double(bits)`, `m.push_string(s)`, `m.push_class(name)` (`ldc`/`ldc_w`/`ldc2_w` of a pool constant);
   `m.ldc(const)` for any `const` (`c_int(n)`, `c_long(n)`, `c_float(bits)`, `c_double(bits)`, `c_string(s)`,
-  `c_class(name)`, `c_mtype(desc)`, `c_handle({kind, owner, name, desc, itf})`: `handle_kinds.<kind>`);
+  `c_class(name)`, `c_mtype(desc)`, `c_handle({kind, owner, name, desc, itf})`: `handle_kinds.<kind>`; kind 9 implies
+  `itf`);
 - `m.field((opcode, owner, name, desc))`: `getstatic`, `putstatic`, `getfield`, `putfield`;
   `m.invoke((opcode, owner, name, desc, itf))`: `invokevirtual`, `invokespecial`, `invokestatic`,
-  `invokeinterface` (`itf`: the owner is an interface); `m.indy({name, desc, handle, args})`: `invokedynamic` with
-  a bootstrap method handle (`c_handle`) and its arguments (`const`s); `m.type_op((opcode, name))`: `new`,
-  `anewarray`, `checkcast`, `instanceof`; `m.newarray(code)` (`array_types.<name>`); `m.multianewarray((desc, dims))`;
-- `m.jump((opcode, label))`: `goto`, `ifeq`.. `ifnonnull` (`jsr` is refused); `m.tableswitch({default, low, high,
-  targets})`; `m.lookupswitch({default, matches, targets})`; `m.try_catch({start, end, handler, catch})` (labels,
-  `catch` an option of a class name: none catches everything).
+  `invokeinterface` (`itf`: the owner is an interface; `invokeinterface` implies it); `m.indy({name, desc, handle,
+  args})`: `invokedynamic` with a bootstrap method handle (`c_handle`) and its arguments (`const`s);
+  `m.type_op((opcode, name))`: `new`, `anewarray`, `checkcast`, `instanceof`; `m.newarray(code)`
+  (`array_types.<name>`); `m.multianewarray((desc, dims))`;
+- `m.jump((opcode, label))`: `goto`, `ifeq`.. `ifnonnull`; `m.tableswitch({default, low, high, targets})`;
+  `m.lookupswitch({default, matches, targets})` (matches strictly increasing); `m.try_catch({start, end, handler,
+  catch})` (labels, `start` before `end`; `catch` an option of a class name: none catches everything).
 
-The data-flow pass computes a frame for every reachable instruction from the method's descriptor and the
-instructions' effects; two different object types merge to `java/lang/Object` (what the compiler's class writer
-answers today), different kinds to `top`; a `full_frame` is written at every branch target and handler start. Code
-that no path reaches is an error (`unreachable code`): a generator must not emit any. `jsr`/`ret` and class versions
-below 50 are not supported.
+The analysis starts from the method's descriptor and runs every instruction's effect on its incoming frame,
+merging the result into each successor's frame (a jump target, a switch target, the next instruction, the handlers
+covering it with the exception on an empty stack) and revisiting an instruction whose frame changed, until no frame
+changes. A join of two object types is their nearest common superclass through `supers` (a name not in `supers` has
+`java/lang/Object` as its superclass, which is how the JVM verifier treats interfaces too); two array types join by
+element (`[` + the join of reference elements, `java/lang/Object` otherwise); `null` joins to the other type;
+different kinds join to `top`. A long or double local occupies its slot and the slot after it, which the locals
+list holds as `top`. A `full_frame` is written at every branch target, handler start and widened-jump fall-through,
+from the frame of the first real instruction at that offset. Caller bugs are panics: an operand stack underflow, a
+local read before it is written, an opcode of the wrong family for the call, `invokespecial <init>` on an
+initialized value, a label jumped to, switched to or used by a handler but never marked (or marked twice), a label
+or a `line` after the last instruction, an empty handler range, code no path reaches, instructions on an abstract
+or native method, a method without instructions, `jsr`/`ret`, a class version below 50.
 
 A record is copied when passed to a function here, so the mutable state of a frame (its stack's height and depth),
 the stats and the pool's next slot live in lists."""
 
 from ..eco_mb import p
+from ..model import inarybay_dynamic
 from ..model.iby import Lib
 from ..target_mb import body, ret_m
 from . import asm_tables, classfile, opcodes
@@ -43,13 +60,13 @@ from .asm_tables import OP, int_switch
 FILE = "jvm-asm.atz"
 QUAL = "jvm_asm"
 
-VT_UNITS = ["top", "int", "float", "long", "double", "null", "uninit_this", "second"]
+VT_UNITS = ["top", "int", "float", "long", "double", "null", "uninit_this"]
 AI_KINDS = {
     "op": [("opcode", "int")],
     "local": [("opcode", "int"), ("index", "int")],
     "iinc": [("index", "int"), ("delta", "int")],
     "push": [("opcode", "int"), ("value", "int")],
-    "ldc": [("index", "int"), ("wide", "bool"), ("ty", "vt")],
+    "ldc": [("index", "int"), ("ldc2", "bool"), ("ty", "vt")],
     "field": [("opcode", "int"), ("index", "int"), ("desc", "str")],
     "invoke": [
         ("opcode", "int"),
@@ -81,7 +98,18 @@ CONST_KINDS = {
 }
 OBJECT = "java/lang/Object"
 THROWABLE = "java/lang/Throwable"
-ATTR_NAMES = ["Code", "StackMapTable", "LineNumberTable", "BootstrapMethods", "SourceFile"]
+ATTR_NAMES = [
+    "Code",
+    "StackMapTable",
+    "LineNumberTable",
+    "BootstrapMethods",
+    "SourceFile",
+    "Exceptions",
+    "PermittedSubclasses",
+]
+U16_MAX = 65535
+# a `Long` or `Double` constant takes two slots; the pool count (one more than the slots) is a u16
+POOL_SLOTS_MAX = 65534
 
 POOL_FNS = [
     "p_intern",
@@ -114,6 +142,7 @@ FUNCTIONS = [
     "arg_slots",
     "vt_width",
     "vt_same",
+    "join_names",
     "vt_merge",
     "frame_copy",
     "frame_merge",
@@ -127,6 +156,7 @@ FUNCTIONS = [
     "effect",
     "insn_size",
     "layout",
+    "check_labels",
     "emit",
     "analyze",
     "vtype_of",
@@ -306,7 +336,7 @@ def records(e, L, a, top):
     L.record(top, "vt_unit")
     L.impl(top, "vt_unit")
     L.record(top, "vt_uninit")
-    L.impl(top, "vt_uninit", p("offset", a.int))
+    L.impl(top, "vt_uninit", p("offset", a.int), p("name", a.str))
     L.record(top, "vt_object")
     L.impl(top, "vt_object", p("name", a.str))
     L.union(top, "vt")
@@ -339,8 +369,8 @@ def records(e, L, a, top):
     L.impl(top, "fdef", p("name", a.str), p("desc", a.str), p("flags", a.int))
     L.record(top, "bsm_entry")
     L.impl(top, "bsm_entry", p("handle", a.int), p("args", a.ints))
-    L.record(top, "cell")
-    L.impl(top, "cell", p("v", a.int))
+    L.record(top, "error")
+    L.impl(top, "error", p("message", a.str))
     L.record(top, "layout")
     L.impl(
         top,
@@ -376,6 +406,7 @@ def records(e, L, a, top):
         p("interfaces", e.list_type(a.str)),
         p("flags", a.int),
         p("major", a.int),
+        p("supers", e.map_type(a.str, a.str)),
     )
     L.record(top, "member_args")
     L.impl(top, "member_args", p("name", a.str), p("desc", a.str), p("flags", a.int))
@@ -414,6 +445,8 @@ def records(e, L, a, top):
         p("is_init", a.bool),
         p("cls_name", a.str),
         p("stats", a.ints),
+        p("supers", e.map_type(a.str, a.str)),
+        p("sigs", e.map_type(a.str, L.T("sig"))),
     )
     L.record(top, "effect_args")
     L.impl(
@@ -424,6 +457,16 @@ def records(e, L, a, top):
         p("offset", a.int),
         p("cls_name", a.str),
         p("stats", a.ints),
+        p("sigs", e.map_type(a.str, L.T("sig"))),
+    )
+    L.record(top, "check_args")
+    L.impl(
+        top,
+        "check_args",
+        p("insns", e.list_type(L.UT("ainsn"))),
+        p("lay", L.T("layout")),
+        p("handlers", e.list_type(L.T("handler"))),
+        p("nlabels", a.int),
     )
 
 
@@ -587,6 +630,10 @@ def pool_functions(e, L, a, top):
         e.tup(pst, L.T("handle_args")),
         a.int,
         e.seq(
+            e.let(
+                "__itf",
+                e.if_else(e.eq(h("kind"), a.n(asm_tables.HANDLE_KINDS["invoke_interface"])), L.true(), h("itf")),
+            ),
             e.ret(
                 intern(
                     e.cat(
@@ -598,7 +645,7 @@ def pool_functions(e, L, a, top):
                         h("name"),
                         e.s(":"),
                         h("desc"),
-                        e.if_else(h("itf"), e.dstr(":i"), e.dstr("")),
+                        e.if_else(e.v("__itf"), e.dstr(":i"), e.dstr("")),
                     ),
                     a.ctor(
                         "CpEntry",
@@ -612,7 +659,7 @@ def pool_functions(e, L, a, top):
                                         e.if_else(
                                             a.le(h("kind"), a.n(4)),
                                             call("p_field_ref", h("owner"), h("name"), h("desc")),
-                                            call("p_method_ref", h("owner"), h("name"), h("desc"), h("itf")),
+                                            call("p_method_ref", h("owner"), h("name"), h("desc"), e.v("__itf")),
                                         )
                                     ),
                                 ),
@@ -622,7 +669,7 @@ def pool_functions(e, L, a, top):
                     ),
                     1,
                 )
-            )
+            ),
         ),
     )
     L.func(
@@ -825,13 +872,20 @@ def helper_functions(e, L, a, top):
         vt_t,
         e.seq(e.ret(e.fld(L.call("desc_type", e.call(a.cf("mutf8_encode"), e.v("arg")), a.n(0)), "t"))),
     )
+    # a method descriptor's signature, parsed once per descriptor (`sigs` the cache shared by a class's methods)
+    sigs_t = e.map_type(a.str, L.T("sig"))
     L.func(
         top,
         "method_sig",
-        a.str,
+        e.tup(sigs_t, a.str),
         L.T("sig"),
-        e.seq(
-            e.let("__b", e.call(a.cf("mutf8_encode"), e.v("arg"))),
+        body(
+            e,
+            e.if_only(
+                e.call_m(a.argn(0), "has", a.argn(1)),
+                ret_m(e, e.call_m(a.argn(0), "get", a.argn(1))),
+            ),
+            e.let("__b", e.call(a.cf("mutf8_encode"), a.argn(1))),
             e.let("__args", e.list_new(e.lower(vt_t))),
             e.let("__i", a.n(1)),
             L.while_(
@@ -841,7 +895,8 @@ def helper_functions(e, L, a, top):
                 e.push(e.v("__args"), e.fld(e.v("__p"), "t")),
                 a.set(e.v("__i"), e.fld(e.v("__p"), "next")),
             ),
-            e.ret(
+            e.let(
+                "__sig",
                 L.mk(
                     "sig",
                     p("args", e.v("__args")),
@@ -856,8 +911,10 @@ def helper_functions(e, L, a, top):
                             ),
                         ),
                     ),
-                )
+                ),
             ),
+            e.call_m(a.argn(0), "put", e.tup(a.argn(1), e.v("__sig"))),
+            ret_m(e, e.v("__sig")),
         ),
     )
     # the element type of an array type (a null array yields null)
@@ -962,11 +1019,93 @@ def helper_functions(e, L, a, top):
             )
         ),
     )
+    supers_t = e.map_type(a.str, a.str)
+
+    def super_of(name):
+        """The superclass of `name` through `supers` (`java/lang/Object` for a name it does not know)."""
+        return e.if_else(e.call_m(a.argn(2), "has", name), e.call_m(a.argn(2), "get", name), e.dstr(OBJECT))
+
+    def elem_name(bytes_, key):
+        """The element of the array type `bytes_` as a class name: none for a primitive element."""
+        return a.match(
+            e.fld(L.call("desc_type", bytes_, a.n(1)), "t"),
+            key,
+            [("object", L.some(a.str, e.fld(e.v(key), "name")))],
+            L.none(a.str),
+        )
+
+    # the nearest common superclass of two class names (arrays join by element)
+    L.func(
+        top,
+        "join_names",
+        e.tup(a.str, a.str, supers_t),
+        a.str,
+        body(
+            e,
+            e.if_only(e.eq(a.argn(0), a.argn(1)), ret_m(e, a.argn(0))),
+            e.let("__bx", e.call(a.cf("mutf8_encode"), a.argn(0))),
+            e.let("__by", e.call(a.cf("mutf8_encode"), a.argn(1))),
+            e.let("__ax", e.eq(at(e.v("__bx"), a.n(0)), a.n(91))),
+            e.let("__ay", e.eq(at(e.v("__by"), a.n(0)), a.n(91))),
+            e.if_only(
+                e.if_else(e.v("__ax"), e.v("__ay"), L.false()),
+                e.seq(
+                    e.let("__ex", elem_name(e.v("__bx"), "__enx")),
+                    e.let("__ey", elem_name(e.v("__by"), "__eny")),
+                    e.match_of(
+                        e.v("__ex"),
+                        "__nx",
+                        None,
+                        p(
+                            "some",
+                            e.match_of(
+                                e.v("__ey"),
+                                "__ny",
+                                None,
+                                p(
+                                    "some",
+                                    ret_m(
+                                        e,
+                                        e.cat(
+                                            e.s("["),
+                                            L.call(
+                                                "class_desc", L.call("join_names", e.v("__nx"), e.v("__ny"), a.argn(2))
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                                p("none", ret_m(e, e.dstr(OBJECT))),
+                            ),
+                        ),
+                        p("none", ret_m(e, e.dstr(OBJECT))),
+                    ),
+                ),
+            ),
+            e.if_only(e.if_else(e.v("__ax"), L.true(), e.v("__ay")), ret_m(e, e.dstr(OBJECT))),
+            # the chain of x up to java/lang/Object, then the first of y's chain in it
+            e.let("__chain", e.list_new(a.str, a.argn(0))),
+            e.let("__c", a.argn(0)),
+            L.while_(
+                "__jc",
+                e.not_(e.eq(e.v("__c"), e.dstr(OBJECT))),
+                a.set(e.v("__c"), super_of(e.v("__c"))),
+                e.push(e.v("__chain"), e.v("__c")),
+            ),
+            e.let("__d", a.argn(1)),
+            L.while_(
+                "__jd",
+                L.true(),
+                e.foreach(e.v("__chain"), "__cn", e.if_only(e.eq(e.v("__cn"), e.v("__d")), ret_m(e, e.v("__d")))),
+                a.set(e.v("__d"), super_of(e.v("__d"))),
+            ),
+            ret_m(e, e.dstr(OBJECT)),
+        ),
+    )
     # the join of two verification types
     L.func(
         top,
         "vt_merge",
-        e.tup(vt_t, vt_t),
+        e.tup(vt_t, vt_t, supers_t),
         vt_t,
         body(
             e,
@@ -982,7 +1121,21 @@ def helper_functions(e, L, a, top):
                             a.match(
                                 a.argn(1),
                                 "__y",
-                                [("object", a.vt("object", name=e.s(OBJECT))), ("null", a.argn(0))],
+                                [
+                                    (
+                                        "object",
+                                        a.vt(
+                                            "object",
+                                            name=L.call(
+                                                "join_names",
+                                                e.fld(e.v("__x"), "name"),
+                                                e.fld(e.v("__y"), "name"),
+                                                a.argn(2),
+                                            ),
+                                        ),
+                                    ),
+                                    ("null", a.argn(0)),
+                                ],
                                 a.vt("top"),
                             ),
                         ),
@@ -1018,7 +1171,7 @@ def helper_functions(e, L, a, top):
     L.func(
         top,
         "frame_merge",
-        e.tup(frame_t, frame_t),
+        e.tup(frame_t, frame_t, supers_t),
         a.bool,
         e.seq(
             e.let("__dst", a.argn(0)),
@@ -1034,7 +1187,7 @@ def helper_functions(e, L, a, top):
                     "__m",
                     e.if_else(
                         a.lt(e.v("__k"), a.length(e.v("__sl"))),
-                        L.call("vt_merge", a.get(e.v("__dl"), e.v("__k")), a.get(e.v("__sl"), e.v("__k"))),
+                        L.call("vt_merge", a.get(e.v("__dl"), e.v("__k")), a.get(e.v("__sl"), e.v("__k")), a.argn(2)),
                         a.vt("top"),
                     ),
                 ),
@@ -1057,6 +1210,7 @@ def helper_functions(e, L, a, top):
                         "vt_merge",
                         a.get(e.fld(e.v("__dst"), "stack"), e.v("__k")),
                         a.get(e.fld(e.v("__src"), "stack"), e.v("__k")),
+                        a.argn(2),
                     ),
                 ),
                 e.if_only(
@@ -1116,21 +1270,30 @@ def helper_functions(e, L, a, top):
             e.let("__v", a.argn(2)),
             e.let("__need", e.if_else(is_wide(e.v("__v")), a.add(e.v("__i"), a.n(2)), a.add(e.v("__i"), a.n(1)))),
             L.while_("__sl", a.lt(a.length(e.v("__l")), e.v("__need")), e.push(e.v("__l"), a.vt("top"))),
-            # overwriting the second slot of a wide value, or the first: the other slot is lost
+            # a wide value's second slot is the `top` after it: overwriting either slot of a wide value loses the
+            # value, and a wide value written over a wide value's first slot loses that one's second slot too
             e.if_only(
                 e.if_else(a.gt(e.v("__i"), a.n(0)), is_wide(a.get(e.v("__l"), a.sub(e.v("__i"), a.n(1)))), L.false()),
                 a.set_at(e.v("__l"), a.sub(e.v("__i"), a.n(1)), a.vt("top")),
             ),
             e.if_only(
-                e.if_else(
-                    a.lt(a.add(e.v("__i"), a.n(1)), a.length(e.v("__l"))),
-                    is_wide(a.get(e.v("__l"), e.v("__i"))),
-                    L.false(),
-                ),
+                is_wide(a.get(e.v("__l"), e.v("__i"))),
                 a.set_at(e.v("__l"), a.add(e.v("__i"), a.n(1)), a.vt("top")),
             ),
+            e.if_only(
+                e.if_else(
+                    is_wide(e.v("__v")),
+                    e.if_else(
+                        a.lt(a.add(e.v("__i"), a.n(2)), a.length(e.v("__l"))),
+                        is_wide(a.get(e.v("__l"), a.add(e.v("__i"), a.n(1)))),
+                        L.false(),
+                    ),
+                    L.false(),
+                ),
+                a.set_at(e.v("__l"), a.add(e.v("__i"), a.n(2)), a.vt("top")),
+            ),
             a.set_at(e.v("__l"), e.v("__i"), e.v("__v")),
-            e.if_only(is_wide(e.v("__v")), a.set_at(e.v("__l"), a.add(e.v("__i"), a.n(1)), a.vt("second"))),
+            e.if_only(is_wide(e.v("__v")), a.set_at(e.v("__l"), a.add(e.v("__i"), a.n(1)), a.vt("top"))),
             a.stat_max(a.argn(3), 1, a.length(e.v("__l"))),
         ),
     )
@@ -1327,7 +1490,7 @@ def effect_function(e, L, a, top):
         OP["putfield"]: pops(2),
     }
     type_cases = {
-        OP["new"]: push(a.vt("uninit", offset=a.arg("offset"))),
+        OP["new"]: push(a.vt("uninit", offset=a.arg("offset"), name=x("name"))),
         OP["anewarray"]: e.seq(pops(1), push(a.vt("object", name=e.cat(e.s("["), L.call("class_desc", x("name")))))),
         OP["checkcast"]: e.seq(pops(1), push(a.vt("object", name=x("name")))),
         OP["instanceof"]: e.seq(pops(1), push(a.vt("int"))),
@@ -1372,7 +1535,7 @@ def effect_function(e, L, a, top):
                     (
                         "invoke",
                         e.seq(
-                            e.let("__sig", L.call("method_sig", x("desc"))),
+                            e.let("__sig", L.call("method_sig", a.arg("sigs"), x("desc"))),
                             L.call("pop_args", f, e.v("__sig")),
                             e.if_only(
                                 e.not_(e.eq(x("opcode"), a.n(OP["invokestatic"]))),
@@ -1391,8 +1554,11 @@ def effect_function(e, L, a, top):
                                             a.match(
                                                 e.v("__recv"),
                                                 "__u",
-                                                [("uninit_this", a.vt("object", name=a.arg("cls_name")))],
-                                                a.vt("object", name=x("owner")),
+                                                [
+                                                    ("uninit_this", a.vt("object", name=a.arg("cls_name"))),
+                                                    ("uninit", a.vt("object", name=e.fld(e.v("__u"), "name"))),
+                                                ],
+                                                L.panic(e.s("<init> is invoked on an initialized value")),
                                             ),
                                         ),
                                     ),
@@ -1405,7 +1571,7 @@ def effect_function(e, L, a, top):
                     (
                         "indy",
                         e.seq(
-                            e.let("__sig", L.call("method_sig", x("desc"))),
+                            e.let("__sig", L.call("method_sig", a.arg("sigs"), x("desc"))),
                             L.call("pop_args", f, e.v("__sig")),
                             L.call("push_ret", f, e.v("__sig"), stats),
                         ),
@@ -1462,7 +1628,7 @@ def layout_functions(e, L, a, top):
                         ("local", e.if_else(a.gt(x("index"), a.n(255)), a.n(4), a.n(2))),
                         ("iinc", e.if_else(wide_iinc(), a.n(6), a.n(3))),
                         ("push", e.if_else(e.eq(x("opcode"), a.n(OP["bipush"])), a.n(2), a.n(3))),
-                        ("ldc", e.if_else(x("wide"), a.n(3), e.if_else(a.gt(x("index"), a.n(255)), a.n(3), a.n(2)))),
+                        ("ldc", e.if_else(x("ldc2"), a.n(3), e.if_else(a.gt(x("index"), a.n(255)), a.n(3), a.n(2)))),
                         ("field", a.n(3)),
                         ("invoke", e.if_else(e.eq(x("opcode"), a.n(OP["invokeinterface"])), a.n(5), a.n(3))),
                         ("type_op", a.n(3)),
@@ -1600,6 +1766,105 @@ def layout_functions(e, L, a, top):
             e.ret(lay),
         ),
     )
+
+    def marked(label, use):
+        """Panics when `label` (an expression) has no mark (`use`: how it is used)."""
+        return e.if_only(
+            a.lt(a.get(e.fld(lay, "label_index"), label), a.n(0)),
+            L.panic(e.s("label "), e.to_str(label), e.s(" is "), e.s(use), e.s(" but never marked")),
+        )
+
+    # the labels' use: every label jumped to, switched to or used by a handler is marked once, before the end of the
+    # code (as is every line), and a handler's range is not empty
+    L.func(
+        top,
+        "check_labels",
+        L.T("check_args"),
+        None,
+        e.seq(
+            e.let("__lay", a.arg("lay")),
+            e.let("__size", a.get(e.fld(lay, "size"), a.n(0))),
+            e.let("__seen", e.list_new(a.bool)),
+            L.for_range("__cs", "__k", a.arg("nlabels"), e.push(e.v("__seen"), L.false())),
+            e.let("__k", a.n(0)),
+            e.foreach(
+                a.arg("insns"),
+                "__insn",
+                e.seq(
+                    a.match(
+                        e.v("__insn"),
+                        "__x",
+                        [
+                            (
+                                "mark",
+                                e.seq(
+                                    e.if_only(
+                                        a.get(e.v("__seen"), x("label")),
+                                        L.panic(e.s("label "), e.to_str(x("label")), e.s(" is marked twice")),
+                                    ),
+                                    a.set_at(e.v("__seen"), x("label"), L.true()),
+                                    e.if_only(
+                                        e.eq(a.get(e.fld(lay, "offsets"), e.v("__k")), e.v("__size")),
+                                        L.panic(
+                                            e.s("label "),
+                                            e.to_str(x("label")),
+                                            e.s(" is marked after the last instruction"),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                            (
+                                "line",
+                                e.if_only(
+                                    e.eq(a.get(e.fld(lay, "offsets"), e.v("__k")), e.v("__size")),
+                                    L.panic(e.s("line "), e.to_str(x("line")), e.s(" is after the last instruction")),
+                                ),
+                            ),
+                            ("jump", marked(x("target"), "jumped to")),
+                            (
+                                "tswitch",
+                                e.seq(
+                                    marked(x("default"), "switched to"),
+                                    e.foreach(x("targets"), "__t", marked(e.v("__t"), "switched to")),
+                                ),
+                            ),
+                            (
+                                "lswitch",
+                                e.seq(
+                                    marked(x("default"), "switched to"),
+                                    e.foreach(x("targets"), "__t", marked(e.v("__t"), "switched to")),
+                                ),
+                            ),
+                        ],
+                        e.seq(),
+                    ),
+                    e.incr(e.v("__k")),
+                ),
+            ),
+            e.foreach(
+                a.arg("handlers"),
+                "__h",
+                e.seq(
+                    marked(e.fld(e.v("__h"), "start"), "a handler start"),
+                    marked(e.fld(e.v("__h"), "end"), "a handler end"),
+                    marked(e.fld(e.v("__h"), "handler"), "a handler"),
+                    e.if_only(
+                        a.ge(
+                            a.get(e.fld(lay, "label_pos"), e.fld(e.v("__h"), "start")),
+                            a.get(e.fld(lay, "label_pos"), e.fld(e.v("__h"), "end")),
+                        ),
+                        L.panic(
+                            e.s("the handler range from label "),
+                            e.to_str(e.fld(e.v("__h"), "start")),
+                            e.s(" to label "),
+                            e.to_str(e.fld(e.v("__h"), "end")),
+                            e.s(" is empty"),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
     out = e.v("__out")
 
     def u1(v):
@@ -1621,7 +1886,7 @@ def layout_functions(e, L, a, top):
     L.func(
         top,
         "emit",
-        e.tup(e.list_type(L.UT("ainsn")), L.T("layout")),
+        e.tup(e.list_type(L.UT("ainsn")), L.T("layout"), e.map_type(a.str, L.T("sig"))),
         a.bytes,
         e.seq(
             e.let("__out", e.list_new(a.ub)),
@@ -1663,7 +1928,7 @@ def layout_functions(e, L, a, top):
                             (
                                 "ldc",
                                 e.if_else(
-                                    x("wide"),
+                                    x("ldc2"),
                                     e.seq(u1(a.n(OP["ldc2_w"])), u2(x("index"))),
                                     e.if_else(
                                         a.gt(x("index"), a.n(255)),
@@ -1681,7 +1946,12 @@ def layout_functions(e, L, a, top):
                                     e.if_only(
                                         e.eq(x("opcode"), a.n(OP["invokeinterface"])),
                                         e.seq(
-                                            u1(a.add(L.call("arg_slots", L.call("method_sig", x("desc"))), a.n(1))),
+                                            u1(
+                                                a.add(
+                                                    L.call("arg_slots", L.call("method_sig", a.argn(2), x("desc"))),
+                                                    a.n(1),
+                                                )
+                                            ),
                                             u1(a.n(0)),
                                         ),
                                     ),
@@ -1789,7 +2059,7 @@ def analyze_function(e, L, a, top):
                 a.lt(sv, e.v("__n")),
                 e.if_else(
                     a.get(e.fld(flow, "has"), sv),
-                    e.if_only(L.call("frame_merge", a.get(e.fld(flow, "frames"), sv), f), enqueue(sv)),
+                    e.if_only(L.call("frame_merge", a.get(e.fld(flow, "frames"), sv), f, a.arg("supers")), enqueue(sv)),
                     e.seq(
                         a.set_at(e.fld(flow, "frames"), sv, L.call("frame_copy", f)),
                         a.set_at(e.fld(flow, "has"), sv, L.true()),
@@ -1874,7 +2144,7 @@ def analyze_function(e, L, a, top):
             ),
             e.foreach(a.arg("handlers"), "__h", mark_targets(e.fld(e.v("__h"), "handler"))),
             # the entry frame
-            e.let("__sig", L.call("method_sig", a.arg("desc"))),
+            e.let("__sig", L.call("method_sig", a.arg("sigs"), a.arg("desc"))),
             e.let("__init", L.call("frame_copy", e.v("__empty"))),
             e.if_only(
                 e.not_(a.arg("is_static")),
@@ -1946,6 +2216,7 @@ def analyze_function(e, L, a, top):
                         p("offset", a.get(e.fld(lay, "offsets"), e.v("__i"))),
                         p("cls_name", a.arg("cls_name")),
                         p("stats", a.arg("stats")),
+                        p("sigs", a.arg("sigs")),
                     ),
                 ),
                 # successors
@@ -2026,47 +2297,45 @@ def analyze_function(e, L, a, top):
                                 a.us_of(L.call("p_class", a.argn(1), e.fld(e.v("__v"), "name"))),
                             ),
                         ),
-                        ("second", L.panic(e.s("a second slot is not a verification type"))),
                     ],
                     None,
                 )
             )
         ),
     )
-    # the StackMapTable frames: a full frame at every target
+    # the StackMapTable frames: a full frame at every target, from the first real instruction at its offset
     lay2 = e.v("__lay")
     L.func(
         top,
         "frames_of",
-        e.tup(L.T("flow"), L.T("layout"), L.T("pstate")),
+        e.tup(L.T("flow"), L.T("layout"), e.list_type(L.UT("ainsn")), L.T("pstate")),
         e.list_type(a.cf_sig("Frame")),
         e.seq(
             e.let("__flow", a.argn(0)),
             e.let("__lay", a.argn(1)),
             e.let("__out", e.list_new(a.cf_t("Frame"))),
             e.let("__prev", a.n(-1)),
+            e.let("__pending", L.false()),
             L.for_range(
                 "__fr",
                 "__i",
                 a.length(e.fld(flow, "frames")),
+                e.if_only(a.get(e.fld(flow, "targets"), e.v("__i")), a.set(e.v("__pending"), L.true())),
                 e.if_only(
-                    a.get(e.fld(flow, "targets"), e.v("__i")),
+                    a.match(a.get(a.argn(2), e.v("__i")), "__x", [("mark", L.false()), ("line", L.false())], L.true()),
                     e.seq(
                         e.let("__off", a.get(e.fld(lay2, "offsets"), e.v("__i"))),
                         e.if_only(
-                            e.if_else(
-                                a.lt(e.v("__off"), a.get(e.fld(lay2, "size"), a.n(0))),
-                                e.not_(e.eq(e.v("__off"), e.v("__prev"))),
-                                L.false(),
-                            ),
+                            e.not_(a.get(e.fld(flow, "has"), e.v("__i"))),
+                            L.panic(e.s("unreachable code at offset "), e.to_str(e.v("__off"))),
+                        ),
+                        e.if_only(
+                            e.v("__pending"),
                             e.seq(
-                                e.if_only(
-                                    e.not_(a.get(e.fld(flow, "has"), e.v("__i"))),
-                                    L.panic(e.s("unreachable code at offset "), e.to_str(e.v("__off"))),
-                                ),
+                                a.set(e.v("__pending"), L.false()),
                                 e.let("__f", a.get(e.fld(flow, "frames"), e.v("__i"))),
                                 e.let("__locals", e.list_new(a.cf_t("VerificationType"))),
-                                # locals up to the last one that is not top; a second slot is implied
+                                # locals up to the last one that is not top; a wide local's second slot is implied
                                 e.let("__last", a.n(-1)),
                                 L.for_range(
                                     "__fl",
@@ -2077,15 +2346,13 @@ def analyze_function(e, L, a, top):
                                         a.set(e.v("__last"), e.v("__k")),
                                     ),
                                 ),
-                                L.for_range(
+                                e.let("__k", a.n(0)),
+                                L.while_(
                                     "__fl2",
-                                    "__k",
-                                    a.add(e.v("__last"), a.n(1)),
+                                    a.le(e.v("__k"), e.v("__last")),
                                     e.let("__t", a.get(e.fld(e.v("__f"), "locals"), e.v("__k"))),
-                                    e.if_only(
-                                        e.not_(a.is_tag(e.v("__t"), "vt", "second")),
-                                        e.push(e.v("__locals"), L.call("vtype_of", e.v("__t"), a.argn(2))),
-                                    ),
+                                    e.push(e.v("__locals"), L.call("vtype_of", e.v("__t"), a.argn(3))),
+                                    a.set(e.v("__k"), a.add(e.v("__k"), L.call("vt_width", e.v("__t")))),
                                 ),
                                 e.let("__stack", e.list_new(a.cf_t("VerificationType"))),
                                 L.for_range(
@@ -2094,7 +2361,7 @@ def analyze_function(e, L, a, top):
                                     a.height(e.v("__f")),
                                     e.push(
                                         e.v("__stack"),
-                                        L.call("vtype_of", a.get(e.fld(e.v("__f"), "stack"), e.v("__k")), a.argn(2)),
+                                        L.call("vtype_of", a.get(e.fld(e.v("__f"), "stack"), e.v("__k")), a.argn(3)),
                                     ),
                                 ),
                                 e.push(
@@ -2135,9 +2402,9 @@ def analyze_function(e, L, a, top):
 # --- the method and class builder objects ---
 
 
-def _attr(e, a, name, body_value):
+def _attr(e, L, a, name, body_value):
     """An Attribute from a typed body, through the class file library (the pool holds the name: `bytes` interns the
-    attribute names first)."""
+    attribute names first); the codec's refusal becomes the assembler's error."""
     union = e.mb.as_(
         e.call(
             a.cf("attr", "bodies", name, "variant"),
@@ -2145,10 +2412,30 @@ def _attr(e, a, name, body_value):
         ),
         a.cf("attr", "body_type"),
     )
-    return e.call(a.cf("attr", "attr_encode"), e.tup(e.fld(e.v("__pool"), "entries"), union))
+    return e.mb.try_catch_finally(
+        e.call(a.cf("attr", "attr_encode"), e.tup(e.fld(e.v("__pool"), "entries"), union)),
+        (
+            "__ae",
+            a.cf("error_type"),
+            e.mb.throw_(
+                L.mk(
+                    "error",
+                    p(
+                        "message",
+                        e.cat(
+                            e.s("attribute " + name + ": "),
+                            e.call(e.lower(e.fld(e.v("ibd"), "error", "text")), e.v("__ae")),
+                        ),
+                    ),
+                )
+            ),
+        ),
+        None,
+    )
 
 
 def method_object(e, L, a, top):
+    sigs_t = e.map_type(a.str, L.T("sig"))
     inner_t = e.rec(
         p("name", a.str),
         p("desc", a.str),
@@ -2156,8 +2443,11 @@ def method_object(e, L, a, top):
         p("insns", e.list_type(L.UT("ainsn"))),
         p("nlabels", a.ints),
         p("handlers", e.list_type(L.T("handler"))),
+        p("throws", e.list_type(a.str)),
         p("pool", L.T("pstate")),
         p("cls_name", a.str),
+        p("supers", e.map_type(a.str, a.str)),
+        p("sigs", sigs_t),
         p("bsms", e.list_type(L.T("bsm_entry"))),
         p("bsm_keys", e.map_type(a.str, a.int_box)),
     )
@@ -2175,6 +2465,13 @@ def method_object(e, L, a, top):
     def pool(name, *args):
         return L.call("p_" + name, a.inner("pool"), *args)
 
+    def family(opcode, names, what):
+        """Panics unless `opcode` is one of the mnemonics `names` (`what`: the call)."""
+        return e.if_only(
+            e.not_(int_switch(e, opcode, {OP[n]: L.true() for n in names}, L.false())),
+            L.panic(e.s("opcode "), e.to_str(opcode), e.s(" is not "), e.s(what)),
+        )
+
     method(
         "label",
         e.tup(),
@@ -2187,8 +2484,18 @@ def method_object(e, L, a, top):
     )
     method("mark", a.int, None, emit("mark", label=a.arg()))
     method("line", a.int, None, emit("line", line=a.arg()))
+    method("throws", a.str, None, e.push(a.inner("throws"), a.arg()))
     method("op", a.int, None, emit("op", opcode=a.arg()))
-    method("local", e.tup(a.int, a.int), None, emit("local", opcode=a.argn(0), index=a.argn(1)))
+    method(
+        "local",
+        e.tup(a.int, a.int),
+        None,
+        e.seq(
+            e.if_only(e.eq(a.argn(0), a.n(OP["ret"])), L.panic(e.s("ret is not supported"))),
+            family(a.argn(0), [n for n, _ in opcodes.WIDE_OPS if n not in ("ret", "iinc")], "a local variable opcode"),
+            emit("local", opcode=a.argn(0), index=a.argn(1)),
+        ),
+    )
     method("iinc", e.tup(a.int, a.int), None, emit("iinc", index=a.argn(0), delta=a.argn(1)))
 
     def between(v, lo, hi):
@@ -2207,25 +2514,25 @@ def method_object(e, L, a, top):
                 e.if_else(
                     between(a.arg(), -32768, 32767),
                     emit("push", opcode=a.n(OP["sipush"]), value=a.arg()),
-                    emit("ldc", index=pool("int", a.arg()), wide=L.false(), ty=a.vt("int")),
+                    emit("ldc", index=pool("int", a.arg()), ldc2=L.false(), ty=a.vt("int")),
                 ),
             ),
         ),
     )
-    method("push_long", a.long, None, emit("ldc", index=pool("long", a.arg()), wide=L.true(), ty=a.vt("long")))
-    method("push_float", a.ui, None, emit("ldc", index=pool("float", a.arg()), wide=L.false(), ty=a.vt("float")))
-    method("push_double", a.ul, None, emit("ldc", index=pool("double", a.arg()), wide=L.true(), ty=a.vt("double")))
+    method("push_long", a.long, None, emit("ldc", index=pool("long", a.arg()), ldc2=L.true(), ty=a.vt("long")))
+    method("push_float", a.ui, None, emit("ldc", index=pool("float", a.arg()), ldc2=L.false(), ty=a.vt("float")))
+    method("push_double", a.ul, None, emit("ldc", index=pool("double", a.arg()), ldc2=L.true(), ty=a.vt("double")))
     method(
         "push_string",
         a.str,
         None,
-        emit("ldc", index=pool("string", a.arg()), wide=L.false(), ty=a.vt("object", name=e.s("java/lang/String"))),
+        emit("ldc", index=pool("string", a.arg()), ldc2=L.false(), ty=a.vt("object", name=e.s("java/lang/String"))),
     )
     method(
         "push_class",
         a.str,
         None,
-        emit("ldc", index=pool("class", a.arg()), wide=L.false(), ty=a.vt("object", name=e.s("java/lang/Class"))),
+        emit("ldc", index=pool("class", a.arg()), ldc2=L.false(), ty=a.vt("object", name=e.s("java/lang/Class"))),
     )
     method(
         "ldc",
@@ -2234,7 +2541,7 @@ def method_object(e, L, a, top):
         emit(
             "ldc",
             index=pool("const", a.arg()),
-            wide=a.match(a.arg(), "__c", [("long", L.true()), ("double", L.true())], L.false()),
+            ldc2=a.match(a.arg(), "__c", [("long", L.true()), ("double", L.true())], L.false()),
             ty=a.match(
                 a.arg(),
                 "__c",
@@ -2256,20 +2563,29 @@ def method_object(e, L, a, top):
         "field",
         e.tup(a.int, a.str, a.str, a.str),
         None,
-        emit("field", opcode=a.argn(0), index=pool("field_ref", a.argn(1), a.argn(2), a.argn(3)), desc=a.argn(3)),
+        e.seq(
+            family(a.argn(0), ["getstatic", "putstatic", "getfield", "putfield"], "a field opcode"),
+            emit("field", opcode=a.argn(0), index=pool("field_ref", a.argn(1), a.argn(2), a.argn(3)), desc=a.argn(3)),
+        ),
     )
     method(
         "invoke",
         e.tup(a.int, a.str, a.str, a.str, a.bool),
         None,
-        emit(
-            "invoke",
-            opcode=a.argn(0),
-            index=pool("method_ref", a.argn(1), a.argn(2), a.argn(3), a.argn(4)),
-            owner=a.argn(1),
-            name=a.argn(2),
-            desc=a.argn(3),
-            itf=a.argn(4),
+        e.seq(
+            family(
+                a.argn(0), ["invokevirtual", "invokespecial", "invokestatic", "invokeinterface"], "an invoke opcode"
+            ),
+            e.let("__itf", e.if_else(e.eq(a.argn(0), a.n(OP["invokeinterface"])), L.true(), a.argn(4))),
+            emit(
+                "invoke",
+                opcode=a.argn(0),
+                index=pool("method_ref", a.argn(1), a.argn(2), a.argn(3), e.v("__itf")),
+                owner=a.argn(1),
+                name=a.argn(2),
+                desc=a.argn(3),
+                itf=e.v("__itf"),
+            ),
         ),
     )
     method(
@@ -2311,14 +2627,23 @@ def method_object(e, L, a, top):
         "type_op",
         e.tup(a.int, a.str),
         None,
-        emit("type_op", opcode=a.argn(0), index=pool("class", a.argn(1)), name=a.argn(1)),
+        e.seq(
+            family(a.argn(0), ["new", "anewarray", "checkcast", "instanceof"], "a type opcode"),
+            emit("type_op", opcode=a.argn(0), index=pool("class", a.argn(1)), name=a.argn(1)),
+        ),
     )
     method("newarray", a.int, None, emit("newarray", atype=a.arg()))
     method(
         "multianewarray",
         e.tup(a.str, a.int),
         None,
-        emit("multi", index=pool("class", a.argn(0)), name=a.argn(0), dims=a.argn(1)),
+        e.seq(
+            e.if_only(
+                e.if_else(a.lt(a.argn(1), a.n(1)), L.true(), a.gt(a.argn(1), a.n(255))),
+                L.panic(e.s("multianewarray: "), e.to_str(a.argn(1)), e.s(" dimensions (1 to 255)")),
+            ),
+            emit("multi", index=pool("class", a.argn(0)), name=a.argn(0), dims=a.argn(1)),
+        ),
     )
     method(
         "jump",
@@ -2326,6 +2651,11 @@ def method_object(e, L, a, top):
         None,
         e.seq(
             e.if_only(e.eq(a.argn(0), a.n(OP["jsr"])), L.panic(e.s("jsr is not supported"))),
+            family(
+                a.argn(0),
+                ["goto", *[n for n, op, _ in opcodes.OPCODES if op in asm_tables.COND_JUMPS]],
+                "a jump opcode",
+            ),
             emit("jump", opcode=a.argn(0), target=a.argn(1)),
         ),
     )
@@ -2352,6 +2682,15 @@ def method_object(e, L, a, top):
                 e.not_(e.eq(a.length(a.arg("targets")), a.length(a.arg("matches")))),
                 L.panic(e.s("lookupswitch: one target per match")),
             ),
+            L.for_range(
+                "__lm",
+                "__k",
+                a.sub(a.length(a.arg("matches")), a.n(1)),
+                e.if_only(
+                    a.ge(a.get(a.arg("matches"), e.v("__k")), a.get(a.arg("matches"), a.add(e.v("__k"), a.n(1)))),
+                    L.panic(e.s("lookupswitch: the matches must be strictly increasing")),
+                ),
+            ),
             emit("lswitch", default=a.arg("default"), matches=a.arg("matches"), targets=a.arg("targets")),
         ),
     )
@@ -2364,16 +2703,64 @@ def method_object(e, L, a, top):
     for name, field in [("name", "name"), ("desc", "desc")]:
         method(name, e.tup(), a.str, e.seq(e.ret(a.inner(field))))
     method("flags", e.tup(), a.int, e.seq(e.ret(a.inner("flags"))))
+    method("throws_list", e.tup(), e.list_type(a.str), e.seq(e.ret(a.inner("throws"))))
+    method("insn_count", e.tup(), a.int, e.seq(e.ret(a.length(a.inner("insns")))))
+
+    def fail(*parts):
+        return e.mb.throw_(L.mk("error", p("message", e.cat(e.s("method "), a.inner("name"), e.s(": "), *parts))))
+
+    def limit(v, what, max_=U16_MAX):
+        return e.if_only(a.gt(v, a.n(max_)), fail(e.s(what), e.s(" "), e.to_str(v), e.s(" exceeds "), e.s(str(max_))))
+
+    def x(*fs):
+        return e.fld(e.v("__x"), *fs)
+
     # the Code attribute body: layout, bytes, frames
     lay = e.v("__lay")
     method(
         "code",
         e.tup(),
-        a.cf_sig("CodeAttr"),
+        a.cf_sig("AttrCode"),
         e.seq(
             e.let("__pool", a.inner("pool")),
+            e.if_only(e.eq(a.length(a.inner("insns")), a.n(0)), L.panic(e.s("a method without instructions"))),
             e.let("__lay", L.call("layout", a.inner("insns"), a.get(a.inner("nlabels"), a.n(0)))),
-            e.let("__code", L.call("emit", a.inner("insns"), e.v("__lay"))),
+            L.call(
+                "check_labels",
+                L.mk(
+                    "check_args",
+                    p("insns", a.inner("insns")),
+                    p("lay", e.v("__lay")),
+                    p("handlers", a.inner("handlers")),
+                    p("nlabels", a.get(a.inner("nlabels"), a.n(0))),
+                ),
+            ),
+            limit(a.get(e.fld(lay, "size"), a.n(0)), "the code length"),
+            limit(a.length(a.inner("handlers")), "the exception table length"),
+            e.foreach(
+                a.inner("insns"),
+                "__insn",
+                a.match(
+                    e.v("__insn"),
+                    "__x",
+                    [
+                        ("local", limit(x("index"), "local index")),
+                        (
+                            "iinc",
+                            e.seq(
+                                limit(x("index"), "local index"),
+                                e.if_only(
+                                    e.if_else(a.lt(x("delta"), a.n(-32768)), L.true(), a.gt(x("delta"), a.n(32767))),
+                                    fail(e.s("iinc delta "), e.to_str(x("delta")), e.s(" exceeds 16 bits")),
+                                ),
+                            ),
+                        ),
+                        ("line", limit(x("line"), "line number")),
+                    ],
+                    e.seq(),
+                ),
+            ),
+            e.let("__code", L.call("emit", a.inner("insns"), e.v("__lay"), a.inner("sigs"))),
             e.let("__stats", e.list_new(a.int, a.n(0), a.n(0))),
             e.let(
                 "__flow",
@@ -2389,17 +2776,25 @@ def method_object(e, L, a, top):
                         p("is_init", e.eq(a.inner("name"), e.s("<init>"))),
                         p("cls_name", a.inner("cls_name")),
                         p("stats", e.v("__stats")),
+                        p("supers", a.inner("supers")),
+                        p("sigs", a.inner("sigs")),
                     ),
                 ),
             ),
-            e.let("__frames", L.call("frames_of", e.v("__flow"), e.v("__lay"), e.v("__pool"))),
+            limit(a.get(e.v("__stats"), a.n(0)), "max_stack"),
+            limit(a.get(e.v("__stats"), a.n(1)), "max_locals"),
+            e.let("__frames", L.call("frames_of", e.v("__flow"), e.v("__lay"), a.inner("insns"), e.v("__pool"))),
             e.let("__attrs", e.list_new(a.cf_t("Attribute"))),
             e.if_only(
                 a.gt(a.length(e.v("__frames")), a.n(0)),
                 e.push(
                     e.v("__attrs"),
                     _attr(
-                        e, a, "StackMapTable", e.mb.as_(e.rec(p("entries", e.v("__frames"))), a.cf_t("StackMapTable"))
+                        e,
+                        L,
+                        a,
+                        "StackMapTable",
+                        e.mb.as_(e.rec(p("entries", e.v("__frames"))), a.cf_t("StackMapTable")),
                     ),
                 ),
             ),
@@ -2432,12 +2827,17 @@ def method_object(e, L, a, top):
                     e.incr(e.v("__k")),
                 ),
             ),
+            limit(a.length(e.v("__lines")), "the line number table length"),
             e.if_only(
                 a.gt(a.length(e.v("__lines")), a.n(0)),
                 e.push(
                     e.v("__attrs"),
                     _attr(
-                        e, a, "LineNumberTable", e.mb.as_(e.rec(p("lines", e.v("__lines"))), a.cf_t("LineNumberTable"))
+                        e,
+                        L,
+                        a,
+                        "LineNumberTable",
+                        e.mb.as_(e.rec(p("lines", e.v("__lines"))), a.cf_t("LineNumberTable")),
                     ),
                 ),
             ),
@@ -2478,28 +2878,32 @@ def method_object(e, L, a, top):
                         p("exception_table", e.v("__handlers")),
                         p("attributes", e.v("__attrs")),
                     ),
-                    a.cf_t("CodeAttr"),
+                    a.cf_t("AttrCode"),
                 )
             ),
         ),
-        e.fld(e.v("cf"), "error_type"),
+        L.T("error"),
     )
 
 
 def class_object(e, L, a, top):
     method_t = e.fld(e.v("ob_method"), "type")
+    sigs_t = e.map_type(a.str, L.T("sig"))
     inner_t = e.rec(
         p("name", a.str),
         p("super_name", a.str),
         p("interfaces", e.list_type(a.str)),
         p("flags", a.int),
         p("major", a.int),
+        p("supers", e.map_type(a.str, a.str)),
+        p("sigs", sigs_t),
         p("pool", L.T("pstate")),
         p("fields", e.list_type(L.T("fdef"))),
         p("methods", e.list_type(method_t)),
         p("bsms", e.list_type(L.T("bsm_entry"))),
         p("bsm_keys", e.map_type(a.str, a.int_box)),
         p("source", e.list_type(a.str)),
+        p("permitted", e.list_type(a.str)),
     )
     top.append(e.let("ob_cls", e.def_object(e.v("d"), QUAL + ".class")))
     top.append(e.object_impl(e.v("ob_cls"), inner_t))
@@ -2538,8 +2942,11 @@ def class_object(e, L, a, top):
                         p("insns", e.list_new(e.lower(L.UT("ainsn")))),
                         p("nlabels", e.list_new(a.int, a.n(0))),
                         p("handlers", e.list_new(L.rt("handler"))),
+                        p("throws", e.list_new(a.str)),
                         p("pool", a.inner("pool")),
                         p("cls_name", a.inner("name")),
+                        p("supers", a.inner("supers")),
+                        p("sigs", a.inner("sigs")),
                         p("bsms", a.inner("bsms")),
                         p("bsm_keys", a.inner("bsm_keys")),
                     ),
@@ -2551,6 +2958,9 @@ def class_object(e, L, a, top):
     )
     # the source file name: a list of at most one (the inner record's fields are set as places)
     method("source", a.str, None, e.push(a.inner("source"), a.arg()))
+    method("permitted", a.str, None, e.push(a.inner("permitted"), a.arg()))
+    # the slots the pool occupies (its count in the class file is one more)
+    method("pool_slots", e.tup(), a.int, e.seq(e.ret(a.sub(a.get(e.fld(a.inner("pool"), "slots"), a.n(0)), a.n(1)))))
 
     def pool(name, *args):
         return L.call("p_" + name, e.v("__pool"), *args)
@@ -2566,6 +2976,19 @@ def class_object(e, L, a, top):
             a.cf_t("Member"),
         )
 
+    def fail(*parts):
+        return e.mb.throw_(L.mk("error", p("message", e.cat(e.s("class "), a.inner("name"), e.s(": "), *parts))))
+
+    def limit(v, what, max_=U16_MAX):
+        return e.if_only(a.gt(v, a.n(max_)), fail(e.s(what), e.s(" "), e.to_str(v), e.s(" exceeds "), e.s(str(max_))))
+
+    def u16s(label, names):
+        """A list of class pool indices (u16) of the class names `names`."""
+        return [
+            e.let(label, e.list_new(a.us)),
+            e.foreach(names, "__nm", e.push(e.v(label), a.us_of(pool("class", e.v("__nm"))))),
+        ]
+
     method(
         "bytes",
         e.tup(),
@@ -2573,35 +2996,70 @@ def class_object(e, L, a, top):
         e.seq(
             e.let("__pool", a.inner("pool")),
             *[e.let("__an" + str(i), pool("utf8", e.s(name))) for i, name in enumerate(ATTR_NAMES)],
+            limit(a.length(a.inner("methods")), "the method count"),
+            limit(a.length(a.inner("fields")), "the field count"),
+            limit(a.length(a.inner("interfaces")), "the interface count"),
             e.let("__methods", e.list_new(a.cf_t("Member"))),
             e.foreach(
                 a.inner("methods"),
                 "__m",
                 e.seq(
                     e.let("__attrs", e.list_new(a.cf_t("Attribute"))),
-                    # an abstract (or native) method has no code
-                    e.if_only(
-                        e.eq(
-                            a.band(
-                                e.call_m(e.v("__m"), "flags", e.tup()),
-                                a.n(asm_tables.ACCESS["abstract"] | asm_tables.ACCESS["native"]),
+                    e.let("__mflags", e.call_m(e.v("__m"), "flags", e.tup())),
+                    e.let("__mname", e.call_m(e.v("__m"), "name", e.tup())),
+                    e.let("__mdesc", e.call_m(e.v("__m"), "desc", e.tup())),
+                    e.let(
+                        "__pslots",
+                        a.add(
+                            L.call("arg_slots", L.call("method_sig", a.inner("sigs"), e.v("__mdesc"))),
+                            e.if_else(
+                                e.eq(a.band(e.v("__mflags"), a.n(asm_tables.ACCESS["static"])), a.n(0)), a.n(1), a.n(0)
                             ),
+                        ),
+                    ),
+                    e.if_only(
+                        a.gt(e.v("__pslots"), a.n(255)),
+                        fail(
+                            e.s("method "),
+                            e.v("__mname"),
+                            e.s(" takes "),
+                            e.to_str(e.v("__pslots")),
+                            e.s(" parameter slots, more than 255"),
+                        ),
+                    ),
+                    # an abstract (or native) method has no code
+                    e.if_else(
+                        e.eq(
+                            a.band(e.v("__mflags"), a.n(asm_tables.ACCESS["abstract"] | asm_tables.ACCESS["native"])),
                             a.n(0),
                         ),
                         e.seq(
                             e.let("__code", e.call_m(e.v("__m"), "code", e.tup())),
-                            e.push(e.v("__attrs"), _attr(e, a, "Code", e.v("__code"))),
+                            e.push(e.v("__attrs"), _attr(e, L, a, "Code", e.v("__code"))),
+                        ),
+                        e.if_only(
+                            a.gt(e.call_m(e.v("__m"), "insn_count", e.tup()), a.n(0)),
+                            L.panic(e.s("the abstract or native method "), e.v("__mname"), e.s(" has instructions")),
                         ),
                     ),
-                    e.push(
-                        e.v("__methods"),
-                        member(
-                            e.call_m(e.v("__m"), "name", e.tup()),
-                            e.call_m(e.v("__m"), "desc", e.tup()),
-                            e.call_m(e.v("__m"), "flags", e.tup()),
-                            e.v("__attrs"),
+                    e.let("__throws", e.call_m(e.v("__m"), "throws_list", e.tup())),
+                    e.if_only(
+                        a.gt(a.length(e.v("__throws")), a.n(0)),
+                        e.seq(
+                            *u16s("__tl", e.v("__throws")),
+                            e.push(
+                                e.v("__attrs"),
+                                _attr(
+                                    e,
+                                    L,
+                                    a,
+                                    "Exceptions",
+                                    e.mb.as_(e.rec(p("exceptions", e.v("__tl"))), a.cf_t("Exceptions")),
+                                ),
+                            ),
                         ),
                     ),
+                    e.push(e.v("__methods"), member(e.v("__mname"), e.v("__mdesc"), e.v("__mflags"), e.v("__attrs"))),
                 ),
             ),
             e.let("__fields", e.list_new(a.cf_t("Member"))),
@@ -2645,6 +3103,7 @@ def class_object(e, L, a, top):
                         e.v("__cattrs"),
                         _attr(
                             e,
+                            L,
                             a,
                             "BootstrapMethods",
                             e.mb.as_(e.rec(p("methods", e.v("__bl"))), a.cf_t("BootstrapMethods")),
@@ -2659,6 +3118,7 @@ def class_object(e, L, a, top):
                     e.v("__cattrs"),
                     _attr(
                         e,
+                        L,
                         a,
                         "SourceFile",
                         e.mb.as_(
@@ -2667,32 +3127,63 @@ def class_object(e, L, a, top):
                     ),
                 ),
             ),
+            e.if_only(
+                a.gt(a.length(a.inner("permitted")), a.n(0)),
+                e.seq(
+                    *u16s("__pl", a.inner("permitted")),
+                    e.push(
+                        e.v("__cattrs"),
+                        _attr(
+                            e,
+                            L,
+                            a,
+                            "PermittedSubclasses",
+                            e.mb.as_(e.rec(p("classes", e.v("__pl"))), a.cf_t("PermittedSubclasses")),
+                        ),
+                    ),
+                ),
+            ),
             e.let("__this", pool("class", a.inner("name"))),
             e.let("__super", pool("class", a.inner("super_name"))),
-            e.let("__ifaces", e.list_new(a.us)),
-            e.foreach(a.inner("interfaces"), "__if", e.push(e.v("__ifaces"), a.us_of(pool("class", e.v("__if"))))),
+            *u16s("__ifaces", a.inner("interfaces")),
+            limit(
+                a.sub(a.get(e.fld(e.v("__pool"), "slots"), a.n(0)), a.n(1)),
+                "the constant pool slot count",
+                POOL_SLOTS_MAX,
+            ),
             e.ret(
-                e.call(
-                    a.cf("write_class"),
-                    e.mb.as_(
-                        e.rec(
-                            p("minor", a.us_of(a.n(0))),
-                            p("major", a.us_of(a.inner("major"))),
-                            p("constant_pool", e.fld(e.v("__pool"), "entries")),
-                            p("access_flags", a.us_of(a.inner("flags"))),
-                            p("this_class", a.us_of(e.v("__this"))),
-                            p("super_class", a.us_of(e.v("__super"))),
-                            p("interfaces", e.v("__ifaces")),
-                            p("fields", e.v("__fields")),
-                            p("methods", e.v("__methods")),
-                            p("attributes", e.v("__cattrs")),
+                e.mb.try_catch_finally(
+                    e.call(
+                        a.cf("write_class"),
+                        e.mb.as_(
+                            e.rec(
+                                p("minor", a.us_of(a.n(0))),
+                                p("major", a.us_of(a.inner("major"))),
+                                p("constant_pool", e.fld(e.v("__pool"), "entries")),
+                                p("access_flags", a.us_of(a.inner("flags"))),
+                                p("this_class", a.us_of(e.v("__this"))),
+                                p("super_class", a.us_of(e.v("__super"))),
+                                p("interfaces", e.v("__ifaces")),
+                                p("fields", e.v("__fields")),
+                                p("methods", e.v("__methods")),
+                                p("attributes", e.v("__cattrs")),
+                            ),
+                            a.cf_t("ClassFile"),
                         ),
-                        a.cf_t("ClassFile"),
                     ),
+                    (
+                        "__ce",
+                        a.cf("error_type"),
+                        fail(
+                            e.s("class file codec: "),
+                            e.call(e.lower(e.fld(e.v("ibd"), "error", "text")), e.v("__ce")),
+                        ),
+                    ),
+                    None,
                 )
             ),
         ),
-        e.fld(e.v("cf"), "error_type"),
+        L.T("error"),
     )
 
 
@@ -2704,6 +3195,10 @@ def top_functions(e, L, a, top):
         L.T("class_args"),
         e.fld(e.v("ob_cls"), "type"),
         e.seq(
+            e.if_only(
+                a.lt(a.arg("major"), a.n(50)),
+                L.panic(e.s("class version "), e.to_str(a.arg("major")), e.s(" is below 50 (unsupported)")),
+            ),
             e.ret(
                 e.call(
                     e.lower(e.fld(e.v("ob_cls"), "new")),
@@ -2713,15 +3208,18 @@ def top_functions(e, L, a, top):
                         p("interfaces", a.arg("interfaces")),
                         p("flags", a.arg("flags")),
                         p("major", a.arg("major")),
+                        p("supers", a.arg("supers")),
+                        p("sigs", e.map_new(a.str, L.rt("sig"))),
                         p("pool", pool_new(e, L, a)),
                         p("fields", e.list_new(L.rt("fdef"))),
                         p("methods", e.list_new(e.lower(e.fld(e.v("ob_method"), "type")))),
                         p("bsms", e.list_new(L.rt("bsm_entry"))),
                         p("bsm_keys", e.map_new(a.str, a.int_box)),
                         p("source", e.list_new(a.str)),
+                        p("permitted", e.list_new(a.str)),
                     ),
                 )
-            )
+            ),
         ),
     )
     for kind, fields in CONST_KINDS.items():
@@ -2747,6 +3245,7 @@ def top_functions(e, L, a, top):
 def module(e):
     top = [
         e.let("cf", e.import_local("cf", classfile.FILE)),
+        e.let("ibd", e.import_local("ibd", inarybay_dynamic.FILE)),
         e.let("d", e.define()),
         e.option_type_let(),
     ]
@@ -2778,7 +3277,7 @@ def module(e):
                 p("class_type", e.fld(e.v("ob_cls"), "type")),
                 p("method_type", e.fld(e.v("ob_method"), "type")),
                 p("const_type", L.UT("const")),
-                p("error_type", e.fld(e.v("cf"), "error_type")),
+                p("error_type", L.T("error")),
                 *[p(name + "_type", L.T(name)) for name in arg_types],
             )
         )

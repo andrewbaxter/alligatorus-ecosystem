@@ -2,13 +2,16 @@
 declarations (java_decls.py), its hooks (java_hooks.py) and its module (java.py). See java.py.
 
 Code is a list of symbolic JVM instructions (`vinsn`: opcodes with their operands, labels as ints, members by
-name and descriptor), replayed into a jvm-asm.atz method builder when a class is assembled (`h_class_bytes`). Every
-value lives in a local: an operation loads its operands, runs, and stores its result into a fresh local, so the
-operand stack is empty between statements and control flow never crosses a non-empty stack; a `vval` names a
-value's type and where it is (`vsrc`: a local, a constant, a static field, an instance field of an object in a
-local). A function compiles in a `vmod`, a builder of its own (locals, labels, the landings' locals, the units and
-dependency cells it uses); a compiled function is a `vunit`: a class (its bytes) holding one static method `call`,
-with the builder's items as its needs (`vneeds`, gathered transitively when the application assembles)."""
+name and descriptor, function symbols by name), replayed into a jvm-asm.atz method builder when the application
+assembles its classes (`h_class_bytes`). Every value lives in a local: an operation loads its operands, runs, and
+stores its result into a fresh local, so the operand stack is empty between statements and control flow never
+crosses a non-empty stack; a `vval` names a value's type and where it is (`vsrc`: a local, a constant, a static
+field, an instance field of an object in a local, an element of an array in a local, a function symbol or a JDK
+static method: a `MethodHandle` constant when loaded). A function compiles in a `vmod`, a builder of its own
+(locals, labels, the landings' locals and classes, the units and dependency cells it uses); a compiled function is
+a `vunit` whose spec is a method (`fn`), a declared type's class a `vunit` whose spec is a class (`cls`); every
+unit carries the builder's items as its needs (`vneeds`, gathered transitively when the application assembles) and
+the location its assembly errors are reported at."""
 
 from .. import target_mb as tm
 from ..eco_mb import p
@@ -43,7 +46,7 @@ from ..target_mb import (
 from . import asm as asm_mod
 from . import jar as jar_mod
 from .asm import A
-from .asm_tables import ACCESS, OP
+from .asm_tables import ARRAY_TYPES, HANDLE_KINDS, OP
 
 TARGET = "java"
 MAJOR = 65  # Java 21
@@ -72,21 +75,39 @@ RETURN_OPS = {
     SORT_REF: OP["areturn"],
     SORT_VOID: OP["return"],
 }
-# boxing by descriptor: the box class and its unboxing method
-BOXES = {
-    "Z": ("java/lang/Boolean", "booleanValue"),
-    "B": ("java/lang/Byte", "byteValue"),
-    "S": ("java/lang/Short", "shortValue"),
-    "C": ("java/lang/Character", "charValue"),
-    "I": ("java/lang/Integer", "intValue"),
-    "J": ("java/lang/Long", "longValue"),
-    "F": ("java/lang/Float", "floatValue"),
-    "D": ("java/lang/Double", "doubleValue"),
+# array element access by the element's descriptor: (load, store, newarray code)
+ARRAY_OPS = {
+    "I": ("iaload", "iastore", ARRAY_TYPES["int"]),
+    "J": ("laload", "lastore", ARRAY_TYPES["long"]),
+    "F": ("faload", "fastore", ARRAY_TYPES["float"]),
+    "D": ("daload", "dastore", ARRAY_TYPES["double"]),
+    "B": ("baload", "bastore", ARRAY_TYPES["byte"]),
+    "Z": ("baload", "bastore", ARRAY_TYPES["boolean"]),
+    "S": ("saload", "sastore", ARRAY_TYPES["short"]),
+    "C": ("caload", "castore", ARRAY_TYPES["char"]),
 }
-THROWN = "AtThrown"
-PANIC = "AtPanic"
 OBJECT = "java/lang/Object"
+METHOD_HANDLE = "java/lang/invoke/MethodHandle"
+HANDLE_DESC = "L" + METHOD_HANDLE + ";"
+ERROR = "java/lang/Error"
+EXCEPTION = "java/lang/Exception"
+THROWABLE = "java/lang/Throwable"
+OBJECT_METHODS = "java/lang/runtime/ObjectMethods"
+OBJECT_METHODS_DESC = (
+    "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/TypeDescriptor;Ljava/lang/Class;"
+    "Ljava/lang/String;[Ljava/lang/invoke/MethodHandle;)Ljava/lang/Object;"
+)
+# the bytes a str key's text may not hold to be a field name as it is
+FIELD_NAME_FORBIDDEN = [ord(c) for c in ".;[/"]
+# the constant pool slots a holder class packs function methods up to (the limit is 65534)
+POOL_PACK = 60000
 
+# pool constants of an invokedynamic site
+VCONST_KINDS = {
+    "cls": [("name", "str")],
+    "str": [("v", "str")],
+    "handle": [("kind", "int"), ("owner", "str"), ("name", "str"), ("desc", "str"), ("itf", "bool")],
+}
 # the symbolic instructions
 VINSN_KINDS = {
     "op": [("opcode", "int")],
@@ -99,9 +120,18 @@ VINSN_KINDS = {
     "push_str": [("v", "str")],
     "field": [("opcode", "int"), ("owner", "str"), ("name", "str"), ("desc", "str")],
     "invoke": [("opcode", "int"), ("owner", "str"), ("name", "str"), ("desc", "str"), ("itf", "bool")],
+    # a function symbol's static method (relocated into its holder class at assembly): the call, the handle
+    "call_fn": [("sym", "str"), ("desc", "str")],
+    "push_fn": [("sym", "str"), ("desc", "str")],
+    # a method handle constant of a JDK member
+    "push_handle": [("kind", "int"), ("owner", "str"), ("name", "str"), ("desc", "str"), ("itf", "bool")],
+    "indy": [("name", "str"), ("desc", "str"), ("handle", "vconst"), ("args", "list_vconst")],
     "type_op": [("opcode", "int"), ("name", "str")],
+    "newarray": [("atype", "int")],
     "jump": [("opcode", "int"), ("label", "int")],
     "mark": [("label", "int")],
+    # a guarded region whose catch class is the class of the landing `dest`, resolved at the end of the function
+    "guard": [("start", "int"), ("end", "int"), ("handler", "int"), ("dest", "jump_key")],
     "try_catch": [("start", "int"), ("end", "int"), ("handler", "int"), ("catch", "opt_str")],
     "line": [("n", "int")],
 }
@@ -116,9 +146,11 @@ VSRC_KINDS = {
     "cnull": [],
     "sfield": [("owner", "str"), ("name", "str"), ("desc", "str")],
     "field": [("obj", "int"), ("owner", "str"), ("name", "str"), ("desc", "str")],
-    # a function value: a dependency's class (its static `call`), or a static method
+    # an element of the array in local `arr` at the index in local `index` (`desc`: the element's)
+    "elem": [("arr", "int"), ("index", "int"), ("desc", "str")],
+    # a function value: a function's symbol, or a JDK static method (`itf`: declared on an interface)
     "sym": [("name", "str")],
-    "smethod": [("owner", "str"), ("name", "str")],
+    "smethod": [("owner", "str"), ("name", "str"), ("itf", "bool")],
 }
 
 
@@ -132,18 +164,25 @@ class J(A):
         self.int_box = e.mb.types_int_box()
 
     def ty(self, name):
+        e = self.e
         if name == "opt_str":
             return self.L.opt_t(self.str)
+        if name == "jump_key":
+            return e.types_jump_key()
+        if name == "vconst":
+            return self.L.UT("vconst")
+        if name == "list_vconst":
+            return e.list_type(self.L.UT("vconst"))
         return super().ty(name)
 
-    def insn(self, kind, **fields):
+    def insn(self, tag, **fields):
         """A symbolic instruction value (in a body)."""
         L = self.L
-        return L.uv("vinsn", kind, L.mk("vi_" + kind, *[p(k, v) for k, v in fields.items()]))
+        return L.uv("vinsn", tag, L.mk("vi_" + tag, *[p(k, v) for k, v in fields.items()]))
 
-    def src(self, kind, **fields):
+    def src(self, tag, **fields):
         L = self.L
-        return L.uv("vsrc", kind, L.mk("vs_" + kind, *[p(k, v) for k, v in fields.items()]))
+        return L.uv("vsrc", tag, L.mk("vs_" + tag, *[p(k, v) for k, v in fields.items()]))
 
     def op(self, name):
         return self.insn("op", opcode=self.n(OP[name]))
@@ -177,7 +216,7 @@ def insts_new(e):
 
 def vval(e, ty_, src, temp=False, place=False):
     """A java value: its type and where it is (`src`). `temp`: a fresh local of its own (a binding reuses it);
-    `place`: it can be assigned to (a local binding, a field)."""
+    `place`: it can be assigned to (a local binding, a field, an array element)."""
     return tm.temp_place_value(e, "vval", ty_, "src", src, temp, place)
 
 
@@ -247,6 +286,16 @@ def desc_of(e, xx_, typ):
     return acc(e, xx_, typ, "vtype_m", "desc")
 
 
+def mdesc_of(e, xx_, typ):
+    """The method descriptor of the function type `typ` (its values are method handles: `desc_of` is the handle's)."""
+    return acc(e, xx_, typ, "vfn_m", "mdesc")
+
+
+def class_of(e, xx_, typ):
+    """The internal class name of the reference type `typ`."""
+    return hf(e, "h_class_of_desc", desc_of(e, xx_, typ))
+
+
 def width_of(e, xx_, typ):
     return hf(e, "h_width", sort_of(e, xx_, typ))
 
@@ -290,11 +339,85 @@ def value_ty(e, xx_, typ):
     )
 
 
+def ensure_local(e, j, out, mod, cv, typ, bind="__ol"):
+    """Statements binding `bind` to a local holding the value `cv` (its own local, or a fresh one it is stored into);
+    the value's code is appended by the caller."""
+    return [
+        e.let(bind + "v", vv(e, cv)),
+        e.let(
+            bind,
+            j.match(
+                e.call_m(e.v(bind + "v"), "src", e.tup()),
+                bind + "s",
+                [("local", e.fld(e.v(bind + "s"), "index"))],
+                e.mb.labeled(
+                    bind + "l",
+                    e.seq(
+                        e.let(bind + "n", fresh_local(e, mod, typ)),
+                        load(e, out, cv),
+                        store_into(e, out, e.v(bind + "n"), typ),
+                        e.mb.return_to(bind + "l", e.v(bind + "n")),
+                    ),
+                ),
+            ),
+        ),
+    ]
+
+
+def exc_classes(e, xx_, throws_opt):
+    """The `Exceptions` entries of a function type's `throws` (an option of a class type): its class, or none."""
+    return e.match_of(
+        throws_opt,
+        "__ex",
+        None,
+        p("some", e.list_new(str_(e), class_of(e, xx_, e.v("__ex")))),
+        p("none", e.list_new(str_(e))),
+    )
+
+
+def vmethod_rec(e, name, desc, flags, insns, throws=None):
+    """A `vmethod` value (in a body)."""
+    return e.mb.as_(
+        e.rec(
+            p("name", name),
+            p("desc", desc),
+            p("flags", flags),
+            p("insns", insns),
+            p("throws", e.list_new(str_(e)) if throws is None else throws),
+        ),
+        e.lower(e.v("vmethod_r_t")),
+    )
+
+
+def vclass_rec(e, name, super_name, interfaces, flags, fields, methods, permitted=None):
+    """A `vclass` value (in a body)."""
+    return e.mb.as_(
+        e.rec(
+            p("name", name),
+            p("super_name", super_name),
+            p("interfaces", interfaces),
+            p("flags", flags),
+            p("fields", fields),
+            p("methods", methods),
+            p("permitted", e.list_new(str_(e)) if permitted is None else permitted),
+        ),
+        e.lower(e.v("vclass_r_t")),
+    )
+
+
 # --- records, unions and objects ---
 
 
 def records(e, L, j, x):
-    """The instruction and source unions, the class specification records, the dependency and unit records."""
+    """The constant, instruction and source unions, the class specification records, the unit spec union, the
+    builder's bookkeeping records."""
+    for kind, fields in VCONST_KINDS.items():
+        L.record(x, "vc_" + kind)
+        L.impl(x, "vc_" + kind, *[p(n, j.ty(t_)) for n, t_ in fields])
+    L.union(x, "vconst")
+    for kind in VCONST_KINDS:
+        L.variant(x, "vconst", kind, "vc_" + kind)
+    x.append(e.let("vconst_t", L.UT("vconst")))
     for kind, fields in VINSN_KINDS.items():
         L.record(x, "vi_" + kind)
         L.impl(x, "vi_" + kind, *[p(n, j.ty(t_)) for n, t_ in fields])
@@ -312,7 +435,15 @@ def records(e, L, j, x):
     L.record(x, "vfield")
     L.impl(x, "vfield", p("name", j.str), p("desc", j.str), p("flags", j.int))
     L.record(x, "vmethod")
-    L.impl(x, "vmethod", p("name", j.str), p("desc", j.str), p("flags", j.int), p("insns", e.list_type(L.UT("vinsn"))))
+    L.impl(
+        x,
+        "vmethod",
+        p("name", j.str),
+        p("desc", j.str),
+        p("flags", j.int),
+        p("insns", e.list_type(L.UT("vinsn"))),
+        p("throws", e.list_type(j.str)),
+    )
     L.record(x, "vclass")
     L.impl(
         x,
@@ -323,17 +454,36 @@ def records(e, L, j, x):
         p("flags", j.int),
         p("fields", e.list_type(L.T("vfield"))),
         p("methods", e.list_type(L.T("vmethod"))),
+        p("permitted", e.list_type(j.str)),
     )
+    # a unit's spec: a class, or a function's static method (packed into a holder class by the application)
+    L.record(x, "vus_cls")
+    L.impl(x, "vus_cls", p("cls", L.T("vclass")))
+    L.record(x, "vus_fn")
+    L.impl(x, "vus_fn", p("method", L.T("vmethod")))
+    # a jar dependency: the `vt_jar` object (java_jar.py) as an `eval.value` (the object type is defined after
+    # the records)
+    L.record(x, "vus_jar")
+    L.impl(x, "vus_jar", p("jar", e.mb.eval_value()))
+    L.union(x, "vunitspec")
+    L.variant(x, "vunitspec", "cls", "vus_cls")
+    L.variant(x, "vunitspec", "fn", "vus_fn")
+    L.variant(x, "vunitspec", "jar", "vus_jar")
     L.record(x, "vslot")
     L.impl(x, "vslot", p("key", e.types_jump_key()), p("index", j.int))
     L.record(x, "vlabel")
     L.impl(x, "vlabel", p("key", e.types_jump_key()), p("label", j.int))
     L.record(x, "vparam")
     L.impl(x, "vparam", p("name", j.str), p("ty", ty(e)))
+    # the landings' classes: a landing catching a class, a landing passing on to its parent (or out of the function)
+    L.record(x, "vland_cls")
+    L.impl(x, "vland_cls", p("key", e.types_jump_key()), p("cls", j.str))
+    L.record(x, "vland_parent")
+    L.impl(x, "vland_parent", p("key", e.types_jump_key()), p("parent", L.opt_t(e.types_jump_key())))
 
 
 def objects(e, L, j, x):
-    """`vcode`, `vval`, `vbinding`, `vcell`, `vdepuse`, `vunit`, `vneeds`, `vmod`, `vtarget`."""
+    """`vcode`, `vval`, `vbinding`, `vcell`, `vdepuse`, `vunit`, `vneeds`, `vmod`, `vtarget`, the type objects."""
     tm.def_iface(e, x, "vtype_m", p("desc", str_(e)), p("sort", int_t(e)), p("base", ty(e)))
     for m in [
         "vint_m",
@@ -343,14 +493,25 @@ def objects(e, L, j, x):
         "vbool_m",
         "vbyte_m",
         "vshort_m",
+        "vchar_m",
         "vstring_m",
         "vvoid_m",
         "vunitt_m",
     ]:
         tm.def_iface(e, x, m)
     tm.def_iface(
-        e, x, "vfn_m", p("params", e.list_type(ty(e))), p("ret", ty(e)), p("throws", e.call(e.mb.types_option(), ty(e)))
+        e,
+        x,
+        "vfn_m",
+        p("params", e.list_type(ty(e))),
+        p("ret", ty(e)),
+        p("throws", e.call(e.mb.types_option(), ty(e))),
+        p("mdesc", str_(e)),
     )
+    tm.def_iface(e, x, "varray_m", p("elem", ty(e)))
+    tm.def_iface(e, x, "varraynew_m", p("elem", ty(e)))
+    tm.def_iface(e, x, "vis_m", p("ty", ty(e)))
+    tm.def_iface(e, x, "vcast_m", p("ty", ty(e)))
     tm.def_iface(e, x, "vmod_m")
     tm.def_iface(e, x, "vbinding_m")
     tm.def_iface(e, x, "vthrow_m")
@@ -429,9 +590,25 @@ def objects(e, L, j, x):
         p("ty", ty(e)),
         p("cell", t(e, "vcell")),
     )
-    tm.def_iface(e, x, "vstatic_m", p("owner", str_(e)), p("name", str_(e)), p("ty", ty(e)), p("is_field", j.bool))
-    # a compiled class: its internal name, its bytes and what it needs (a `vneeds`, as an `eval.value`)
-    tm.def_record(e, x, "vunit", "java unit", [("sym", str_(e)), ("bytes", j.bytes), ("needs", e.mb.eval_value())])
+    tm.def_iface(
+        e,
+        x,
+        "vstatic_m",
+        p("owner", str_(e)),
+        p("name", str_(e)),
+        p("ty", ty(e)),
+        p("is_field", j.bool),
+        p("is_iface", j.bool),
+    )
+    # a unit: its symbol (a class name, or a function's symbol), its spec, what it needs (a `vneeds`, as an
+    # `eval.value`) and where its assembly errors are reported
+    tm.def_record(
+        e,
+        x,
+        "vunit",
+        "java unit",
+        [("sym", str_(e)), ("spec", L.UT("vunitspec")), ("needs", e.mb.eval_value()), ("loc", loc_t(e))],
+    )
     def_obj(
         e,
         x,
@@ -452,7 +629,8 @@ def objects(e, L, j, x):
     ]:
         accessor(e, x, "vneeds", fld, fty)
     _needs_gather(e, L, j, x)
-    # the function builder: counters, locals, labels, the landings' slots, the units and cells it uses
+    # the function builder: counters, locals, labels, the landings' slots and classes, the exception destinations
+    # transferred to, the function's exception class, the units and cells it uses
     def_obj(
         e,
         x,
@@ -469,6 +647,10 @@ def objects(e, L, j, x):
             p("labels", e.list_type(L.T("vlabel"))),
             p("exits", e.list_type(L.T("vslot"))),
             p("excs", e.list_type(L.T("vslot"))),
+            p("land_cls", e.list_type(L.T("vland_cls"))),
+            p("land_parent", e.list_type(L.T("vland_parent"))),
+            p("dests", e.list_type(e.types_jump_key())),
+            p("exc_cls", e.call(e.mb.types_option(), str_(e))),
         ),
     )
     def_obj(e, x, "vtarget", "java target", e.rec(p("mod", t(e, "vmod"))))
@@ -487,6 +669,7 @@ def objects(e, L, j, x):
         ("vt_double", "java double type"),
         ("vt_byte", "java byte type"),
         ("vt_short", "java short type"),
+        ("vt_char", "java char type"),
         ("vt_bool", "java bool type"),
         ("vt_string", "java string type"),
         ("vt_void", "java void type"),
@@ -504,9 +687,15 @@ def objects(e, L, j, x):
             p("params", e.list_type(ty(e))),
             p("ret", ty(e)),
             p("throws", e.call(e.mb.types_option(), ty(e))),
-            p("desc", str_(e)),
+            p("mdesc", str_(e)),
         ),
     )
+    # an array type and its constructor carry the element's descriptor (a type answers its descriptor without a
+    # context)
+    def_obj(e, x, "vt_array", "java array type", e.rec(p("elem", ty(e)), p("desc", str_(e))))
+    def_obj(e, x, "vt_array_new", "java array constructor", e.rec(p("elem", ty(e)), p("desc", str_(e))))
+    def_obj(e, x, "vt_is", "java instanceof", e.rec(p("ty", ty(e))))
+    def_obj(e, x, "vt_cast", "java checkcast", e.rec(p("ty", ty(e))))
     keys_t = e.list_type(e.mb.types_constkey())
     unit_opt_t = e.call(e.mb.types_option(), t(e, "vunit"))
     members_t = e.list_type(e.rec(p("key", e.mb.types_constkey()), p("name", str_(e)), p("ty", ty(e))))
@@ -523,6 +712,9 @@ def objects(e, L, j, x):
             p("impl", j.bool),
             p("keys", keys_t),
             p("elems", e.list_type(ty(e))),
+            p("names", e.list_type(str_(e))),
+            p("super_name", str_(e)),
+            p("ctor", str_(e)),
             p("unit", unit_opt_t),
         ),
     )
@@ -538,6 +730,7 @@ def objects(e, L, j, x):
             p("impl", j.bool),
             p("variants", variants_t),
             p("unit", unit_opt_t),
+            p("vunits", e.list_type(t(e, "vunit"))),
         ),
     )
     def_obj(
@@ -556,10 +749,13 @@ def objects(e, L, j, x):
             p("id", tm.unique_t(e)),
             p("name", str_(e)),
             p("host", j.bool),
+            p("itf", j.bool),
             p("methods", members_t),
+            p("fields", members_t),
             p("unit", unit_opt_t),
         ),
     )
+    def_obj(e, x, "vt_hnew", "java host constructor", e.rec(p("cls", ty(e)), p("params", e.list_type(ty(e)))))
     def_obj(e, x, "vt_mref", "java method reference", e.rec(p("object", ty(e)), p("name", str_(e)), p("sig", ty(e))))
     def_obj(
         e,
@@ -578,16 +774,24 @@ def objects(e, L, j, x):
     )
     def_obj(e, x, "vt_inew", "java implementation constructor", e.rec(p("ty", ty(e))))
     tm.def_iface(
-        e, x, "vrec_m", p("keys", keys_t), p("elems", e.list_type(ty(e))), p("id", tm.unique_t(e)), p("sym", str_(e))
+        e,
+        x,
+        "vrec_m",
+        p("keys", keys_t),
+        p("elems", e.list_type(ty(e))),
+        p("id", tm.unique_t(e)),
+        p("sym", str_(e)),
+        p("super_name", str_(e)),
     )
     tm.def_iface(e, x, "vtagged_m", p("variants", variants_t), p("id", tm.unique_t(e)), p("sym", str_(e)))
     tm.def_iface(e, x, "vvariant_m", p("ty", ty(e)), p("key", e.mb.types_constkey()))
-    tm.def_iface(e, x, "vobj_m", p("id", tm.unique_t(e)), p("name", str_(e)))
+    tm.def_iface(e, x, "vobj_m", p("id", tm.unique_t(e)), p("name", str_(e)), p("host", j.bool), p("itf", j.bool))
     tm.def_iface(e, x, "vmref_m", p("object", ty(e)), p("name", str_(e)))
     tm.def_iface(
         e, x, "vimpl_m", p("id", tm.unique_t(e)), p("object", ty(e)), p("inner", ty(e)), p("methods", members_t)
     )
     tm.def_iface(e, x, "vinew_m", p("ty", ty(e)))
+    tm.def_iface(e, x, "vhnew_m", p("cls", ty(e)), p("params", e.list_type(ty(e))))
 
 
 def mod_new_stmts(e, id_expr):
@@ -608,6 +812,10 @@ def mod_new_stmts(e, id_expr):
                 p("labels", e.list_new(e.lower(e.v("vlabel_r_t")))),
                 p("exits", e.list_new(e.lower(e.v("vslot_r_t")))),
                 p("excs", e.list_new(e.lower(e.v("vslot_r_t")))),
+                p("land_cls", e.list_new(e.lower(e.v("vland_cls_r_t")))),
+                p("land_parent", e.list_new(e.lower(e.v("vland_parent_r_t")))),
+                p("dests", e.list_new(e.types_jump_key())),
+                p("exc_cls", e.opt_none(str_(e))),
             ),
         ),
         e.let("tgt", mk(e, "vtarget", p("mod", e.v("m")))),
@@ -642,8 +850,8 @@ DEP = tm.DepCompile("vunit", "$", lambda e, f: mod_new_stmts(e, f("id")), lambda
 
 
 def host_functions(e, L, j, x):
-    """`h_insts`, `h_code`, `h_append`, `h_is_java`, `h_width`, `h_load`, `h_store`, `h_box`, `h_unbox`,
-    `h_class_bytes`, `h_runtime_units`."""
+    """`h_insts`, `h_code`, `h_append`, `h_is_java`, `h_width`, `h_load`, `h_store`, `h_store_to`, the array element
+    opcodes, `h_class_of_desc`, `h_const_str`, `h_fn_desc`, `h_pool_bound`, `h_class_bytes`."""
     tm.fn_def(e, x, TARGET, "h_insts", code_t(e), e.list_type(e.v("vinsn_t")))
     tm.fn_def(e, x, TARGET, "h_code", e.list_type(e.v("vinsn_t")), code_t(e))
     x.append(e.let("h_append_b", e.def_func(e.v("d"), TARGET + ".h_append")))
@@ -659,10 +867,11 @@ def host_functions(e, L, j, x):
         tm.fn_def(e, x, TARGET, name, e.rec(p("xx", xx_t(e)), p("ty", ty(e))), j.int)
     tm.fn_def(e, x, TARGET, "h_load", e.rec(p("xx", xx_t(e)), p("v", t(e, "vval"))), e.list_type(e.v("vinsn_t")))
     tm.fn_def(e, x, TARGET, "h_store", e.rec(p("index", j.int), p("sort", j.int)), e.v("vinsn_t"))
-    tm.fn_def(e, x, TARGET, "h_box", j.str, e.list_type(e.v("vinsn_t")))
-    tm.fn_def(e, x, TARGET, "h_unbox", j.str, e.list_type(e.v("vinsn_t")))
-    tm.fn_def(e, x, TARGET, "h_is_prim_desc", j.str, j.bool)
+    for name in ["h_aload_op", "h_astore_op"]:
+        tm.fn_def(e, x, TARGET, name, j.str, j.int)
+    tm.fn_def(e, x, TARGET, "h_array_new", j.str, e.v("vinsn_t"))
     tm.fn_def(e, x, TARGET, "h_class_of_desc", j.str, j.str)
+    tm.fn_def(e, x, TARGET, "h_field_name", e.mb.types_constkey(), j.str)
     tm.fn_def(e, x, TARGET, "h_local_index", e.v("vsrc_t"), j.int)
     tm.fn_def(
         e,
@@ -673,8 +882,20 @@ def host_functions(e, L, j, x):
         e.list_type(e.v("vinsn_t")),
     )
     tm.fn_def(e, x, TARGET, "h_const_str", e.rec(p("xx", xx_t(e)), p("cv", cve_t(e))), j.str)
-    tm.fn_def(e, x, TARGET, "h_class_bytes", L.T("vclass"), j.bytes)
-    tm.fn_def(e, x, TARGET, "h_runtime_units", e.tup(), e.list_type(t(e, "vunit")))
+    tm.fn_def(e, x, TARGET, "h_pool_bound", L.T("vmethod"), j.int)
+    tm.fn_def(
+        e,
+        x,
+        TARGET,
+        "h_class_bytes",
+        e.rec(
+            p("spec", L.T("vclass")),
+            p("holders", e.map_type(j.str, j.str)),
+            p("supers", e.map_type(j.str, j.str)),
+            p("loc", loc_t(e)),
+        ),
+        e.call(e.mb.types_eresult(), j.bytes),
+    )
     # the JVM descriptor of a function type
     tm.fn_def(
         e, x, TARGET, "h_fn_desc", e.rec(p("xx", xx_t(e)), p("params", e.list_type(ty(e))), p("ret", ty(e))), j.str
@@ -756,7 +977,50 @@ def host_functions(e, L, j, x):
             out = e.if_else(e.eq(sort_expr, j.n(sort)), j.n(opcode), out)
         return out
 
+    def by_desc(desc_expr, pick, fallback):
+        out = fallback
+        for d, ops in reversed(list(ARRAY_OPS.items())):
+            out = e.if_else(e.eq(desc_expr, e.s(d)), pick(ops), out)
+        return out
+
+    tm.fn_impl(
+        e,
+        x,
+        "h_aload_op",
+        body(e, e.ret(by_desc(e.v("arg"), lambda ops: j.n(OP[ops[0]]), j.n(OP["aaload"])))),
+    )
+    tm.fn_impl(
+        e,
+        x,
+        "h_astore_op",
+        body(e, e.ret(by_desc(e.v("arg"), lambda ops: j.n(OP[ops[1]]), j.n(OP["aastore"])))),
+    )
+    # a new array of the element descriptor `arg` (its length on the stack): a primitive's `newarray`, else
+    # `anewarray` of the element's class
+    tm.fn_impl(
+        e,
+        x,
+        "h_array_new",
+        body(
+            e,
+            e.ret(
+                by_desc(
+                    e.v("arg"),
+                    lambda ops: j.insn("newarray", atype=j.n(ops[2])),
+                    j.type_op("anewarray", hf(e, "h_class_of_desc", e.v("arg"))),
+                )
+            ),
+        ),
+    )
+
     src = e.v("__s")
+
+    def ret_out(*stmts):
+        return e.seq(*stmts, e.ret(e.v("__out")))
+
+    def out_push(insn):
+        return tm.push(e, e.v("__out"), insn)
+
     tm.fn_impl(
         e,
         x,
@@ -772,74 +1036,71 @@ def host_functions(e, L, j, x):
                     [
                         (
                             "local",
-                            e.seq(
-                                tm.push(
-                                    e,
-                                    e.v("__out"),
+                            ret_out(
+                                out_push(
                                     j.insn(
                                         "local",
                                         opcode=hf_rec(e, "h_load_op", p("xx", a(e, "xx")), p("ty", e.v("__t"))),
                                         index=e.fld(src, "index"),
-                                    ),
-                                ),
-                                e.ret(e.v("__out")),
+                                    )
+                                )
                             ),
                         ),
-                        (
-                            "cint",
-                            e.seq(tm.push(e, e.v("__out"), j.insn("push_int", v=e.fld(src, "v"))), e.ret(e.v("__out"))),
-                        ),
-                        (
-                            "clong",
-                            e.seq(
-                                tm.push(e, e.v("__out"), j.insn("push_long", v=e.fld(src, "v"))), e.ret(e.v("__out"))
-                            ),
-                        ),
-                        (
-                            "cfloat",
-                            e.seq(
-                                tm.push(e, e.v("__out"), j.insn("push_float", bits=e.fld(src, "bits"))),
-                                e.ret(e.v("__out")),
-                            ),
-                        ),
-                        (
-                            "cdouble",
-                            e.seq(
-                                tm.push(e, e.v("__out"), j.insn("push_double", bits=e.fld(src, "bits"))),
-                                e.ret(e.v("__out")),
-                            ),
-                        ),
-                        (
-                            "cstr",
-                            e.seq(tm.push(e, e.v("__out"), j.insn("push_str", v=e.fld(src, "v"))), e.ret(e.v("__out"))),
-                        ),
-                        ("cnull", e.seq(tm.push(e, e.v("__out"), j.op("aconst_null")), e.ret(e.v("__out")))),
+                        ("cint", ret_out(out_push(j.insn("push_int", v=e.fld(src, "v"))))),
+                        ("clong", ret_out(out_push(j.insn("push_long", v=e.fld(src, "v"))))),
+                        ("cfloat", ret_out(out_push(j.insn("push_float", bits=e.fld(src, "bits"))))),
+                        ("cdouble", ret_out(out_push(j.insn("push_double", bits=e.fld(src, "bits"))))),
+                        ("cstr", ret_out(out_push(j.insn("push_str", v=e.fld(src, "v"))))),
+                        ("cnull", ret_out(out_push(j.op("aconst_null")))),
                         (
                             "sfield",
-                            e.seq(
-                                tm.push(
-                                    e,
-                                    e.v("__out"),
-                                    j.field("getstatic", e.fld(src, "owner"), e.fld(src, "name"), e.fld(src, "desc")),
-                                ),
-                                e.ret(e.v("__out")),
+                            ret_out(
+                                out_push(
+                                    j.field("getstatic", e.fld(src, "owner"), e.fld(src, "name"), e.fld(src, "desc"))
+                                )
                             ),
                         ),
                         (
                             "field",
-                            e.seq(
-                                tm.push(e, e.v("__out"), j.local("aload", e.fld(src, "obj"))),
-                                tm.push(
-                                    e,
-                                    e.v("__out"),
-                                    j.field("getfield", e.fld(src, "owner"), e.fld(src, "name"), e.fld(src, "desc")),
+                            ret_out(
+                                out_push(j.local("aload", e.fld(src, "obj"))),
+                                out_push(
+                                    j.field("getfield", e.fld(src, "owner"), e.fld(src, "name"), e.fld(src, "desc"))
                                 ),
-                                e.ret(e.v("__out")),
                             ),
                         ),
-                        # a function value is a symbol: nothing to load (its call names it)
-                        ("sym", e.seq(e.ret(e.v("__out")))),
-                        ("smethod", e.seq(e.ret(e.v("__out")))),
+                        (
+                            "elem",
+                            ret_out(
+                                out_push(j.local("aload", e.fld(src, "arr"))),
+                                out_push(j.local("iload", e.fld(src, "index"))),
+                                out_push(j.insn("op", opcode=hf(e, "h_aload_op", e.fld(src, "desc")))),
+                            ),
+                        ),
+                        # a function value loads as a method handle constant
+                        (
+                            "sym",
+                            ret_out(
+                                out_push(
+                                    j.insn("push_fn", sym=e.fld(src, "name"), desc=mdesc_of(e, a(e, "xx"), e.v("__t")))
+                                )
+                            ),
+                        ),
+                        (
+                            "smethod",
+                            ret_out(
+                                out_push(
+                                    j.insn(
+                                        "push_handle",
+                                        kind=j.n(HANDLE_KINDS["invoke_static"]),
+                                        owner=e.fld(src, "owner"),
+                                        name=e.fld(src, "name"),
+                                        desc=mdesc_of(e, a(e, "xx"), e.v("__t")),
+                                        itf=e.fld(src, "itf"),
+                                    )
+                                )
+                            ),
+                        ),
                     ],
                     None,
                 )
@@ -860,49 +1121,7 @@ def host_functions(e, L, j, x):
         "h_store",
         body(e, e.ret(j.insn("local", opcode=op_by_sort(a(e, "sort"), STORE_OPS), index=a(e, "index")))),
     )
-
-    def desc_is(d):
-        return e.eq(e.v("arg"), e.s(d))
-
-    box_chain = e.seq()
-    unbox_chain = e.seq()
-    for d, (cls, meth) in reversed(list(BOXES.items())):
-        box_chain = e.if_else(
-            desc_is(d),
-            tm.push(
-                e, e.v("__out"), j.invoke("invokestatic", e.s(cls), e.s("valueOf"), e.s("(" + d + ")L" + cls + ";"))
-            ),
-            box_chain,
-        )
-        unbox_chain = e.if_else(
-            desc_is(d),
-            e.seq(
-                tm.push(e, e.v("__out"), j.type_op("checkcast", e.s(cls))),
-                tm.push(e, e.v("__out"), j.invoke("invokevirtual", e.s(cls), e.s(meth), e.s("()" + d))),
-            ),
-            unbox_chain,
-        )
-    tm.fn_impl(e, x, "h_box", body(e, e.let("__out", insts_new(e)), box_chain, e.ret(e.v("__out"))))
-    # a reference unboxes by a cast to its class (the descriptor `Lname;` names it; an array descriptor is its own)
-    tm.fn_impl(
-        e,
-        x,
-        "h_unbox",
-        body(
-            e,
-            e.let("__out", insts_new(e)),
-            e.if_else(
-                hf(e, "h_is_prim_desc", e.v("arg")),
-                unbox_chain,
-                tm.push(e, e.v("__out"), j.type_op("checkcast", hf(e, "h_class_of_desc", e.v("arg")))),
-            ),
-            e.ret(e.v("__out")),
-        ),
-    )
-    prim = L.false()
-    for d in BOXES:
-        prim = e.if_else(desc_is(d), L.true(), prim)
-    tm.fn_impl(e, x, "h_is_prim_desc", body(e, e.ret(prim)))
+    # the class an `L...;` descriptor names (an array descriptor is its own class name)
     tm.fn_impl(
         e,
         x,
@@ -925,6 +1144,64 @@ def host_functions(e, L, j, x):
             e.ret(e.call(e.lower(e.fld(e.v("cf"), "mutf8_decode")), e.v("__sub"))),
         ),
     )
+    # the field name of a member key: a str key's text when it has none of `. ; [ /` and is not empty, else `k_` and
+    # the identifier of the key's canonical text (a str key's canonical text is quoted, `\` and `"` escaped)
+    cb = e.v("__cb")
+    cn = e.mb.as_(cb, int_t(e))
+    forbidden = FIELD_NAME_FORBIDDEN[0:1]
+    bad = e.eq(cn, tm.num(e, forbidden[0]))
+    for c in FIELD_NAME_FORBIDDEN[1:]:
+        bad = tm.or_b(e, bad, e.eq(cn, tm.num(e, c)))
+    tm.fn_impl(
+        e,
+        x,
+        "h_field_name",
+        body(
+            e,
+            e.let("__can", e.call(e.eval_builtin("constkey_canonical"), e.v("arg"))),
+            e.let("__cs", e.call(e.mb.eval_str_utf8(), e.v("__can"))),
+            e.let("__ok", e.rec(p("v", j.gt(j.length(e.v("__cs")), j.n(2))))),
+            e.if_only(
+                e.fld(e.v("__ok"), "v"),
+                e.if_only(
+                    e.not_(e.eq(e.mb.as_(e.call_m(e.v("__cs"), "get", j.n(0)), int_t(e)), tm.num(e, ord('"')))),
+                    e.mb.set(e.fld(e.v("__ok"), "v"), tm.dfalse(e)),
+                ),
+            ),
+            e.let("__txt", e.list_new(e.mb.types_byte())),
+            e.if_only(
+                e.fld(e.v("__ok"), "v"),
+                e.seq(
+                    e.let("__k", j.n(1)),
+                    L.while_(
+                        "__fn",
+                        j.lt(e.v("__k"), j.sub(j.length(e.v("__cs")), j.n(1))),
+                        e.let("__cb", e.call_m(e.v("__cs"), "get", e.v("__k"))),
+                        e.if_only(
+                            e.eq(cn, tm.num(e, ord("\\"))),
+                            e.seq(e.incr(e.v("__k")), e.mb.set(e.v("__cb"), e.call_m(e.v("__cs"), "get", e.v("__k")))),
+                        ),
+                        e.if_only(bad, e.mb.set(e.fld(e.v("__ok"), "v"), tm.dfalse(e))),
+                        tm.push(e, e.v("__txt"), cb),
+                        e.incr(e.v("__k")),
+                    ),
+                ),
+            ),
+            e.if_only(
+                e.not_(e.fld(e.v("__ok"), "v")),
+                ret_m(e, e.cat(e.s("k_"), tm.ident_of(e, e.v("__can")))),
+            ),
+            e.ret(
+                e.match_of(
+                    e.call(e.eval_builtin("str_from_utf8"), e.v("__txt")),
+                    "__s",
+                    None,
+                    p("some", e.v("__s")),
+                    p("none", L.panic(e.s("java: a key's text is not valid UTF-8"))),
+                )
+            ),
+        ),
+    )
     tm.fn_impl(
         e,
         x,
@@ -942,6 +1219,7 @@ def host_functions(e, L, j, x):
         ),
     )
     # a store to a place: the value's loads then the store by the place's kind
+    loads = e.foreach(e.v("__loads"), "__l", tm.push(e, e.v("__out"), e.v("__l")))
     tm.fn_impl(
         e,
         x,
@@ -959,45 +1237,32 @@ def host_functions(e, L, j, x):
                     (
                         "local",
                         e.seq(
-                            e.foreach(e.v("__loads"), "__l", tm.push(e, e.v("__out"), e.v("__l"))),
-                            tm.push(
-                                e,
-                                e.v("__out"),
-                                hf_rec(e, "h_store", p("index", e.fld(e.v("__s"), "index")), p("sort", e.v("__srt"))),
-                            ),
+                            loads,
+                            out_push(hf_rec(e, "h_store", p("index", e.fld(src, "index")), p("sort", e.v("__srt")))),
                         ),
                     ),
                     (
                         "sfield",
                         e.seq(
-                            e.foreach(e.v("__loads"), "__l", tm.push(e, e.v("__out"), e.v("__l"))),
-                            tm.push(
-                                e,
-                                e.v("__out"),
-                                j.field(
-                                    "putstatic",
-                                    e.fld(e.v("__s"), "owner"),
-                                    e.fld(e.v("__s"), "name"),
-                                    e.fld(e.v("__s"), "desc"),
-                                ),
-                            ),
+                            loads,
+                            out_push(j.field("putstatic", e.fld(src, "owner"), e.fld(src, "name"), e.fld(src, "desc"))),
                         ),
                     ),
                     (
                         "field",
                         e.seq(
-                            tm.push(e, e.v("__out"), j.local("aload", e.fld(e.v("__s"), "obj"))),
-                            e.foreach(e.v("__loads"), "__l", tm.push(e, e.v("__out"), e.v("__l"))),
-                            tm.push(
-                                e,
-                                e.v("__out"),
-                                j.field(
-                                    "putfield",
-                                    e.fld(e.v("__s"), "owner"),
-                                    e.fld(e.v("__s"), "name"),
-                                    e.fld(e.v("__s"), "desc"),
-                                ),
-                            ),
+                            out_push(j.local("aload", e.fld(src, "obj"))),
+                            loads,
+                            out_push(j.field("putfield", e.fld(src, "owner"), e.fld(src, "name"), e.fld(src, "desc"))),
+                        ),
+                    ),
+                    (
+                        "elem",
+                        e.seq(
+                            out_push(j.local("aload", e.fld(src, "arr"))),
+                            out_push(j.local("iload", e.fld(src, "index"))),
+                            loads,
+                            out_push(j.insn("op", opcode=hf(e, "h_astore_op", e.fld(src, "desc")))),
                         ),
                     ),
                 ],
@@ -1019,16 +1284,69 @@ def host_functions(e, L, j, x):
             ),
         ),
     )
+    _pool_bound(e, L, j, x)
     _class_bytes(e, L, j, x)
-    _runtime_units(e, L, j, x)
+
+
+def _pool_bound(e, L, j, x):
+    """`h_pool_bound(vmethod)`: an upper bound of the constant pool slots the method's instructions intern: 6 per
+    instruction naming a member, class, string, function or handle, 2 per long or double constant, 1 per int constant
+    outside the `sipush` range, 2 for the method's name and descriptor."""
+    six = ["field", "invoke", "call_fn", "push_fn", "push_handle", "type_op", "push_str"]
+    ix = e.v("__x")
+    tm.fn_impl(
+        e,
+        x,
+        "h_pool_bound",
+        body(
+            e,
+            e.let("__n", e.rec(p("v", j.n(2)))),
+            e.foreach(
+                e.fld(e.v("arg"), "insns"),
+                "__in",
+                j.match(
+                    e.v("__in"),
+                    "__x",
+                    [(k, e.mb.set(e.fld(e.v("__n"), "v"), j.add(e.fld(e.v("__n"), "v"), j.n(6)))) for k in six]
+                    + [
+                        (
+                            "indy",
+                            e.mb.set(
+                                e.fld(e.v("__n"), "v"),
+                                j.add(
+                                    e.fld(e.v("__n"), "v"), j.add(j.n(6), j.mul(j.n(6), j.length(e.fld(ix, "args"))))
+                                ),
+                            ),
+                        ),
+                        ("push_long", e.mb.set(e.fld(e.v("__n"), "v"), j.add(e.fld(e.v("__n"), "v"), j.n(2)))),
+                        ("push_double", e.mb.set(e.fld(e.v("__n"), "v"), j.add(e.fld(e.v("__n"), "v"), j.n(2)))),
+                        (
+                            "push_int",
+                            e.if_only(
+                                e.if_else(
+                                    j.lt(e.fld(ix, "v"), j.n(-32768)), L.true(), j.gt(e.fld(ix, "v"), j.n(32767))
+                                ),
+                                e.mb.set(e.fld(e.v("__n"), "v"), j.add(e.fld(e.v("__n"), "v"), j.n(1))),
+                            ),
+                        ),
+                    ],
+                    e.seq(),
+                ),
+            ),
+            e.ret(e.fld(e.v("__n"), "v")),
+        ),
+    )
 
 
 def _class_bytes(e, L, j, x):
-    """`h_class_bytes(vclass)`: the class assembled by jvm-asm: each method's instructions replayed into a method
-    builder, labels mapped as they are met."""
+    """`h_class_bytes({spec, holders, supers, loc})`: the class assembled by jvm-asm with the hierarchy `supers`:
+    each method's instructions replayed into a method builder, labels mapped as they are met, function symbols
+    relocated into their holder classes (`holders`: symbol to class); a class file limit exceeded is a compile error
+    at `loc`."""
     asm_ = lambda *fs: e.lower(e.fld(e.v("asm"), *fs))  # noqa: E731
     mi = e.v("__mi")
     insn = e.v("__in")
+    bytes_t = j.bytes
 
     def ix(*fs):
         return e.fld(e.v("__x"), *fs)
@@ -1045,13 +1363,42 @@ def _class_bytes(e, L, j, x):
             j.get(e.v("__labels"), label),
         )
 
+    def handle(kind, owner, name, desc, itf):
+        return e.call(
+            asm_("c_handle"),
+            e.mb.as_(
+                e.rec(p("kind", kind), p("owner", owner), p("name", name), p("desc", desc), p("itf", itf)),
+                asm_("handle_args_type"),
+            ),
+        )
+
+    def const_of(c):
+        """The asm constant of the `vconst` `c`."""
+        cc = e.v("__cc")
+        return j.match(
+            c,
+            "__cc",
+            [
+                ("cls", e.call(asm_("c_class"), e.fld(cc, "name"))),
+                ("str", e.call(asm_("c_string"), e.fld(cc, "v"))),
+                (
+                    "handle",
+                    handle(
+                        e.fld(cc, "kind"), e.fld(cc, "owner"), e.fld(cc, "name"), e.fld(cc, "desc"), e.fld(cc, "itf")
+                    ),
+                ),
+            ],
+            None,
+        )
+
+    holder = e.call_m(e.fld(e.v("arg"), "holders"), "get", ix("sym"))
     tm.fn_impl(
         e,
         x,
         "h_class_bytes",
         body(
             e,
-            e.let("__spec", e.mb.as_(e.v("arg"), L.rt("vclass"))),
+            e.let("__spec", e.fld(e.v("arg"), "spec")),
             e.let(
                 "__c",
                 e.call(
@@ -1062,9 +1409,11 @@ def _class_bytes(e, L, j, x):
                         p("interfaces", e.fld(e.v("__spec"), "interfaces")),
                         p("flags", e.fld(e.v("__spec"), "flags")),
                         p("major", j.n(MAJOR)),
+                        p("supers", e.fld(e.v("arg"), "supers")),
                     ),
                 ),
             ),
+            e.foreach(e.fld(e.v("__spec"), "permitted"), "__pm", e.call_m(e.v("__c"), "permitted", e.v("__pm"))),
             e.foreach(
                 e.fld(e.v("__spec"), "fields"),
                 "__f",
@@ -1094,6 +1443,7 @@ def _class_bytes(e, L, j, x):
                             ),
                         ),
                     ),
+                    e.foreach(e.fld(e.v("__m"), "throws"), "__th", e.call_m(mi, "throws", e.v("__th"))),
                     e.let("__labels", e.list_new(j.int)),
                     e.foreach(
                         e.fld(e.v("__m"), "insns"),
@@ -1122,9 +1472,55 @@ def _class_bytes(e, L, j, x):
                                         e.tup(ix("opcode"), ix("owner"), ix("name"), ix("desc"), ix("itf")),
                                     ),
                                 ),
+                                (
+                                    "call_fn",
+                                    e.call_m(
+                                        mi,
+                                        "invoke",
+                                        e.tup(j.n(OP["invokestatic"]), holder, ix("sym"), ix("desc"), L.false()),
+                                    ),
+                                ),
+                                (
+                                    "push_fn",
+                                    e.call_m(
+                                        mi,
+                                        "ldc",
+                                        handle(
+                                            j.n(HANDLE_KINDS["invoke_static"]), holder, ix("sym"), ix("desc"), L.false()
+                                        ),
+                                    ),
+                                ),
+                                (
+                                    "push_handle",
+                                    e.call_m(
+                                        mi, "ldc", handle(ix("kind"), ix("owner"), ix("name"), ix("desc"), ix("itf"))
+                                    ),
+                                ),
+                                (
+                                    "indy",
+                                    e.seq(
+                                        e.let("__ia", e.list_new(asm_("const_type"))),
+                                        e.foreach(ix("args"), "__ic", tm.push(e, e.v("__ia"), const_of(e.v("__ic")))),
+                                        e.call_m(
+                                            mi,
+                                            "indy",
+                                            e.mb.as_(
+                                                e.rec(
+                                                    p("name", ix("name")),
+                                                    p("desc", ix("desc")),
+                                                    p("handle", const_of(ix("handle"))),
+                                                    p("args", e.v("__ia")),
+                                                ),
+                                                asm_("indy_args_type"),
+                                            ),
+                                        ),
+                                    ),
+                                ),
                                 ("type_op", e.call_m(mi, "type_op", e.tup(ix("opcode"), ix("name")))),
+                                ("newarray", e.call_m(mi, "newarray", ix("atype"))),
                                 ("jump", e.call_m(mi, "jump", e.tup(ix("opcode"), lbl(ix("label"))))),
                                 ("mark", e.call_m(mi, "mark", lbl(ix("label")))),
+                                ("guard", L.panic(e.s("java: a guard was not resolved at the end of its function"))),
                                 (
                                     "try_catch",
                                     e.call_m(
@@ -1147,108 +1543,19 @@ def _class_bytes(e, L, j, x):
             ),
             e.ret(
                 e.mb.try_catch_finally(
-                    e.call_m(e.v("__c"), "bytes", e.tup()),
+                    e.eresult_ok(bytes_t, e.call_m(e.v("__c"), "bytes", e.tup())),
                     (
                         "__err",
-                        e.lower(e.fld(e.v("cf"), "error_type")),
-                        e.mb.panic(
-                            e.cat(
-                                e.s("java: a class failed to encode: "),
-                                e.call(e.lower(e.fld(e.v("ibd"), "error", "text")), e.v("__err")),
-                            )
+                        asm_("error_type"),
+                        e.eresult_err(
+                            bytes_t,
+                            e.fld(e.v("arg"), "loc"),
+                            e.cat(e.s("java: "), e.fld(e.v("__err"), "message")),
                         ),
                     ),
                     None,
                 )
             ),
-        ),
-    )
-
-
-def _runtime_units(e, L, j, x):
-    """`h_runtime_units(())`: the two runtime classes every application carries: `AtThrown` (a RuntimeException
-    carrying a thrown value as an Object: what `throw` raises and guarded regions catch) and `AtPanic` (an Error no
-    generated handler catches)."""
-
-    def insns(*items):
-        return e.list_new(e.lower(e.v("vinsn_t")), *items)
-
-    def meth(name, desc, flags, *items):
-        return L.mk(
-            "vmethod", p("name", e.s(name)), p("desc", e.s(desc)), p("flags", j.n(flags)), p("insns", insns(*items))
-        )
-
-    def cls(name, super_name, fields, methods):
-        return L.mk(
-            "vclass",
-            p("name", e.s(name)),
-            p("super_name", e.s(super_name)),
-            p("interfaces", e.list_new(j.str)),
-            p("flags", j.n(ACCESS["public"] | ACCESS["super"])),
-            p("fields", e.list_new(L.rt("vfield"), *fields)),
-            p("methods", e.list_new(L.rt("vmethod"), *methods)),
-        )
-
-    pub = ACCESS["public"]
-    thrown = cls(
-        THROWN,
-        "java/lang/RuntimeException",
-        [L.mk("vfield", p("name", e.s("value")), p("desc", e.s("L" + OBJECT + ";")), p("flags", j.n(pub)))],
-        [
-            meth(
-                "<init>",
-                "(L" + OBJECT + ";)V",
-                pub,
-                j.local("aload", j.n(0)),
-                j.invoke("invokespecial", e.s("java/lang/RuntimeException"), e.s("<init>"), e.s("()V")),
-                j.local("aload", j.n(0)),
-                j.local("aload", j.n(1)),
-                j.field("putfield", e.s(THROWN), e.s("value"), e.s("L" + OBJECT + ";")),
-                j.op("return"),
-            )
-        ],
-    )
-    panic = cls(
-        PANIC,
-        "java/lang/Error",
-        [],
-        [
-            meth(
-                "<init>",
-                "(Ljava/lang/String;)V",
-                pub,
-                j.local("aload", j.n(0)),
-                j.local("aload", j.n(1)),
-                j.invoke("invokespecial", e.s("java/lang/Error"), e.s("<init>"), e.s("(Ljava/lang/String;)V")),
-                j.op("return"),
-            )
-        ],
-    )
-    tm.fn_impl(
-        e,
-        x,
-        "h_runtime_units",
-        body(
-            e,
-            e.let("__out", e.list_new(lt(e, "vunit"))),
-            *[
-                tm.push(
-                    e,
-                    e.v("__out"),
-                    mk(
-                        e,
-                        "vunit",
-                        p("sym", e.s(name)),
-                        p("bytes", hf(e, "h_class_bytes", spec)),
-                        p(
-                            "needs",
-                            tm.obj_value(e, "vneeds", empty_needs(e)),
-                        ),
-                    ),
-                )
-                for name, spec in [(THROWN, thrown), (PANIC, panic)]
-            ],
-            e.ret(e.v("__out")),
         ),
     )
 
@@ -1263,14 +1570,134 @@ def default_init(e, j, super_name):
     )
 
 
-def unit_of(e, j, sym, spec, needs):
-    """A `vunit` of the class specification `spec` (a `vclass` value) named `sym` with the needs `needs` (a vneeds)."""
+def ctor_insns(e, j, xx_, sym, super_name, names, tys):
+    """The instructions of a class's canonical constructor `<init>(tys...)V`: the superclass's `<init>()V`, then each
+    parameter (the locals from 1, by width) stored into the field of its name."""
+    return e.mb.labeled(
+        "__ci",
+        e.seq(
+            e.let(
+                "__cis",
+                e.list_new(
+                    e.lower(e.v("vinsn_t")),
+                    j.local("aload", j.n(0)),
+                    j.invoke("invokespecial", super_name, e.s("<init>"), e.s("()V")),
+                ),
+            ),
+            e.let("__cslot", e.rec(p("v", j.n(1)))),
+            tm.zip_lists(
+                e,
+                names,
+                tys,
+                "__cn",
+                "__ct",
+                ty(e),
+                e.seq(
+                    tm.push(e, e.v("__cis"), j.local("aload", j.n(0))),
+                    tm.push(
+                        e,
+                        e.v("__cis"),
+                        j.insn(
+                            "local",
+                            opcode=hf_rec(e, "h_load_op", p("xx", xx_), p("ty", e.v("__ct"))),
+                            index=e.fld(e.v("__cslot"), "v"),
+                        ),
+                    ),
+                    tm.push(e, e.v("__cis"), j.field("putfield", sym, e.v("__cn"), desc_of(e, xx_, e.v("__ct")))),
+                    e.mb.set(
+                        e.fld(e.v("__cslot"), "v"), j.add(e.fld(e.v("__cslot"), "v"), width_of(e, xx_, e.v("__ct")))
+                    ),
+                ),
+            ),
+            tm.push(e, e.v("__cis"), j.op("return")),
+            e.mb.return_to("__ci", e.v("__cis")),
+        ),
+    )
+
+
+def ctor_desc(e, descs):
+    """`(descs...)V`."""
+    return e.mb.labeled(
+        "__cd",
+        e.seq(
+            e.let("__cds", e.rec(p("v", e.mb.as_(e.s("("), str_(e))))),
+            e.foreach(descs, "__d", e.mb.set(e.fld(e.v("__cds"), "v"), e.cat(e.fld(e.v("__cds"), "v"), e.v("__d")))),
+            e.mb.return_to("__cd", e.cat(e.fld(e.v("__cds"), "v"), e.s(")V"))),
+        ),
+    )
+
+
+def vconst(j, tag, **fields):
+    """A `vconst` value (in a body): a pool constant of an `indy` site."""
+    return j.L.uv("vconst", tag, j.L.mk("vc_" + tag, *[p(k, v) for k, v in fields.items()]))
+
+
+def is_throwable(e, xx_, typ):
+    """Whether `typ` may be an exception type: a class type (`host_class`: the verifier checks it is a Throwable) or
+    a declared exception (a record class extending `java/lang/Exception`)."""
+    return tm.or_b(
+        e,
+        has(e, xx_, typ, "vobj_m"),
+        tm.and_b(e, has(e, xx_, typ, "vrec_m"), e.eq(acc(e, xx_, typ, "vrec_m", "super_name"), e.s(EXCEPTION))),
+    )
+
+
+def unit_of(e, j, sym, kind, spec, needs, loc_):
+    """A `vunit` named `sym` (a class name, a function's symbol, or a jar's symbol) whose spec is `spec`: a `vclass`
+    value for the kind `cls`, a `vmethod` value (the function's static method) for the kind `fn`, a `vt_jar` object as
+    an `eval.value` for the kind `jar`; `needs` its vneeds, its assembly errors reported at `loc_`."""
+    field = {"cls": "cls", "fn": "method", "jar": "jar"}[kind]
     return mk(
         e,
         "vunit",
         p("sym", sym),
-        p("bytes", hf(e, "h_class_bytes", spec)),
+        p("spec", j.L.uv("vunitspec", kind, j.L.mk("vus_" + kind, p(field, spec)))),
         p("needs", tm.obj_value(e, "vneeds", needs)),
+        p("loc", loc_),
+    )
+
+
+def use_unit_opt(e, mod, unit_opt):
+    """The statement recording the unit `unit_opt` (an option: a host type declared by hand has none, one imported
+    from a jar carries the jar's) on the builder `mod`."""
+    return e.match_of(
+        unit_opt,
+        "__uo",
+        None,
+        p("some", e.seq(e.let("__uou", e.call_m(mod, "use_unit", e.v("__uo"))))),
+        p("none", e.seq()),
+    )
+
+
+def staged_const(e, staged, fail=None):
+    """The value of `staged` evaluated as a constant in the body's context; its errors leave by `fail` (the error
+    result by default)."""
+    return tm.unwrap_or(e, tm.const_eval_in(e, xx(e), loc(e), e.stage(staged)), fail or tm.fail_ret(e))
+
+
+def ret_type(e, type_obj):
+    """The statement returning the type object `type_obj` as the body's constant result."""
+    return ret_m(e, tm.ok_cve(e, staged_const(e, e.lower(e.mb.as_(type_obj, ty(e))))))
+
+
+def ret_wrapper(e, callable_):
+    """The statement returning the lowering wrapper of the callable type object `callable_` as the body's constant
+    result."""
+    return ret_m(e, tm.ok_cve(e, staged_const(e, e.lower(tm.lower_wrap(e, callable_)))))
+
+
+def fn_type_of(e, xx_, params, ret, throws):
+    """A function type value (in a body: its descriptor is computed from the types' in the context `xx_`)."""
+    return e.mb.as_(
+        mk(
+            e,
+            "vt_fn",
+            p("params", params),
+            p("ret", ret),
+            p("throws", throws),
+            p("mdesc", hf_rec(e, "h_fn_desc", p("xx", xx_), p("params", params), p("ret", ret))),
+        ),
+        ty(e),
     )
 
 
@@ -1292,10 +1719,10 @@ def needs_of(e, uses):
 
 def _needs_gather(e, L, j, x):
     """`gather{seen, ns, units}` on `vneeds`: these needs and, transitively, every needs reachable through the units'
-    needs and the used cells' units, once each (`seen` by id); the units met in `units`, each class once (by name):
-    the builder's own function units, the type classes it uses (with their needs: an implementation's methods), and
-    the units of the dependencies it uses. Fails with every dependency used but never implemented, or with the errors
-    of a body that failed to compile (kept on its cell)."""
+    needs and the used cells' units, once each (`seen` by id); the units met in `units`, each once (by symbol): the
+    builder's own function units, the type classes it uses (with their needs: an implementation's methods), and the
+    units of the dependencies it uses. Fails with every dependency used but never implemented, or with the errors of
+    a body that failed to compile (kept on its cell)."""
 
     def push_errs(errs):
         return e.foreach(errs, "__ce", e.push(e.v("__gc"), e.v("__ce")))
@@ -1304,7 +1731,7 @@ def _needs_gather(e, L, j, x):
         return e.match_er(e.call_m(needs, "gather", e.v("arg")), "__g", e.seq(), push_errs(e.v("__g")))
 
     def take_unit(u):
-        """The unit `u` into `units` unless a class of its name is there."""
+        """The unit `u` into `units` unless one of its symbol is there."""
         return e.seq(
             e.let("__dup", e.rec(p("v", tm.dfalse(e)))),
             e.foreach(
@@ -1411,9 +1838,11 @@ __all__ = [
     "SORT_DOUBLE",
     "SORT_REF",
     "SORT_VOID",
-    "THROWN",
-    "PANIC",
     "OBJECT",
+    "METHOD_HANDLE",
+    "HANDLE_DESC",
+    "ERROR",
+    "POOL_PACK",
     "DEP",
     "records",
     "objects",
@@ -1434,6 +1863,8 @@ __all__ = [
     "xmod_must",
     "sort_of",
     "desc_of",
+    "mdesc_of",
+    "class_of",
     "width_of",
     "fresh_local",
     "store_into",
@@ -1441,8 +1872,17 @@ __all__ = [
     "to",
     "result_local",
     "value_ty",
+    "ensure_local",
+    "exc_classes",
+    "vmethod_rec",
+    "vclass_rec",
     "default_init",
     "unit_of",
+    "use_unit_opt",
+    "staged_const",
+    "ret_type",
+    "ret_wrapper",
+    "fn_type_of",
     "empty_needs",
     "needs_of",
     "asm_mod",

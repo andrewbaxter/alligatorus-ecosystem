@@ -1,0 +1,4 @@
+{
+  "module": "../../code/jvm/java-jar-fail-protected.atz",
+  "mode": "build_fail"
+}

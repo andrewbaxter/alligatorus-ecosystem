@@ -1,45 +1,39 @@
 """jvm-jar-test.atz: a class compiled by javac packed as an executable jar (jvm-jar.atz's `app_bytes`), run with
 `java -jar` as the module compiles (its output logged), and exported as the module's app (`jar.app`), which
-tests/jvm/jvm-jar-test.att runs: the shell line before the archive must leave it a jar."""
+tests/jvm/jvm-jar-test.att runs: the shell line before the archive must leave it a jar. The class name makes the
+manifest's `Main-Class` line longer than 72 bytes: `java` finds the class only if the line is continued as the JAR
+specification says."""
 
 from ..eco_mb import p
 from ..model import inarybay_dynamic
 from . import jar
-from .test_util import check, exec_
+from .test_util import class_bytes, check, exec_
 
+CLASS = "HelloFromAJarWhoseNameMakesTheManifestMainClassLineLongerThanSeventyTwoBytes"
 JAVA = r"""
-public class Hello {
+public class %s {
     public static void main(String[] args) {
         System.out.println("hello from a jar, " + args.length + " args");
     }
 }
-"""
+""" % CLASS
 
 
 def module(e):
-    ub = e.mb.builtin("types", "ubyte")
-
     body = [
-        e.let("r", exec_(e, "javac", ["Hello.java"], [("Hello.java", e.call(e.mb.eval_str_utf8(), e.s(JAVA)))])),
+        e.let("r", exec_(e, "javac", [CLASS + ".java"], [(CLASS + ".java", e.call(e.mb.eval_str_utf8(), e.s(JAVA)))])),
         check(e, e.v("r"), "javac"),
-        e.let("f", e.call_m(e.call_m0(e.v("r"), "dir"), "open", e.s("Hello.class"))),
-        e.let("raw", e.call_m(e.v("f"), "read", e.rec(p("offset", e.int_of(0)), p("len", e.fld(e.v("f"), "len"))))),
-        e.let("bytes", e.list_new(ub)),
-        e.foreach(
-            e.call(e.eval_builtin("bytes_to_list"), e.v("raw")),
-            "b",
-            e.push(e.v("bytes"), e.call_m(e.v("b"), "wrap", ub)),
-        ),
+        e.let("bytes", class_bytes(e, e.v("r"), CLASS)),
         e.let(
             "args",
             e.mb.as_(
                 e.rec(
-                    p("main_class", e.s("Hello")),
+                    p("main_class", e.s(CLASS)),
                     p(
                         "entries",
                         e.list_new(
                             e.fld(e.v("jar"), "entry_type"),
-                            e.call(e.fld(e.v("jar"), "class_entry"), e.tup(e.s("Hello"), e.v("bytes"))),
+                            e.call(e.fld(e.v("jar"), "class_entry"), e.tup(e.s(CLASS), e.v("bytes"))),
                         ),
                     ),
                 ),

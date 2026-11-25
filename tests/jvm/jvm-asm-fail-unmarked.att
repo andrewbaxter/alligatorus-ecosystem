@@ -1,0 +1,4 @@
+{
+  "module": "../../code/jvm/jvm-asm-fail-unmarked.atz",
+  "mode": "build_fail"
+}

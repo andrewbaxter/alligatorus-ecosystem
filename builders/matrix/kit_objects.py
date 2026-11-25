@@ -75,7 +75,7 @@ class Body:
     def fail(self, index, message):
         return self.e.call(
             self._lo("exit"),
-            self.e.mb.as_(self.e.n(index), self.ty("int" if self.spec.binding == "java" else "number")),
+            self.e.mb.as_(self.e.n(index), self.ty(self.spec.exit_arg)),
         )
 
 

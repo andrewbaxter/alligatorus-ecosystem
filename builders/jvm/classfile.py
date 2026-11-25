@@ -9,13 +9,22 @@ info: bytes}`, `CpEntry` a union by tag (`Utf8 (bytes)`, `Integer (int)`, `Float
 `Double (bits: ulong)`, `Class`, `String`, `MethodType`, `Module`, `Package` (an index), `Fieldref`, `Methodref`,
 `InterfaceMethodref {class_index, name_and_type_index}`, `NameAndType {name_index, descriptor_index}`,
 `MethodHandle {reference_kind, reference_index}`, `Dynamic`, `InvokeDynamic {bootstrap_method_attr_index,
-name_and_type_index}`); the attribute bodies (`CodeAttr`, `StackMapTable` with `Frame` and `VerificationType`,
+name_and_type_index}`); the attribute bodies (`AttrCode`, `StackMapTable` with `Frame` and `VerificationType`,
 `BootstrapMethods`, `Exceptions`, `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`, `SourceFile`,
 `ConstantValue`, `Signature`, `InnerClasses`, `EnclosingMethod`, `NestHost`, `NestMembers`, `PermittedSubclasses`,
-`MethodParameters`, `RecordAttr`); and `Insn`, a union with a variant per mnemonic (opcodes.py) whose payload is
-the operand value (`bipush (byte)`, `iload (ubyte)`, `goto (short)`, `getstatic (ushort)` ...) or record
-(`InsnIinc`, `InsnInvokeInterface`, `InsnInvokeDynamic`, `InsnMultiANewArray`, `InsnTableSwitch {pad, default,
-low, high, offsets}`, `InsnLookupSwitch {pad, default, pairs: list(LookupPair)}`, `wide (WideInsn)`).
+`MethodParameters`, `AttrRecord`); and `Insn`, a union with a variant per mnemonic (opcodes.py) whose payload is
+the operand value (`bipush (byte)`, `iload (ubyte)`, `goto (short)`, `getstatic (ushort)`, `newarray (ubyte)`, the
+array type code, `invokedynamic (ushort)` ...) or record (`InsnIinc`, `InsnInvokeInterface {index, count}`,
+`InsnMultiANewArray`, `InsnTableSwitch {pad, default, low, high, offsets}`, `InsnLookupSwitch {pad, default, pairs:
+list(LookupPair)}`, `wide (InsnWide)`, a union of the widened mnemonics, `iinc` carrying `InsnWideIinc`). The zero
+bytes of `invokeinterface` and `invokedynamic` are constants of the schema, as the magic is. `StackMapTable`'s
+`Frame` has a variant per exact tag (247 to 255) and `same_frame (FrameSame {frame_type, stack})` for 0 to 127 (the
+stack item present for 64 to 127); a reserved tag (128 to 246) is a codec error.
+
+Not modeled (decoded as `Other`, their bytes kept): the annotation attributes (`RuntimeVisibleAnnotations`,
+`RuntimeInvisibleAnnotations`, the `Parameter` and `Type` forms, `AnnotationDefault`), the module attributes
+(`Module`, `ModulePackages`, `ModuleMainClass`), `Synthetic`, `Deprecated`, `SourceDebugExtension` and any
+attribute of another name.
 
 The codec `codec` (inarybay-dynamic.atz) has these top level scopes, by prefix, each read with `ibd.read((codec,
 prefix, bytes))` and written with `ibd.write((codec, prefix, value))`:
@@ -25,15 +34,16 @@ prefix, bytes))` and written with `ibd.write((codec, prefix, value))`:
   `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`, `SourceFile`, `ConstantValue`, `Signature`,
   `InnerClasses`, `EnclosingMethod`, `NestHost`, `NestMembers`, `PermittedSubclasses`, `MethodParameters`,
   `Record`) over an `Attribute`'s `info` bytes, and `attr_decode((pool, attribute))` -> `AttrBody` (a union of
-  them, `Other (bytes)` for any other name) / `attr_encode((pool, body))` -> `Attribute` converting by the name
-  found in the pool (`attr_name_index((pool, name))` finds a name's `Utf8` entry, which must exist);
+  them, `Other {name_index, info}` for any other name) / `attr_encode((pool, body))` -> `Attribute` converting by
+  the name found in the pool (`attr_name_index((pool, name))` finds a name's `Utf8` entry, which must exist); the
+  two are inverses on every body;
 - `insns`: a `Code` attribute's bytecode as `list(Insn)`; `tableswitch` and `lookupswitch` pad to 4 bytes from the
   start of the code: the code is decoded on its own, so the custom `pad` node reads the padding by the stream
   position and the `pad` field holds the count (0 to 3); writing emits that many zero bytes, so an assembler sets
   `pad` from the instruction's offset (`(4 - (offset + 1) % 4) % 4`), which it knows as it resolves branches.
 
 Text: constant pool strings are Modified UTF-8: `mutf8_encode(str)` -> bytes, `mutf8_decode(bytes)` -> str (a
-malformed sequence panics: the class file is corrupt). `utf8_at((pool, index))` -> the text of a `Utf8` entry
+malformed sequence, a lone surrogate among them, panics: the class file is corrupt). `utf8_at((pool, index))` -> the text of a `Utf8` entry
 (indexes count slots from 1, as the file does; another kind of entry panics)."""
 
 from ..eco_mb import p
@@ -41,12 +51,11 @@ from ..model import iby_mirror, inarybay, inarybay_dynamic, themodel, themodel_d
 from ..model.iby import Lib
 from ..model.iby_fns import Fns
 from ..model.iby_mirror import Mirror
-from ..target_mb import body, ret_m, set_func
+from ..target_mb import body, int_const, ret_m, set_func, ubytes
 from . import opcodes
 
 FILE = "jvm-classfile.atz"
 QUAL = "jvm_classfile"
-BIG = "big"
 
 ATTRS = [
     "Code",
@@ -69,8 +78,8 @@ ATTRS = [
 ]
 # attribute name -> the model struct of its body
 ATTR_TYPES = {name: name for name in ATTRS}
-ATTR_TYPES["Code"] = "CodeAttr"
-ATTR_TYPES["Record"] = "RecordAttr"
+ATTR_TYPES["Code"] = "AttrCode"
+ATTR_TYPES["Record"] = "AttrRecord"
 
 CP_TAGS = [
     ("Utf8", 1),
@@ -96,23 +105,9 @@ INDEX_TAGS = ["Class", "String", "MethodType", "Module", "Package"]
 VTYPES = ["Top", "Integer", "Float", "Double", "Long", "Null", "UninitializedThis"]
 
 
-def u(m, scope, id_, n):
-    """A big endian unsigned int of `n` bytes."""
-    i = scope.int(id_, BIG, False)
-    m.connect(scope.serial().fixed_range(f"{id_}_bytes", n).port(), i.input())
-    return i.output()
-
-
-def s(m, scope, id_, n):
-    """A big endian signed int of `n` bytes."""
-    i = scope.int(id_, BIG, True)
-    m.connect(scope.serial().fixed_range(f"{id_}_bytes", n).port(), i.input())
-    return i.output()
-
-
 def counted(m, scope, id_, count_bytes):
     """A `dynamic_array` whose count is a big endian int of `count_bytes` bytes read first: (node, element scope)."""
-    n = u(m, scope, f"{id_}_count", count_bytes)
+    n = m.uint(scope, f"{id_}_count", count_bytes)
     arr, el = scope.serial().dynamic_array(id_)
     m.connect(n, arr.len())
     return arr, el
@@ -121,7 +116,7 @@ def counted(m, scope, id_, count_bytes):
 def u16_list(m, scope, id_):
     """A u16 count then that many u16 values: the port of the list."""
     arr, el = counted(m, scope, id_, 2)
-    el.rust_root(u(m, el, f"{id_}_item", 2))
+    el.rust_root(m.uint(el, f"{id_}_item", 2))
     return arr.output()
 
 
@@ -130,22 +125,12 @@ def attributes(m, scope, id_):
     arr, el = counted(m, scope, id_, 2)
     o = el.object(f"{id_}_obj", "Attribute")
     el.rust_root(o.output())
-    m.connect(u(m, el, f"{id_}_name", 2), o.field("name_index"))
-    ln = u(m, el, f"{id_}_len", 4)
+    m.connect(m.uint(el, f"{id_}_name", 2), o.field("name_index"))
+    ln = m.uint(el, f"{id_}_len", 4)
     info = el.serial().dynamic_bytes(f"{id_}_info")
     m.connect(ln, info.len())
     m.connect(info.output(), o.field("info"))
     return arr.output()
-
-
-def fields(m, scope, obj, specs, prefix):
-    """Fields of `obj` read in order: (name, bytes) unsigned ints, or (name, bytes, True) signed; node ids are
-    `<prefix>_<name>` (unique among the scopes sharing values: an enum's variants)."""
-    for spec in specs:
-        name, n = spec[0], spec[1]
-        id_ = f"{prefix}_{name}"
-        port = s(m, scope, id_, n) if len(spec) > 2 else u(m, scope, id_, n)
-        m.connect(port, obj.field(name))
 
 
 def struct_list(m, scope, id_, type_name, specs, count_bytes=2):
@@ -153,7 +138,7 @@ def struct_list(m, scope, id_, type_name, specs, count_bytes=2):
     arr, el = counted(m, scope, id_, count_bytes)
     o = el.object(f"{id_}_obj", type_name)
     el.rust_root(o.output())
-    fields(m, el, o, specs, id_)
+    m.int_fields(el, o, specs, id_)
     return arr.output()
 
 
@@ -162,43 +147,43 @@ def struct_list(m, scope, id_, type_name, specs, count_bytes=2):
 
 def cp_entry(m):
     scope = m.scope("cp_entry", prefix="cp_entry")
-    tag = u(m, scope, "tag", 1)
+    tag = m.uint(scope, "tag", 1)
     en = scope.serial().enum_("entry", "CpEntry")
     m.connect(tag, en.tag())
     scope.rust_root(en.output())
     for name, value in CP_TAGS:
         v = en.variant("v_" + name, name, value)
         if name == "Utf8":
-            ln = u(m, v, "utf8_len", 2)
+            ln = m.uint(v, "utf8_len", 2)
             b = v.serial().dynamic_bytes("utf8_bytes")
             m.connect(ln, b.len())
             v.rust_root(b.output())
         elif name == "Integer":
-            v.rust_root(s(m, v, "int_value", 4))
+            v.rust_root(m.sint(v, "int_value", 4))
         elif name == "Float":
-            v.rust_root(u(m, v, "float_bits", 4))
+            v.rust_root(m.uint(v, "float_bits", 4))
         elif name == "Long":
-            v.rust_root(s(m, v, "long_value", 8))
+            v.rust_root(m.sint(v, "long_value", 8))
         elif name == "Double":
-            v.rust_root(u(m, v, "double_bits", 8))
+            v.rust_root(m.uint(v, "double_bits", 8))
         elif name in INDEX_TAGS:
-            v.rust_root(u(m, v, name.lower() + "_index", 2))
+            v.rust_root(m.uint(v, name.lower() + "_index", 2))
         elif name in REF_TAGS:
             o = v.object(name.lower() + "_obj", "MemberRef")
             v.rust_root(o.output())
-            fields(m, v, o, [("class_index", 2), ("name_and_type_index", 2)], name.lower())
+            m.int_fields(v, o, [("class_index", 2), ("name_and_type_index", 2)], name.lower())
         elif name == "NameAndType":
             o = v.object("nat_obj", "NameAndType")
             v.rust_root(o.output())
-            fields(m, v, o, [("name_index", 2), ("descriptor_index", 2)], "nat")
+            m.int_fields(v, o, [("name_index", 2), ("descriptor_index", 2)], "nat")
         elif name == "MethodHandle":
             o = v.object("mh_obj", "MethodHandle")
             v.rust_root(o.output())
-            fields(m, v, o, [("reference_kind", 1), ("reference_index", 2)], "mh")
+            m.int_fields(v, o, [("reference_kind", 1), ("reference_index", 2)], "mh")
         else:
             o = v.object(name.lower() + "_obj", "DynamicRef")
             v.rust_root(o.output())
-            fields(m, v, o, [("bootstrap_method_attr_index", 2), ("name_and_type_index", 2)], name.lower())
+            m.int_fields(v, o, [("bootstrap_method_attr_index", 2), ("name_and_type_index", 2)], name.lower())
 
 
 # --- schema `file`: the class file, the attribute bodies, the instructions ---
@@ -208,20 +193,20 @@ def class_file(m):
     scope = m.scope("class", prefix="class")
     obj = scope.object("obj", "ClassFile")
     scope.rust_root(obj.output())
-    magic = u(m, scope, "magic", 4)
+    magic = m.uint(scope, "magic", 4)
     scope.const_("magic_check", magic, 0xCAFEBABE)
-    fields(m, scope, obj, [("minor", 2), ("major", 2)], "version")
-    count = u(m, scope, "cp_count", 2)
+    m.int_fields(scope, obj, [("minor", 2), ("major", 2)], "version")
+    count = m.uint(scope, "cp_count", 2)
     pool = scope.serial().custom("constant_pool", "Vec<CpEntry>", "cp_read", "cp_write")
     m.connect(count, pool.input("count"))
     m.connect(pool.output(), obj.field("constant_pool"))
-    fields(m, scope, obj, [("access_flags", 2), ("this_class", 2), ("super_class", 2)], "class")
+    m.int_fields(scope, obj, [("access_flags", 2), ("this_class", 2), ("super_class", 2)], "class")
     m.connect(u16_list(m, scope, "interfaces"), obj.field("interfaces"))
     for id_ in ["fields", "methods"]:
         arr, el = counted(m, scope, id_, 2)
         o = el.object(f"{id_}_obj", "Member")
         el.rust_root(o.output())
-        fields(m, el, o, [("access_flags", 2), ("name_index", 2), ("descriptor_index", 2)], id_)
+        m.int_fields(el, o, [("access_flags", 2), ("name_index", 2), ("descriptor_index", 2)], id_)
         m.connect(attributes(m, el, f"{id_}_attributes"), o.field("attributes"))
         m.connect(arr.output(), obj.field(id_))
     m.connect(attributes(m, scope, "attributes"), obj.field("attributes"))
@@ -229,15 +214,15 @@ def class_file(m):
 
 def _vtype(m, scope, id_):
     """A `VerificationType`: the port of the union."""
-    tag = u(m, scope, f"{id_}_tag", 1)
+    tag = m.uint(scope, f"{id_}_tag", 1)
     en = scope.serial().enum_(id_, "VerificationType")
     m.connect(tag, en.tag())
     for n, name in enumerate(VTYPES):
         en.variant_unit(name, n)
     v = en.variant(f"{id_}_object", "Object", 7)
-    v.rust_root(u(m, v, f"{id_}_cpool_index", 2))
+    v.rust_root(m.uint(v, f"{id_}_cpool_index", 2))
     v = en.variant(f"{id_}_uninit", "Uninitialized", 8)
-    v.rust_root(u(m, v, f"{id_}_offset", 2))
+    v.rust_root(m.uint(v, f"{id_}_offset", 2))
     return en.output()
 
 
@@ -252,54 +237,57 @@ def stack_map_table(m):
     obj = scope.object("smt_obj", "StackMapTable")
     scope.rust_root(obj.output())
     arr, el = counted(m, scope, "entries", 2)
-    tag = u(m, el, "frame_type", 1)
+    tag = m.uint(el, "frame_type", 1)
     en = el.serial().enum_("frame", "Frame")
     m.connect(tag, en.tag())
     el.rust_root(en.output())
     v = en.variant("f_same1_ext", "same_locals_1_stack_item_frame_extended", 247)
     o = v.object("same1_ext_obj", "FrameOneStack")
     v.rust_root(o.output())
-    fields(m, v, o, [("offset_delta", 2)], "same1_ext")
+    m.int_fields(v, o, [("offset_delta", 2)], "same1_ext")
     m.connect(_vtype(m, v, "same1_ext_stack"), o.field("stack"))
     for k in [3, 2, 1]:
         v = en.variant(f"f_chop_{k}", f"chop_frame_{k}", 251 - k)
-        v.rust_root(u(m, v, f"chop_{k}_offset_delta", 2))
+        v.rust_root(m.uint(v, f"chop_{k}_offset_delta", 2))
     v = en.variant("f_same_ext", "same_frame_extended", 251)
-    v.rust_root(u(m, v, "same_ext_offset_delta", 2))
+    v.rust_root(m.uint(v, "same_ext_offset_delta", 2))
     for k in [1, 2, 3]:
         v = en.variant(f"f_append_{k}", f"append_frame_{k}", 251 + k)
         o = v.object(f"append_{k}_obj", "FrameAppend")
         v.rust_root(o.output())
-        fields(m, v, o, [("offset_delta", 2)], f"append_{k}")
+        m.int_fields(v, o, [("offset_delta", 2)], f"append_{k}")
         locals_, lel = v.serial().fixed_array(f"append_{k}_locals", k)
         lel.rust_root(_vtype(m, lel, f"append_{k}_local"))
         m.connect(locals_.output(), o.field("locals"))
     v = en.variant("f_full", "full_frame", 255)
     o = v.object("full_obj", "FrameFull")
     v.rust_root(o.output())
-    fields(m, v, o, [("offset_delta", 2)], "full")
+    m.int_fields(v, o, [("offset_delta", 2)], "full")
     m.connect(_vtype_list(m, v, "full_locals"), o.field("locals"))
     m.connect(_vtype_list(m, v, "full_stack"), o.field("stack"))
-    # 0 to 63: same_frame; 64 to 127: same_locals_1_stack_item_frame, one verification type follows
-    other, tagp = en.default("f_short", "short_frame")
-    o = other.object("short_obj", "FrameShort")
+    # 0 to 63: same_frame; 64 to 127: same_locals_1_stack_item_frame, one verification type follows; 128 to 246 are
+    # reserved
+    other, tagp = en.default("f_same", "same_frame")
+    o = other.object("same_obj", "FrameSame")
     other.rust_root(o.output())
     m.connect(tagp.output(), o.field("frame_type"))
-    has_stack = other.derive("short_has_stack", "bool", "frame_has_stack")
+    reserved = other.check("same_tag_check", "frame_tag_check")
+    m.connect(tagp.output(), reserved.context("frame_type"))
+    has_stack = other.derive("same_has_stack", "bool", "frame_has_stack")
     m.connect(tagp.output(), has_stack.context("frame_type"))
-    opt, oel = other.serial().option("short_stack")
+    opt, oel = other.serial().option("same_stack")
     m.connect(has_stack.output(), opt.present())
-    oel.rust_root(_vtype(m, oel, "short_stack_item"))
+    oel.rust_root(_vtype(m, oel, "same_stack_item"))
     m.connect(opt.output(), o.field("stack"))
     m.connect(arr.output(), obj.field("entries"))
 
 
 def code_attr(m):
     scope = m.scope("Code", prefix="Code")
-    obj = scope.object("code_obj", "CodeAttr")
+    obj = scope.object("code_obj", "AttrCode")
     scope.rust_root(obj.output())
-    fields(m, scope, obj, [("max_stack", 2), ("max_locals", 2)], "code")
-    ln = u(m, scope, "code_length", 4)
+    m.int_fields(scope, obj, [("max_stack", 2), ("max_locals", 2)], "code")
+    ln = m.uint(scope, "code_length", 4)
     code = scope.serial().dynamic_bytes("code")
     m.connect(ln, code.len())
     m.connect(code.output(), obj.field("code"))
@@ -325,10 +313,10 @@ def simple_attrs(m):
         scope.rust_root(obj.output())
         build(scope, obj)
 
-    one("SourceFile", "SourceFile", lambda sc, o: fields(m, sc, o, [("sourcefile_index", 2)], "sf"))
-    one("ConstantValue", "ConstantValue", lambda sc, o: fields(m, sc, o, [("constantvalue_index", 2)], "cv"))
-    one("Signature", "Signature", lambda sc, o: fields(m, sc, o, [("signature_index", 2)], "sig"))
-    one("NestHost", "NestHost", lambda sc, o: fields(m, sc, o, [("host_class_index", 2)], "nh"))
+    one("SourceFile", "SourceFile", lambda sc, o: m.int_fields(sc, o, [("sourcefile_index", 2)], "sf"))
+    one("ConstantValue", "ConstantValue", lambda sc, o: m.int_fields(sc, o, [("constantvalue_index", 2)], "cv"))
+    one("Signature", "Signature", lambda sc, o: m.int_fields(sc, o, [("signature_index", 2)], "sig"))
+    one("NestHost", "NestHost", lambda sc, o: m.int_fields(sc, o, [("host_class_index", 2)], "nh"))
     one("NestMembers", "NestMembers", lambda sc, o: m.connect(u16_list(m, sc, "nest_classes"), o.field("classes")))
     one(
         "PermittedSubclasses",
@@ -343,7 +331,7 @@ def simple_attrs(m):
     one(
         "EnclosingMethod",
         "EnclosingMethod",
-        lambda sc, o: fields(m, sc, o, [("class_index", 2), ("method_index", 2)], "em"),
+        lambda sc, o: m.int_fields(sc, o, [("class_index", 2), ("method_index", 2)], "em"),
     )
     one(
         "LineNumberTable",
@@ -391,7 +379,7 @@ def simple_attrs(m):
         arr, el = counted(m, sc, "bootstrap_methods", 2)
         bo = el.object("bootstrap_obj", "BootstrapMethod")
         el.rust_root(bo.output())
-        m.connect(u(m, el, "bootstrap_method_ref", 2), bo.field("method_ref"))
+        m.connect(m.uint(el, "bootstrap_method_ref", 2), bo.field("method_ref"))
         m.connect(u16_list(m, el, "bootstrap_arguments"), bo.field("arguments"))
         m.connect(arr.output(), o.field("methods"))
 
@@ -401,17 +389,17 @@ def simple_attrs(m):
         arr, el = counted(m, sc, "components", 2)
         co = el.object("component_obj", "RecordComponent")
         el.rust_root(co.output())
-        fields(m, el, co, [("name_index", 2), ("descriptor_index", 2)], "component")
+        m.int_fields(el, co, [("name_index", 2), ("descriptor_index", 2)], "component")
         m.connect(attributes(m, el, "component_attributes"), co.field("attributes"))
         m.connect(arr.output(), o.field("components"))
 
-    one("Record", "RecordAttr", record)
+    one("Record", "AttrRecord", record)
 
 
 def instructions(m):
     scope = m.scope("insns", prefix="insns")
     arr, el = scope.serial().remaining_array("insn_list")
-    opcode = u(m, el, "opcode", 1)
+    opcode = m.uint(el, "opcode", 1)
     en = el.serial().enum_("insn", "Insn")
     m.connect(opcode, en.tag())
     el.rust_root(en.output())
@@ -421,41 +409,43 @@ def instructions(m):
             continue
         v = en.variant("v_" + name, name, op)
         if shape == opcodes.I8:
-            v.rust_root(s(m, v, name + "_value", 1))
+            v.rust_root(m.sint(v, name + "_value", 1))
         elif shape == opcodes.I16:
-            v.rust_root(s(m, v, name + "_value", 2))
-        elif shape in (opcodes.U8_CP, opcodes.U8_LOCAL, opcodes.NEWARRAY):
-            v.rust_root(u(m, v, name + "_index", 1))
+            v.rust_root(m.sint(v, name + "_value", 2))
+        elif shape in (opcodes.U8_CP, opcodes.U8_LOCAL):
+            v.rust_root(m.uint(v, name + "_index", 1))
+        elif shape == opcodes.NEWARRAY:
+            v.rust_root(m.uint(v, name + "_type", 1))
         elif shape == opcodes.U16_CP:
-            v.rust_root(u(m, v, name + "_index", 2))
+            v.rust_root(m.uint(v, name + "_index", 2))
         elif shape == opcodes.BRANCH16:
-            v.rust_root(s(m, v, name + "_offset", 2))
+            v.rust_root(m.sint(v, name + "_offset", 2))
         elif shape == opcodes.BRANCH32:
-            v.rust_root(s(m, v, name + "_offset", 4))
+            v.rust_root(m.sint(v, name + "_offset", 4))
         elif shape == opcodes.IINC:
             o = v.object("iinc_obj", "InsnIinc")
             v.rust_root(o.output())
-            fields(m, v, o, [("index", 1), ("const", 1, True)], "iinc")
+            m.int_fields(v, o, [("index", 1), ("const", 1, True)], "iinc")
         elif shape == opcodes.INVOKEINTERFACE:
             o = v.object("ii_obj", "InsnInvokeInterface")
             v.rust_root(o.output())
-            fields(m, v, o, [("index", 2), ("count", 1), ("zero", 1)], "ii")
+            m.int_fields(v, o, [("index", 2), ("count", 1)], "ii")
+            v.const_("ii_zero_check", m.uint(v, "ii_zero", 1), 0)
         elif shape == opcodes.INVOKEDYNAMIC:
-            o = v.object("indy_obj", "InsnInvokeDynamic")
-            v.rust_root(o.output())
-            fields(m, v, o, [("index", 2), ("zero", 2)], "indy")
+            v.rust_root(m.uint(v, name + "_index", 2))
+            v.const_("indy_zero_check", m.uint(v, "indy_zero", 2), 0)
         elif shape == opcodes.MULTIANEWARRAY:
             o = v.object("mna_obj", "InsnMultiANewArray")
             v.rust_root(o.output())
-            fields(m, v, o, [("index", 2), ("dimensions", 1)], "mna")
+            m.int_fields(v, o, [("index", 2), ("dimensions", 1)], "mna")
         elif shape == opcodes.TABLESWITCH:
             o = v.object("ts_obj", "InsnTableSwitch")
             v.rust_root(o.output())
             pad = v.serial().custom("ts_pad", "u8", "pad_read", "pad_write")
             m.connect(pad.output(), o.field("pad"))
-            m.connect(s(m, v, "ts_default", 4), o.field("default"))
-            low = s(m, v, "ts_low", 4)
-            high = s(m, v, "ts_high", 4)
+            m.connect(m.sint(v, "ts_default", 4), o.field("default"))
+            low = m.sint(v, "ts_low", 4)
+            high = m.sint(v, "ts_high", 4)
             m.connect(low, o.field("low"))
             m.connect(high, o.field("high"))
             n = v.derive("ts_len", "i32", "tableswitch_len")
@@ -463,34 +453,34 @@ def instructions(m):
             m.connect(high, n.context("high"))
             offsets, oel = v.serial().dynamic_array("ts_offsets")
             m.connect(n.output(), offsets.len())
-            oel.rust_root(s(m, oel, "ts_offset", 4))
+            oel.rust_root(m.sint(oel, "ts_offset", 4))
             m.connect(offsets.output(), o.field("offsets"))
         elif shape == opcodes.LOOKUPSWITCH:
             o = v.object("ls_obj", "InsnLookupSwitch")
             v.rust_root(o.output())
             pad = v.serial().custom("ls_pad", "u8", "pad_read", "pad_write")
             m.connect(pad.output(), o.field("pad"))
-            m.connect(s(m, v, "ls_default", 4), o.field("default"))
-            npairs = s(m, v, "ls_npairs", 4)
+            m.connect(m.sint(v, "ls_default", 4), o.field("default"))
+            npairs = m.sint(v, "ls_npairs", 4)
             pairs, pel = v.serial().dynamic_array("ls_pairs")
             m.connect(npairs, pairs.len())
             po = pel.object("ls_pair_obj", "LookupPair")
             pel.rust_root(po.output())
-            fields(m, pel, po, [("match", 4, True), ("offset", 4, True)], "ls_pair")
+            m.int_fields(pel, po, [("match", 4, True), ("offset", 4, True)], "ls_pair")
             m.connect(pairs.output(), o.field("pairs"))
         elif shape == opcodes.WIDE:
-            wop = u(m, v, "wide_opcode", 1)
-            wen = v.serial().enum_("wide_insn", "WideInsn")
+            wop = m.uint(v, "wide_opcode", 1)
+            wen = v.serial().enum_("wide_insn", "InsnWide")
             m.connect(wop, wen.tag())
             v.rust_root(wen.output())
             for wname, wopc in opcodes.WIDE_OPS:
                 wv = wen.variant("w_" + wname, wname, wopc)
                 if wname == "iinc":
-                    wo = wv.object("wiinc_obj", "WideIinc")
+                    wo = wv.object("wiinc_obj", "InsnWideIinc")
                     wv.rust_root(wo.output())
-                    fields(m, wv, wo, [("index", 2), ("const", 2, True)], "wiinc")
+                    m.int_fields(wv, wo, [("index", 2), ("const", 2, True)], "wiinc")
                 else:
-                    wv.rust_root(u(m, wv, "w_" + wname + "_index", 2))
+                    wv.rust_root(m.uint(wv, "w_" + wname + "_index", 2))
         else:
             raise AssertionError(shape)
     scope.rust_root(arr.output())
@@ -507,16 +497,13 @@ def file_schema(m):
 # --- the module ---
 
 
-def _n(e, x, t_):
-    return e.mb.as_(e.n(x), t_)
-
-
 def functions(e, m):
-    """The custom nodes' functions and the text helpers (`Fns`): the pool loop (over `cp_codec`, built before these
-    bodies), the switch padding, the table switch length, the frame's stack presence."""
+    """The custom nodes' functions (`Fns`): the pool loop (over `cp_codec`, built before these bodies), the switch
+    padding, the table switch length, the frame's stack presence and its reserved tags."""
     f = Fns(e, QUAL)
     L = Lib(e, QUAL, "jvm-classfile")
     ub, us = L.ubyte_t(), e.mb.builtin("types", "ushort")
+    ubn = lambda x: int_const(e, x, L.ubyte_t)  # noqa: E731
     int_t = L.int_t()
     reader_t = e.fld(e.v("ibd"), "reader", "type")
     writer_t = e.fld(e.v("ibd"), "writer", "type")
@@ -589,7 +576,7 @@ def functions(e, m):
         None,
         e.seq(
             e.let("__zeros", e.list_new(ub)),
-            L.for_range("__z", "__i", e.call_m(arg("value"), "wrap", int_t), e.push(e.v("__zeros"), _n(e, 0, ub))),
+            L.for_range("__z", "__i", e.call_m(arg("value"), "wrap", int_t), e.push(e.v("__zeros"), ubn(0))),
             e.call_m(arg("writer"), "write", e.v("__zeros")),
         ),
     )
@@ -613,9 +600,23 @@ def functions(e, m):
         e.seq(
             e.ret(
                 L.and_(
-                    e.mb.operator_ge(arg("context"), _n(e, 64, ub)),
-                    e.mb.operator_le(arg("context"), _n(e, 127, ub)),
+                    e.mb.operator_ge(arg("context"), ubn(64)),
+                    e.mb.operator_le(arg("context"), ubn(127)),
                 )
+            )
+        ),
+    )
+    f.func(
+        "frame_tag_check",
+        [p("inputs", ub)],
+        None,
+        e.seq(
+            e.if_only(
+                L.and_(
+                    e.mb.operator_ge(arg("inputs"), ubn(128)),
+                    e.mb.operator_le(arg("inputs"), ubn(246)),
+                ),
+                f.throw("a StackMapTable frame has a reserved tag"),
             )
         ),
     )
@@ -626,8 +627,9 @@ def _mutf8(e, out, L):
     """`mutf8_encode(str)` -> list(ubyte) and `mutf8_decode(list(ubyte))` -> str. Modified UTF-8 differs from UTF-8
     in two ways: NUL is the two bytes C0 80, and a supplementary character (four UTF-8 bytes) is its UTF-16
     surrogate pair, each surrogate as three bytes. Both are written over the string's UTF-8 bytes."""
-    ub, byte_t, int_t = L.ubyte_t(), e.mb.types_byte(), L.int_t()
-    n = lambda x: _n(e, x, int_t)  # noqa: E731
+    ub, byte_t = L.ubyte_t(), e.mb.types_byte()
+    int_t = L.int_t()
+    n = lambda x: int_const(e, x, L.int_t)  # noqa: E731
 
     def at(list_, i):
         return e.call_m(e.call_m(list_, "get", i), "wrap", int_t)
@@ -635,7 +637,6 @@ def _mutf8(e, out, L):
     def push_u(list_, value):
         return e.push(list_, e.call_m(value, "wrap", ub))
 
-    # utf8 bytes of a string as ints
     set_func(
         e,
         out,
@@ -644,14 +645,14 @@ def _mutf8(e, out, L):
         L.str_t(),
         L.ubytes_t(),
         e.seq(
-            e.let("__u", e.call(e.eval_builtin("bytes_to_list"), e.call(e.mb.eval_str_utf8(), e.v("arg")))),
+            e.let("__u", ubytes(e, e.call(e.eval_builtin("bytes_to_list"), e.call(e.mb.eval_str_utf8(), e.v("arg"))))),
             e.let("__out", e.list_new(ub)),
             e.let("__i", n(0)),
             e.let("__n", e.fld(e.v("__u"), "len")),
             L.while_(
                 "__enc",
                 e.mb.operator_lt(e.v("__i"), e.v("__n")),
-                e.let("__b", e.mb.operator_and(at(e.v("__u"), e.v("__i")), n(0xFF))),
+                e.let("__b", at(e.v("__u"), e.v("__i"))),
                 e.if_else(
                     e.eq(e.v("__b"), n(0)),
                     e.seq(push_u(e.v("__out"), n(0xC0)), push_u(e.v("__out"), n(0x80)), e.incr(e.v("__i"))),
@@ -738,78 +739,107 @@ def _mutf8(e, out, L):
                         e.mb.set(e.v("__i"), e.mb.operator_add(e.v("__i"), n(2))),
                     ),
                     e.if_else(
+                        # ED A0..BF: the lead bytes of a surrogate (ED 80..9F is an ordinary U+D000..U+D7FF)
                         L.and_(
                             e.eq(e.v("__b"), n(0xED)),
                             L.and_(
-                                e.mb.operator_lt(e.mb.operator_add(e.v("__i"), n(5)), e.v("__n")),
+                                e.mb.operator_lt(e.mb.operator_add(e.v("__i"), n(1)), e.v("__n")),
                                 e.eq(
-                                    e.mb.operator_and(at(e.v("arg"), e.mb.operator_add(e.v("__i"), n(1))), n(0xF0)),
+                                    e.mb.operator_and(at(e.v("arg"), e.mb.operator_add(e.v("__i"), n(1))), n(0xE0)),
                                     n(0xA0),
                                 ),
                             ),
                         ),
-                        e.seq(
-                            # a surrogate pair: the code point, as four UTF-8 bytes
-                            e.let(
-                                "__hi",
-                                e.mb.operator_or(
-                                    e.mb.operator_shl(
-                                        e.mb.operator_and(at(e.v("arg"), e.mb.operator_add(e.v("__i"), n(1))), n(0x0F)),
-                                        n(6),
+                        e.if_else(
+                            # a high surrogate (ED A0..AF) followed by a low one (ED B0..BF)
+                            L.and_(
+                                e.mb.operator_lt(e.mb.operator_add(e.v("__i"), n(5)), e.v("__n")),
+                                L.and_(
+                                    e.eq(
+                                        e.mb.operator_and(at(e.v("arg"), e.mb.operator_add(e.v("__i"), n(1))), n(0xF0)),
+                                        n(0xA0),
                                     ),
-                                    e.mb.operator_and(at(e.v("arg"), e.mb.operator_add(e.v("__i"), n(2))), n(0x3F)),
-                                ),
-                            ),
-                            e.let(
-                                "__lo",
-                                e.mb.operator_or(
-                                    e.mb.operator_shl(
-                                        e.mb.operator_and(at(e.v("arg"), e.mb.operator_add(e.v("__i"), n(4))), n(0x0F)),
-                                        n(6),
+                                    L.and_(
+                                        e.eq(at(e.v("arg"), e.mb.operator_add(e.v("__i"), n(3))), n(0xED)),
+                                        e.eq(
+                                            e.mb.operator_and(
+                                                at(e.v("arg"), e.mb.operator_add(e.v("__i"), n(4))), n(0xF0)
+                                            ),
+                                            n(0xB0),
+                                        ),
                                     ),
-                                    e.mb.operator_and(at(e.v("arg"), e.mb.operator_add(e.v("__i"), n(5))), n(0x3F)),
                                 ),
                             ),
-                            e.let(
-                                "__cp",
-                                e.mb.operator_add(
-                                    n(0x10000),
-                                    e.mb.operator_or(e.mb.operator_shl(e.v("__hi"), n(10)), e.v("__lo")),
-                                ),
-                            ),
-                            e.push(
-                                e.v("__out"),
-                                e.call_m(
-                                    e.mb.operator_or(n(0xF0), e.mb.operator_shr(e.v("__cp"), n(18))), "wrap", byte_t
-                                ),
-                            ),
-                            e.push(
-                                e.v("__out"),
-                                e.call_m(
+                            e.seq(
+                                # the code point, as four UTF-8 bytes
+                                e.let(
+                                    "__hi",
                                     e.mb.operator_or(
-                                        n(0x80), e.mb.operator_and(e.mb.operator_shr(e.v("__cp"), n(12)), n(0x3F))
+                                        e.mb.operator_shl(
+                                            e.mb.operator_and(
+                                                at(e.v("arg"), e.mb.operator_add(e.v("__i"), n(1))), n(0x0F)
+                                            ),
+                                            n(6),
+                                        ),
+                                        e.mb.operator_and(at(e.v("arg"), e.mb.operator_add(e.v("__i"), n(2))), n(0x3F)),
                                     ),
-                                    "wrap",
-                                    byte_t,
                                 ),
-                            ),
-                            e.push(
-                                e.v("__out"),
-                                e.call_m(
+                                e.let(
+                                    "__lo",
                                     e.mb.operator_or(
-                                        n(0x80), e.mb.operator_and(e.mb.operator_shr(e.v("__cp"), n(6)), n(0x3F))
+                                        e.mb.operator_shl(
+                                            e.mb.operator_and(
+                                                at(e.v("arg"), e.mb.operator_add(e.v("__i"), n(4))), n(0x0F)
+                                            ),
+                                            n(6),
+                                        ),
+                                        e.mb.operator_and(at(e.v("arg"), e.mb.operator_add(e.v("__i"), n(5))), n(0x3F)),
                                     ),
-                                    "wrap",
-                                    byte_t,
                                 ),
-                            ),
-                            e.push(
-                                e.v("__out"),
-                                e.call_m(
-                                    e.mb.operator_or(n(0x80), e.mb.operator_and(e.v("__cp"), n(0x3F))), "wrap", byte_t
+                                e.let(
+                                    "__cp",
+                                    e.mb.operator_add(
+                                        n(0x10000),
+                                        e.mb.operator_or(e.mb.operator_shl(e.v("__hi"), n(10)), e.v("__lo")),
+                                    ),
                                 ),
+                                e.push(
+                                    e.v("__out"),
+                                    e.call_m(
+                                        e.mb.operator_or(n(0xF0), e.mb.operator_shr(e.v("__cp"), n(18))), "wrap", byte_t
+                                    ),
+                                ),
+                                e.push(
+                                    e.v("__out"),
+                                    e.call_m(
+                                        e.mb.operator_or(
+                                            n(0x80), e.mb.operator_and(e.mb.operator_shr(e.v("__cp"), n(12)), n(0x3F))
+                                        ),
+                                        "wrap",
+                                        byte_t,
+                                    ),
+                                ),
+                                e.push(
+                                    e.v("__out"),
+                                    e.call_m(
+                                        e.mb.operator_or(
+                                            n(0x80), e.mb.operator_and(e.mb.operator_shr(e.v("__cp"), n(6)), n(0x3F))
+                                        ),
+                                        "wrap",
+                                        byte_t,
+                                    ),
+                                ),
+                                e.push(
+                                    e.v("__out"),
+                                    e.call_m(
+                                        e.mb.operator_or(n(0x80), e.mb.operator_and(e.v("__cp"), n(0x3F))),
+                                        "wrap",
+                                        byte_t,
+                                    ),
+                                ),
+                                e.mb.set(e.v("__i"), e.mb.operator_add(e.v("__i"), n(6))),
                             ),
-                            e.mb.set(e.v("__i"), e.mb.operator_add(e.v("__i"), n(6))),
+                            L.panic(e.s("a constant pool string has a lone surrogate")),
                         ),
                         e.seq(e.push(e.v("__out"), e.call_m(e.v("__b"), "wrap", byte_t)), e.incr(e.v("__i"))),
                     ),
@@ -938,7 +968,11 @@ def _attr_fns(e, out, L, m):
 
     info = e.fld(L.argn(1), "info")
     err_t = e.fld(e.v("ibd"), "error", "type")
-    decoded = L.uv("attr_body", "Other", e.mb.as_(e.rec(p("v", info)), L.rt("body_Other")))
+    decoded = L.uv(
+        "attr_body",
+        "Other",
+        e.mb.as_(e.rec(p("name_index", e.fld(L.argn(1), "name_index")), p("info", info)), L.rt("body_Other")),
+    )
     for name in reversed(ATTRS):
         decoded = e.if_else(
             e.eq(e.v("__name"), e.s(name)),
@@ -971,6 +1005,15 @@ def _attr_fns(e, out, L, m):
         )
         for name in ATTRS
     ]
+    enc_arms.append(
+        (
+            e.s("Other"),
+            e.mb.as_(
+                e.rec(p("name_index", e.fld(e.v("__b"), "name_index")), p("info", e.fld(e.v("__b"), "info"))),
+                e.lower(attr_t),
+            ),
+        )
+    )
     set_func(
         e,
         out,
@@ -978,16 +1021,7 @@ def _attr_fns(e, out, L, m):
         "attr_encode",
         e.tup(pool_t, body_t),
         attr_t,
-        e.seq(
-            e.ret(
-                e.mb.match_of(
-                    L.argn(1),
-                    e.s("__b"),
-                    enc_arms,
-                    L.panic(e.s("attr_encode: an Other body has no name; make the Attribute directly")),
-                )
-            )
-        ),
+        e.seq(e.ret(e.mb.match_of(L.argn(1), e.s("__b"), enc_arms, None))),
         err_t,
     )
 
@@ -1029,8 +1063,16 @@ def module(e):
         e.option_type_let(),
     ]
     L = Lib(e, QUAL, "jvm-classfile")
-    fn_names = ["cp_read", "cp_write", "pad_read", "pad_write", "tableswitch_len", "frame_has_stack"]
-    m = Mirror(e, "cf", {name: e.v("fn_" + name) for name in fn_names})
+    fn_names = [
+        "cp_read",
+        "cp_write",
+        "pad_read",
+        "pad_write",
+        "tableswitch_len",
+        "frame_has_stack",
+        "frame_tag_check",
+    ]
+    m = Mirror(e, "cf", {name: e.v("fn_" + name) for name in fn_names}, big=True)
     head, schemas = iby_mirror.run_multi(m, [("cp", cp_entry), ("file", file_schema)])
     top += head
     top.append(e.let("g", e.call(e.fld(e.v("tmd"), "build"), e.v("cf_m"))))
@@ -1055,11 +1097,13 @@ def module(e):
     # Lib binds `d`: the second set is `d` to these statements, made in a block of their own
     blk = [e.let("d", e.v("d2"))]
     L.union(blk, "attr_body")
-    for name in ATTRS + ["Other"]:
+    for name in ATTRS:
         L.record(blk, "body_" + name)
-        value_t = e.list_type(L.ubyte_t()) if name == "Other" else e.call_m(e.v("g"), "type", m.h(ATTR_TYPES[name]))
-        L.impl(blk, "body_" + name, p("v", value_t))
+        L.impl(blk, "body_" + name, p("v", e.call_m(e.v("g"), "type", m.h(ATTR_TYPES[name]))))
         L.variant(blk, "attr_body", name, "body_" + name)
+    L.record(blk, "body_Other")
+    L.impl(blk, "body_Other", p("name_index", e.mb.builtin("types", "ushort")), p("info", L.ubytes_t()))
+    L.variant(blk, "attr_body", "Other", "body_Other")
     _pool_fns(e, blk, L, m)
     _attr_fns(e, blk, L, m)
     _codec_fns(e, blk, L, m)

@@ -74,6 +74,14 @@ class Mb:
     def source_git(self, url, commit):
         return self.call(self.builtin("source", "remote", "git"), self.tuple([url, commit]))
 
+    def source_entry(self, spec, subpath):
+        """The spec of the entry `subpath` (a const string expr) under the bundle spec `spec`."""
+        return self.call(self.builtin("source", "entry"), self.record_of([("spec", spec), ("subpath", subpath)]))
+
+    def open_(self, spec):
+        """`open(spec)`: the file handle of the spec's bytes (never interpreted as a module or bundle)."""
+        return self.call(self.builtin("open"), spec)
+
     def import_record(self, entries):
         """`entries`: list of (key expr, value expr)."""
         return self._node("import", self.record(entries))

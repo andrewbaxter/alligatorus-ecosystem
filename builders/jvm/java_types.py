@@ -1,15 +1,20 @@
 """java.atz, part two: the value types. Every java type answers `vtype_m` (its descriptor, its sort, itself as
 base), `bind` (a value already in a fresh local of its own is the binding; anything else is stored into one),
 `initial_bind` (a parameter's or a catch's slot is a local), `set` (a store into a local, a static or an instance
-field) and the reference aspect of the value model (primitives and strings sit in their slot; objects are references).
+field, an array element) and the reference aspect of the value model (primitives and strings sit in their slot;
+objects are references).
 
-Numeric types: `int`, `long`, `float`, `double`, `byte`, `short` (`byte` and `short` compute as ints and narrow
-their results), with the JVM's operators; a constant converts to each (an integer in range, an integral or any
-value for the floats), a narrower type widens losslessly (`byte`/`short` into every wider one, `int` into `long`
-and `double`, `float` into `double`); `wrap`, `to_float` and `trunc` convert lossily. `bool` (`and`/`or`
-short-circuit by jumps, a constant `true`/`false`), `string` (`+` is `concat`, comparisons `equals`/`compareTo`,
-`length`), `void` (a function's absent result). `fn{params, ret[, throws]}` is a function type: its values are
-symbols (a function dependency's class, a static method), called with `invokestatic`."""
+Numeric types: `int`, `long`, `float`, `double`, `byte`, `short`, `char` (`byte`, `short` and `char` compute as
+ints and narrow their results), with the JVM's operators; a constant converts to each (an integer in range, an
+integral or any value for the floats), a narrower type widens losslessly (`byte`/`short` into every wider one,
+`char` into `int`, `long`, `float` and `double`, `int` into `long` and `double`, `float` into `double`); `wrap`,
+`to_float` and `trunc` convert lossily; `lt`/`le` on floats compare with `fcmpg`/`dcmpg` and `gt`/`ge` with
+`fcmpl`/`dcmpl`, so every ordering of a NaN is false. `bool` (`and`/`or` short-circuit by jumps, a constant
+`true`/`false`), `string` (`+` is `concat`, comparisons `equals`/`compareTo`, `length`), `void` (a function's
+absent result). `fn{params, ret[, throws]}` is a function type: its values are `MethodHandle`s; a call of a value
+whose source is a function symbol or a JDK static method is `invokestatic`, of any other `MethodHandle.invokeExact`.
+`array{elem}` is a JVM array (`a.length`, `a.at(i)` a place, a tuple literal converts), `array_new{elem}(len)` makes
+one; `is{ty}(v)` is `instanceof`, `cast{ty}(v)` `checkcast`."""
 
 from .. import target_mb as tm
 from ..eco_mb import p
@@ -21,6 +26,7 @@ from ..target_mb import (
     body,
     cast_to_panic,
     cast_value,
+    count_let,
     cve_code,
     cve_t,
     cve_type,
@@ -41,17 +47,20 @@ from ..target_mb import (
     op_id,
     or_b,
     outer,
+    reinterpret,
     ret_m,
     self_type,
     src_type,
     t,
     ty,
     ty_desc,
+    type_can_cast_from,
     xx,
 )
 from .asm_tables import OP
 from .java_core import (
-    desc_of,
+    HANDLE_DESC,
+    METHOD_HANDLE,
     SORT_DOUBLE,
     SORT_FLOAT,
     SORT_INT,
@@ -59,14 +68,19 @@ from .java_core import (
     SORT_REF,
     SORT_VOID,
     append_code,
+    class_of,
     code_of,
     cv_of_val,
+    ensure_local,
     fresh_local,
     hf,
     hf_rec,
     insts_new,
     load,
+    mdesc_of,
+    sort_of,
     store_into,
+    use_unit_opt,
     vv,
     vval,
     xmod,
@@ -81,24 +95,33 @@ NUMERIC = [
     ("vt_double", "double", "vdouble_m", SORT_DOUBLE, "D", "float"),
     ("vt_byte", "byte", "vbyte_m", SORT_INT, "B", "int"),
     ("vt_short", "short", "vshort_m", SORT_INT, "S", "int"),
+    ("vt_char", "char", "vchar_m", SORT_INT, "C", "int"),
 ]
 # the types each numeric type converts from losslessly (markers), and the conversion instruction
 WIDEN = {
     "vt_short": {"vbyte_m": None},
-    "vt_int": {"vbyte_m": None, "vshort_m": None},
-    "vt_long": {"vbyte_m": "i2l", "vshort_m": "i2l", "vint_m": "i2l"},
-    "vt_float": {"vbyte_m": "i2f", "vshort_m": "i2f"},
-    "vt_double": {"vbyte_m": "i2d", "vshort_m": "i2d", "vint_m": "i2d", "vfloat_m": "f2d"},
+    "vt_int": {"vbyte_m": None, "vshort_m": None, "vchar_m": None},
+    "vt_long": {"vbyte_m": "i2l", "vshort_m": "i2l", "vchar_m": "i2l", "vint_m": "i2l"},
+    "vt_float": {"vbyte_m": "i2f", "vshort_m": "i2f", "vchar_m": "i2f"},
+    "vt_double": {"vbyte_m": "i2d", "vshort_m": "i2d", "vchar_m": "i2d", "vint_m": "i2d", "vfloat_m": "f2d"},
     "vt_byte": {},
+    "vt_char": {},
 }
 # integer ranges
-RANGES = {"vt_int": (-(2**31), 2**31 - 1), "vt_byte": (-128, 127), "vt_short": (-32768, 32767)}
-NARROW = {"vt_byte": "i2b", "vt_short": "i2s"}
+RANGES = {
+    "vt_int": (-(2**31), 2**31 - 1),
+    "vt_byte": (-128, 127),
+    "vt_short": (-32768, 32767),
+    "vt_char": (0, 65535),
+}
+NARROW = {"vt_byte": "i2b", "vt_short": "i2s", "vt_char": "i2c"}
 PREFIX = {SORT_INT: "i", SORT_LONG: "l", SORT_FLOAT: "f", SORT_DOUBLE: "d"}
 BIN_OPS = ["add", "sub", "mul", "div", "mod"]
 BIT_OPS = ["and", "or", "xor", "shl", "shr", "ushr"]
 JVM_OP = {"mod": "rem"}
 CMP_OPS = {"eq": "eq", "ne": "ne", "lt": "lt", "le": "le", "gt": "gt", "ge": "ge"}
+# the comparison instruction of a sort: `lt`/`le` on floats take the NaN-is-greater form
+CMP_INSN = {SORT_LONG: ("lcmp", "lcmp"), SORT_FLOAT: ("fcmpl", "fcmpg"), SORT_DOUBLE: ("dcmpl", "dcmpg")}
 # the java types whose values sit in their slot by value (a mutable reference to such a place cannot be kept)
 SLOT_TYPES = frozenset([obj for obj, *_ in NUMERIC] + ["vt_bool", "vt_string", "vt_unit"])
 # the identity markers: a stand-in answers every aspect of the type it names except these
@@ -110,10 +133,12 @@ VT_IDENT = [
     "vdouble_m",
     "vbyte_m",
     "vshort_m",
+    "vchar_m",
     "vbool_m",
     "vstring_m",
     "vvoid_m",
     "vfn_m",
+    "varray_m",
     "vfdep_m",
     "vstatic_m",
     "vrec_m",
@@ -127,8 +152,17 @@ def bool_t(e):
     return tm.mk_arg(e, "vt_bool", e.tup())
 
 
+def int_jt(e):
+    return tm.mk_arg(e, "vt_int", e.tup())
+
+
 def string_t(e):
     return tm.mk_arg(e, "vt_string", e.tup())
+
+
+def array_t(e, elem, desc):
+    """The `array{elem}` type (`desc`: the element's descriptor)."""
+    return tm.mk_arg(e, "vt_array", e.rec(p("elem", elem), p("desc", desc)))
 
 
 def _java_type(
@@ -626,7 +660,7 @@ def numeric_types(e, x, j):
                     + [tm.push(e, out, n_) for n_ in narrow],
                 )
         for o, cond in CMP_OPS.items():
-            cmp = None if sort == SORT_INT else {SORT_LONG: "lcmp", SORT_FLOAT: "fcmpl", SORT_DOUBLE: "dcmpl"}[sort]
+            cmp = None if sort == SORT_INT else CMP_INSN[sort][1 if o in ("lt", "le") else 0]
             _binop(e, x, j, obj, o, bool_t(e), compare(cond, cmp), numeric=True)
         convs = ["wrap", "to_float"] if cat == "int" else ["to_float", "trunc"]
         tm.method_fields(e, x, obj, [(m, "vconv_" + m) for m in convs])
@@ -765,6 +799,7 @@ def conv_table(e, x):
         entries.append(p("n:" + d, e.mb.as_(e.int_of(-1), box)))
     entries.append(p("n:B", e.mb.as_(e.int_of(OP["i2b"]), box)))
     entries.append(p("n:S", e.mb.as_(e.int_of(OP["i2s"]), box)))
+    entries.append(p("n:C", e.mb.as_(e.int_of(OP["i2c"]), box)))
     x.append(e.let("vconv_table", e.map_new(e.mb.types_string(), box, *entries)))
 
 
@@ -1046,8 +1081,9 @@ def _short_impl(e, x, j, op_, skip_jump):
 
 
 def fn_type(e, x, j):
-    """`fn{params, ret[, throws]}`: a function type; its values are symbols (a dependency's class, a static method)
-    called with `invokestatic`."""
+    """`fn{params, ret[, throws]}`: a function type; its values are `MethodHandle`s (`mdesc`: the method
+    descriptor). A call of a value whose source is a function symbol is `invokestatic` of its holder's method, of a
+    JDK static method `invokestatic` of it, of any other value `MethodHandle.invokeExact`."""
     marker = "vfn_m"
     _java_type(
         e,
@@ -1061,7 +1097,7 @@ def fn_type(e, x, j):
         ),
         marker,
         SORT_REF,
-        in_(e, "desc"),
+        e.s(HANDLE_DESC),
         [asp_id(e, "function")],
         body(e, e.ret(is_equal(e, xx(e), outer(e), src_type(e)))),
         body(e, e.ret(ok_cve(e, a(e, "cv")))),
@@ -1078,9 +1114,15 @@ def fn_type(e, x, j):
             ),
             e.ret(_same_types(e, in_(e, "params"), acc(e, xx(e), a(e, "other"), marker, "params"))),
         ),
-        [("params", in_(e, "params")), ("ret", in_(e, "ret")), ("throws", in_(e, "throws"))],
+        [
+            ("params", in_(e, "params")),
+            ("ret", in_(e, "ret")),
+            ("throws", in_(e, "throws")),
+            ("mdesc", in_(e, "mdesc")),
+        ],
     )
-    # the call: the callee converted to this type (a symbol), the arguments loaded in order, invokestatic
+    # the call: the callee converted to this type, its handle loaded unless it is a symbol, the arguments loaded in
+    # order, then the invocation
     tm.fn_call_impl(
         e,
         x,
@@ -1124,42 +1166,31 @@ def fn_type(e, x, j):
 
 
 def _call_insns(e, j, ret):
-    """The loads of the arguments (`args`, code values) and the `invokestatic` of the callee `f` (its symbol)."""
+    """The callee `f`'s handle loaded first unless its source is a symbol or a JDK static method, the loads of the
+    arguments (`args`, code values), then `call_fn` (a symbol), `invokestatic` (a static method) or
+    `MethodHandle.invokeExact` with the method descriptor."""
+    sy = e.v("__sy")
     return e.seq(
-        e.foreach(e.v("args"), "__ac", load(e, e.v("out"), e.v("__ac"))),
         e.let("__fs", e.call_m(vv(e, e.v("f")), "src", e.tup())),
+        e.let("__md", mdesc_of(e, xx(e), cve_type(e, e.v("f")))),
+        e.let("__direct", j.match(e.v("__fs"), "__sy", [("sym", j.L.true()), ("smethod", j.L.true())], j.L.false())),
+        e.if_only(e.not_(e.v("__direct")), load(e, e.v("out"), e.v("f"))),
+        e.foreach(e.v("args"), "__ac", load(e, e.v("out"), e.v("__ac"))),
         j.match(
             e.v("__fs"),
             "__sy",
             [
-                (
-                    "sym",
-                    tm.push(
-                        e,
-                        e.v("out"),
-                        j.invoke(
-                            "invokestatic",
-                            e.fld(e.v("__sy"), "name"),
-                            e.s("call"),
-                            desc_of(e, xx(e), cve_type(e, e.v("f"))),
-                        ),
-                    ),
-                ),
+                ("sym", tm.push(e, e.v("out"), j.insn("call_fn", sym=e.fld(sy, "name"), desc=e.v("__md")))),
                 (
                     "smethod",
                     tm.push(
                         e,
                         e.v("out"),
-                        j.invoke(
-                            "invokestatic",
-                            e.fld(e.v("__sy"), "owner"),
-                            e.fld(e.v("__sy"), "name"),
-                            desc_of(e, xx(e), cve_type(e, e.v("f"))),
-                        ),
+                        j.invoke("invokestatic", e.fld(sy, "owner"), e.fld(sy, "name"), e.v("__md"), e.fld(sy, "itf")),
                     ),
                 ),
             ],
-            e.mb.panic(e.s("java: a function value is not a symbol")),
+            tm.push(e, e.v("out"), j.invoke("invokevirtual", e.s(METHOD_HANDLE), e.s("invokeExact"), e.v("__md"))),
         ),
     )
 
@@ -1196,9 +1227,328 @@ def _same_opt_type(e, xo, yo):
     )
 
 
+def empty_callable(e, x, obj, marker, desc, is_equal_, fields, call):
+    """A callable type whose value is empty (a const function yields its lowering wrapper)."""
+    self_type(
+        e,
+        x,
+        obj,
+        desc,
+        e.aspect_dispatch(lv(e, marker + "_id"), asp_id(e, "function"), asp_id(e, "bind")),
+        tm.no_cast_from(e),
+        tm.cast_from_panic(e),
+        no_cast_to(e),
+        cast_to_panic(e),
+        is_equal_,
+    )
+    x.append(e.impl_interface(e.v(obj), t(e, marker), *[p(k, v) for k, v in fields]))
+    x.append(e.impl_interface(e.v(obj), e.mb.eval_aspect_bind(), p("bind", tm.bind_empty(e, "vebinding"))))
+    x.append(
+        e.impl_interface(
+            e.v(obj), asp_iface(e, "function"), p("call", call), p("exception_type", e.option_type_lowered_none())
+        )
+    )
+
+
+def _ref_value(e, label, cv):
+    """Statements binding `v` to the code value `cv`, a java value of a reference type (the error otherwise)."""
+    return [
+        e.let("v", cv),
+        e.if_only(
+            e.not_(
+                tm.and_b(
+                    e,
+                    has(e, xx(e), cve_type(e, e.v("v")), "vtype_m"),
+                    e.eq(sort_of(e, xx(e), cve_type(e, e.v("v"))), e.int_of(SORT_REF)),
+                )
+            ),
+            ret_m(
+                e,
+                err_cve(
+                    e,
+                    loc(e),
+                    e.cat(e.s(label + " takes a java reference value, not "), ty_desc(e, cve_type(e, e.v("v")))),
+                ),
+            ),
+        ),
+    ]
+
+
+def _array_at_type(e, x, j):
+    """`a.at(i)` on a java array: the bound method, its call the element (a place over the array's and the index's
+    locals)."""
+    tm.method_type(e, x, "vt_array_at", "java array at", fields=(p("elem", ty(e)), p("desc", str_t(e))))
+    x.append(
+        e.impl_interface(
+            e.v("vt_array_at"),
+            asp_iface(e, "function"),
+            p(
+                "call",
+                body(
+                    e,
+                    e.let("v", tm.cv_of(e, cve_code(e, a(e, "function")), cve_value(e, tm.recv_of(e)))),
+                    e.let("i", tm.unwrap_cve_m(e, cast_value(e, xx(e), loc(e), int_jt(e), a(e, "argument")))),
+                    e.let("mod", xmod(e)),
+                    e.let("out", insts_new(e)),
+                    append_code(e, e.v("out"), cve_code(e, e.v("v"))),
+                    append_code(e, e.v("out"), cve_code(e, e.v("i"))),
+                    *ensure_local(e, j, e.v("out"), e.v("mod"), e.v("v"), cve_type(e, e.v("v")), "__al"),
+                    *ensure_local(e, j, e.v("out"), e.v("mod"), e.v("i"), int_jt(e), "__il"),
+                    e.ret(
+                        ok_cve(
+                            e,
+                            cv_of_val(
+                                e,
+                                code_of(e, e.v("out")),
+                                in_(e, "elem"),
+                                j.src("elem", arr=e.v("__al"), index=e.v("__il"), desc=in_(e, "desc")),
+                                False,
+                                True,
+                            ),
+                        )
+                    ),
+                ),
+            ),
+            p("exception_type", e.option_type_lowered_none()),
+        )
+    )
+
+
+def str_t(e):
+    return e.mb.types_string()
+
+
+def array_type(e, x, j):
+    """`array{elem}`: a JVM array of `elem` (`desc` the element's descriptor): `a.length`, `a.at(i)` (a place); a
+    tuple whose elements convert to `elem` converts to an array literal. `array_new{elem}(len)` makes one; `is{ty}(v)`
+    tests a reference's class, `cast{ty}(v)` casts it."""
+    elem = in_(e, "elem")
+    _array_at_type(e, x, j)
+    _java_type(
+        e,
+        x,
+        j,
+        "vt_array",
+        e.cat(e.s("java.array("), ty_desc(e, elem), e.s(")")),
+        "varray_m",
+        SORT_REF,
+        e.cat(e.s("["), in_(e, "desc")),
+        [asp_id(e, "field")],
+        body(
+            e,
+            e.if_only(is_equal(e, xx(e), outer(e), src_type(e)), ret_m(e, e.not_(dfalse(e)))),
+            e.let("tk", tm.tuple_types(e, xx(e), src_type(e))),
+            e.if_only(e.not_(e.fld(e.v("tk"), "is_some")), ret_m(e, dfalse(e))),
+            e.foreach(
+                e.fld(e.v("tk"), "value"),
+                "et",
+                e.if_only(e.not_(type_can_cast_from(e, xx(e), loc(e), elem, e.v("et"))), ret_m(e, dfalse(e))),
+            ),
+            e.ret(e.not_(dfalse(e))),
+        ),
+        body(
+            e,
+            e.if_only(is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))), ret_m(e, ok_cve(e, a(e, "cv")))),
+            e.let("mod", xmod(e)),
+            e.let("tp", tm.composite_parts(e, a(e, "cv"), "record")),
+            e.let("tk", tm.tuple_types(e, xx(e), cve_type(e, a(e, "cv")))),
+            count_let(e, "tn"),
+            tm.count_loop(e, "tn", e.fld(e.v("tk"), "value")),
+            e.let("out", insts_new(e)),
+            append_code(e, e.v("out"), cve_code(e, a(e, "cv"))),
+            e.let("evs", e.list_new(cve_t(e))),
+            # every element is converted before any failure leaves: the errors of all of them together
+            *tm.parts_each(
+                e,
+                tm.fail_ret(e),
+                "acf",
+                lambda part: j.L.for_range(
+                    "__ae",
+                    "__ai",
+                    e.fld(e.v("tn"), "v"),
+                    part.block(
+                        e.let(
+                            "ev",
+                            tm.unwrap_or(
+                                e,
+                                cast_value(
+                                    e,
+                                    xx(e),
+                                    loc(e),
+                                    elem,
+                                    tm.unwrap_or(
+                                        e, e.call_m(e.v("tp"), "get", tm.index_key(e, e.v("__ai"))), part.fail
+                                    ),
+                                ),
+                                part.fail,
+                            ),
+                        ),
+                        append_code(e, e.v("out"), cve_code(e, e.v("ev"))),
+                        tm.push(e, e.v("evs"), e.v("ev")),
+                    ),
+                ),
+            ),
+            e.let("__rl", fresh_local(e, e.v("mod"), outer(e))),
+            tm.push(e, e.v("out"), j.insn("push_int", v=e.fld(e.v("tn"), "v"))),
+            tm.push(e, e.v("out"), hf(e, "h_array_new", in_(e, "desc"))),
+            tm.push(e, e.v("out"), j.local("astore", e.v("__rl"))),
+            count_let(e, "ei"),
+            e.foreach(
+                e.v("evs"),
+                "ev",
+                e.seq(
+                    tm.push(e, e.v("out"), j.local("aload", e.v("__rl"))),
+                    tm.push(e, e.v("out"), j.insn("push_int", v=e.fld(e.v("ei"), "v"))),
+                    load(e, e.v("out"), e.v("ev")),
+                    tm.push(e, e.v("out"), j.insn("op", opcode=hf(e, "h_astore_op", in_(e, "desc")))),
+                    e.incr(e.fld(e.v("ei"), "v")),
+                ),
+            ),
+            e.ret(ok_cve(e, cv_of_val(e, code_of(e, e.v("out")), outer(e), j.src("local", index=e.v("__rl")), True))),
+        ),
+        body(
+            e,
+            e.ret(
+                tm.and_b(
+                    e,
+                    has(e, xx(e), a(e, "other"), "varray_m"),
+                    is_equal(e, xx(e), elem, acc(e, xx(e), a(e, "other"), "varray_m", "elem")),
+                )
+            ),
+        ),
+        [("elem", elem)],
+    )
+    x.append(
+        e.impl_interface(
+            e.v("vt_array"),
+            asp_iface(e, "field"),
+            p(
+                "field",
+                body(
+                    e,
+                    e.let("v", tm.unwrap_cve_m(e, cast_value(e, xx(e), loc(e), outer(e), a(e, "value")))),
+                    e.if_only(
+                        tm.key_eq(e, a(e, "key"), "at"),
+                        ret_m(
+                            e,
+                            ok_cve(
+                                e,
+                                tm.cv_of(
+                                    e,
+                                    cve_code(e, e.v("v")),
+                                    e.call(
+                                        e.eval_builtin("value_empty"),
+                                        tm.mk(
+                                            e,
+                                            "vt_array_at",
+                                            p("elem", elem),
+                                            p("desc", in_(e, "desc")),
+                                            p("recv", tm.cv_of(e, tm.code_none(e, loc(e)), cve_value(e, e.v("v")))),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    e.if_only(
+                        e.not_(tm.key_eq(e, a(e, "key"), "length")),
+                        ret_m(e, err_cve(e, loc(e), "java: an array's fields are at and length")),
+                    ),
+                    e.let("mod", xmod(e)),
+                    e.let("out", insts_new(e)),
+                    append_code(e, e.v("out"), cve_code(e, e.v("v"))),
+                    e.let("it", int_jt(e)),
+                    e.let("__rl", fresh_local(e, e.v("mod"), e.v("it"))),
+                    load(e, e.v("out"), e.v("v")),
+                    tm.push(e, e.v("out"), j.op("arraylength")),
+                    store_into(e, e.v("out"), e.v("__rl"), e.v("it")),
+                    e.ret(
+                        ok_cve(
+                            e, cv_of_val(e, code_of(e, e.v("out")), e.v("it"), j.src("local", index=e.v("__rl")), True)
+                        )
+                    ),
+                ),
+            ),
+        )
+    )
+    empty_callable(
+        e,
+        x,
+        "vt_array_new",
+        "varraynew_m",
+        e.cat(e.s("java.array_new("), ty_desc(e, elem), e.s(")")),
+        body(
+            e,
+            e.ret(
+                tm.and_b(
+                    e,
+                    has(e, xx(e), a(e, "other"), "varraynew_m"),
+                    is_equal(e, xx(e), elem, acc(e, xx(e), a(e, "other"), "varraynew_m", "elem")),
+                )
+            ),
+        ),
+        [("elem", elem)],
+        body(
+            e,
+            e.let("n", tm.unwrap_cve_m(e, cast_value(e, xx(e), loc(e), int_jt(e), a(e, "argument")))),
+            e.let("mod", xmod(e)),
+            e.let("at", array_t(e, elem, in_(e, "desc"))),
+            e.let("out", insts_new(e)),
+            append_code(e, e.v("out"), cve_code(e, e.v("n"))),
+            e.let("__rl", fresh_local(e, e.v("mod"), e.v("at"))),
+            load(e, e.v("out"), e.v("n")),
+            tm.push(e, e.v("out"), hf(e, "h_array_new", in_(e, "desc"))),
+            tm.push(e, e.v("out"), j.local("astore", e.v("__rl"))),
+            e.ret(ok_cve(e, cv_of_val(e, code_of(e, e.v("out")), e.v("at"), j.src("local", index=e.v("__rl")), True))),
+        ),
+    )
+    for obj, marker, label, op_, rty in [
+        ("vt_is", "vis_m", "java.is", "instanceof", bool_t(e)),
+        ("vt_cast", "vcast_m", "java.cast", "checkcast", in_(e, "ty")),
+    ]:
+        empty_callable(
+            e,
+            x,
+            obj,
+            marker,
+            e.cat(e.s(label + "("), ty_desc(e, in_(e, "ty")), e.s(")")),
+            body(
+                e,
+                e.ret(
+                    tm.and_b(
+                        e,
+                        has(e, xx(e), a(e, "other"), marker),
+                        is_equal(e, xx(e), in_(e, "ty"), acc(e, xx(e), a(e, "other"), marker, "ty")),
+                    )
+                ),
+            ),
+            [("ty", in_(e, "ty"))],
+            body(
+                e,
+                *_ref_value(e, label, a(e, "argument")),
+                e.let("mod", xmod(e)),
+                e.if_only(
+                    has(e, xx(e), in_(e, "ty"), "vobj_m"),
+                    use_unit_opt(e, e.v("mod"), e.call_m(reinterpret(e, in_(e, "ty"), "vt_obj"), "unit", e.tup())),
+                ),
+                e.let("rt", rty),
+                e.let("out", insts_new(e)),
+                append_code(e, e.v("out"), cve_code(e, e.v("v"))),
+                e.let("__rl", fresh_local(e, e.v("mod"), e.v("rt"))),
+                load(e, e.v("out"), e.v("v")),
+                tm.push(e, e.v("out"), j.type_op(op_, class_of(e, xx(e), in_(e, "ty")))),
+                store_into(e, e.v("out"), e.v("__rl"), e.v("rt")),
+                e.ret(
+                    ok_cve(e, cv_of_val(e, code_of(e, e.v("out")), e.v("rt"), j.src("local", index=e.v("__rl")), True))
+                ),
+            ),
+        )
+
+
 def types_x(e, x, j):
     """All the value types, in the `x` stage."""
     conv_table(e, x)
     numeric_types(e, x, j)
     scalar_types(e, x, j)
     fn_type(e, x, j)
+    array_type(e, x, j)

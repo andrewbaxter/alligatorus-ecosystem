@@ -1,35 +1,39 @@
+file T.class
 version 65.0
-pool entries 146
+pool entries 253
 class T
 super java/lang/Object
-  Utf8 83
+  Utf8 141
   Integer 1
   Float 1
   Long 1
-  Double 2
-  Class 13
-  String 3
+  Double 3
+  Class 24
+  String 5
   Fieldref 2
-  Methodref 13
-  InterfaceMethodref 1
-  NameAndType 19
+  Methodref 27
+  InterfaceMethodref 6
+  NameAndType 35
   MethodHandle 3
   MethodType 1
   InvokeDynamic 3
 fields
   BIG J flags 24
-    ConstantValue 9
+    ConstantValue 54
       attr bytes same
   RATE D flags 24
-    ConstantValue 17
+    ConstantValue 62
       attr bytes same
   HALF F flags 24
-    ConstantValue 92
+    ConstantValue 176
       attr bytes same
   LIMIT I flags 24
-    ConstantValue 94
+    ConstantValue 178
       attr bytes same
   counter I flags 8
+  names Ljava/util/List; flags 8
+    Signature Ljava/util/List<Ljava/lang/String;>;
+      attr bytes same
 methods
   <init> ()V flags 1
     Code stack 1 locals 1 bytes 5 handlers 0
@@ -38,6 +42,60 @@ methods
       LineNumberTable 1
         attr bytes same
       LocalVariableTable 1
+        attr bytes same
+      attr bytes same
+  parse (Ljava/lang/String;)I flags 8
+    Code stack 3 locals 1 bytes 22 handlers 0
+      insns 11: . invokevirtual ifeq new . ldc invokespecial . . invokestatic .
+      insns bytes same
+      LineNumberTable 2
+        attr bytes same
+      LocalVariableTable 1
+        attr bytes same
+      StackMapTable frames 1
+        attr bytes same
+      attr bytes same
+    Exceptions 1
+      attr bytes same
+    MethodParameters 1
+      attr bytes same
+  max (Ljava/lang/Comparable;Ljava/lang/Comparable;)Ljava/lang/Comparable; flags 8
+    Code stack 2 locals 2 bytes 16 handlers 0
+      insns 8: . . invokeinterface iflt . goto . .
+      insns bytes same
+      LineNumberTable 1
+        attr bytes same
+      LocalVariableTable 2
+        attr bytes same
+      LocalVariableTypeTable 2
+        attr bytes same
+      StackMapTable frames 2
+        attr bytes same
+      attr bytes same
+    MethodParameters 2
+      attr bytes same
+    Signature <E::Ljava/lang/Comparable<TE;>;>(TE;TE;)TE;
+      attr bytes same
+  sizes ()I flags 8
+    Code stack 2 locals 1 bytes 27 handlers 0
+      insns 12: new . invokespecial . . bipush invokestatic invokeinterface . . invokeinterface .
+      insns bytes same
+      LineNumberTable 3
+        attr bytes same
+      LocalVariableTable 1
+        attr bytes same
+      LocalVariableTypeTable 1
+        attr bytes same
+      attr bytes same
+    other Deprecated 0
+      attr bytes same
+    other RuntimeVisibleAnnotations 6
+      attr bytes same
+  bump ()Ljava/lang/Runnable; flags 8
+    Code stack 2 locals 0 bytes 8 handlers 0
+      insns 4: new . invokespecial .
+      insns bytes same
+      LineNumberTable 1
         attr bytes same
       attr bytes same
   dense (I)I flags 8
@@ -51,6 +109,8 @@ methods
       StackMapTable frames 5
         attr bytes same
       attr bytes same
+    MethodParameters 1
+      attr bytes same
   sparse (I)I flags 8
     Code stack 1 locals 1 bytes 44 handlers 0
       insns 10: . lookupswitch . . . . . . . .
@@ -61,6 +121,8 @@ methods
         attr bytes same
       StackMapTable frames 4
         attr bytes same
+      attr bytes same
+    MethodParameters 1
       attr bytes same
   loop (I)J flags 8
     Code stack 6 locals 5 bytes 57 handlers 0
@@ -73,6 +135,8 @@ methods
       StackMapTable frames 4
         attr bytes same
       attr bytes same
+    MethodParameters 1
+      attr bytes same
   safe (Ljava/lang/String;)D flags 8
     Code stack 4 locals 2 bytes 14 handlers 1
       insns 8: . invokestatic ldc2_w . . . ldc2_w .
@@ -84,6 +148,8 @@ methods
       StackMapTable frames 1
         attr bytes same
       attr bytes same
+    MethodParameters 1
+      attr bytes same
   show (ILjava/lang/Object;)Ljava/lang/String; flags 8
     Code stack 2 locals 3 bytes 23 handlers 0
       insns 9: invokedynamic . . . invokeinterface . invokestatic invokedynamic .
@@ -93,14 +159,20 @@ methods
       LocalVariableTable 3
         attr bytes same
       attr bytes same
+    MethodParameters 2
+      attr bytes same
   main ([Ljava/lang/String;)V flags 9
-    Code stack 4 locals 1 bytes 48 handlers 0
-      insns 21: . invokestatic sipush invokestatic . . invokestatic . . putstatic getstatic getstatic . . invokestatic invokestatic ldc invokestatic invokedynamic invokevirtual .
+    Code stack 5 locals 3 bytes 152 handlers 1
+      insns 68: . invokestatic sipush invokestatic . . invokestatic . . putstatic . . ifle new . . invokespecial goto new . ldc2_w invokespecial . getstatic new . . . invokespecial invokevirtual . invokeinterface . . invokestatic . . invokestatic . invokestatic invokestatic checkcast invokevirtual . . putstatic invokestatic invokeinterface getstatic ldc invokestatic . putstatic goto . . putstatic getstatic getstatic . . invokestatic invokestatic ldc invokestatic invokedynamic invokevirtual .
       insns bytes same
-      LineNumberTable 3
+      LineNumberTable 10
         attr bytes same
-      LocalVariableTable 1
+      LocalVariableTable 3
         attr bytes same
+      StackMapTable frames 4
+        attr bytes same
+      attr bytes same
+    MethodParameters 1
       attr bytes same
   lambda$show$0 (I)I flags 4106
     Code stack 2 locals 1 bytes 4 handlers 0
@@ -114,7 +186,156 @@ methods
 class attributes
   SourceFile T.java
     attr bytes same
+  NestMembers 5
+    attr bytes same
   BootstrapMethods 3
+    attr bytes same
+  InnerClasses 6
+    attr bytes same
+class bytes same
+file T$Point.class
+version 65.0
+pool entries 64
+class T$Point
+super java/lang/Record
+  Utf8 40
+  Class 6
+  String 1
+  Fieldref 2
+  Methodref 2
+  NameAndType 7
+  MethodHandle 3
+  InvokeDynamic 3
+fields
+  x I flags 18
+  y I flags 18
+methods
+  <init> (II)V flags 0
+    Code stack 2 locals 3 bytes 15 handlers 0
+      insns 9: . invokespecial . . putfield . . putfield .
+      insns bytes same
+      LineNumberTable 1
+        attr bytes same
+      LocalVariableTable 3
+        attr bytes same
+      attr bytes same
+    MethodParameters 2
+      attr bytes same
+  toString ()Ljava/lang/String; flags 17
+    Code stack 1 locals 1 bytes 7 handlers 0
+      insns 3: . invokedynamic .
+      insns bytes same
+      LineNumberTable 1
+        attr bytes same
+      LocalVariableTable 1
+        attr bytes same
+      attr bytes same
+  hashCode ()I flags 17
+    Code stack 1 locals 1 bytes 7 handlers 0
+      insns 3: . invokedynamic .
+      insns bytes same
+      LineNumberTable 1
+        attr bytes same
+      LocalVariableTable 1
+        attr bytes same
+      attr bytes same
+  equals (Ljava/lang/Object;)Z flags 17
+    Code stack 2 locals 2 bytes 8 handlers 0
+      insns 4: . . invokedynamic .
+      insns bytes same
+      LineNumberTable 1
+        attr bytes same
+      LocalVariableTable 2
+        attr bytes same
+      attr bytes same
+    MethodParameters 1
+      attr bytes same
+  x ()I flags 1
+    Code stack 1 locals 1 bytes 5 handlers 0
+      insns 3: . getfield .
+      insns bytes same
+      LineNumberTable 1
+        attr bytes same
+      LocalVariableTable 1
+        attr bytes same
+      attr bytes same
+  y ()I flags 1
+    Code stack 1 locals 1 bytes 5 handlers 0
+      insns 3: . getfield .
+      insns bytes same
+      LineNumberTable 1
+        attr bytes same
+      LocalVariableTable 1
+        attr bytes same
+      attr bytes same
+class attributes
+  SourceFile T.java
+    attr bytes same
+  NestHost
+    attr bytes same
+  Record 2
+    attr bytes same
+  BootstrapMethods 1
+    attr bytes same
+  InnerClasses 2
+    attr bytes same
+class bytes same
+file T$Shape.class
+version 65.0
+pool entries 20
+class T$Shape
+super java/lang/Object
+  Utf8 15
+  Class 5
+fields
+methods
+  area ()D flags 1025
+class attributes
+  SourceFile T.java
+    attr bytes same
+  NestHost
+    attr bytes same
+  PermittedSubclasses 2
+    attr bytes same
+  InnerClasses 3
+    attr bytes same
+class bytes same
+file T$1.class
+version 65.0
+pool entries 30
+class T$1
+super java/lang/Object
+  Utf8 21
+  Class 4
+  Fieldref 1
+  Methodref 1
+  NameAndType 3
+fields
+methods
+  <init> ()V flags 0
+    Code stack 1 locals 1 bytes 5 handlers 0
+      insns 3: . invokespecial .
+      insns bytes same
+      LineNumberTable 1
+        attr bytes same
+      LocalVariableTable 1
+        attr bytes same
+      attr bytes same
+  run ()V flags 1
+    Code stack 2 locals 1 bytes 9 handlers 0
+      insns 5: getstatic . . putstatic .
+      insns bytes same
+      LineNumberTable 1
+        attr bytes same
+      LocalVariableTable 1
+        attr bytes same
+      attr bytes same
+class attributes
+  SourceFile T.java
+    attr bytes same
+  EnclosingMethod
+    attr bytes same
+  NestHost
     attr bytes same
   InnerClasses 1
     attr bytes same

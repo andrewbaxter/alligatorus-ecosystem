@@ -57,7 +57,13 @@ SPEC = kit_objects.Spec(
     variant=lambda e, key, name: _call(e, "variant", ty=e.v("decl_t_" + key), key=kit_objects.keys.key_expr(e, name)),
     iface=lambda e, key, methods: [
         e.let("decl_t_" + key, _call(e, "object", name=e.s(key))),
-        _call(e, "members", object=e.v("decl_t_" + key), methods=e.rec(*[e.p(n, t_) for n, t_ in methods])),
+        _call(
+            e,
+            "members",
+            object=e.v("decl_t_" + key),
+            methods=e.rec(*[e.p(n, t_) for n, t_ in methods]),
+            fields=e.rec(),
+        ),
     ],
     method_ref=lambda e, key, name: _call(e, "method_ref", object=e.v("decl_t_" + key), name=e.s(name)),
     impl=lambda e, key, iface_key, inner, impls: [

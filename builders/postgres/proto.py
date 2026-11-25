@@ -42,7 +42,6 @@ from ..target_mb import body, const_eval_in, loc, ok_cve, ret_m, unwrap_cve_m, x
 
 FILE = "postgres-proto.atz"
 
-BIG = "big"
 NUL = b"\0"
 PROTOCOL_VERSION = 196608
 
@@ -62,13 +61,6 @@ BACKEND = {
 FRONTEND = {"password": ord("p"), "query": ord("Q"), "terminate": ord("X")}
 AUTH_OK, AUTH_CLEARTEXT, AUTH_MD5 = 0, 3, 5
 NULL_COLUMN = -1
-
-
-def _int(m, scope, id_, nbytes, signed=True):
-    """A big endian int of the next `nbytes` bytes."""
-    i = scope.int(id_, BIG, signed)
-    m.connect(scope.serial().fixed_range(id_ + "_r", nbytes).port(), i.input())
-    return i.output()
 
 
 def _string(scope, id_):
@@ -103,14 +95,14 @@ def schema(m):
         s,
         "header_obj",
         "Header",
-        [("type", _int(m, s, "header_type", 1, False)), ("len", _int(m, s, "header_len", 4))],
+        [("type", m.uint(s, "header_type", 1)), ("len", m.sint(s, "header_len", 4))],
     )
     # the startup message's length prefix: no type byte
     s = m.scope("startup_len", "startup_len")
-    _struct(m, s, "startup_len_obj", "StartupLen", [("len", _int(m, s, "startup_len_len", 4))])
+    _struct(m, s, "startup_len_obj", "StartupLen", [("len", m.sint(s, "startup_len_len", 4))])
     # startup: version, the parameter pairs (user, database, client_encoding fixed to UTF8), the terminator
     s = m.scope("startup", "startup")
-    s.const_("startup_version_c", _int(m, s, "startup_version", 4), PROTOCOL_VERSION)
+    s.const_("startup_version_c", m.sint(s, "startup_version", 4), PROTOCOL_VERSION)
     _const(s, "startup_user_k", b"user" + NUL)
     user = _string(s, "startup_user")
     _const(s, "startup_database_k", b"database" + NUL)
@@ -122,12 +114,12 @@ def schema(m):
     _string_struct(m, "parameter_status", "ParameterStatus", ["name", "value"])
     _string_struct(m, "command_complete", "CommandComplete", ["tag"])
     s = m.scope("backend_key_data", "backend_key_data")
-    _struct(m, s, "bkd_obj", "BackendKeyData", [("pid", _int(m, s, "bkd_pid", 4)), ("key", _int(m, s, "bkd_key", 4))])
+    _struct(m, s, "bkd_obj", "BackendKeyData", [("pid", m.sint(s, "bkd_pid", 4)), ("key", m.sint(s, "bkd_key", 4))])
     s = m.scope("ready_for_query", "ready_for_query")
-    _struct(m, s, "rfq_obj", "ReadyForQuery", [("status", _int(m, s, "rfq_status", 1, False))])
+    _struct(m, s, "rfq_obj", "ReadyForQuery", [("status", m.uint(s, "rfq_status", 1))])
     # authentication: a union on the code
     s = m.scope("authentication", "authentication")
-    code = _int(m, s, "auth_code", 4)
+    code = m.sint(s, "auth_code", 4)
     en = s.serial().enum_("auth", "Authentication")
     m.connect(code, en.tag())
     s.rust_root(en.output())
@@ -144,7 +136,7 @@ def schema(m):
     m.connect(other.serial().remaining_bytes("auth_other_data").output(), other_obj.field("data"))
     # row description: a counted array of fields
     s = m.scope("row_description", "row_description")
-    count = _int(m, s, "rd_count", 2)
+    count = m.sint(s, "rd_count", 2)
     arr, el = s.serial().dynamic_array("rd_fields")
     m.connect(count, arr.len())
     _struct(
@@ -154,21 +146,21 @@ def schema(m):
         "Field",
         [
             ("name", _string(el, "rd_name")),
-            ("table_oid", _int(m, el, "rd_table_oid", 4)),
-            ("column", _int(m, el, "rd_column", 2)),
-            ("type_oid", _int(m, el, "rd_type_oid", 4)),
-            ("type_len", _int(m, el, "rd_type_len", 2)),
-            ("type_mod", _int(m, el, "rd_type_mod", 4)),
-            ("format", _int(m, el, "rd_format", 2)),
+            ("table_oid", m.sint(el, "rd_table_oid", 4)),
+            ("column", m.sint(el, "rd_column", 2)),
+            ("type_oid", m.sint(el, "rd_type_oid", 4)),
+            ("type_len", m.sint(el, "rd_type_len", 2)),
+            ("type_mod", m.sint(el, "rd_type_mod", 4)),
+            ("format", m.sint(el, "rd_format", 2)),
         ],
     )
     _struct(m, s, "rd_obj", "RowDescription", [("fields", arr.output())])
     # data row: a counted array of columns, each its length (-1: null) then its bytes
     s = m.scope("data_row", "data_row")
-    count = _int(m, s, "dr_count", 2)
+    count = m.sint(s, "dr_count", 2)
     arr, el = s.serial().dynamic_array("dr_columns")
     m.connect(count, arr.len())
-    ln = _int(m, el, "dr_len", 4)
+    ln = m.sint(el, "dr_len", 4)
     en = el.serial().enum_("dr_column", "Column")
     m.connect(ln, en.tag())
     el.rust_root(en.output())
@@ -181,7 +173,7 @@ def schema(m):
     # error and notice fields: coded strings to the end, the last one the code 0
     s = m.scope("fields", "fields")
     arr, el = s.serial().remaining_array("ef_fields")
-    code = _int(m, el, "ef_code", 1, False)
+    code = m.uint(el, "ef_code", 1)
     en = el.serial().enum_("ef_field", "ErrorField")
     m.connect(code, en.tag())
     el.rust_root(en.output())
@@ -193,7 +185,7 @@ def schema(m):
 
 def mirror(e):
     """The schema's mirror, run (its statements made)."""
-    m = Mirror(e, "pg", None)
+    m = Mirror(e, "pg", None, big=True)
     stmts = m.run(schema)
     return m, stmts
 

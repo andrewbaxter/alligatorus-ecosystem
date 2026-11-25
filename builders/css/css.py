@@ -509,20 +509,7 @@ def _spec(e, x):
         for u in units:
             x.append(e.call_m(e.v("unit_cat"), "put", e.tup(e.s(u), e.s(cat))))
     x.append(e.let("jd", e.import_local("jd", "json-dynamic.atz")))
-    x.append(e.let("f", e.fld(e.import_git("w", SPEC_REPO, SPEC_COMMIT), "ed", "css.json")))
-    x.append(
-        e.let(
-            "bytes",
-            ubytes(
-                e,
-                e.call_m(
-                    e.v("f"),
-                    "read",
-                    e.rec(p("offset", e.int_of(0)), p("len", e.fld(e.v("f"), "len"))),
-                ),
-            ),
-        )
-    )
+    x.append(e.let("bytes", ubytes(e, e.file_bytes(e.open_git(SPEC_REPO, SPEC_COMMIT, "ed/css.json")))))
     x.append(
         e.let(
             "jp",

@@ -33,8 +33,8 @@ from ..target_mb import (
     xx,
 )
 from .java_core import (
-    THROWN,
     append_code,
+    class_of,
     code_of,
     cv_of_val,
     fresh_local,
@@ -47,7 +47,7 @@ from .java_core import (
     width_of,
     xmod,
 )
-from .java_decls import exc_transfer, unwrap_thrown, wrap_thrown
+from .java_decls import exc_transfer
 from .java_types import bool_t
 
 
@@ -144,7 +144,7 @@ def _arms_layout(e, j, *pre, cast_conditions):
         ),
         tm.fail_gathered(e, "__arc", tm.fail_ret(e)),
         e.if_only(e.not_(e.fld(e.v("els"), "is_some")), tm.arms_no_else(e)),
-        tm.push(e, e.v("out"), j.mark(e.v("end"))),
+        e.if_only(e.not_(e.fld(e.v("st"), "ended")), tm.push(e, e.v("out"), j.mark(e.v("end")))),
         *tm.arms_finish(e, code_of(e, e.v("out")), "if"),
         e.ret(
             ok_cve(
@@ -191,16 +191,11 @@ def exc_hooks(e, j):
                 e.let("s", e.call_m(e.v("mod"), "label_fresh", e.tup())),
                 e.let("en", e.call_m(e.v("mod"), "label_fresh", e.tup())),
                 e.let("out", insts_new(e)),
+                e.call_m(e.v("mod"), "dest_used", a(e, "dest")),
                 tm.push(
                     e,
                     e.v("out"),
-                    j.insn(
-                        "try_catch",
-                        start=e.v("s"),
-                        end=e.v("en"),
-                        handler=_lbl(e, a(e, "dest")),
-                        catch=e.opt_some(e.mb.types_string(), e.s(THROWN)),
-                    ),
+                    j.insn("guard", start=e.v("s"), end=e.v("en"), handler=_lbl(e, a(e, "dest")), dest=a(e, "dest")),
                 ),
                 tm.push(e, e.v("out"), j.mark(e.v("s"))),
                 e.foreach(e.v("ins"), "i0", tm.push(e, e.v("out"), e.v("i0"))),
@@ -208,37 +203,41 @@ def exc_hooks(e, j):
                 e.ret(e.eresult_ok(code_t(e), code_of(e, e.v("out")))),
             ),
         ),
-        # the landing of a call's exception: the callee's exception, converted to the caller's, moves on
+        # the landing of a call's exception: the callee's exception (its class caught), converted to the caller's,
+        # moves on; identical classes need no code (the call is guarded straight to the next landing)
         p(
             "cast_exception",
             body(
                 e,
                 e.let("mod", in_(e, "mod")),
-                e.let("k", _lbl(e, a(e, "key"))),
                 e.let("xl", _exc_local(e, a(e, "key"))),
-                e.let("out", insts_new(e)),
-                tm.push(e, e.v("out"), j.mark(e.v("k"))),
-                tm.push(e, e.v("out"), j.local("astore", e.v("xl"))),
-                *unwrap_thrown(e, j, e.v("out"), e.v("mod"), e.v("xl"), a(e, "callee_exc")),
+                e.let(
+                    "cvv",
+                    cv_of_val(e, code_none(e, loc(e)), a(e, "callee_exc"), j.src("local", index=e.v("xl")), True),
+                ),
                 e.let(
                     "v",
                     e.match_er(
-                        cast_value(
-                            e,
-                            xx(e),
-                            loc(e),
-                            a(e, "caller_exc"),
-                            cv_of_val(
-                                e, code_none(e, loc(e)), a(e, "callee_exc"), j.src("local", index=e.v("__ul")), True
-                            ),
-                        ),
+                        cast_value(e, xx(e), loc(e), a(e, "caller_exc"), e.v("cvv")),
                         "__r",
                         e.v("__r"),
                         ret_m(e, e.eresult_errs(opt_code_t, e.v("__r"))),
                     ),
                 ),
+                e.if_only(
+                    e.not_(is_target_code(e, cve_code(e, e.v("v")))),
+                    ret_m(e, e.eresult_ok(opt_code_t, e.opt_none(code_t(e)))),
+                ),
+                e.call_m(
+                    e.v("mod"),
+                    "land_cls",
+                    e.rec(p("key", a(e, "key")), p("cls", class_of(e, xx(e), a(e, "callee_exc")))),
+                ),
+                e.let("out", insts_new(e)),
+                tm.push(e, e.v("out"), j.mark(_lbl(e, a(e, "key")))),
+                tm.push(e, e.v("out"), j.local("astore", e.v("xl"))),
                 append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-                *wrap_thrown(e, j, e.v("out"), e.v("v")),
+                load(e, e.v("out"), e.v("v")),
                 exc_transfer(e, j, e.v("out"), a(e, "next"), e.v("mod")),
                 e.ret(e.eresult_ok(opt_code_t, e.opt_some(code_t(e), code_of(e, e.v("out"))))),
             ),
@@ -249,6 +248,7 @@ def exc_hooks(e, j):
             body(
                 e,
                 e.let("mod", in_(e, "mod")),
+                e.call_m(e.v("mod"), "land_parent", e.rec(p("key", a(e, "key")), p("parent", a(e, "parent")))),
                 e.let("k", _lbl(e, a(e, "key"))),
                 e.let("xl", _exc_local(e, a(e, "key"))),
                 e.let("out", insts_new(e)),
@@ -323,24 +323,27 @@ def try_hook(e, j):
         tm.gather_let(e, "__trc"),
         e.mb.labeled("__tbl", _arm_stmts(e, j, "b", tm.fail_collect(e, "__trc", e.mb.return_label("__tbl")))),
         e.if_only(e.not_(cve_ended(e, a(e, "body"))), tm.push(e, e.v("bo"), j.jump("goto", e.v("join")))),
+        # the catch landing: only when some guard transfers to it (an unreached handler is dead code); the exception
+        # (its class the catch slot's) is stored straight into the slot
         e.if_only(
-            e.fld(catch_, "is_some"),
+            tm.and_b(
+                e,
+                e.fld(catch_, "is_some"),
+                e.call_m(e.v("mod"), "dest_is_used", e.fld(a(e, "catch_handler"), "value")),
+            ),
             e.mb.labeled(
                 "__tcl",
                 e.seq(
                     e.let("cc", e.fld(catch_, "value")),
                     e.let("hk", e.fld(a(e, "catch_handler"), "value")),
                     e.let("h", _lbl(e, e.v("hk"))),
-                    e.let("xl", _exc_local(e, e.v("hk"))),
                     e.let("slot", reinterpret(e, e.fld(e.v("cc"), "slot"), "vbinding")),
-                    tm.push(e, e.v("bo"), j.mark(e.v("h"))),
-                    tm.push(e, e.v("bo"), j.local("astore", e.v("xl"))),
-                    *unwrap_thrown(e, j, e.v("bo"), e.v("mod"), e.v("xl"), e.call_m(e.v("slot"), "ty", e.tup())),
-                    tm.push(
-                        e,
-                        e.v("bo"),
-                        j.insn("local", opcode=hf_rec_load(e, e.call_m(e.v("slot"), "ty", e.tup())), index=e.v("__ul")),
+                    e.call_m(
+                        e.v("mod"),
+                        "land_cls",
+                        e.rec(p("key", e.v("hk")), p("cls", class_of(e, xx(e), e.call_m(e.v("slot"), "ty", e.tup())))),
                     ),
+                    tm.push(e, e.v("bo"), j.mark(e.v("h"))),
                     store_into(
                         e, e.v("bo"), e.call_m(e.v("slot"), "index", e.tup()), e.call_m(e.v("slot"), "ty", e.tup())
                     ),
@@ -351,7 +354,7 @@ def try_hook(e, j):
             ),
         ),
         tm.fail_gathered(e, "__trc", tm.fail_ret(e)),
-        tm.push(e, e.v("bo"), j.mark(e.v("join"))),
+        e.if_only(e.not_(e.fld(e.v("st"), "ended")), tm.push(e, e.v("bo"), j.mark(e.v("join")))),
         e.if_only(
             e.fld(a(e, "finally_normal"), "is_some"), append_code(e, e.v("bo"), e.fld(a(e, "finally_normal"), "value"))
         ),
