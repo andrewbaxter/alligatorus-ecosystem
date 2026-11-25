@@ -73,13 +73,13 @@ def module(builder, kind):
                             builder.record(entry("bytes", hex_bytes(builder, JAR.read_bytes()))),
                         ),
                         (
-                            "__je",
+                            "__jar_error",
                             builder.field(builder.use("jh"), "jar_error"),
                             builder.module_builder.panic(
                                 builder.concatenate(
                                     builder.string("jar: "),
                                     builder.call(
-                                        builder.field(builder.use("jh"), "jar_error_text"), builder.use("__je")
+                                        builder.field(builder.use("jh"), "jar_error_text"), builder.use("__jar_error")
                                     ),
                                 )
                             ),

@@ -107,14 +107,14 @@ def _arms_layout(builder, shorthands, *prefix, cast_conditions):
         *prefix,
         target_builder.arms_state(builder, entry("res", builder.int_of(-1))),
         builder.let("end", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
-        target_builder.gather_let(builder, "__arc"),
+        target_builder.gather_let(builder, "__arm_errors"),
         builder.foreach(
             builder.use("arms"),
             "br",
             builder.sequence(
                 builder.let("next", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
                 builder.module_builder.labeled(
-                    "__acl",
+                    "__arm_condition",
                     builder.sequence(
                         (
                             builder.let(
@@ -129,7 +129,7 @@ def _arms_layout(builder, shorthands, *prefix, cast_conditions):
                                         builder.field(builder.use("br"), "condition"),
                                     ),
                                     target_builder.fail_collect(
-                                        builder, "__arc", builder.module_builder.return_label("__acl")
+                                        builder, "__arm_errors", builder.module_builder.return_label("__arm_condition")
                                     ),
                                 ),
                             )
@@ -142,7 +142,7 @@ def _arms_layout(builder, shorthands, *prefix, cast_conditions):
                     ),
                 ),
                 builder.module_builder.labeled(
-                    "__abl",
+                    "__arm_body",
                     builder.sequence(
                         builder.let("bo", builder.use("out")),
                         builder.let("b", builder.field(builder.use("br"), "body")),
@@ -150,7 +150,9 @@ def _arms_layout(builder, shorthands, *prefix, cast_conditions):
                             builder,
                             shorthands,
                             "b",
-                            target_builder.fail_collect(builder, "__arc", builder.module_builder.return_label("__abl")),
+                            target_builder.fail_collect(
+                                builder, "__arm_errors", builder.module_builder.return_label("__arm_body")
+                            ),
                         ),
                         builder.if_only(
                             builder.not_(code_value_ended(builder, builder.use("b"))),
@@ -166,7 +168,7 @@ def _arms_layout(builder, shorthands, *prefix, cast_conditions):
         builder.if_only(
             builder.field(builder.use("els"), "is_some"),
             builder.module_builder.labeled(
-                "__ael",
+                "__arm_else",
                 builder.sequence(
                     builder.let("bo", builder.use("out")),
                     builder.let("b", builder.field(builder.use("els"), "value")),
@@ -174,12 +176,14 @@ def _arms_layout(builder, shorthands, *prefix, cast_conditions):
                         builder,
                         shorthands,
                         "b",
-                        target_builder.fail_collect(builder, "__arc", builder.module_builder.return_label("__ael")),
+                        target_builder.fail_collect(
+                            builder, "__arm_errors", builder.module_builder.return_label("__arm_else")
+                        ),
                     ),
                 ),
             ),
         ),
-        target_builder.fail_gathered(builder, "__arc", target_builder.fail_return(builder)),
+        target_builder.fail_gathered(builder, "__arm_errors", target_builder.fail_return(builder)),
         builder.if_only(
             builder.not_(builder.field(builder.use("els"), "is_some")), target_builder.arms_no_else(builder)
         ),
@@ -231,7 +235,7 @@ def exception_hooks(builder, shorthands):
                 code_of(
                     builder,
                     builder.list_new(
-                        builder.lower(builder.use("vinsn_t")),
+                        builder.lower(builder.use("java_instruction_type")),
                         shorthands.jump("goto", _label_of(builder, argument(builder, "dest"))),
                     ),
                 ),
@@ -294,9 +298,9 @@ def exception_hooks(builder, shorthands):
                         cast_value(
                             builder, xx(builder), loc(builder), argument(builder, "caller_exc"), builder.use("cvv")
                         ),
-                        "__r",
-                        builder.use("__r"),
-                        return_method(builder, builder.eresult_errors(option_code_type, builder.use("__r"))),
+                        "__result_value",
+                        builder.use("__result_value"),
+                        return_method(builder, builder.eresult_errors(option_code_type, builder.use("__result_value"))),
                     ),
                 ),
                 builder.if_only(
@@ -402,7 +406,7 @@ def exception_hooks(builder, shorthands):
                     "jb",
                     construct(
                         builder,
-                        "vbinding",
+                        "java_binding",
                         entry("index", fresh_local(builder, inner_field(builder, "module"), argument(builder, "type"))),
                         entry("ty", argument(builder, "type")),
                     ),
@@ -435,14 +439,14 @@ def try_hook(builder, shorthands):
         target_builder.arms_state(builder, entry("res", builder.int_of(-1))),
         builder.let("bo", instructions_new(builder)),
         builder.let("b", argument(builder, "body")),
-        target_builder.gather_let(builder, "__trc"),
+        target_builder.gather_let(builder, "__try_errors"),
         builder.module_builder.labeled(
-            "__tbl",
+            "__try_body",
             _arm_statements(
                 builder,
                 shorthands,
                 "b",
-                target_builder.fail_collect(builder, "__trc", builder.module_builder.return_label("__tbl")),
+                target_builder.fail_collect(builder, "__try_errors", builder.module_builder.return_label("__try_body")),
             ),
         ),
         builder.if_only(
@@ -460,12 +464,12 @@ def try_hook(builder, shorthands):
                 ),
             ),
             builder.module_builder.labeled(
-                "__tcl",
+                "__try_catch",
                 builder.sequence(
                     builder.let("cc", builder.field(catch_, "value")),
                     builder.let("hk", builder.field(argument(builder, "catch_handler"), "value")),
                     builder.let("h", _label_of(builder, builder.use("hk"))),
-                    builder.let("slot", reinterpret(builder, builder.field(builder.use("cc"), "slot"), "vbinding")),
+                    builder.let("slot", reinterpret(builder, builder.field(builder.use("cc"), "slot"), "java_binding")),
                     builder.call_method(
                         builder.use("module"),
                         "land_cls",
@@ -493,7 +497,9 @@ def try_hook(builder, shorthands):
                         builder,
                         shorthands,
                         "cb",
-                        target_builder.fail_collect(builder, "__trc", builder.module_builder.return_label("__tcl")),
+                        target_builder.fail_collect(
+                            builder, "__try_errors", builder.module_builder.return_label("__try_catch")
+                        ),
                     ),
                     builder.if_only(
                         builder.not_(code_value_ended(builder, builder.use("cb"))),
@@ -502,7 +508,7 @@ def try_hook(builder, shorthands):
                 ),
             ),
         ),
-        target_builder.fail_gathered(builder, "__trc", target_builder.fail_return(builder)),
+        target_builder.fail_gathered(builder, "__try_errors", target_builder.fail_return(builder)),
         builder.if_only(
             builder.not_(builder.field(builder.use("arms_state"), "ended")),
             target_builder.push(builder, builder.use("bo"), shorthands.mark(builder.use("join"))),
@@ -530,7 +536,7 @@ def target_implementation(builder, statements, shorthands):
     """The `vtarget` object's implementation of `eval.target`."""
     statements.append(
         builder.implement_interface(
-            builder.use("vtarget"),
+            builder.use("java_target"),
             builder.module_builder.eval_target(),
             *exception_hooks(builder, shorthands),
             entry(
@@ -609,7 +615,7 @@ def target_implementation(builder, statements, shorthands):
                         xx(builder),
                         loc(builder),
                         aspect_call(
-                            builder, xx(builder), code_value_value_type(builder, code_value), "vtype_m", "base"
+                            builder, xx(builder), code_value_value_type(builder, code_value), "aspect_java_type", "base"
                         ),
                         code_value,
                     ),
@@ -671,12 +677,12 @@ def target_implementation(builder, statements, shorthands):
                     builder,
                     builder.foreach(
                         argument(builder, "lower_values"),
-                        "__l",
+                        "__lowered_value",
                         builder.if_only(
                             target_builder.or_bool(
                                 builder,
-                                is_target_code(builder, code_value_code(builder, builder.use("__l"))),
-                                builder.not_(code_value_has_value(builder, builder.use("__l"))),
+                                is_target_code(builder, code_value_code(builder, builder.use("__lowered_value"))),
+                                builder.not_(code_value_has_value(builder, builder.use("__lowered_value"))),
                             ),
                             return_method(
                                 builder,
@@ -688,18 +694,20 @@ def target_implementation(builder, statements, shorthands):
                     ),
                     builder.foreach(
                         argument(builder, "graft_values"),
-                        "__g",
+                        "__graft_value",
                         return_method(
                             builder,
                             error_code_value(builder, loc(builder), "java target: a nested stage may not graft"),
                         ),
                     ),
-                    builder.let("__ls", builder.list_new(builder.module_builder.eval_value())),
+                    builder.let("__lowered_values", builder.list_new(builder.module_builder.eval_value())),
                     builder.foreach(
                         argument(builder, "lower_values"),
-                        "__l",
+                        "__lowered_value",
                         target_builder.push(
-                            builder, builder.use("__ls"), code_value_value(builder, builder.use("__l"))
+                            builder,
+                            builder.use("__lowered_values"),
+                            code_value_value(builder, builder.use("__lowered_value")),
                         ),
                     ),
                     builder.return_(
@@ -710,7 +718,7 @@ def target_implementation(builder, statements, shorthands):
                                 builder.record(
                                     entry("loc", loc(builder)),
                                     entry("tree", argument(builder, "tree")),
-                                    entry("lowers", builder.use("__ls")),
+                                    entry("lowers", builder.use("__lowered_values")),
                                 ),
                             ),
                         )
