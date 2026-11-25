@@ -45,32 +45,34 @@ MANIFEST_LINE = 72
 
 def sized_bytes(mirror, scope, identifier, length_bytes):
     """Bytes directly preceded by their length (derived from the bytes when writing): the bytes port."""
-    length = mirror.uint(scope, f"{identifier}_len", length_bytes)
+    length = mirror.uint(scope, f"{identifier}_length", length_bytes)
     bytes_node = scope.serial().dynamic_bytes(identifier)
     mirror.connect(length, bytes_node.len())
     return bytes_node.output()
 
 
 def zip_schema(mirror):
-    """The write-only `jar` scope: `Zip {locals: list(Local), centrals: list(Central), eocd: Eocd}`."""
+    """The write-only `jar` scope: `Zip {locals: list(Local), centrals: list(Central), end_record: EndRecord}`."""
     scope = mirror.scope("jar", prefix="jar", read=False, write=True)
-    zip_object = scope.object("zip_obj", "Zip")
+    zip_object = scope.object("zip_object", "Zip")
     scope.rust_root(zip_object.output())
     # local headers with their data, in order
     locals_array, local_element = scope.serial().remaining_array("locals")
-    local_object = local_element.object("local_obj", "Local")
+    local_object = local_element.object("local_object", "Local")
     local_element.rust_root(local_object.output())
-    local_element.const_("local_sig", local_element.serial().fixed_range("local_sig_bytes", 4).port(), b"PK\x03\x04")
+    local_element.const_(
+        "local_signature", local_element.serial().fixed_range("local_signature_bytes", 4).port(), b"PK\x03\x04"
+    )
     mirror.int_fields(
         local_element,
         local_object,
         [("version", 2), ("flags", 2), ("method", 2), ("time", 2), ("date", 2), ("crc", 4)],
         "local",
     )
-    compressed_size = mirror.uint(local_element, "local_csize", 4)
-    mirror.int_fields(local_element, local_object, [("usize", 4)], "local")
-    name_length = mirror.uint(local_element, "local_name_len", 2)
-    extra_length = mirror.uint(local_element, "local_extra_len", 2)
+    compressed_size = mirror.uint(local_element, "local_compressed_size", 4)
+    mirror.int_fields(local_element, local_object, [("uncompressed_size", 4)], "local")
+    name_length = mirror.uint(local_element, "local_name_length", 2)
+    extra_length = mirror.uint(local_element, "local_extra_length", 2)
     name = local_element.serial().dynamic_bytes("local_name")
     mirror.connect(name_length, name.len())
     mirror.connect(name.output(), local_object.field("name"))
@@ -84,34 +86,34 @@ def zip_schema(mirror):
     mirror.connect(locals_array.output(), zip_object.field("locals"))
     # the central directory; its length is the entry count the end record writes (derived from the list)
     centrals, central_element = scope.serial().dynamic_array("centrals")
-    central_object = central_element.object("central_obj", "Central")
+    central_object = central_element.object("central_object", "Central")
     central_element.rust_root(central_object.output())
     central_element.const_(
-        "central_sig", central_element.serial().fixed_range("central_sig_bytes", 4).port(), b"PK\x01\x02"
+        "central_signature", central_element.serial().fixed_range("central_signature_bytes", 4).port(), b"PK\x01\x02"
     )
     mirror.int_fields(
         central_element,
         central_object,
         [
-            ("version_made", 2),
+            ("version_made_by", 2),
             ("version", 2),
             ("flags", 2),
             ("method", 2),
             ("time", 2),
             ("date", 2),
             ("crc", 4),
-            ("csize", 4),
-            ("usize", 4),
+            ("compressed_size", 4),
+            ("uncompressed_size", 4),
         ],
         "central",
     )
-    central_name_length = mirror.uint(central_element, "central_name_len", 2)
-    central_extra_length = mirror.uint(central_element, "central_extra_len", 2)
-    central_comment_length = mirror.uint(central_element, "central_comment_len", 2)
+    central_name_length = mirror.uint(central_element, "central_name_length", 2)
+    central_extra_length = mirror.uint(central_element, "central_extra_length", 2)
+    central_comment_length = mirror.uint(central_element, "central_comment_length", 2)
     mirror.int_fields(
         central_element,
         central_object,
-        [("disk", 2), ("internal_attrs", 2), ("external_attrs", 4), ("local_offset", 4)],
+        [("disk", 2), ("internal_attributes", 2), ("external_attributes", 4), ("local_offset", 4)],
         "central",
     )
     for identifier, port, field in [
@@ -124,17 +126,24 @@ def zip_schema(mirror):
         mirror.connect(bytes_node.output(), central_object.field(field))
     mirror.connect(centrals.output(), zip_object.field("centrals"))
     # the end record
-    end_object = scope.object("eocd_obj", "Eocd")
-    scope.const_("eocd_sig", scope.serial().fixed_range("eocd_sig_bytes", 4).port(), b"PK\x05\x06")
-    mirror.int_fields(scope, end_object, [("disk", 2), ("cd_disk", 2)], "eocd")
+    end_object = scope.object("end_record_object", "EndRecord")
+    scope.const_(
+        "end_record_signature", scope.serial().fixed_range("end_record_signature_bytes", 4).port(), b"PK\x05\x06"
+    )
+    mirror.int_fields(scope, end_object, [("disk", 2), ("central_directory_disk", 2)], "end_record")
     # the entry count on this disk: the central directory's length, and the record's field (both derived from the
     # list when writing)
-    entries = mirror.uint(scope, "eocd_entries", 2)
+    entries = mirror.uint(scope, "end_record_entries", 2)
     mirror.connect(entries, centrals.len())
     mirror.connect(entries, end_object.field("entries"))
-    mirror.int_fields(scope, end_object, [("total_entries", 2), ("cd_size", 4), ("cd_offset", 4)], "eocd")
-    mirror.connect(sized_bytes(mirror, scope, "eocd_comment", 2), end_object.field("comment"))
-    mirror.connect(end_object.output(), zip_object.field("eocd"))
+    mirror.int_fields(
+        scope,
+        end_object,
+        [("total_entries", 2), ("central_directory_size", 4), ("central_directory_offset", 4)],
+        "end_record",
+    )
+    mirror.connect(sized_bytes(mirror, scope, "end_record_comment", 2), end_object.field("comment"))
+    mirror.connect(end_object.output(), zip_object.field("end_record"))
 
 
 def _functions(builder, top, library, mirror):
@@ -184,21 +193,21 @@ def _functions(builder, top, library, mirror):
         bytes_type,
         builder.sequence(
             builder.let("__out", builder.list_new(ubyte)),
-            builder.let("__col", builder.int_of(0)),
+            builder.let("__column", builder.int_of(0)),
             builder.foreach(
                 library.call("text_bytes", builder.use("arg")),
-                "__b",
+                "__byte",
                 builder.sequence(
                     builder.if_only(
-                        builder.equal(builder.use("__col"), builder.int_of(MANIFEST_LINE)),
+                        builder.equal(builder.use("__column"), builder.int_of(MANIFEST_LINE)),
                         builder.sequence(
                             push_line_end(),
                             builder.push(builder.use("__out"), ubyte_constant(0x20)),
-                            builder.module_builder.set(builder.use("__col"), builder.int_of(1)),
+                            builder.module_builder.set(builder.use("__column"), builder.int_of(1)),
                         ),
                     ),
-                    builder.push(builder.use("__out"), builder.use("__b")),
-                    builder.increment(builder.use("__col")),
+                    builder.push(builder.use("__out"), builder.use("__byte")),
+                    builder.increment(builder.use("__column")),
                 ),
             ),
             push_line_end(),
@@ -218,7 +227,7 @@ def _functions(builder, top, library, mirror):
     local_type, central_type, end_record_type, zip_type = (
         type_of("Local"),
         type_of("Central"),
-        type_of("Eocd"),
+        type_of("EndRecord"),
         type_of("Zip"),
     )
     ushort_of = lambda value: integer_constant(builder, value, lambda: ushort)  # noqa: E731
@@ -267,7 +276,7 @@ def _functions(builder, top, library, mirror):
             )
         ),
     )
-    arguments_type = library.record_type("jar_args")
+    arguments_type = library.record_type("jar_arguments")
     for name in ["jar_bytes", "app_bytes", "app"]:
         library.declare(top, name)
     library.define_function(
@@ -277,12 +286,12 @@ def _functions(builder, top, library, mirror):
         bytes_type,
         builder.sequence(
             builder.let(
-                "__all",
+                "__all_entries",
                 builder.list_new(builder.lower(entry_type)),
             ),
             builder.let("__manifest", library.call("manifest_line", builder.string("Manifest-Version: 1.0"))),
             *[
-                builder.foreach(line, "__b", builder.push(builder.use("__manifest"), builder.use("__b")))
+                builder.foreach(line, "__byte", builder.push(builder.use("__manifest"), builder.use("__byte")))
                 for line in [
                     library.call(
                         "manifest_line",
@@ -295,20 +304,20 @@ def _functions(builder, top, library, mirror):
                 ]
             ],
             builder.push(
-                builder.use("__all"),
+                builder.use("__all_entries"),
                 library.call("stored_entry", builder.string("META-INF/MANIFEST.MF"), builder.use("__manifest")),
             ),
             builder.foreach(
                 builder.field(builder.use("arg"), "entries"),
                 "__entry",
-                builder.push(builder.use("__all"), builder.use("__entry")),
+                builder.push(builder.use("__all_entries"), builder.use("__entry")),
             ),
             builder.let("__locals", builder.list_new(builder.lower(local_type))),
             builder.let("__centrals", builder.list_new(builder.lower(central_type))),
             builder.let("__offset", builder.int_of(0)),
-            builder.let("__cd_size", builder.int_of(0)),
+            builder.let("__central_directory_size", builder.int_of(0)),
             builder.foreach(
-                builder.use("__all"),
+                builder.use("__all_entries"),
                 "__entry",
                 builder.sequence(
                     builder.let("__name", library.call("text_bytes", builder.field(builder.use("__entry"), "name"))),
@@ -328,7 +337,7 @@ def _functions(builder, top, library, mirror):
                     ),
                     builder.let("__method", wrap_ushort(builder.field(builder.use("__entry"), "method"))),
                     builder.let("__crc", builder.field(builder.use("__entry"), "crc")),
-                    builder.let("__usize", wrap_uint(builder.field(builder.use("__entry"), "usize"))),
+                    builder.let("__uncompressed_size", wrap_uint(builder.field(builder.use("__entry"), "usize"))),
                     builder.push(
                         builder.use("__locals"),
                         builder.module_builder.as_(
@@ -339,7 +348,7 @@ def _functions(builder, top, library, mirror):
                                 entry("time", ushort_of(DOS_TIME)),
                                 entry("date", ushort_of(DOS_DATE)),
                                 entry("crc", builder.use("__crc")),
-                                entry("usize", builder.use("__usize")),
+                                entry("uncompressed_size", builder.use("__uncompressed_size")),
                                 entry("name", builder.use("__name")),
                                 entry("extra", builder.list_new(ubyte)),
                                 entry("data", builder.use("__data")),
@@ -351,18 +360,18 @@ def _functions(builder, top, library, mirror):
                         builder.use("__centrals"),
                         builder.module_builder.as_(
                             builder.record(
-                                entry("version_made", ushort_of(VERSION_MADE)),
+                                entry("version_made_by", ushort_of(VERSION_MADE)),
                                 entry("version", ushort_of(VERSION)),
                                 entry("flags", ushort_of(0)),
                                 entry("method", builder.use("__method")),
                                 entry("time", ushort_of(DOS_TIME)),
                                 entry("date", ushort_of(DOS_DATE)),
                                 entry("crc", builder.use("__crc")),
-                                entry("csize", wrap_uint(builder.field(builder.use("__data"), "len"))),
-                                entry("usize", builder.use("__usize")),
+                                entry("compressed_size", wrap_uint(builder.field(builder.use("__data"), "len"))),
+                                entry("uncompressed_size", builder.use("__uncompressed_size")),
                                 entry("disk", ushort_of(0)),
-                                entry("internal_attrs", ushort_of(0)),
-                                entry("external_attrs", uint_of(0o100644 << 16)),
+                                entry("internal_attributes", ushort_of(0)),
+                                entry("external_attributes", uint_of(0o100644 << 16)),
                                 entry("local_offset", wrap_uint(builder.use("__offset"))),
                                 entry("name", builder.use("__name")),
                                 entry("extra", builder.list_new(ubyte)),
@@ -385,9 +394,9 @@ def _functions(builder, top, library, mirror):
                         ),
                     ),
                     builder.module_builder.set(
-                        builder.use("__cd_size"),
+                        builder.use("__central_directory_size"),
                         builder.module_builder.operator_add(
-                            builder.use("__cd_size"),
+                            builder.use("__central_directory_size"),
                             builder.module_builder.operator_add(
                                 builder.int_of(CENTRAL_HEADER), builder.field(builder.use("__name"), "len")
                             ),
@@ -402,15 +411,17 @@ def _functions(builder, top, library, mirror):
                         entry("locals", builder.use("__locals")),
                         entry("centrals", builder.use("__centrals")),
                         entry(
-                            "eocd",
+                            "end_record",
                             builder.module_builder.as_(
                                 builder.record(
                                     entry("disk", ushort_of(0)),
-                                    entry("cd_disk", ushort_of(0)),
-                                    entry("entries", wrap_ushort(builder.field(builder.use("__all"), "len"))),
-                                    entry("total_entries", wrap_ushort(builder.field(builder.use("__all"), "len"))),
-                                    entry("cd_size", wrap_uint(builder.use("__cd_size"))),
-                                    entry("cd_offset", wrap_uint(builder.use("__offset"))),
+                                    entry("central_directory_disk", ushort_of(0)),
+                                    entry("entries", wrap_ushort(builder.field(builder.use("__all_entries"), "len"))),
+                                    entry(
+                                        "total_entries", wrap_ushort(builder.field(builder.use("__all_entries"), "len"))
+                                    ),
+                                    entry("central_directory_size", wrap_uint(builder.use("__central_directory_size"))),
+                                    entry("central_directory_offset", wrap_uint(builder.use("__offset"))),
                                     entry("comment", builder.list_new(ubyte)),
                                 ),
                                 builder.lower(end_record_type),
@@ -438,8 +449,8 @@ def _functions(builder, top, library, mirror):
             builder.let("__out", library.call("text_bytes", builder.string(SHEBANG))),
             builder.foreach(
                 library.call("jar_bytes", builder.use("arg")),
-                "__b",
-                builder.push(builder.use("__out"), builder.use("__b")),
+                "__byte",
+                builder.push(builder.use("__out"), builder.use("__byte")),
             ),
             builder.return_(builder.use("__out")),
         ),
@@ -455,10 +466,10 @@ def _functions(builder, top, library, mirror):
             builder.let("__bytes", builder.list_new(builder.module_builder.types_byte())),
             builder.foreach(
                 library.call("app_bytes", builder.use("arg")),
-                "__b",
+                "__byte",
                 builder.push(
                     builder.use("__bytes"),
-                    builder.call_method(builder.use("__b"), "wrap", builder.module_builder.types_byte()),
+                    builder.call_method(builder.use("__byte"), "wrap", builder.module_builder.types_byte()),
                 ),
             ),
             return_method(
@@ -492,7 +503,7 @@ def module(builder):
     top += head
     top.append(
         builder.let(
-            "graph", builder.call(builder.field(builder.use("themodel_dynamic"), "build"), builder.use("zip_m"))
+            "graph", builder.call(builder.field(builder.use("themodel_dynamic"), "build"), builder.use("zip_model"))
         )
     )
     top += schemas["jar"]
@@ -517,10 +528,10 @@ def module(builder):
         entry("usize", library.int_type()),
         entry("data", library.ubytes_type()),
     )
-    library.record(top, "jar_args")
+    library.record(top, "jar_arguments")
     library.implement(
         top,
-        "jar_args",
+        "jar_arguments",
         entry("main_class", library.string_type()),
         entry("entries", builder.list_type(library.record_type("entry"))),
     )
@@ -530,7 +541,7 @@ def module(builder):
         builder.return_(
             builder.record(
                 entry("entry_type", library.record_type("entry")),
-                entry("args_type", library.record_type("jar_args")),
+                entry("args_type", library.record_type("jar_arguments")),
                 entry("crc32", builder.field(builder.use("crc32"), "crc32")),
                 *[
                     entry(name, builder.use(name))

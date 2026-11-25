@@ -420,7 +420,7 @@ def records(builder, library, shorthands, top):
     library.implement(
         top,
         "pstate",
-        entry("entries", builder.list_type(builder.field(builder.use("class_file"), "types", "CpEntry"))),
+        entry("entries", builder.list_type(builder.field(builder.use("class_file"), "types", "ConstantPoolEntry"))),
         entry("keys", builder.map_type(shorthands.str, shorthands.int_box)),
         entry("slots", shorthands.int_list),
     )
@@ -523,7 +523,9 @@ def pool_functions(builder, library, shorthands, top):
     library.define_function(
         top,
         "p_intern",
-        builder.tuple(pool_state_type, shorthands.str, shorthands.class_file_signature_type("CpEntry"), shorthands.int),
+        builder.tuple(
+            pool_state_type, shorthands.str, shorthands.class_file_signature_type("ConstantPoolEntry"), shorthands.int
+        ),
         shorthands.int,
         body(
             builder,
@@ -572,7 +574,7 @@ def pool_functions(builder, library, shorthands, top):
                 intern(
                     builder.concatenate(builder.string("U:"), shorthands.argument_element(1)),
                     shorthands.construct(
-                        "CpEntry",
+                        "ConstantPoolEntry",
                         "Utf8",
                         builder.call(shorthands.class_file("mutf8_encode"), shorthands.argument_element(1)),
                     ),
@@ -596,7 +598,9 @@ def pool_functions(builder, library, shorthands, top):
                     intern(
                         builder.concatenate(builder.string(prefix), shorthands.argument_element(1)),
                         shorthands.construct(
-                            "CpEntry", tag, shorthands.ushort_of(call("p_utf8", shorthands.argument_element(1)))
+                            "ConstantPoolEntry",
+                            tag,
+                            shorthands.ushort_of(call("p_utf8", shorthands.argument_element(1))),
                         ),
                         1,
                     )
@@ -618,7 +622,7 @@ def pool_functions(builder, library, shorthands, top):
                 builder.return_(
                     intern(
                         builder.concatenate(builder.string(prefix), builder.to_string(shorthands.argument_element(1))),
-                        shorthands.construct("CpEntry", tag, shorthands.argument_element(1)),
+                        shorthands.construct("ConstantPoolEntry", tag, shorthands.argument_element(1)),
                         width,
                     )
                 )
@@ -639,7 +643,7 @@ def pool_functions(builder, library, shorthands, top):
                         shorthands.argument_element(2),
                     ),
                     shorthands.construct(
-                        "CpEntry",
+                        "ConstantPoolEntry",
                         "NameAndType",
                         builder.module_builder.as_(
                             builder.record(
@@ -662,7 +666,7 @@ def pool_functions(builder, library, shorthands, top):
 
     def member_reference(tag):
         return shorthands.construct(
-            "CpEntry",
+            "ConstantPoolEntry",
             tag,
             builder.module_builder.as_(
                 builder.record(
@@ -674,7 +678,7 @@ def pool_functions(builder, library, shorthands, top):
                         ),
                     ),
                 ),
-                shorthands.class_file_type("MemberRef"),
+                shorthands.class_file_type("MemberReference"),
             ),
         )
 
@@ -771,7 +775,7 @@ def pool_functions(builder, library, shorthands, top):
                         ),
                     ),
                     shorthands.construct(
-                        "CpEntry",
+                        "ConstantPoolEntry",
                         "MethodHandle",
                         builder.module_builder.as_(
                             builder.record(
@@ -823,7 +827,7 @@ def pool_functions(builder, library, shorthands, top):
                         shorthands.argument_element(3),
                     ),
                     shorthands.construct(
-                        "CpEntry",
+                        "ConstantPoolEntry",
                         "InvokeDynamic",
                         builder.module_builder.as_(
                             builder.record(
@@ -837,7 +841,7 @@ def pool_functions(builder, library, shorthands, top):
                                     ),
                                 ),
                             ),
-                            shorthands.class_file_type("DynamicRef"),
+                            shorthands.class_file_type("DynamicReference"),
                         ),
                     ),
                     1,
@@ -893,7 +897,7 @@ def pool_new(builder, library, shorthands):
     """A new pool (slot 1 is the first entry), in a body."""
     return library.make(
         "pstate",
-        entry("entries", builder.list_new(shorthands.class_file_type("CpEntry"))),
+        entry("entries", builder.list_new(shorthands.class_file_type("ConstantPoolEntry"))),
         entry("keys", builder.map_new(shorthands.str, shorthands.int_box)),
         entry("slots", builder.list_new(shorthands.int, shorthands.n(1))),
     )
@@ -3739,7 +3743,7 @@ def method_object(builder, library, shorthands, top):
     method(
         "code",
         builder.tuple(),
-        shorthands.class_file_signature_type("AttrCode"),
+        shorthands.class_file_signature_type("AttributeCode"),
         builder.sequence(
             builder.let("__pool", shorthands.inner("pool")),
             builder.if_only(
@@ -3972,7 +3976,7 @@ def method_object(builder, library, shorthands, top):
                         entry("exception_table", builder.use("__handlers")),
                         entry("attributes", builder.use("__attrs")),
                     ),
-                    shorthands.class_file_type("AttrCode"),
+                    shorthands.class_file_type("AttributeCode"),
                 )
             ),
         ),

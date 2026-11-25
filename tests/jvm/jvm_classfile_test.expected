@@ -20,178 +20,178 @@ super java/lang/Object
 fields
   BIG J flags 24
     ConstantValue 54
-      attr bytes same
+      attribute bytes same
   RATE D flags 24
     ConstantValue 62
-      attr bytes same
+      attribute bytes same
   HALF F flags 24
     ConstantValue 176
-      attr bytes same
+      attribute bytes same
   LIMIT I flags 24
     ConstantValue 178
-      attr bytes same
+      attribute bytes same
   counter I flags 8
   names Ljava/util/List; flags 8
     Signature Ljava/util/List<Ljava/lang/String;>;
-      attr bytes same
+      attribute bytes same
 methods
   <init> ()V flags 1
     Code stack 1 locals 1 bytes 5 handlers 0
-      insns 3: . invokespecial .
-      insns bytes same
+      instructions 3: . invokespecial .
+      instruction bytes same
       LineNumberTable 1
-        attr bytes same
+        attribute bytes same
       LocalVariableTable 1
-        attr bytes same
-      attr bytes same
+        attribute bytes same
+      attribute bytes same
   parse (Ljava/lang/String;)I flags 8
     Code stack 3 locals 1 bytes 22 handlers 0
-      insns 11: . invokevirtual ifeq new . ldc invokespecial . . invokestatic .
-      insns bytes same
+      instructions 11: . invokevirtual ifeq new . ldc invokespecial . . invokestatic .
+      instruction bytes same
       LineNumberTable 2
-        attr bytes same
+        attribute bytes same
       LocalVariableTable 1
-        attr bytes same
+        attribute bytes same
       StackMapTable frames 1
-        attr bytes same
-      attr bytes same
+        attribute bytes same
+      attribute bytes same
     Exceptions 1
-      attr bytes same
+      attribute bytes same
     MethodParameters 1
-      attr bytes same
+      attribute bytes same
   max (Ljava/lang/Comparable;Ljava/lang/Comparable;)Ljava/lang/Comparable; flags 8
     Code stack 2 locals 2 bytes 16 handlers 0
-      insns 8: . . invokeinterface iflt . goto . .
-      insns bytes same
+      instructions 8: . . invokeinterface iflt . goto . .
+      instruction bytes same
       LineNumberTable 1
-        attr bytes same
+        attribute bytes same
       LocalVariableTable 2
-        attr bytes same
+        attribute bytes same
       LocalVariableTypeTable 2
-        attr bytes same
+        attribute bytes same
       StackMapTable frames 2
-        attr bytes same
-      attr bytes same
+        attribute bytes same
+      attribute bytes same
     MethodParameters 2
-      attr bytes same
+      attribute bytes same
     Signature <E::Ljava/lang/Comparable<TE;>;>(TE;TE;)TE;
-      attr bytes same
+      attribute bytes same
   sizes ()I flags 8
     Code stack 2 locals 1 bytes 27 handlers 0
-      insns 12: new . invokespecial . . bipush invokestatic invokeinterface . . invokeinterface .
-      insns bytes same
+      instructions 12: new . invokespecial . . bipush invokestatic invokeinterface . . invokeinterface .
+      instruction bytes same
       LineNumberTable 3
-        attr bytes same
+        attribute bytes same
       LocalVariableTable 1
-        attr bytes same
+        attribute bytes same
       LocalVariableTypeTable 1
-        attr bytes same
-      attr bytes same
+        attribute bytes same
+      attribute bytes same
     other Deprecated 0
-      attr bytes same
+      attribute bytes same
     other RuntimeVisibleAnnotations 6
-      attr bytes same
+      attribute bytes same
   bump ()Ljava/lang/Runnable; flags 8
     Code stack 2 locals 0 bytes 8 handlers 0
-      insns 4: new . invokespecial .
-      insns bytes same
+      instructions 4: new . invokespecial .
+      instruction bytes same
       LineNumberTable 1
-        attr bytes same
-      attr bytes same
+        attribute bytes same
+      attribute bytes same
   dense (I)I flags 8
     Code stack 1 locals 1 bytes 46 handlers 0
-      insns 12: . tableswitch bipush . bipush . bipush . bipush . . .
-      insns bytes same
+      instructions 12: . tableswitch bipush . bipush . bipush . bipush . . .
+      instruction bytes same
       LineNumberTable 6
-        attr bytes same
+        attribute bytes same
       LocalVariableTable 1
-        attr bytes same
+        attribute bytes same
       StackMapTable frames 5
-        attr bytes same
-      attr bytes same
+        attribute bytes same
+      attribute bytes same
     MethodParameters 1
-      attr bytes same
+      attribute bytes same
   sparse (I)I flags 8
     Code stack 1 locals 1 bytes 44 handlers 0
-      insns 10: . lookupswitch . . . . . . . .
-      insns bytes same
+      instructions 10: . lookupswitch . . . . . . . .
+      instruction bytes same
       LineNumberTable 5
-        attr bytes same
+        attribute bytes same
       LocalVariableTable 1
-        attr bytes same
+        attribute bytes same
       StackMapTable frames 4
-        attr bytes same
-      attr bytes same
+        attribute bytes same
+      attribute bytes same
     MethodParameters 1
-      attr bytes same
+      attribute bytes same
   loop (I)J flags 8
     Code stack 6 locals 5 bytes 57 handlers 0
-      insns 30: . . . . . . if_icmpge . . . . if_icmpge . . . . . . . . iinc goto wide wide iinc goto . ldc2_w . .
-      insns bytes same
+      instructions 30: . . . . . . if_icmpge . . . . if_icmpge . . . . . . . . iinc goto wide wide iinc goto . ldc2_w . .
+      instruction bytes same
       LineNumberTable 9
-        attr bytes same
+        attribute bytes same
       LocalVariableTable 4
-        attr bytes same
+        attribute bytes same
       StackMapTable frames 4
-        attr bytes same
-      attr bytes same
+        attribute bytes same
+      attribute bytes same
     MethodParameters 1
-      attr bytes same
+      attribute bytes same
   safe (Ljava/lang/String;)D flags 8
     Code stack 4 locals 2 bytes 14 handlers 1
-      insns 8: . invokestatic ldc2_w . . . ldc2_w .
-      insns bytes same
+      instructions 8: . invokestatic ldc2_w . . . ldc2_w .
+      instruction bytes same
       LineNumberTable 3
-        attr bytes same
+        attribute bytes same
       LocalVariableTable 2
-        attr bytes same
+        attribute bytes same
       StackMapTable frames 1
-        attr bytes same
-      attr bytes same
+        attribute bytes same
+      attribute bytes same
     MethodParameters 1
-      attr bytes same
+      attribute bytes same
   show (ILjava/lang/Object;)Ljava/lang/String; flags 8
     Code stack 2 locals 3 bytes 23 handlers 0
-      insns 9: invokedynamic . . . invokeinterface . invokestatic invokedynamic .
-      insns bytes same
+      instructions 9: invokedynamic . . . invokeinterface . invokestatic invokedynamic .
+      instruction bytes same
       LineNumberTable 2
-        attr bytes same
+        attribute bytes same
       LocalVariableTable 3
-        attr bytes same
-      attr bytes same
+        attribute bytes same
+      attribute bytes same
     MethodParameters 2
-      attr bytes same
+      attribute bytes same
   main ([Ljava/lang/String;)V flags 9
     Code stack 5 locals 3 bytes 152 handlers 1
-      insns 68: . invokestatic sipush invokestatic . . invokestatic . . putstatic . . ifle new . . invokespecial goto new . ldc2_w invokespecial . getstatic new . . . invokespecial invokevirtual . invokeinterface . . invokestatic . . invokestatic . invokestatic invokestatic checkcast invokevirtual . . putstatic invokestatic invokeinterface getstatic ldc invokestatic . putstatic goto . . putstatic getstatic getstatic . . invokestatic invokestatic ldc invokestatic invokedynamic invokevirtual .
-      insns bytes same
+      instructions 68: . invokestatic sipush invokestatic . . invokestatic . . putstatic . . ifle new . . invokespecial goto new . ldc2_w invokespecial . getstatic new . . . invokespecial invokevirtual . invokeinterface . . invokestatic . . invokestatic . invokestatic invokestatic checkcast invokevirtual . . putstatic invokestatic invokeinterface getstatic ldc invokestatic . putstatic goto . . putstatic getstatic getstatic . . invokestatic invokestatic ldc invokestatic invokedynamic invokevirtual .
+      instruction bytes same
       LineNumberTable 10
-        attr bytes same
+        attribute bytes same
       LocalVariableTable 3
-        attr bytes same
+        attribute bytes same
       StackMapTable frames 4
-        attr bytes same
-      attr bytes same
+        attribute bytes same
+      attribute bytes same
     MethodParameters 1
-      attr bytes same
+      attribute bytes same
   lambda$show$0 (I)I flags 4106
     Code stack 2 locals 1 bytes 4 handlers 0
-      insns 4: . . . .
-      insns bytes same
+      instructions 4: . . . .
+      instruction bytes same
       LineNumberTable 1
-        attr bytes same
+        attribute bytes same
       LocalVariableTable 1
-        attr bytes same
-      attr bytes same
+        attribute bytes same
+      attribute bytes same
 class attributes
   SourceFile T.java
-    attr bytes same
+    attribute bytes same
   NestMembers 5
-    attr bytes same
+    attribute bytes same
   BootstrapMethods 3
-    attr bytes same
+    attribute bytes same
   InnerClasses 6
-    attr bytes same
+    attribute bytes same
 class bytes same
 file T$Point.class
 version 65.0
@@ -212,73 +212,73 @@ fields
 methods
   <init> (II)V flags 0
     Code stack 2 locals 3 bytes 15 handlers 0
-      insns 9: . invokespecial . . putfield . . putfield .
-      insns bytes same
+      instructions 9: . invokespecial . . putfield . . putfield .
+      instruction bytes same
       LineNumberTable 1
-        attr bytes same
+        attribute bytes same
       LocalVariableTable 3
-        attr bytes same
-      attr bytes same
+        attribute bytes same
+      attribute bytes same
     MethodParameters 2
-      attr bytes same
+      attribute bytes same
   toString ()Ljava/lang/String; flags 17
     Code stack 1 locals 1 bytes 7 handlers 0
-      insns 3: . invokedynamic .
-      insns bytes same
+      instructions 3: . invokedynamic .
+      instruction bytes same
       LineNumberTable 1
-        attr bytes same
+        attribute bytes same
       LocalVariableTable 1
-        attr bytes same
-      attr bytes same
+        attribute bytes same
+      attribute bytes same
   hashCode ()I flags 17
     Code stack 1 locals 1 bytes 7 handlers 0
-      insns 3: . invokedynamic .
-      insns bytes same
+      instructions 3: . invokedynamic .
+      instruction bytes same
       LineNumberTable 1
-        attr bytes same
+        attribute bytes same
       LocalVariableTable 1
-        attr bytes same
-      attr bytes same
+        attribute bytes same
+      attribute bytes same
   equals (Ljava/lang/Object;)Z flags 17
     Code stack 2 locals 2 bytes 8 handlers 0
-      insns 4: . . invokedynamic .
-      insns bytes same
+      instructions 4: . . invokedynamic .
+      instruction bytes same
       LineNumberTable 1
-        attr bytes same
+        attribute bytes same
       LocalVariableTable 2
-        attr bytes same
-      attr bytes same
+        attribute bytes same
+      attribute bytes same
     MethodParameters 1
-      attr bytes same
+      attribute bytes same
   x ()I flags 1
     Code stack 1 locals 1 bytes 5 handlers 0
-      insns 3: . getfield .
-      insns bytes same
+      instructions 3: . getfield .
+      instruction bytes same
       LineNumberTable 1
-        attr bytes same
+        attribute bytes same
       LocalVariableTable 1
-        attr bytes same
-      attr bytes same
+        attribute bytes same
+      attribute bytes same
   y ()I flags 1
     Code stack 1 locals 1 bytes 5 handlers 0
-      insns 3: . getfield .
-      insns bytes same
+      instructions 3: . getfield .
+      instruction bytes same
       LineNumberTable 1
-        attr bytes same
+        attribute bytes same
       LocalVariableTable 1
-        attr bytes same
-      attr bytes same
+        attribute bytes same
+      attribute bytes same
 class attributes
   SourceFile T.java
-    attr bytes same
+    attribute bytes same
   NestHost
-    attr bytes same
+    attribute bytes same
   Record 2
-    attr bytes same
+    attribute bytes same
   BootstrapMethods 1
-    attr bytes same
+    attribute bytes same
   InnerClasses 2
-    attr bytes same
+    attribute bytes same
 class bytes same
 file T$Shape.class
 version 65.0
@@ -292,13 +292,13 @@ methods
   area ()D flags 1025
 class attributes
   SourceFile T.java
-    attr bytes same
+    attribute bytes same
   NestHost
-    attr bytes same
+    attribute bytes same
   PermittedSubclasses 2
-    attr bytes same
+    attribute bytes same
   InnerClasses 3
-    attr bytes same
+    attribute bytes same
 class bytes same
 file T$1.class
 version 65.0
@@ -314,29 +314,29 @@ fields
 methods
   <init> ()V flags 0
     Code stack 1 locals 1 bytes 5 handlers 0
-      insns 3: . invokespecial .
-      insns bytes same
+      instructions 3: . invokespecial .
+      instruction bytes same
       LineNumberTable 1
-        attr bytes same
+        attribute bytes same
       LocalVariableTable 1
-        attr bytes same
-      attr bytes same
+        attribute bytes same
+      attribute bytes same
   run ()V flags 1
     Code stack 2 locals 1 bytes 9 handlers 0
-      insns 5: getstatic . . putstatic .
-      insns bytes same
+      instructions 5: getstatic . . putstatic .
+      instruction bytes same
       LineNumberTable 1
-        attr bytes same
+        attribute bytes same
       LocalVariableTable 1
-        attr bytes same
-      attr bytes same
+        attribute bytes same
+      attribute bytes same
 class attributes
   SourceFile T.java
-    attr bytes same
+    attribute bytes same
   EnclosingMethod
-    attr bytes same
+    attribute bytes same
   NestHost
-    attr bytes same
+    attribute bytes same
   InnerClasses 1
-    attr bytes same
+    attribute bytes same
 class bytes same

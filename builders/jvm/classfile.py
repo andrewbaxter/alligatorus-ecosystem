@@ -1,51 +1,50 @@
 """jvm_classfile.atz: the JVM class file format (JVMS chapter 4) as a themodel.atz model and inarybay.atz schemas on
 the dynamic target, read and written byte for byte (docs/java-target.md).
 
-The model (`model`, its dynamic graph `g`, `types` the target type of each declared type by name, `variants` the
-variant handles by `<Union>_<variant>`): `ClassFile {minor, major, constant_pool: list(CpEntry), access_flags,
+The model (`model`, its dynamic graph `graph`, `types` the target type of each declared type by name, `variants` the
+variant handles by `<Union>_<variant>`): `ClassFile {minor, major, constant_pool: list(ConstantPoolEntry), access_flags,
 this_class, super_class, interfaces: list(ushort), fields: list(Member), methods: list(Member), attributes:
-list(Attribute)}`, `Member {access_flags, name_index, descriptor_index, attributes}`, `Attribute {name_index,
-info: bytes}`, `CpEntry` a union by tag (`Utf8 (bytes)`, `Integer (int)`, `Float (bits: uint)`, `Long (long)`,
+list(Attribute)}`, `Member {access_flags, name_index, descriptor_index, attributes}`, `Attribute {name_index, info:
+bytes}`, `ConstantPoolEntry` a union by tag (`Utf8 (bytes)`, `Integer (int)`, `Float (bits: uint)`, `Long (long)`,
 `Double (bits: ulong)`, `Class`, `String`, `MethodType`, `Module`, `Package` (an index), `Fieldref`, `Methodref`,
-`InterfaceMethodref {class_index, name_and_type_index}`, `NameAndType {name_index, descriptor_index}`,
-`MethodHandle {reference_kind, reference_index}`, `Dynamic`, `InvokeDynamic {bootstrap_method_attr_index,
-name_and_type_index}`); the attribute bodies (`AttrCode`, `StackMapTable` with `Frame` and `VerificationType`,
-`BootstrapMethods`, `Exceptions`, `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`, `SourceFile`,
-`ConstantValue`, `Signature`, `InnerClasses`, `EnclosingMethod`, `NestHost`, `NestMembers`, `PermittedSubclasses`,
-`MethodParameters`, `AttrRecord`); and `Insn`, a union with a variant per mnemonic (opcodes.py) whose payload is
-the operand value (`bipush (byte)`, `iload (ubyte)`, `goto (short)`, `getstatic (ushort)`, `newarray (ubyte)`, the
-array type code, `invokedynamic (ushort)` ...) or record (`InsnIinc`, `InsnInvokeInterface {index, count}`,
-`InsnMultiANewArray`, `InsnTableSwitch {pad, default, low, high, offsets}`, `InsnLookupSwitch {pad, default, pairs:
-list(LookupPair)}`, `wide (InsnWide)`, a union of the widened mnemonics, `iinc` carrying `InsnWideIinc`). The zero
-bytes of `invokeinterface` and `invokedynamic` are constants of the schema, as the magic is. `StackMapTable`'s
-`Frame` has a variant per exact tag (247 to 255) and `same_frame (FrameSame {frame_type, stack})` for 0 to 127 (the
-stack item present for 64 to 127); a reserved tag (128 to 246) is a codec error.
+`InterfaceMethodref {class_index, name_and_type_index}`, `NameAndType {name_index, descriptor_index}`, `MethodHandle
+{reference_kind, reference_index}`, `Dynamic`, `InvokeDynamic {bootstrap_method_attr_index, name_and_type_index}`); the
+attribute bodies (`AttributeCode`, `StackMapTable` with `Frame` and `VerificationType`, `BootstrapMethods`,
+`Exceptions`, `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`, `SourceFile`, `ConstantValue`,
+`Signature`, `InnerClasses`, `EnclosingMethod`, `NestHost`, `NestMembers`, `PermittedSubclasses`, `MethodParameters`,
+`AttributeRecord`); and `Instruction`, a union with a variant per mnemonic (opcodes.py) whose payload is the operand
+value (`bipush (byte)`, `iload (ubyte)`, `goto (short)`, `getstatic (ushort)`, `newarray (ubyte)`, the array type code,
+`invokedynamic (ushort)` ...) or record (`InstructionIinc`, `InstructionInvokeInterface {index, count}`,
+`InstructionMultiANewArray`, `InstructionTableSwitch {padding, default, low, high, offsets}`, `InstructionLookupSwitch
+{padding, default, pairs: list(LookupPair)}`, `wide (InstructionWide)`, a union of the widened mnemonics, `iinc`
+carrying `InstructionWideIinc`). The zero bytes of `invokeinterface` and `invokedynamic` are constants of the schema, as
+the magic is. `StackMapTable`'s `Frame` has a variant per exact tag (247 to 255) and `same_frame (FrameSame {frame_type,
+stack})` for 0 to 127 (the stack item present for 64 to 127); a reserved tag (128 to 246) is a codec error.
 
 Not modeled (decoded as `Other`, their bytes kept): the annotation attributes (`RuntimeVisibleAnnotations`,
-`RuntimeInvisibleAnnotations`, the `Parameter` and `Type` forms, `AnnotationDefault`), the module attributes
-(`Module`, `ModulePackages`, `ModuleMainClass`), `Synthetic`, `Deprecated`, `SourceDebugExtension` and any
-attribute of another name.
+`RuntimeInvisibleAnnotations`, the `Parameter` and `Type` forms, `AnnotationDefault`), the module attributes (`Module`,
+`ModulePackages`, `ModuleMainClass`), `Synthetic`, `Deprecated`, `SourceDebugExtension` and any attribute of another
+name.
 
-The codec `codec` (inarybay_dynamic.atz) has these top level scopes, by prefix, each read with `ibd.read((codec,
-prefix, bytes))` and written with `ibd.write((codec, prefix, value))`:
-- `class`: a whole class file (the constant pool count counts slots, a `Long` or `Double` two: the pool is a custom
-  node looping over the entry scope of its own codec, `cp_codec`, prefix `cp_entry`);
-- an attribute body per attribute name (`Code`, `StackMapTable`, `BootstrapMethods`, `Exceptions`,
-  `LineNumberTable`, `LocalVariableTable`, `LocalVariableTypeTable`, `SourceFile`, `ConstantValue`, `Signature`,
-  `InnerClasses`, `EnclosingMethod`, `NestHost`, `NestMembers`, `PermittedSubclasses`, `MethodParameters`,
-  `Record`) over an `Attribute`'s `info` bytes, and `attr_decode((pool, attribute))` -> `AttrBody` (a union of
-  them, `Other {name_index, info}` for any other name) / `attr_encode((pool, body))` -> `Attribute` converting by
-  the name found in the pool (`attr_name_index((pool, name))` finds a name's `Utf8` entry, which must exist); the
-  two are inverses on every body;
-- `insns`: a `Code` attribute's bytecode as `list(Insn)`; `tableswitch` and `lookupswitch` pad to 4 bytes from the
-  start of the code: the code is decoded on its own, so the custom `pad` node reads the padding by the stream
-  position and the `pad` field holds the count (0 to 3); writing emits that many zero bytes, so an assembler sets
-  `pad` from the instruction's offset (`(4 - (offset + 1) % 4) % 4`), which it knows as it resolves branches.
+The codec `codec` (inarybay_dynamic.atz) has these top level scopes, by prefix, each read with
+`inarybay_dynamic.read((codec, prefix, bytes))` and written with `inarybay_dynamic.write((codec, prefix, value))`:
+- `class`: a whole class file (the constant pool count counts slots, a `Long` or `Double` two: the pool is a custom node
+  looping over the entry scope of its own codec, `constant_pool_codec`, prefix `constant_pool_entry`);
+- an attribute body per attribute name (`Code`, `StackMapTable`, `BootstrapMethods`, `Exceptions`, `LineNumberTable`,
+  `LocalVariableTable`, `LocalVariableTypeTable`, `SourceFile`, `ConstantValue`, `Signature`, `InnerClasses`,
+  `EnclosingMethod`, `NestHost`, `NestMembers`, `PermittedSubclasses`, `MethodParameters`, `Record`) over an
+  `Attribute`'s `info` bytes, and `attr_decode((pool, attribute))` -> `attribute_body` (a union of them, `Other
+  {name_index, info}` for any other name) / `attr_encode((pool, body))` -> `Attribute` converting by the name found in
+  the pool (`attribute_name_index((pool, name))` finds a name's `Utf8` entry, which must exist); the two are inverses on
+  every body;
+- `instructions`: a `Code` attribute's bytecode as `list(Instruction)`; `tableswitch` and `lookupswitch` pad to 4 bytes
+  from the start of the code: the code is decoded on its own, so the custom `padding` node reads the padding by the
+  stream position and the `padding` field holds the count (0 to 3); writing emits that many zero bytes, so an assembler
+  sets `padding` from the instruction's offset (`(4 - (offset + 1) % 4) % 4`), which it knows as it resolves branches.
 
 Text: constant pool strings are Modified UTF-8: `mutf8_encode(str)` -> bytes, `mutf8_decode(bytes)` -> str (a malformed
 sequence, a lone surrogate among them, panics: the class file is corrupt). `utf8_at((pool, index))` -> the text of a
-`Utf8` entry
-(indexes count slots from 1, as the file does; another kind of entry panics)."""
+`Utf8` entry (indexes count slots from 1, as the file does; another kind of entry panics)."""
 
 from ..source_builder import entry
 from ..model import inarybay_mirror, inarybay, inarybay_dynamic, themodel, themodel_dynamic
@@ -79,8 +78,8 @@ ATTRIBUTES = [
 ]
 # attribute name -> the model struct of its body
 ATTRIBUTE_TYPES = {name: name for name in ATTRIBUTES}
-ATTRIBUTE_TYPES["Code"] = "AttrCode"
-ATTRIBUTE_TYPES["Record"] = "AttrRecord"
+ATTRIBUTE_TYPES["Code"] = "AttributeCode"
+ATTRIBUTE_TYPES["Record"] = "AttributeRecord"
 
 CONSTANT_POOL_TAGS = [
     ("Utf8", 1),
@@ -124,10 +123,10 @@ def u16_list(mirror, scope, identifier):
 def attributes(mirror, scope, identifier):
     """A u16 count of `Attribute`s (name index, u32 length, the bytes): the port of the list."""
     array, element = counted(mirror, scope, identifier, 2)
-    object_node = element.object(f"{identifier}_obj", "Attribute")
+    object_node = element.object(f"{identifier}_object", "Attribute")
     element.rust_root(object_node.output())
     mirror.connect(mirror.uint(element, f"{identifier}_name", 2), object_node.field("name_index"))
-    length = mirror.uint(element, f"{identifier}_len", 4)
+    length = mirror.uint(element, f"{identifier}_length", 4)
     info = element.serial().dynamic_bytes(f"{identifier}_info")
     mirror.connect(length, info.len())
     mirror.connect(info.output(), object_node.field("info"))
@@ -137,25 +136,25 @@ def attributes(mirror, scope, identifier):
 def struct_list(mirror, scope, identifier, type_name, specs, count_bytes=2):
     """A counted list of structs of unsigned int fields: the port of the list."""
     array, element = counted(mirror, scope, identifier, count_bytes)
-    object_node = element.object(f"{identifier}_obj", type_name)
+    object_node = element.object(f"{identifier}_object", type_name)
     element.rust_root(object_node.output())
     mirror.int_fields(element, object_node, specs, identifier)
     return array.output()
 
 
-# --- schema `cp`: one constant pool entry ---
+# --- schema `constant_pool`: one constant pool entry ---
 
 
 def constant_pool_entry(mirror):
-    scope = mirror.scope("cp_entry", prefix="cp_entry")
+    scope = mirror.scope("constant_pool_entry", prefix="constant_pool_entry")
     tag = mirror.uint(scope, "tag", 1)
-    enum_node = scope.serial().enum_("entry", "CpEntry")
+    enum_node = scope.serial().enum_("entry", "ConstantPoolEntry")
     mirror.connect(tag, enum_node.tag())
     scope.rust_root(enum_node.output())
     for name, value in CONSTANT_POOL_TAGS:
-        variant = enum_node.variant("v_" + name, name, value)
+        variant = enum_node.variant("variant_" + name, name, value)
         if name == "Utf8":
-            length = mirror.uint(variant, "utf8_len", 2)
+            length = mirror.uint(variant, "utf8_length", 2)
             bytes_node = variant.serial().dynamic_bytes("utf8_bytes")
             mirror.connect(length, bytes_node.len())
             variant.rust_root(bytes_node.output())
@@ -170,19 +169,19 @@ def constant_pool_entry(mirror):
         elif name in INDEX_TAGS:
             variant.rust_root(mirror.uint(variant, name.lower() + "_index", 2))
         elif name in REFERENCE_TAGS:
-            object_node = variant.object(name.lower() + "_obj", "MemberRef")
+            object_node = variant.object(name.lower() + "_object", "MemberReference")
             variant.rust_root(object_node.output())
             mirror.int_fields(variant, object_node, [("class_index", 2), ("name_and_type_index", 2)], name.lower())
         elif name == "NameAndType":
-            object_node = variant.object("nat_obj", "NameAndType")
+            object_node = variant.object("name_and_type_object", "NameAndType")
             variant.rust_root(object_node.output())
-            mirror.int_fields(variant, object_node, [("name_index", 2), ("descriptor_index", 2)], "nat")
+            mirror.int_fields(variant, object_node, [("name_index", 2), ("descriptor_index", 2)], "name_and_type")
         elif name == "MethodHandle":
-            object_node = variant.object("mh_obj", "MethodHandle")
+            object_node = variant.object("method_handle_object", "MethodHandle")
             variant.rust_root(object_node.output())
-            mirror.int_fields(variant, object_node, [("reference_kind", 1), ("reference_index", 2)], "mh")
+            mirror.int_fields(variant, object_node, [("reference_kind", 1), ("reference_index", 2)], "method_handle")
         else:
-            object_node = variant.object(name.lower() + "_obj", "DynamicRef")
+            object_node = variant.object(name.lower() + "_object", "DynamicReference")
             variant.rust_root(object_node.output())
             mirror.int_fields(
                 variant, object_node, [("bootstrap_method_attr_index", 2), ("name_and_type_index", 2)], name.lower()
@@ -194,20 +193,20 @@ def constant_pool_entry(mirror):
 
 def class_file(mirror):
     scope = mirror.scope("class", prefix="class")
-    object_node_root = scope.object("obj", "ClassFile")
+    object_node_root = scope.object("object", "ClassFile")
     scope.rust_root(object_node_root.output())
     magic = mirror.uint(scope, "magic", 4)
     scope.const_("magic_check", magic, 0xCAFEBABE)
     mirror.int_fields(scope, object_node_root, [("minor", 2), ("major", 2)], "version")
-    count = mirror.uint(scope, "cp_count", 2)
-    pool = scope.serial().custom("constant_pool", "Vec<CpEntry>", "cp_read", "cp_write")
+    count = mirror.uint(scope, "constant_pool_count", 2)
+    pool = scope.serial().custom("constant_pool", "Vec<ConstantPoolEntry>", "constant_pool_read", "constant_pool_write")
     mirror.connect(count, pool.input("count"))
     mirror.connect(pool.output(), object_node_root.field("constant_pool"))
     mirror.int_fields(scope, object_node_root, [("access_flags", 2), ("this_class", 2), ("super_class", 2)], "class")
     mirror.connect(u16_list(mirror, scope, "interfaces"), object_node_root.field("interfaces"))
     for identifier in ["fields", "methods"]:
         array, element = counted(mirror, scope, identifier, 2)
-        object_node = element.object(f"{identifier}_obj", "Member")
+        object_node = element.object(f"{identifier}_object", "Member")
         element.rust_root(object_node.output())
         mirror.int_fields(
             element, object_node, [("access_flags", 2), ("name_index", 2), ("descriptor_index", 2)], identifier
@@ -226,7 +225,7 @@ def _verification_type(mirror, scope, identifier):
         enum_node.variant_unit(name, tag_value)
     variant = enum_node.variant(f"{identifier}_object", "Object", 7)
     variant.rust_root(mirror.uint(variant, f"{identifier}_cpool_index", 2))
-    variant = enum_node.variant(f"{identifier}_uninit", "Uninitialized", 8)
+    variant = enum_node.variant(f"{identifier}_uninitialized", "Uninitialized", 8)
     variant.rust_root(mirror.uint(variant, f"{identifier}_offset", 2))
     return enum_node.output()
 
@@ -239,41 +238,41 @@ def _verification_type_list(mirror, scope, identifier):
 
 def stack_map_table(mirror):
     scope = mirror.scope("StackMapTable", prefix="StackMapTable")
-    object_node_root = scope.object("smt_obj", "StackMapTable")
+    object_node_root = scope.object("stack_map_table_object", "StackMapTable")
     scope.rust_root(object_node_root.output())
     array, element = counted(mirror, scope, "entries", 2)
     tag = mirror.uint(element, "frame_type", 1)
     enum_node = element.serial().enum_("frame", "Frame")
     mirror.connect(tag, enum_node.tag())
     element.rust_root(enum_node.output())
-    variant = enum_node.variant("f_same1_ext", "same_locals_1_stack_item_frame_extended", 247)
-    object_node = variant.object("same1_ext_obj", "FrameOneStack")
+    variant = enum_node.variant("frame_same_one_stack_extended", "same_locals_1_stack_item_frame_extended", 247)
+    object_node = variant.object("same_one_stack_extended_object", "FrameOneStack")
     variant.rust_root(object_node.output())
-    mirror.int_fields(variant, object_node, [("offset_delta", 2)], "same1_ext")
-    mirror.connect(_verification_type(mirror, variant, "same1_ext_stack"), object_node.field("stack"))
+    mirror.int_fields(variant, object_node, [("offset_delta", 2)], "same_one_stack_extended")
+    mirror.connect(_verification_type(mirror, variant, "same_one_stack_extended_stack"), object_node.field("stack"))
     for count in [3, 2, 1]:
-        variant = enum_node.variant(f"f_chop_{count}", f"chop_frame_{count}", 251 - count)
+        variant = enum_node.variant(f"frame_chop_{count}", f"chop_frame_{count}", 251 - count)
         variant.rust_root(mirror.uint(variant, f"chop_{count}_offset_delta", 2))
-    variant = enum_node.variant("f_same_ext", "same_frame_extended", 251)
-    variant.rust_root(mirror.uint(variant, "same_ext_offset_delta", 2))
+    variant = enum_node.variant("frame_same_extended", "same_frame_extended", 251)
+    variant.rust_root(mirror.uint(variant, "same_extended_offset_delta", 2))
     for count in [1, 2, 3]:
-        variant = enum_node.variant(f"f_append_{count}", f"append_frame_{count}", 251 + count)
-        object_node = variant.object(f"append_{count}_obj", "FrameAppend")
+        variant = enum_node.variant(f"frame_append_{count}", f"append_frame_{count}", 251 + count)
+        object_node = variant.object(f"append_{count}_object", "FrameAppend")
         variant.rust_root(object_node.output())
         mirror.int_fields(variant, object_node, [("offset_delta", 2)], f"append_{count}")
         locals_array, local_element = variant.serial().fixed_array(f"append_{count}_locals", count)
         local_element.rust_root(_verification_type(mirror, local_element, f"append_{count}_local"))
         mirror.connect(locals_array.output(), object_node.field("locals"))
-    variant = enum_node.variant("f_full", "full_frame", 255)
-    object_node = variant.object("full_obj", "FrameFull")
+    variant = enum_node.variant("frame_full", "full_frame", 255)
+    object_node = variant.object("full_object", "FrameFull")
     variant.rust_root(object_node.output())
     mirror.int_fields(variant, object_node, [("offset_delta", 2)], "full")
     mirror.connect(_verification_type_list(mirror, variant, "full_locals"), object_node.field("locals"))
     mirror.connect(_verification_type_list(mirror, variant, "full_stack"), object_node.field("stack"))
     # 0 to 63: same_frame; 64 to 127: same_locals_1_stack_item_frame, one verification type follows; 128 to 246 are
     # reserved
-    other, tag_port = enum_node.default("f_same", "same_frame")
-    object_node = other.object("same_obj", "FrameSame")
+    other, tag_port = enum_node.default("frame_same", "same_frame")
+    object_node = other.object("same_object", "FrameSame")
     other.rust_root(object_node.output())
     mirror.connect(tag_port.output(), object_node.field("frame_type"))
     reserved = other.check("same_tag_check", "frame_tag_check")
@@ -289,7 +288,7 @@ def stack_map_table(mirror):
 
 def code_attribute(mirror):
     scope = mirror.scope("Code", prefix="Code")
-    object_node_root = scope.object("code_obj", "AttrCode")
+    object_node_root = scope.object("code_object", "AttributeCode")
     scope.rust_root(object_node_root.output())
     mirror.int_fields(scope, object_node_root, [("max_stack", 2), ("max_locals", 2)], "code")
     length = mirror.uint(scope, "code_length", 4)
@@ -314,29 +313,31 @@ def simple_attributes(mirror):
 
     def one(name, type_name, build):
         scope = mirror.scope(name, prefix=name)
-        object_node_root = scope.object(name.lower() + "_obj", type_name)
+        object_node_root = scope.object(name.lower() + "_object", type_name)
         scope.rust_root(object_node_root.output())
         build(scope, object_node_root)
 
     one(
         "SourceFile",
         "SourceFile",
-        lambda scope, object_node: mirror.int_fields(scope, object_node, [("sourcefile_index", 2)], "sf"),
+        lambda scope, object_node: mirror.int_fields(scope, object_node, [("sourcefile_index", 2)], "source_file"),
     )
     one(
         "ConstantValue",
         "ConstantValue",
-        lambda scope, object_node: mirror.int_fields(scope, object_node, [("constantvalue_index", 2)], "cv"),
+        lambda scope, object_node: mirror.int_fields(
+            scope, object_node, [("constantvalue_index", 2)], "constant_value"
+        ),
     )
     one(
         "Signature",
         "Signature",
-        lambda scope, object_node: mirror.int_fields(scope, object_node, [("signature_index", 2)], "sig"),
+        lambda scope, object_node: mirror.int_fields(scope, object_node, [("signature_index", 2)], "signature"),
     )
     one(
         "NestHost",
         "NestHost",
-        lambda scope, object_node: mirror.int_fields(scope, object_node, [("host_class_index", 2)], "nh"),
+        lambda scope, object_node: mirror.int_fields(scope, object_node, [("host_class_index", 2)], "nest_host"),
     )
     one(
         "NestMembers",
@@ -363,7 +364,7 @@ def simple_attributes(mirror):
         "EnclosingMethod",
         "EnclosingMethod",
         lambda scope, object_node: mirror.int_fields(
-            scope, object_node, [("class_index", 2), ("method_index", 2)], "em"
+            scope, object_node, [("class_index", 2), ("method_index", 2)], "enclosing_method"
         ),
     )
     one(
@@ -422,7 +423,7 @@ def simple_attributes(mirror):
 
     def bootstrap(scope, object_node):
         array, element = counted(mirror, scope, "bootstrap_methods", 2)
-        bootstrap_object = element.object("bootstrap_obj", "BootstrapMethod")
+        bootstrap_object = element.object("bootstrap_object", "BootstrapMethod")
         element.rust_root(bootstrap_object.output())
         mirror.connect(mirror.uint(element, "bootstrap_method_ref", 2), bootstrap_object.field("method_reference"))
         mirror.connect(u16_list(mirror, element, "bootstrap_arguments"), bootstrap_object.field("arguments"))
@@ -432,27 +433,27 @@ def simple_attributes(mirror):
 
     def record(scope, object_node):
         array, element = counted(mirror, scope, "components", 2)
-        component_object = element.object("component_obj", "RecordComponent")
+        component_object = element.object("component_object", "RecordComponent")
         element.rust_root(component_object.output())
         mirror.int_fields(element, component_object, [("name_index", 2), ("descriptor_index", 2)], "component")
         mirror.connect(attributes(mirror, element, "component_attributes"), component_object.field("attributes"))
         mirror.connect(array.output(), object_node.field("components"))
 
-    one("Record", "AttrRecord", record)
+    one("Record", "AttributeRecord", record)
 
 
 def instructions(mirror):
-    scope = mirror.scope("insns", prefix="insns")
-    array, element = scope.serial().remaining_array("insn_list")
+    scope = mirror.scope("instructions", prefix="instructions")
+    array, element = scope.serial().remaining_array("instruction_list")
     opcode = mirror.uint(element, "opcode", 1)
-    enum_node = element.serial().enum_("insn", "Insn")
+    enum_node = element.serial().enum_("instruction", "Instruction")
     mirror.connect(opcode, enum_node.tag())
     element.rust_root(enum_node.output())
     for name, opcode_value, shape in opcodes.OPCODES:
         if shape == opcodes.NONE:
             enum_node.variant_unit(name, opcode_value)
             continue
-        variant = enum_node.variant("v_" + name, name, opcode_value)
+        variant = enum_node.variant("variant_" + name, name, opcode_value)
         if shape == opcodes.I8:
             variant.rust_root(mirror.sint(variant, name + "_value", 1))
         elif shape == opcodes.I16:
@@ -468,64 +469,64 @@ def instructions(mirror):
         elif shape == opcodes.BRANCH32:
             variant.rust_root(mirror.sint(variant, name + "_offset", 4))
         elif shape == opcodes.IINC:
-            object_node = variant.object("iinc_obj", "InsnIinc")
+            object_node = variant.object("iinc_object", "InstructionIinc")
             variant.rust_root(object_node.output())
             mirror.int_fields(variant, object_node, [("index", 1), ("const", 1, True)], "iinc")
         elif shape == opcodes.INVOKEINTERFACE:
-            object_node = variant.object("ii_obj", "InsnInvokeInterface")
+            object_node = variant.object("invokeinterface_object", "InstructionInvokeInterface")
             variant.rust_root(object_node.output())
-            mirror.int_fields(variant, object_node, [("index", 2), ("count", 1)], "ii")
-            variant.const_("ii_zero_check", mirror.uint(variant, "ii_zero", 1), 0)
+            mirror.int_fields(variant, object_node, [("index", 2), ("count", 1)], "invokeinterface")
+            variant.const_("invokeinterface_zero_check", mirror.uint(variant, "invokeinterface_zero", 1), 0)
         elif shape == opcodes.INVOKEDYNAMIC:
             variant.rust_root(mirror.uint(variant, name + "_index", 2))
-            variant.const_("indy_zero_check", mirror.uint(variant, "indy_zero", 2), 0)
+            variant.const_("invokedynamic_zero_check", mirror.uint(variant, "invokedynamic_zero", 2), 0)
         elif shape == opcodes.MULTIANEWARRAY:
-            object_node = variant.object("mna_obj", "InsnMultiANewArray")
+            object_node = variant.object("multianewarray_object", "InstructionMultiANewArray")
             variant.rust_root(object_node.output())
-            mirror.int_fields(variant, object_node, [("index", 2), ("dimensions", 1)], "mna")
+            mirror.int_fields(variant, object_node, [("index", 2), ("dimensions", 1)], "multianewarray")
         elif shape == opcodes.TABLESWITCH:
-            object_node = variant.object("ts_obj", "InsnTableSwitch")
+            object_node = variant.object("tableswitch_object", "InstructionTableSwitch")
             variant.rust_root(object_node.output())
-            pad = variant.serial().custom("ts_pad", "u8", "pad_read", "pad_write")
-            mirror.connect(pad.output(), object_node.field("pad"))
-            mirror.connect(mirror.sint(variant, "ts_default", 4), object_node.field("default"))
-            low = mirror.sint(variant, "ts_low", 4)
-            high = mirror.sint(variant, "ts_high", 4)
+            padding = variant.serial().custom("tableswitch_padding", "u8", "padding_read", "padding_write")
+            mirror.connect(padding.output(), object_node.field("padding"))
+            mirror.connect(mirror.sint(variant, "tableswitch_default", 4), object_node.field("default"))
+            low = mirror.sint(variant, "tableswitch_low", 4)
+            high = mirror.sint(variant, "tableswitch_high", 4)
             mirror.connect(low, object_node.field("low"))
             mirror.connect(high, object_node.field("high"))
-            length_node = variant.derive("ts_len", "i32", "tableswitch_len")
+            length_node = variant.derive("tableswitch_length", "i32", "tableswitch_offset_count")
             mirror.connect(low, length_node.context("low"))
             mirror.connect(high, length_node.context("high"))
-            offsets, offset_element = variant.serial().dynamic_array("ts_offsets")
+            offsets, offset_element = variant.serial().dynamic_array("tableswitch_offsets")
             mirror.connect(length_node.output(), offsets.len())
-            offset_element.rust_root(mirror.sint(offset_element, "ts_offset", 4))
+            offset_element.rust_root(mirror.sint(offset_element, "tableswitch_offset", 4))
             mirror.connect(offsets.output(), object_node.field("offsets"))
         elif shape == opcodes.LOOKUPSWITCH:
-            object_node = variant.object("ls_obj", "InsnLookupSwitch")
+            object_node = variant.object("lookupswitch_object", "InstructionLookupSwitch")
             variant.rust_root(object_node.output())
-            pad = variant.serial().custom("ls_pad", "u8", "pad_read", "pad_write")
-            mirror.connect(pad.output(), object_node.field("pad"))
-            mirror.connect(mirror.sint(variant, "ls_default", 4), object_node.field("default"))
-            npairs = mirror.sint(variant, "ls_npairs", 4)
-            pairs, pair_element = variant.serial().dynamic_array("ls_pairs")
+            padding = variant.serial().custom("lookupswitch_padding", "u8", "padding_read", "padding_write")
+            mirror.connect(padding.output(), object_node.field("padding"))
+            mirror.connect(mirror.sint(variant, "lookupswitch_default", 4), object_node.field("default"))
+            npairs = mirror.sint(variant, "lookupswitch_npairs", 4)
+            pairs, pair_element = variant.serial().dynamic_array("lookupswitch_pairs")
             mirror.connect(npairs, pairs.len())
-            pair_object = pair_element.object("ls_pair_obj", "LookupPair")
+            pair_object = pair_element.object("lookupswitch_pair_object", "LookupPair")
             pair_element.rust_root(pair_object.output())
-            mirror.int_fields(pair_element, pair_object, [("match", 4, True), ("offset", 4, True)], "ls_pair")
+            mirror.int_fields(pair_element, pair_object, [("match", 4, True), ("offset", 4, True)], "lookupswitch_pair")
             mirror.connect(pairs.output(), object_node.field("pairs"))
         elif shape == opcodes.WIDE:
             wide_opcode = mirror.uint(variant, "wide_opcode", 1)
-            wide_enum = variant.serial().enum_("wide_insn", "InsnWide")
+            wide_enum = variant.serial().enum_("wide_instruction", "InstructionWide")
             mirror.connect(wide_opcode, wide_enum.tag())
             variant.rust_root(wide_enum.output())
             for wide_name, wide_opcode_value in opcodes.WIDE_OPCODES:
-                wide_variant = wide_enum.variant("w_" + wide_name, wide_name, wide_opcode_value)
+                wide_variant = wide_enum.variant("wide_" + wide_name, wide_name, wide_opcode_value)
                 if wide_name == "iinc":
-                    wide_object = wide_variant.object("wiinc_obj", "InsnWideIinc")
+                    wide_object = wide_variant.object("wide_iinc_object", "InstructionWideIinc")
                     wide_variant.rust_root(wide_object.output())
-                    mirror.int_fields(wide_variant, wide_object, [("index", 2), ("const", 2, True)], "wiinc")
+                    mirror.int_fields(wide_variant, wide_object, [("index", 2), ("const", 2, True)], "wide_iinc")
                 else:
-                    wide_variant.rust_root(mirror.uint(wide_variant, "w_" + wide_name + "_index", 2))
+                    wide_variant.rust_root(mirror.uint(wide_variant, "wide_" + wide_name + "_index", 2))
         else:
             raise AssertionError(shape)
     scope.rust_root(array.output())
@@ -543,8 +544,8 @@ def file_schema(mirror):
 
 
 def functions(builder, mirror):
-    """The custom nodes' functions (`Fns`): the pool loop (over `cp_codec`, built before these bodies), the switch
-    padding, the table switch length, the frame's stack presence and its reserved tags."""
+    """The custom nodes' functions (`Functions`): the pool loop (over `constant_pool_codec`, built before these
+    bodies), the switch padding, the table switch length, the frame's stack presence and its reserved tags."""
     functions_ = Functions(builder, QUALIFIER)
     library = Library(builder, QUALIFIER, "jvm_classfile")
     ubyte, ushort = library.ubyte_type(), builder.module_builder.builtin("types", "ushort")
@@ -552,44 +553,44 @@ def functions(builder, mirror):
     int_type = library.int_type()
     reader_type = builder.field(builder.use("inarybay_dynamic"), "reader", "type")
     writer_type = builder.field(builder.use("inarybay_dynamic"), "writer", "type")
-    entry_type = builder.call_method(builder.use("graph"), "type", mirror.handle("CpEntry"))
+    entry_type = builder.call_method(builder.use("graph"), "type", mirror.handle("ConstantPoolEntry"))
     entries_type = builder.list_type(entry_type)
-    argument = lambda *fs: builder.field(builder.use("arg"), *fs)  # noqa: E731
+    argument = lambda *path: builder.field(builder.use("arg"), *path)  # noqa: E731
     pool_entry_reader = builder.lower(
-        builder.call_method(builder.use("cp_codec"), "reader", builder.string("cp_entry"))
+        builder.call_method(builder.use("constant_pool_codec"), "reader", builder.string("constant_pool_entry"))
     )
     pool_entry_writer = builder.lower(
-        builder.call_method(builder.use("cp_codec"), "writer", builder.string("cp_entry"))
+        builder.call_method(builder.use("constant_pool_codec"), "writer", builder.string("constant_pool_entry"))
     )
     weight = lambda entry: builder.module_builder.match_of(  # noqa: E731
         entry,
-        builder.string("__w"),
+        builder.string("__payload"),
         [(builder.string("Long"), builder.int_of(2)), (builder.string("Double"), builder.int_of(2))],
         builder.int_of(1),
     )
     functions_.function(
-        "cp_read",
+        "constant_pool_read",
         [entry("reader", reader_type), entry("inputs", ushort), entry("context", builder.tuple())],
         entries_type,
         builder.sequence(
-            builder.let("__out", builder.list_new(builder.lower(entry_type))),
+            builder.let("__entries", builder.list_new(builder.lower(entry_type))),
             builder.let("__count", builder.call_method(argument("inputs"), "wrap", int_type)),
             builder.let("__i", builder.int_of(1)),
             library.while_(
-                "__cp",
+                "__pool_loop",
                 builder.module_builder.operator_lt(builder.use("__i"), builder.use("__count")),
                 builder.let("__entry", builder.call(pool_entry_reader, argument("reader"))),
-                builder.push(builder.use("__out"), builder.use("__entry")),
+                builder.push(builder.use("__entries"), builder.use("__entry")),
                 builder.module_builder.set(
                     builder.use("__i"),
                     builder.module_builder.operator_add(builder.use("__i"), weight(builder.use("__entry"))),
                 ),
             ),
-            builder.return_(builder.use("__out")),
+            builder.return_(builder.use("__entries")),
         ),
     )
     functions_.function(
-        "cp_write",
+        "constant_pool_write",
         [entry("writer", writer_type), entry("value", entries_type), entry("context", builder.tuple())],
         ushort,
         builder.sequence(
@@ -615,30 +616,30 @@ def functions(builder, mirror):
         builder.int_of(4),
     )
     functions_.function(
-        "pad_read",
+        "padding_read",
         [entry("reader", reader_type), entry("inputs", builder.tuple()), entry("context", builder.tuple())],
         ubyte,
         body(
             builder,
-            builder.let("__pad", padding_of(builder.call_method_no_argument(argument("reader"), "position"))),
+            builder.let("__padding", padding_of(builder.call_method_no_argument(argument("reader"), "position"))),
             builder.match_of(
-                builder.call_method(argument("reader"), "read", builder.use("__pad")),
+                builder.call_method(argument("reader"), "read", builder.use("__padding")),
                 "__got",
                 None,
                 entry("some", builder.sequence()),
                 entry("none", functions_.throw("the code ends inside a switch's padding")),
             ),
-            return_method(builder, builder.call_method(builder.use("__pad"), "wrap", ubyte)),
+            return_method(builder, builder.call_method(builder.use("__padding"), "wrap", ubyte)),
         ),
     )
     functions_.function(
-        "pad_write",
+        "padding_write",
         [entry("writer", writer_type), entry("value", ubyte), entry("context", builder.tuple())],
         None,
         builder.sequence(
             builder.let("__zeros", builder.list_new(ubyte)),
             library.for_range(
-                "__z",
+                "__zero_loop",
                 "__i",
                 builder.call_method(argument("value"), "wrap", int_type),
                 builder.push(builder.use("__zeros"), ubyte_constant(0)),
@@ -647,7 +648,7 @@ def functions(builder, mirror):
         ),
     )
     functions_.function(
-        "tableswitch_len",
+        "tableswitch_offset_count",
         [entry("context", builder.tuple(int_type, int_type))],
         int_type,
         builder.sequence(
@@ -715,7 +716,7 @@ def _modified_utf8(builder, out, library):
         library.ubytes_type(),
         builder.sequence(
             builder.let(
-                "__u",
+                "__utf8",
                 unsigned_bytes(
                     builder,
                     builder.call(
@@ -724,36 +725,38 @@ def _modified_utf8(builder, out, library):
                     ),
                 ),
             ),
-            builder.let("__out", builder.list_new(ubyte)),
+            builder.let("__bytes", builder.list_new(ubyte)),
             builder.let("__i", int_constant(0)),
-            builder.let("__n", builder.field(builder.use("__u"), "len")),
+            builder.let("__length", builder.field(builder.use("__utf8"), "len")),
             library.while_(
-                "__enc",
-                builder.module_builder.operator_lt(builder.use("__i"), builder.use("__n")),
-                builder.let("__b", byte_at(builder.use("__u"), builder.use("__i"))),
+                "__encode_loop",
+                builder.module_builder.operator_lt(builder.use("__i"), builder.use("__length")),
+                builder.let("__byte", byte_at(builder.use("__utf8"), builder.use("__i"))),
                 builder.if_else(
-                    builder.equal(builder.use("__b"), int_constant(0)),
+                    builder.equal(builder.use("__byte"), int_constant(0)),
                     builder.sequence(
-                        push_ubyte(builder.use("__out"), int_constant(0xC0)),
-                        push_ubyte(builder.use("__out"), int_constant(0x80)),
+                        push_ubyte(builder.use("__bytes"), int_constant(0xC0)),
+                        push_ubyte(builder.use("__bytes"), int_constant(0x80)),
                         builder.increment(builder.use("__i")),
                     ),
                     builder.if_else(
-                        builder.module_builder.operator_ge(builder.use("__b"), int_constant(0xF0)),
+                        builder.module_builder.operator_ge(builder.use("__byte"), int_constant(0xF0)),
                         builder.sequence(
                             # a code point above U+FFFF: its two surrogates
                             builder.let(
-                                "__cp",
+                                "__code_point",
                                 builder.module_builder.operator_or(
                                     builder.module_builder.operator_or(
                                         builder.module_builder.operator_shl(
-                                            builder.module_builder.operator_and(builder.use("__b"), int_constant(0x07)),
+                                            builder.module_builder.operator_and(
+                                                builder.use("__byte"), int_constant(0x07)
+                                            ),
                                             int_constant(18),
                                         ),
                                         builder.module_builder.operator_shl(
                                             builder.module_builder.operator_and(
                                                 byte_at(
-                                                    builder.use("__u"),
+                                                    builder.use("__utf8"),
                                                     builder.module_builder.operator_add(
                                                         builder.use("__i"), int_constant(1)
                                                     ),
@@ -767,7 +770,7 @@ def _modified_utf8(builder, out, library):
                                         builder.module_builder.operator_shl(
                                             builder.module_builder.operator_and(
                                                 byte_at(
-                                                    builder.use("__u"),
+                                                    builder.use("__utf8"),
                                                     builder.module_builder.operator_add(
                                                         builder.use("__i"), int_constant(2)
                                                     ),
@@ -778,7 +781,7 @@ def _modified_utf8(builder, out, library):
                                         ),
                                         builder.module_builder.operator_and(
                                             byte_at(
-                                                builder.use("__u"),
+                                                builder.use("__utf8"),
                                                 builder.module_builder.operator_add(
                                                     builder.use("__i"), int_constant(3)
                                                 ),
@@ -789,28 +792,33 @@ def _modified_utf8(builder, out, library):
                                 ),
                             ),
                             builder.let(
-                                "__v", builder.module_builder.operator_sub(builder.use("__cp"), int_constant(0x10000))
+                                "__supplementary",
+                                builder.module_builder.operator_sub(builder.use("__code_point"), int_constant(0x10000)),
                             ),
                             builder.let(
-                                "__hi",
+                                "__high",
                                 builder.module_builder.operator_add(
                                     int_constant(0xD800),
-                                    builder.module_builder.operator_shr(builder.use("__v"), int_constant(10)),
+                                    builder.module_builder.operator_shr(
+                                        builder.use("__supplementary"), int_constant(10)
+                                    ),
                                 ),
                             ),
                             builder.let(
-                                "__lo",
+                                "__low",
                                 builder.module_builder.operator_add(
                                     int_constant(0xDC00),
-                                    builder.module_builder.operator_and(builder.use("__v"), int_constant(0x3FF)),
+                                    builder.module_builder.operator_and(
+                                        builder.use("__supplementary"), int_constant(0x3FF)
+                                    ),
                                 ),
                             ),
                             *[
                                 statement
-                                for variable in ["__hi", "__lo"]
+                                for variable in ["__high", "__low"]
                                 for statement in [
                                     push_ubyte(
-                                        builder.use("__out"),
+                                        builder.use("__bytes"),
                                         builder.module_builder.operator_or(
                                             int_constant(0xE0),
                                             builder.module_builder.operator_shr(
@@ -819,7 +827,7 @@ def _modified_utf8(builder, out, library):
                                         ),
                                     ),
                                     push_ubyte(
-                                        builder.use("__out"),
+                                        builder.use("__bytes"),
                                         builder.module_builder.operator_or(
                                             int_constant(0x80),
                                             builder.module_builder.operator_and(
@@ -831,7 +839,7 @@ def _modified_utf8(builder, out, library):
                                         ),
                                     ),
                                     push_ubyte(
-                                        builder.use("__out"),
+                                        builder.use("__bytes"),
                                         builder.module_builder.operator_or(
                                             int_constant(0x80),
                                             builder.module_builder.operator_and(
@@ -847,12 +855,13 @@ def _modified_utf8(builder, out, library):
                             ),
                         ),
                         builder.sequence(
-                            push_ubyte(builder.use("__out"), builder.use("__b")), builder.increment(builder.use("__i"))
+                            push_ubyte(builder.use("__bytes"), builder.use("__byte")),
+                            builder.increment(builder.use("__i")),
                         ),
                     ),
                 ),
             ),
-            builder.return_(builder.use("__out")),
+            builder.return_(builder.use("__bytes")),
         ),
     )
     set_function(
@@ -863,20 +872,20 @@ def _modified_utf8(builder, out, library):
         library.ubytes_type(),
         library.string_type(),
         builder.sequence(
-            builder.let("__out", builder.list_new(byte_type)),
+            builder.let("__bytes", builder.list_new(byte_type)),
             builder.let("__i", int_constant(0)),
-            builder.let("__n", builder.field(builder.use("arg"), "len")),
+            builder.let("__length", builder.field(builder.use("arg"), "len")),
             library.while_(
-                "__dec",
-                builder.module_builder.operator_lt(builder.use("__i"), builder.use("__n")),
-                builder.let("__b", byte_at(builder.use("arg"), builder.use("__i"))),
+                "__decode_loop",
+                builder.module_builder.operator_lt(builder.use("__i"), builder.use("__length")),
+                builder.let("__byte", byte_at(builder.use("arg"), builder.use("__i"))),
                 builder.if_else(
                     library.and_(
-                        builder.equal(builder.use("__b"), int_constant(0xC0)),
+                        builder.equal(builder.use("__byte"), int_constant(0xC0)),
                         library.and_(
                             builder.module_builder.operator_lt(
                                 builder.module_builder.operator_add(builder.use("__i"), int_constant(1)),
-                                builder.use("__n"),
+                                builder.use("__length"),
                             ),
                             builder.equal(
                                 byte_at(
@@ -888,7 +897,7 @@ def _modified_utf8(builder, out, library):
                         ),
                     ),
                     builder.sequence(
-                        builder.push(builder.use("__out"), builder.call_method(int_constant(0), "wrap", byte_type)),
+                        builder.push(builder.use("__bytes"), builder.call_method(int_constant(0), "wrap", byte_type)),
                         builder.module_builder.set(
                             builder.use("__i"), builder.module_builder.operator_add(builder.use("__i"), int_constant(2))
                         ),
@@ -896,11 +905,11 @@ def _modified_utf8(builder, out, library):
                     builder.if_else(
                         # ED A0..BF: the lead bytes of a surrogate (ED 80..9F is an ordinary U+D000..U+D7FF)
                         library.and_(
-                            builder.equal(builder.use("__b"), int_constant(0xED)),
+                            builder.equal(builder.use("__byte"), int_constant(0xED)),
                             library.and_(
                                 builder.module_builder.operator_lt(
                                     builder.module_builder.operator_add(builder.use("__i"), int_constant(1)),
-                                    builder.use("__n"),
+                                    builder.use("__length"),
                                 ),
                                 builder.equal(
                                     builder.module_builder.operator_and(
@@ -919,7 +928,7 @@ def _modified_utf8(builder, out, library):
                             library.and_(
                                 builder.module_builder.operator_lt(
                                     builder.module_builder.operator_add(builder.use("__i"), int_constant(5)),
-                                    builder.use("__n"),
+                                    builder.use("__length"),
                                 ),
                                 library.and_(
                                     builder.equal(
@@ -962,7 +971,7 @@ def _modified_utf8(builder, out, library):
                             builder.sequence(
                                 # the code point, as four UTF-8 bytes
                                 builder.let(
-                                    "__hi",
+                                    "__high",
                                     builder.module_builder.operator_or(
                                         builder.module_builder.operator_shl(
                                             builder.module_builder.operator_and(
@@ -988,7 +997,7 @@ def _modified_utf8(builder, out, library):
                                     ),
                                 ),
                                 builder.let(
-                                    "__lo",
+                                    "__low",
                                     builder.module_builder.operator_or(
                                         builder.module_builder.operator_shl(
                                             builder.module_builder.operator_and(
@@ -1014,34 +1023,38 @@ def _modified_utf8(builder, out, library):
                                     ),
                                 ),
                                 builder.let(
-                                    "__cp",
+                                    "__code_point",
                                     builder.module_builder.operator_add(
                                         int_constant(0x10000),
                                         builder.module_builder.operator_or(
-                                            builder.module_builder.operator_shl(builder.use("__hi"), int_constant(10)),
-                                            builder.use("__lo"),
+                                            builder.module_builder.operator_shl(
+                                                builder.use("__high"), int_constant(10)
+                                            ),
+                                            builder.use("__low"),
                                         ),
                                     ),
                                 ),
                                 builder.push(
-                                    builder.use("__out"),
+                                    builder.use("__bytes"),
                                     builder.call_method(
                                         builder.module_builder.operator_or(
                                             int_constant(0xF0),
-                                            builder.module_builder.operator_shr(builder.use("__cp"), int_constant(18)),
+                                            builder.module_builder.operator_shr(
+                                                builder.use("__code_point"), int_constant(18)
+                                            ),
                                         ),
                                         "wrap",
                                         byte_type,
                                     ),
                                 ),
                                 builder.push(
-                                    builder.use("__out"),
+                                    builder.use("__bytes"),
                                     builder.call_method(
                                         builder.module_builder.operator_or(
                                             int_constant(0x80),
                                             builder.module_builder.operator_and(
                                                 builder.module_builder.operator_shr(
-                                                    builder.use("__cp"), int_constant(12)
+                                                    builder.use("__code_point"), int_constant(12)
                                                 ),
                                                 int_constant(0x3F),
                                             ),
@@ -1051,13 +1064,13 @@ def _modified_utf8(builder, out, library):
                                     ),
                                 ),
                                 builder.push(
-                                    builder.use("__out"),
+                                    builder.use("__bytes"),
                                     builder.call_method(
                                         builder.module_builder.operator_or(
                                             int_constant(0x80),
                                             builder.module_builder.operator_and(
                                                 builder.module_builder.operator_shr(
-                                                    builder.use("__cp"), int_constant(6)
+                                                    builder.use("__code_point"), int_constant(6)
                                                 ),
                                                 int_constant(0x3F),
                                             ),
@@ -1067,12 +1080,12 @@ def _modified_utf8(builder, out, library):
                                     ),
                                 ),
                                 builder.push(
-                                    builder.use("__out"),
+                                    builder.use("__bytes"),
                                     builder.call_method(
                                         builder.module_builder.operator_or(
                                             int_constant(0x80),
                                             builder.module_builder.operator_and(
-                                                builder.use("__cp"), int_constant(0x3F)
+                                                builder.use("__code_point"), int_constant(0x3F)
                                             ),
                                         ),
                                         "wrap",
@@ -1088,7 +1101,7 @@ def _modified_utf8(builder, out, library):
                         ),
                         builder.sequence(
                             builder.push(
-                                builder.use("__out"), builder.call_method(builder.use("__b"), "wrap", byte_type)
+                                builder.use("__bytes"), builder.call_method(builder.use("__byte"), "wrap", byte_type)
                             ),
                             builder.increment(builder.use("__i")),
                         ),
@@ -1097,10 +1110,10 @@ def _modified_utf8(builder, out, library):
             ),
             builder.return_(
                 builder.match_of(
-                    builder.call(builder.eval_builtin("str_from_utf8"), builder.use("__out")),
-                    "__s",
+                    builder.call(builder.eval_builtin("str_from_utf8"), builder.use("__bytes")),
+                    "__string",
                     None,
-                    entry("some", builder.use("__s")),
+                    entry("some", builder.use("__string")),
                     entry("none", library.panic(builder.string("a constant pool string is not Modified UTF-8"))),
                 )
             ),
@@ -1109,8 +1122,8 @@ def _modified_utf8(builder, out, library):
 
 
 def _pool_functions(builder, out, library, mirror):
-    """`utf8_at((pool, index))` and `attr_name_index((pool, name))`."""
-    entry_type = builder.call_method(builder.use("graph"), "type", mirror.handle("CpEntry"))
+    """`utf8_at((pool, index))` and `attribute_name_index((pool, name))`."""
+    entry_type = builder.call_method(builder.use("graph"), "type", mirror.handle("ConstantPoolEntry"))
     entries_type = builder.list_type(entry_type)
     int_type, ushort = library.int_type(), builder.module_builder.builtin("types", "ushort")
     # the entry at a slot index: a Long or Double takes two slots
@@ -1138,7 +1151,7 @@ def _pool_functions(builder, out, library, mirror):
                             builder.use("__slot"),
                             builder.module_builder.match_of(
                                 builder.use("__entry"),
-                                builder.string("__w"),
+                                builder.string("__payload"),
                                 [
                                     (builder.string("Long"), builder.int_of(2)),
                                     (builder.string("Double"), builder.int_of(2)),
@@ -1169,8 +1182,8 @@ def _pool_functions(builder, out, library, mirror):
                         library.argument_element(0),
                         builder.call_method(library.argument_element(1), "wrap", int_type),
                     ),
-                    builder.string("__b"),
-                    [(builder.string("Utf8"), library.call("mutf8_decode", builder.use("__b")))],
+                    builder.string("__utf8_bytes"),
+                    [(builder.string("Utf8"), library.call("mutf8_decode", builder.use("__utf8_bytes")))],
                     library.panic(
                         builder.string("the constant pool entry "),
                         builder.to_string(library.argument_element(1)),
@@ -1184,7 +1197,7 @@ def _pool_functions(builder, out, library, mirror):
         builder,
         out,
         QUALIFIER,
-        "attr_name_index",
+        "attribute_name_index",
         builder.tuple(entries_type, library.string_type()),
         ushort,
         body(
@@ -1196,13 +1209,14 @@ def _pool_functions(builder, out, library, mirror):
                 builder.sequence(
                     builder.module_builder.match_of(
                         builder.use("__entry"),
-                        builder.string("__b"),
+                        builder.string("__utf8_bytes"),
                         [
                             (
                                 builder.string("Utf8"),
                                 builder.if_only(
                                     builder.equal(
-                                        library.call("mutf8_decode", builder.use("__b")), library.argument_element(1)
+                                        library.call("mutf8_decode", builder.use("__utf8_bytes")),
+                                        library.argument_element(1),
                                     ),
                                     return_method(builder, builder.call_method(builder.use("__slot"), "wrap", ushort)),
                                 ),
@@ -1221,11 +1235,12 @@ def _pool_functions(builder, out, library, mirror):
 
 
 def _attribute_functions(builder, out, library, mirror):
-    """`attr_decode((pool, attribute))` -> AttrBody and `attr_encode((pool, body))` -> Attribute, over the codec."""
+    """`attr_decode((pool, attribute))` -> the attribute body and `attr_encode((pool, body))` -> Attribute, over the
+    codec."""
     type_of = lambda name: builder.call_method(builder.use("graph"), "type", mirror.handle(name))  # noqa: E731
-    pool_type = builder.list_type(type_of("CpEntry"))
+    pool_type = builder.list_type(type_of("ConstantPoolEntry"))
     attribute_type = type_of("Attribute")
-    body_type = library.union_type("attr_body")
+    body_type = library.union_type("attribute_body")
     codec = builder.lower(builder.use("codec"))
 
     def read(prefix, bytes_):
@@ -1243,7 +1258,7 @@ def _attribute_functions(builder, out, library, mirror):
     info = builder.field(library.argument_element(1), "info")
     error_type = builder.field(builder.use("inarybay_dynamic"), "error", "type")
     decoded = library.union_value(
-        "attr_body",
+        "attribute_body",
         "Other",
         builder.module_builder.as_(
             builder.record(
@@ -1256,7 +1271,7 @@ def _attribute_functions(builder, out, library, mirror):
         decoded = builder.if_else(
             builder.equal(builder.use("__name"), builder.string(name)),
             library.union_value(
-                "attr_body",
+                "attribute_body",
                 name,
                 builder.module_builder.as_(
                     builder.record(entry("v", read(name, info))), library.body_record_type("body_" + name)
@@ -1288,9 +1303,10 @@ def _attribute_functions(builder, out, library, mirror):
             builder.module_builder.as_(
                 builder.record(
                     entry(
-                        "name_index", library.call("attr_name_index", library.argument_element(0), builder.string(name))
+                        "name_index",
+                        library.call("attribute_name_index", library.argument_element(0), builder.string(name)),
                     ),
-                    entry("info", write(name, builder.field(builder.use("__b"), "v"))),
+                    entry("info", write(name, builder.field(builder.use("__body"), "v"))),
                 ),
                 builder.lower(attribute_type),
             ),
@@ -1302,8 +1318,8 @@ def _attribute_functions(builder, out, library, mirror):
             builder.string("Other"),
             builder.module_builder.as_(
                 builder.record(
-                    entry("name_index", builder.field(builder.use("__b"), "name_index")),
-                    entry("info", builder.field(builder.use("__b"), "info")),
+                    entry("name_index", builder.field(builder.use("__body"), "name_index")),
+                    entry("info", builder.field(builder.use("__body"), "info")),
                 ),
                 builder.lower(attribute_type),
             ),
@@ -1318,7 +1334,9 @@ def _attribute_functions(builder, out, library, mirror):
         attribute_type,
         builder.sequence(
             builder.return_(
-                builder.module_builder.match_of(library.argument_element(1), builder.string("__b"), encode_arms, None)
+                builder.module_builder.match_of(
+                    library.argument_element(1), builder.string("__body"), encode_arms, None
+                )
             )
         ),
         error_type,
@@ -1326,8 +1344,8 @@ def _attribute_functions(builder, out, library, mirror):
 
 
 def _codec_functions(builder, out, library, mirror):
-    """`read_class(bytes)` -> ClassFile, `write_class(class_file)` -> bytes, `read_insns(bytes)` -> list(Insn),
-    `write_insns(insns)` -> bytes; each throws the codec's error type."""
+    """`read_class(bytes)` -> ClassFile, `write_class(class_file)` -> bytes, `read_instructions(bytes)` ->
+    list(Instruction), `write_instructions(instructions)` -> bytes; each throws the codec's error type."""
     type_of = lambda name: builder.call_method(builder.use("graph"), "type", mirror.handle(name))  # noqa: E731
     error_type = builder.field(builder.use("inarybay_dynamic"), "error", "type")
     codec = builder.lower(builder.use("codec"))
@@ -1348,8 +1366,8 @@ def _codec_functions(builder, out, library, mirror):
     for name, argument_type, return_type, body_ in [
         ("read_class", bytes_type, type_of("ClassFile"), read("class")),
         ("write_class", type_of("ClassFile"), bytes_type, write("class")),
-        ("read_insns", bytes_type, builder.list_type(type_of("Insn")), read("insns")),
-        ("write_insns", builder.list_type(type_of("Insn")), bytes_type, write("insns")),
+        ("read_instructions", bytes_type, builder.list_type(type_of("Instruction")), read("instructions")),
+        ("write_instructions", builder.list_type(type_of("Instruction")), bytes_type, write("instructions")),
     ]:
         set_function(
             builder,
@@ -1363,8 +1381,8 @@ def _codec_functions(builder, out, library, mirror):
         )
 
 
-CODEC_FUNCTIONS = ["read_class", "write_class", "read_insns", "write_insns"]
-ATTRIBUTE_BODY_FUNCTIONS = ["entry_at", "utf8_at", "attr_name_index", "attr_decode", "attr_encode"]
+CODEC_FUNCTIONS = ["read_class", "write_class", "read_instructions", "write_instructions"]
+ATTRIBUTE_BODY_FUNCTIONS = ["entry_at", "utf8_at", "attribute_name_index", "attr_decode", "attr_encode"]
 
 
 def module(builder):
@@ -1378,29 +1396,32 @@ def module(builder):
     ]
     library = Library(builder, QUALIFIER, "jvm_classfile")
     function_names = [
-        "cp_read",
-        "cp_write",
-        "pad_read",
-        "pad_write",
-        "tableswitch_len",
+        "constant_pool_read",
+        "constant_pool_write",
+        "padding_read",
+        "padding_write",
+        "tableswitch_offset_count",
         "frame_has_stack",
         "frame_tag_check",
     ]
-    mirror = Mirror(builder, "cf", {name: builder.use("function_" + name) for name in function_names}, big=True)
-    head, schemas = inarybay_mirror.run_multi(mirror, [("cp", constant_pool_entry), ("file", file_schema)])
+    mirror = Mirror(builder, "class_file", {name: builder.use("function_" + name) for name in function_names}, big=True)
+    head, schemas = inarybay_mirror.run_multi(mirror, [("constant_pool", constant_pool_entry), ("file", file_schema)])
     top += head
     top.append(
         builder.let(
-            "graph", builder.call(builder.field(builder.use("themodel_dynamic"), "build"), builder.use("cf_model"))
+            "graph",
+            builder.call(builder.field(builder.use("themodel_dynamic"), "build"), builder.use("class_file_model")),
         )
     )
-    top += schemas["cp"]
+    top += schemas["constant_pool"]
     top.append(
         builder.let(
-            "cp_codec",
+            "constant_pool_codec",
             builder.call(
                 builder.field(builder.use("inarybay_dynamic"), "build"),
-                builder.record(entry("schema", builder.use("cf_cp_s")), entry("graph", builder.use("graph"))),
+                builder.record(
+                    entry("schema", builder.use("class_file_constant_pool_s")), entry("graph", builder.use("graph"))
+                ),
             ),
         )
     )
@@ -1415,15 +1436,15 @@ def module(builder):
             "codec",
             builder.call(
                 builder.field(builder.use("inarybay_dynamic"), "build"),
-                builder.record(entry("schema", builder.use("cf_file_s")), entry("graph", builder.use("graph"))),
+                builder.record(entry("schema", builder.use("class_file_file_s")), entry("graph", builder.use("graph"))),
             ),
         )
     )
     # the attribute body union and the functions over the codec: a second set
     top.append(builder.let("second_definer", builder.define()))
-    # Lib binds `d`: the second set is `d` to these statements, made in a block of their own
+    # Library binds `definer`: the second set is `definer` to these statements, made in a block of their own
     block = [builder.let("definer", builder.use("second_definer"))]
-    library.union(block, "attr_body")
+    library.union(block, "attribute_body")
     for name in ATTRIBUTES:
         library.record(block, "body_" + name)
         library.implement(
@@ -1431,7 +1452,7 @@ def module(builder):
             "body_" + name,
             entry("v", builder.call_method(builder.use("graph"), "type", mirror.handle(ATTRIBUTE_TYPES[name]))),
         )
-        library.variant(block, "attr_body", name, "body_" + name)
+        library.variant(block, "attribute_body", name, "body_" + name)
     library.record(block, "body_Other")
     library.implement(
         block,
@@ -1439,7 +1460,7 @@ def module(builder):
         entry("name_index", builder.module_builder.builtin("types", "ushort")),
         entry("info", library.ubytes_type()),
     )
-    library.variant(block, "attr_body", "Other", "body_Other")
+    library.variant(block, "attribute_body", "Other", "body_Other")
     _pool_functions(builder, block, library, mirror)
     _attribute_functions(builder, block, library, mirror)
     _codec_functions(builder, block, library, mirror)
@@ -1447,10 +1468,10 @@ def module(builder):
     block.append(
         builder.return_(
             builder.record(
-                entry("attr_body_t", library.union_type("attr_body")),
+                entry("attribute_body_type", library.union_type("attribute_body")),
                 *[entry("body_" + name, builder.use("body_" + name + "_record")) for name in ATTRIBUTES + ["Other"]],
                 *[
-                    entry("attr_body_variant_" + name, builder.use("attr_body_variant_" + name))
+                    entry("attribute_body_variant_" + name, builder.use("attribute_body_variant_" + name))
                     for name in ATTRIBUTES + ["Other"]
                 ],
                 *[entry(name, builder.use(name)) for name in ATTRIBUTE_BODY_FUNCTIONS + CODEC_FUNCTIONS],
@@ -1465,7 +1486,9 @@ def module(builder):
     constructors = [
         entry(
             f"{union}_{variant_name}",
-            builder.call_method(builder.use("graph"), "constructor", builder.use(f"cf_variant_{union}_{variant_name}")),
+            builder.call_method(
+                builder.use("graph"), "constructor", builder.use(f"class_file_variant_{union}_{variant_name}")
+            ),
         )
         for union, variants in mirror.unions.items()
         for variant_name, _ in variants
@@ -1476,14 +1499,14 @@ def module(builder):
                 entry("types", builder.record(*types)),
                 entry("constructors", builder.record(*constructors)),
                 entry("error_type", builder.field(builder.use("inarybay_dynamic"), "error", "type")),
-                entry("attr_names", builder.string_list(*[builder.string(name) for name in ATTRIBUTES])),
+                entry("attribute_names", builder.string_list(*[builder.string(name) for name in ATTRIBUTES])),
                 entry("mutf8_encode", builder.use("mutf8_encode")),
                 entry("mutf8_decode", builder.use("mutf8_decode")),
                 *[entry(name, builder.field(builder.use("attribute_module"), name)) for name in CODEC_FUNCTIONS],
                 entry(
                     "attr",
                     builder.record(
-                        entry("body_type", builder.field(builder.use("attribute_module"), "attr_body_t")),
+                        entry("body_type", builder.field(builder.use("attribute_module"), "attribute_body_type")),
                         *[
                             entry(name, builder.field(builder.use("attribute_module"), name))
                             for name in ATTRIBUTE_BODY_FUNCTIONS
@@ -1502,7 +1525,7 @@ def module(builder):
                                             entry(
                                                 "variant",
                                                 builder.field(
-                                                    builder.use("attribute_module"), "attr_body_variant_" + name
+                                                    builder.use("attribute_module"), "attribute_body_variant_" + name
                                                 ),
                                             ),
                                         ),
