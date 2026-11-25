@@ -1138,7 +1138,7 @@ def type_definitions(builder, statements):
         return [
             builder.let("frame_pointer_type", builder.call_method(builder.use("ps"), "get", builder.int_of(0))),
             builder.let(
-                "fr_t", aspect_call(builder, xx(builder), builder.use("frame_pointer_type"), "lptr", "pointee")
+                "fr_t", aspect_call(builder, xx(builder), builder.use("frame_pointer_type"), "aspect_pointer", "pointee")
             ),
             builder.let("slot", builder.call_method(llvm_ir._current_module(builder), "slot", builder.use("fr_t"))),
             builder.let(
@@ -1239,13 +1239,13 @@ def type_definitions(builder, statements):
                     builder,
                     xx(builder),
                     inner_field(builder, "init"),
-                    aspect_call(builder, xx(builder), other, "lcall_t_m", "init"),
+                    aspect_call(builder, xx(builder), other, "type_call_interface", "init"),
                 ),
                 is_equal(
                     builder,
                     xx(builder),
                     inner_field(builder, "destroy"),
-                    aspect_call(builder, xx(builder), other, "lcall_t_m", "destroy"),
+                    aspect_call(builder, xx(builder), other, "type_call_interface", "destroy"),
                 ),
             ),
             and_bool(
@@ -1254,13 +1254,13 @@ def type_definitions(builder, statements):
                     builder,
                     xx(builder),
                     inner_field(builder, "resume"),
-                    aspect_call(builder, xx(builder), other, "lcall_t_m", "resume"),
+                    aspect_call(builder, xx(builder), other, "type_call_interface", "resume"),
                 ),
                 is_equal(
                     builder,
                     xx(builder),
                     inner_field(builder, "result"),
-                    aspect_call(builder, xx(builder), other, "lcall_t_m", "result"),
+                    aspect_call(builder, xx(builder), other, "type_call_interface", "result"),
                 ),
             ),
         ),
@@ -1350,7 +1350,7 @@ def type_definitions(builder, statements):
             builder,
             xx(builder),
             inner_field(builder, "fn"),
-            aspect_call(builder, xx(builder), other, "lco_new_t_m", "fn"),
+            aspect_call(builder, xx(builder), other, "lco_new_t_interface", "fn"),
         ),
         "binding_empty_value",
         [
@@ -1382,13 +1382,13 @@ def type_definitions(builder, statements):
                 builder,
                 xx(builder),
                 inner_field(builder, "fn"),
-                aspect_call(builder, xx(builder), other, "lbox_t_m", "fn"),
+                aspect_call(builder, xx(builder), other, "lbox_t_interface", "fn"),
             ),
             is_equal(
                 builder,
                 xx(builder),
                 inner_field(builder, "dep"),
-                aspect_call(builder, xx(builder), other, "lbox_t_m", "dep"),
+                aspect_call(builder, xx(builder), other, "lbox_t_interface", "dep"),
             ),
         ),
         "binding_empty_value",
