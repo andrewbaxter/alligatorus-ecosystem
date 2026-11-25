@@ -207,23 +207,9 @@ def _bytes_type(builder):
     return builder.call(builder.module_builder.types_array(), builder.module_builder.types_byte())
 
 
-def _read(builder, file):
-    """The bytes of the imported file `file` (opened and read in one expression)."""
-    return builder.sequence(
-        builder.let("file", file),
-        builder.return_(
-            builder.module_builder.as_(
-                builder.call_method(
-                    builder.use("file"),
-                    "read",
-                    builder.record(
-                        entry("offset", builder.int_of(0)), entry("len", builder.field(builder.use("file"), "len"))
-                    ),
-                ),
-                _bytes_type(builder),
-            )
-        ),
-    )
+def _read(builder, handle):
+    """The bytes of the opened file `handle` as an `array(byte)`."""
+    return builder.module_builder.as_(builder.file_bytes(handle), _bytes_type(builder))
 
 
 class Crt:
@@ -473,19 +459,12 @@ class Crt:
         utf8 = builder.module_builder.eval_str_utf8()
         entries = [entry("crt/build.sh", builder.call(utf8, builder.string(_script(self.dlmalloc_flags))))]
         entries += [entry(f"{GENERATED}/{path}", builder.call(utf8, builder.string(text))) for path, text in _headers()]
-        musl = builder.import_git("musl", MUSL_REPO, MUSL_COMMIT)
         for path in MUSL_SOURCES + MUSL_HEADERS:
-            entries.append(entry("crt/musl/" + path, _read(builder, builder.field(musl, *path.split("/")))))
-        entries.append(
-            entry(
-                "crt/dlmalloc/malloc.c", _read(builder, builder.import_http("dlmalloc", DLMALLOC_URL, DLMALLOC_SHA256))
-            )
-        )
+            entries.append(entry("crt/musl/" + path, _read(builder, builder.open_git(MUSL_REPO, MUSL_COMMIT, path))))
+        entries.append(entry("crt/dlmalloc/malloc.c", _read(builder, builder.open_http(DLMALLOC_URL, DLMALLOC_SHA256))))
         for name, sha256 in {**compiler_rt.HEADERS, **compiler_rt.SOURCES}.items():
             entries.append(
-                entry(
-                    f"{COMPILER_RT}/{name}", _read(builder, builder.import_http(name, compiler_rt.URL + name, sha256))
-                )
+                entry(f"{COMPILER_RT}/{name}", _read(builder, builder.open_http(compiler_rt.URL + name, sha256)))
             )
         top.append(
             builder.return_(

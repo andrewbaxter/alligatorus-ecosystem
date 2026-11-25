@@ -1,0 +1,269 @@
+"""static_llvm.atz: one value of any `sync` type in a global slot, for state threads share without a handle passed to
+every task: the opt-in, checked form of a global (llvm's `alloc_dep` is the raw one, the sys layer's).
+
+`static.type(elem)` yields `{type, at, init, take}` for a constant element type `elem`, which must pass values.atz's
+`detach` walk (the slot is no function's: no borrow, no lifetime level, no loan), its `sync` walk (readers on several
+threads reach it at once: an atomic shared pointer, a mutex of a sendable element, a number; a raw pointer or a
+non-atomic shared value is refused) and its `send` walk (`init` and `take` move the element between the threads that
+call them). Each call makes one slot (a zeroed global of the element type) and its initialized flag:
+- `init(x)` moves `x` into the slot, once, on one thread before the threads that read it start (a second `init`
+  traps; the flag is plain memory, ordered against the readers by their threads' start);
+- `at()` is the slot's handle (`type`: an unowned, copyable value, `send` and `sync`; as every box handle it is made
+  from a pointer, so a raw `llvm.ptr` cast to it is the sys-level forgery a raw pointer always is) whose `get()` is the
+  element's shared in-place use (values.atz's element aspect, as a shared owner's) on any thread; `at` before `init`
+  traps (the slot holds no element yet), and a handle taken before `take` is the app's to stop using;
+- `take()` moves the element out (the slot zeroed and uninitialized again: a later `init` may refill it): what an
+  app does at its end so the element drops (the heap check counts what a static keeps).
+The slot's functions (`static_<elem>_elem`, `_init`, `_take`, `_at`) are dependencies defined once per slot.
+"""
+
+from .. import target_builder as tm
+from . import destructor
+from .box import _handle, _raw_of, SHARE
+from ..core import values
+from ..source_builder import entry
+from ..target_builder import (
+    argument,
+    bind_value_aspects,
+    body,
+    const_function,
+    const_type_argument,
+    convert,
+    code_value_has_value,
+    code_value_type,
+    error_code_value,
+    function_type_of,
+    function_dependency,
+    identifier_of,
+    loc,
+    return_method,
+    type_description,
+    lower_times,
+    xx,
+)
+from .destructor import floor_join, floor_none
+
+FILE = "static_llvm.atz"
+# the dependency bodies are staged in the const function's host body (as in box.py)
+BODY_MOD = 2
+BODY_HOST = 1
+
+
+def module(builder):
+    label = "static.type"
+    tg = tm.TargetLlvm()
+    x = []
+    tg.imports(builder, x)
+    x.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
+    x.append(builder.let("values", builder.import_local("values", values.FILE)))
+    x.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
+    bind_value_aspects(builder, x)
+    x.append(builder.let("d", builder.define()))
+    x.append(builder.option_type_let())
+    for name in ["i32", "u8", "void"]:
+        x.append(builder.let(name, builder.field(builder.use("lib"), name)))
+    for name, to in [("pv", "void"), ("pi32", "i32"), ("pu8", "u8")]:
+        x.append(builder.let(name, builder.call(builder.field(builder.use("lib"), "ptr"), builder.use(to))))
+    for name in ["ptr_cast", "ptr_to_int"]:
+        x.append(builder.let(name, builder.field(builder.use("lib"), name)))
+    _handle(builder, x, "st", "static", SHARE, threads=True)
+
+    def h1(name):
+        return builder.lower(builder.use(name))
+
+    def m2(name):
+        return lower_times(builder, builder.use(name), BODY_MOD)
+
+    def lib2(lib, name):
+        return lower_times(builder, builder.field(builder.use(lib), name), BODY_MOD)
+
+    def dep(suffix, params, param_types, ret, body_):
+        return function_dependency(
+            builder,
+            builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
+            builder.concatenate(builder.use("name"), builder.string(suffix)),
+            params,
+            function_type_of(builder, builder.lower(builder.use("lib")), param_types, ret),
+            body_,
+        )
+
+    def slot_addr():
+        """The slot's address (a `pv`), in a body."""
+        return convert(builder, lib2("lib", "pointer_cast"), builder.call(h1("slot"), builder.tuple()), m2("pv"))
+
+    def flag():
+        """The initialized flag's place, in a body."""
+        return tm.pointer_at(builder, builder.call(h1("flag_dep"), builder.tuple()), builder.number(0))
+
+    def place():
+        """The element's place in the slot, in a body."""
+        return tm.pointer_at(
+            builder, convert(builder, lib2("lib", "pointer_cast"), slot_addr(), h1("pelem")), builder.number(0)
+        )
+
+    def trap():
+        return builder.call(lib2("lib", "trap"), builder.tuple())
+
+    parts = [
+        builder.let("argv", argument(builder, "argument")),
+        builder.if_only(
+            builder.not_(code_value_has_value(builder, builder.use("argv"))),
+            return_method(builder, error_code_value(builder, loc(builder), label + ": argument has no value")),
+        ),
+        *const_type_argument(builder, label, builder.use("argv"), "element"),
+        # the slot is no function's (`detach`), readers on several threads reach it (`sync`), `init` and `take` move
+        # the element between threads (`send`)
+        *[
+            tm.unwrap_or(
+                builder,
+                builder.call(
+                    builder.lower(builder.field(builder.use("values"), check)),
+                    builder.record(
+                        entry("xx", xx(builder)), entry("loc", loc(builder)), entry("type", builder.use("element"))
+                    ),
+                ),
+                tm.fail_return(builder),
+            )
+            for check in ["detach_check", "sync_check", "send_check"]
+        ],
+        builder.let(
+            "floor", floor_join(builder, floor_none(builder), builder.use("element"), code_value_type(builder))
+        ),
+        builder.if_only(
+            builder.field(builder.use("floor"), "is_some"),
+            return_method(
+                builder,
+                error_code_value(
+                    builder,
+                    loc(builder),
+                    builder.concatenate(
+                        builder.string(label + ": "),
+                        type_description(builder, builder.use("element")),
+                        builder.string(" holds a lifetime level: a static is no function's"),
+                    ),
+                ),
+            ),
+        ),
+        *[
+            builder.let(name, builder.lower(builder.use(name)))
+            for name in ["pv", "pi32", "void", "i32", "ptr_cast", "ptr_to_int"]
+        ],
+        builder.let(
+            "name",
+            builder.concatenate(
+                builder.string("static_"), identifier_of(builder, type_description(builder, builder.use("element")))
+            ),
+        ),
+        builder.let(
+            "pelem", builder.call(builder.lower(builder.field(builder.use("lib"), "h_ptr")), builder.use("element"))
+        ),
+        builder.let(
+            "m_elem",
+            dep(
+                "_elem",
+                ("b",),
+                [builder.use("pv")],
+                builder.use("pelem"),
+                builder.stage(
+                    builder.sequence(
+                        builder.return_(
+                            convert(
+                                builder,
+                                lower_times(builder, builder.use("pointer_cast"), BODY_HOST),
+                                builder.use("b"),
+                                lower_times(builder, builder.use("pelem"), BODY_HOST),
+                            )
+                        )
+                    )
+                ),
+            ),
+        ),
+        # the slot (a zeroed global of the element type) and its flag
+        builder.let(
+            "slot",
+            builder.call(
+                builder.lower(builder.field(builder.use("lib"), "h_alloc_dep")),
+                builder.record(
+                    entry("name", builder.concatenate(builder.use("name"), builder.string("_slot"))),
+                    entry("ty", builder.use("element")),
+                ),
+            ),
+        ),
+        builder.let(
+            "flag_dep",
+            builder.call(
+                builder.lower(builder.field(builder.use("lib"), "h_alloc_dep")),
+                builder.record(
+                    entry("name", builder.concatenate(builder.use("name"), builder.string("_flag"))),
+                    entry("ty", builder.use("i32")),
+                ),
+            ),
+        ),
+        builder.let("handle_t", _raw_of(builder, "st")),
+        builder.let(
+            "at_dep",
+            dep(
+                "_at",
+                (),
+                [],
+                builder.use("handle_t"),
+                builder.stage(
+                    builder.sequence(
+                        builder.if_only(builder.equal(flag(), builder.number(0)), trap()),
+                        builder.return_(builder.module_builder.as_(slot_addr(), h1("handle_t"))),
+                    )
+                ),
+            ),
+        ),
+        builder.let(
+            "init_dep",
+            dep(
+                "_init",
+                ("x",),
+                [builder.use("element")],
+                builder.use("void"),
+                builder.stage(
+                    builder.sequence(
+                        builder.if_only(builder.not_(builder.equal(flag(), builder.number(0))), trap()),
+                        builder.module_builder.set(flag(), builder.module_builder.as_(builder.number(1), m2("i32"))),
+                        builder.call(lib2("values", "element_put"), builder.tuple(place(), builder.use("x"))),
+                    )
+                ),
+            ),
+        ),
+        builder.let(
+            "take_dep",
+            dep(
+                "_take",
+                (),
+                [],
+                builder.use("element"),
+                builder.stage(
+                    builder.sequence(
+                        builder.if_only(builder.equal(flag(), builder.number(0)), trap()),
+                        builder.module_builder.set(flag(), builder.module_builder.as_(builder.number(0), m2("i32"))),
+                        builder.return_(builder.call(lib2("values", "element_take"), place())),
+                    )
+                ),
+            ),
+        ),
+        tm.const_result(
+            builder,
+            ("type", builder.use("handle_t")),
+            ("at", builder.use("at_dep")),
+            ("init", builder.use("init_dep")),
+            ("take", builder.use("take_dep")),
+        ),
+    ]
+    const_function(
+        builder,
+        x,
+        "static_b",
+        label,
+        body(builder, *parts),
+        result=("record", [("type", "type"), ("at", "wrapper"), ("init", "wrapper"), ("take", "wrapper")]),
+        argument_spec="type",
+    )
+    x.append(builder.finish(builder.use("d")))
+    x.append(builder.return_(builder.record(entry("type", builder.field(builder.use("static_b"), "func")))))
+    return x

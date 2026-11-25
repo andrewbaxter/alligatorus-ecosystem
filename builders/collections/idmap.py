@@ -395,8 +395,10 @@ def _setup(builder, out, target):
         builder.let(
             "owned",
             builder.call(
-                builder.lower(builder.field(builder.use("destructor"), "host_owning")),
+                builder.lower(builder.field(builder.use("destructor"), "h_owning_elems")),
                 builder.record(
+                    # the map moves (is shared) when its values do
+                    entry("elems", builder.list_new(eval_type(builder), builder.use("value"))),
                     entry("under", builder.use("raw")),
                     entry(
                         "destroy",

@@ -152,25 +152,11 @@ def _put_type(builder, types, name, kind, representation, element):
 
 
 def _spec_text(builder, file):
-    return builder.sequence(
-        builder.let(
-            "file",
-            builder.field(builder.import_git("witx", SPEC_REPO, SPEC_COMMIT), "preview1", "witx", file),
-        ),
-        builder.return_(
-            _utf8(
-                builder,
-                builder.module_builder.as_(
-                    builder.call_method(
-                        builder.use("file"),
-                        "read",
-                        builder.record(
-                            entry("offset", builder.int_of(0)), entry("len", builder.field(builder.use("file"), "len"))
-                        ),
-                    ),
-                    builder.list_type(builder.module_builder.types_byte()),
-                ),
-            )
+    return _utf8(
+        builder,
+        builder.module_builder.as_(
+            builder.file_bytes(builder.open_git(SPEC_REPO, SPEC_COMMIT, "preview1/witx/" + file)),
+            builder.list_type(builder.module_builder.types_byte()),
         ),
     )
 

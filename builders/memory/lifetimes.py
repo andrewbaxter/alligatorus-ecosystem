@@ -2435,6 +2435,7 @@ def _level_type_object(builder, out):
                 drop_aspect_id(builder),
                 lower_use(builder, "level_type_interface_id"),
                 builder.lower(builder.field(builder.use("values"), "under_aspect_id")),
+                *target_builder.thread_ids(builder),
             ],
             # What the borrow layer asks of a borrow (values.atz's leaves, escape, arg, carry and plain) is asked
             # of the level reference when its view answers it (one with provenance). An operator is the
@@ -2592,12 +2593,46 @@ def _level_type_object(builder, out):
         lambda: inner_field(builder, "view"),
         "lifetime reference: the value has no fields",
     )
-    # what the reference reads as where nothing fixes a type for it (values.atz's `under_aspect`)
+    # what the reference reads as where nothing fixes a type for it (values.atz's `under_i`)
     out.append(
         builder.implement_interface(
             builder.use("level_type"), builder.field(builder.use("values"), "under_aspect"), entry("under", under())
         )
     )
+    # The thread aspects (values.atz): a level reference is a shared reference into a function's lifetime set, so it
+    # never detaches, and it moves to or is shared between threads when its under may be shared.
+    out.append(
+        builder.implement_interface(
+            builder.use("level_type"),
+            values_interface_module("detach_i"),
+            entry(
+                "detach",
+                target_builder.thread_no(
+                    builder,
+                    outer(builder),
+                    builder.concatenate(
+                        builder.string("a level "),
+                        to_string(builder, inner_field(builder, "level")),
+                        builder.string(" reference of a lifetime set of the function: it may not outlive the function"),
+                    ),
+                ),
+            ),
+        )
+    )
+    for name in ["send", "sync"]:
+        out.append(
+            builder.implement_interface(
+                builder.use("level_type"),
+                values_interface_module(name + "_i"),
+                entry(
+                    name,
+                    builder.call(
+                        builder.lower(builder.field(builder.use("values"), "sync_check")),
+                        builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), entry("type", under())),
+                    ),
+                ),
+            )
+        )
     # bound or a parameter: the view's binding (a borrow binding: the pointer, registered with the root the view
     # borrows), live at this level until the binding drops
     borrows.bind_wrapping(

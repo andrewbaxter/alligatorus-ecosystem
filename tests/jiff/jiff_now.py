@@ -1,10 +1,11 @@
 """The check of jiff-<kit>-test-now[-<triple>].att (`at test`; $OUT holds the built app, the target is the argument:
-the llvm app's triple, x86_64-unknown-linux-gnu or wasm32-unknown-wasi, or js): runs the app (builders/jiff/now_roots.py: `system_report`) under each `TZ` value of
-jiff_now_expected.json (builders/jiff/now.py's NOW_TZ, its expectations from the real jiff: the second oracle) and
-with `TZ` unset, in a scratch directory holding the expected file's files and links, with nothing else in the
-environment, and checks its lines: `try_system` and `system` as expected, `monotonic` as the target has one (llvm,
-wasm32) or not (js), `now` a timestamp between two clock reads around the run, `zoned` an instant between them with
-the expected annotation (jiff's text at `zoned_at`: the zone's name, or the offset of an unnamed or POSIX zone).
+the llvm app's triple, x86_64-unknown-linux-gnu or wasm32-unknown-wasi, or js): runs the app
+(builders/jiff/now_roots.py: `system_report`) under each `TZ` value of jiff_now_expected.json (builders/jiff/now.py's
+NOW_TZ, its expectations from the real jiff: the second oracle) and with `TZ` unset, in a scratch directory holding the
+expected file's files and links, with nothing else in the environment, and checks its lines: `try_system` and `system`
+as expected, `monotonic` as the target has one (llvm, wasm32) or not (js), `now` a timestamp between two clock reads
+around the run, `zoned` an instant between them with the expected annotation (jiff's text at `zoned_at`: the zone's
+name, or the offset of an unnamed or POSIX zone).
 
 An unset `TZ` reads the zone of the machine the check runs on, so its expectation is computed here (`unset_expect`)
 by the port's rule (builders/jiff/now.py `system_get_force`, `system_read`): Linux reads `/etc/localtime` as jiff on

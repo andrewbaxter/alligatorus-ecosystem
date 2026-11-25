@@ -12,6 +12,33 @@ from ..target_builder import convert, library_function_dependency
 from .extern import bind_types, llvm_field_accessor
 
 
+def _co_fields(builder, function_type):
+    """The coroutine record's fields, its functions typed `fn_t()` (a fresh type expression each)."""
+    return [
+        entry("frame_type", builder.module_builder.eval_type()),
+        *[entry(name, function_type()) for name in ["init", "resume", "destroy", "result", "await", "call", "new"]],
+        entry("type", builder.module_builder.eval_type()),
+        entry("throws", builder.module_builder.types_bool()),
+        entry("returns", builder.module_builder.types_bool()),
+        entry("parameters", builder.list_type(builder.module_builder.eval_type())),
+        entry("return_type", builder.module_builder.eval_type()),
+        entry("loc", target_builder.loc_type(builder)),
+    ]
+
+
+def co_record_t(builder):
+    """The host record type of a coroutine (`llvm.coro_fn`/`coro_dep` results, coro.py's `co_result_t` field for
+    field; its functions `eval_value`s): what host functions taking a coroutine declare (executor_uv's `task`,
+    good_ormning_pg_uv's `migration`)."""
+    return builder.record(*_co_fields(builder, builder.module_builder.eval_value))
+
+
+def co_record_const_t(builder):
+    """The host type of a coroutine record a constant function yielded (lowered into its result: the functions are
+    `types.lower_empty`), as a host function's parameter."""
+    return builder.record(*_co_fields(builder, builder.module_builder.types_lower_empty))
+
+
 class Kit:
     """`depth`: how many stages below the module the staged code is (1: a body at module level; 2: a body staged in a
     host function's body, whose own locals are `host(name)`)."""
@@ -126,6 +153,27 @@ class Kit:
         return builder.call(
             self.llvm("record"),
             builder.record(*[entry(field_name, builder.use(type_name)) for field_name, type_name in fields]),
+        )
+
+    def atomic(self, out, name, kind, parameters, result, op="", ordering="seq_cst", failure=""):
+        """An atomic callable `name` (`llvm.atomic_fn`) of `kind` (`load`, `store`, `rmw`, `cmpxchg`, `fence`) over
+        the parameter type bindings `params` and the result type binding `ret`; `op` the rmw operation, `ordering`
+        the memory ordering (`failure` a cmpxchg's on failure)."""
+        builder = self.builder
+        out.append(
+            builder.let(
+                name,
+                builder.call(
+                    self.llvm("atomic_fn"),
+                    builder.record(
+                        entry("kind", builder.string(kind)),
+                        entry("op", builder.string(op)),
+                        entry("ordering", builder.string(ordering)),
+                        entry("failure", builder.string(failure)),
+                        entry("type", self.function_type(parameters, result)),
+                    ),
+                ),
+            )
         )
 
     def global_zeroed(self, out, name, type_name):
@@ -513,3 +561,11 @@ def library(builder, statements, type_exports, exports):
             )
         ),
     ]
+
+
+def eq_any(builder, statements, consts, or_):
+    """Whether `x` equals one of the expressions `consts` (at least one), the comparisons joined by `or_(a, b)`."""
+    condition = builder.equal(statements, consts[0])
+    for c in consts[1:]:
+        condition = or_(condition, builder.equal(statements, c))
+    return condition

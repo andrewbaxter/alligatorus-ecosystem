@@ -212,9 +212,10 @@ class SourceBuilder:
         )
 
     def import_local(self, key, path):
-        """Imports a local file: a registered module by its bare file name (its project's directory comes from the
+        """Imports a local module: a registered one by its bare file name (its project's directory comes from the
         registry, relative to this builder's project; a module with several builds by its name, the build this module
-        imports: registry.py `resolve`), or any other file by a path relative to this module's.
+        imports: registry.py `resolve`), or any other module by a path relative to this module's. A file that is not
+        a module (or a bundle) does not import: `open_git`/`open_http` read files.
         """
         return self.module_builder.field(
             self.module_builder.import_record([(self.module_builder.string(key), self.source_local(path))]),
@@ -245,15 +246,13 @@ class SourceBuilder:
         """Imports the platform layer this app runs on (registry.py `platform_of`: its triple's, or its test layer)."""
         return self.import_local(key, platform_of(self.name, self.triple))
 
-    def import_git(self, key, url, commit):
-        entry = (
-            self.module_builder.string(key),
-            self.module_builder.source_git(self.module_builder.string(url), self.module_builder.string(commit)),
-        )
-        return self.module_builder.field(self.module_builder.import_record([entry]), self.module_builder.string(key))
+    def open_git(self, url, commit, path):
+        """The file handle of the file `path` (a/b/c) in the git repository `url` at `commit`."""
+        spec = self.module_builder.source_git(self.module_builder.string(url), self.module_builder.string(commit))
+        return self.module_builder.open_(self.module_builder.source_entry(spec, self.module_builder.string(path)))
 
-    def import_http(self, key, url, sha256):
-        """Imports the remote file at `url` whose SHA-256 digest is `sha256` (hex), under `key`."""
+    def open_http(self, url, sha256):
+        """The file handle of the remote file at `url` whose SHA-256 digest is `sha256` (hex)."""
         digest = bytes.fromhex(sha256)
         hash_ = self.module_builder.call(
             self.module_builder.builtin("source", "sha256"),
@@ -261,14 +260,25 @@ class SourceBuilder:
                 self.module_builder.builtin("zbase32", "decode"), self.module_builder.string(_z_base_32(digest))
             ),
         )
-        entry = (
-            self.module_builder.string(key),
+        return self.module_builder.open_(
             self.module_builder.call(
                 self.module_builder.builtin("source", "remote", "http"),
                 self.module_builder.tuple([self.module_builder.string(url), hash_]),
+            )
+        )
+
+    def file_bytes(self, handle):
+        """The bytes of the file handle `handle` (`open_git`, `open_http`): opened and read in one expression."""
+        return self.sequence(
+            self.let("__file", handle),
+            self.return_(
+                self.call_method(
+                    self.use("__file"),
+                    "read",
+                    self.record(entry("offset", self.int_of(0)), entry("len", self.field(self.use("__file"), "len"))),
+                )
             ),
         )
-        return self.module_builder.field(self.module_builder.import_record([entry]), self.module_builder.string(key))
 
     def implement_interface(self, object_builder, interface_reference, *methods):
         staged = []

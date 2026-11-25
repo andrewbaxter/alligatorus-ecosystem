@@ -1124,7 +1124,7 @@ def _setup(builder, target, layout, with_values, out):
         builder.let(
             "owned",
             builder.call(
-                builder.lower(builder.field(builder.use("destructor"), "host_owning")),
+                builder.lower(builder.field(builder.use("destructor"), "h_owning_elems")),
                 builder.record(
                     entry("under", builder.use("raw")),
                     entry(
@@ -1132,6 +1132,13 @@ def _setup(builder, target, layout, with_values, out):
                         builder.stage(builder.call(builder.lower(builder.use("free_table")), builder.use("self"))),
                     ),
                     entry("new", builder.use("new")),
+                    # the table moves (is shared) when its keys and values do
+                    entry(
+                        "elems",
+                        builder.list_new(
+                            eval_type(builder), builder.use("key"), *([builder.use("value")] if with_values else [])
+                        ),
+                    ),
                 ),
             ),
         )

@@ -4,6 +4,8 @@ dialect-specific methods the helpers use: `expr`, `source`, `select_value`, `wri
 `field_modifier`, `migration_version_log`, `operation_<kind>` for the version op kinds). The library module is bound as
 `library`; a table `t` as `table_<t>`, its field `f` as `field_<t>_<f>`, a custom type `c` as `custom_<c>`."""
 
+from ..source_builder import entry
+
 
 def table_variable(table):
     return "table_" + table
@@ -562,3 +564,64 @@ def module(builder, case, library_file, spec):
     for name, ops, query in spec.QUERIES:
         top.append(case.query_case(name, ops, query))
     return top
+
+
+def macro_expr(self, x, base):
+    """The query macro's forms the db cases (sqlite_db_spec.py, pg_db_spec.py) need beyond the dialect's `Case.expr`
+    (`base`, rendering every other form): `("null", "any_null")` (the macro's `null`, of type AnyNull) and `("agg",
+    call, cond or None, [(x, order)...])` (the function call `call` with the aggregate clauses `filter (where cond)`
+    and the in-argument `order by`)."""
+    if x == ("null", "any_null"):
+        builder, module_builder = self.builder, self.module_builder
+        simple = builder.record(
+            entry("custom", builder.option_none(module_builder.types_string())),
+            entry("type", builder.call(self.library("primitives", "any_null"), builder.tuple())),
+        )
+        no = module_builder.as_(builder.boolean(False), module_builder.types_bool())
+        any_null = module_builder.as_(
+            builder.record(entry("arr", no), entry("opt", no), entry("type", simple)), self.library("types", "type")
+        )
+        return builder.call(self.library("expr", "lit_null"), any_null)
+    if x[0] == "agg":
+        builder, module_builder = self.builder, self.module_builder
+        _, call, filter_, order = x
+
+        def c(k):
+            return builder.field(builder.use("call"), k)
+
+        expr_type = self.library("expr", "type")
+        order_by = builder.list_new(
+            self.library("expr", "order_by_type"),
+            *[
+                module_builder.as_(
+                    builder.record(
+                        entry("expr", self.expr(o)),
+                        entry("order", builder.call(self.library("order", od), builder.tuple())),
+                    ),
+                    self.library("expr", "order_by_type"),
+                )
+                for o, od in order
+            ],
+        )
+        changed = module_builder.as_(
+            builder.record(
+                *[entry(k, c(k)) for k in ["func", "args", "compute_type", "distinct"]],
+                entry(
+                    "filter",
+                    (
+                        builder.option_none(expr_type)
+                        if filter_ is None
+                        else builder.option_some(expr_type, self.expr(filter_))
+                    ),
+                ),
+                entry("order_by", order_by),
+            ),
+            self.library("expr", "call_type"),
+        )
+        return builder.match_of(
+            builder.call_method_no_argument(self.expr(call), "view"),
+            "call",
+            builder.module_builder.panic(builder.string_constant("aggregate clauses on a non-call")),
+            ("call", builder.call(self.library("expr", "call"), changed)),
+        )
+    return base(self, x)

@@ -4,10 +4,17 @@ password `secret`), exiting with the number of failed checks: a trusted connecti
 number, a NULL, text) read back as fields, rows and column values, and its tag; a multi-statement query (its last tag,
 no rows); the rows of a query over the table it made; a syntax error thrown as `server` with SQLSTATE 42601, the
 connection usable after it; a multi-statement query of two selects, whose result is the last statement's alone (its
-two fields, its one row of two columns, its tag); closing; a cleartext password connection; a wrong password thrown as
-`server` with SQLSTATE 28P01."""
+two fields, its one row of two columns, its tag); parameterized queries (`query_params`): binary parameters of int4,
+int8, text, bytea, bool and float8 and a NULL read back in binary (their bytes, the fields' type oids and binary
+format), one without parameters, an insert without rows whose parameter types the server infers (oid 0), a parameter
+the server refuses at Bind (SQLSTATE 22P03) and a division by zero at Execute (22012), both thrown as `server`, the
+connection usable after them (another parameterized query, the table holding the inserted row); closing; a cleartext
+password connection; a wrong password thrown as `server` with SQLSTATE 28P01. The checks are built by `checks` over
+a harness (`Blocking` here; postgres_uv_test.atz awaits the same calls as coroutines)."""
 
-from ..llvm.app import AppTest
+import struct
+
+from ..llvm.app import AppTest, bytes_same
 from ..source_builder import entry
 from . import client
 
@@ -25,13 +32,73 @@ TEXTS = [
     ("string_query_4", "selec bogus"),
     ("string_query_5", "select 2"),
     ("string_query_6", "select 1; select 2 as b, 3 as c"),
+    ("s_qp1", "select $1::int4, $2::int8, $3::text, $4::bytea, $5::bool, $6::float8, $7::int4"),
+    ("s_qp2", "select 2::int4"),
+    ("s_qp3", "select 1 / $1::int4"),
+    ("s_qp4", "select $1::int4"),
+    ("s_qp5", "insert into t values ($1, $2)"),
 ]
 SYNTAX_ERROR = "42601"
 INVALID_PASSWORD = "28P01"
+INVALID_BINARY = "22P03"
+DIVISION_BY_ZERO = "22012"
+# type oids (pg_type)
+INT4, INT8, TEXT, BYTEA, BOOL, FLOAT8 = 23, 20, 25, 17, 16, 701
+# the binary parameters of `s_qp1` ((oid, bytes; None a NULL)), which the server sends back as they are
+PARAMS = [
+    (INT4, struct.pack(">i", 42)),
+    (INT8, struct.pack(">q", -2)),
+    (TEXT, "hé".encode()),
+    (BYTEA, b"\0\xff\x01"),
+    (BOOL, b"\x01"),
+    (FLOAT8, struct.pack(">d", 1.5)),
+    (INT4, None),
+]
+# the binary format code (RowDescription's `format`)
+BINARY = 1
+
+
+class Text:
+    """A text argument of a library call: the text dependency `name`."""
+
+    def __init__(self, name):
+        self.name = name
+
+
+class Blocking:
+    """The checks' harness over postgres.atz (an AppTest app): library calls are plain calls, a text argument the
+    byte slice of its constant."""
+
+    def __init__(self, builder, app, check):
+        self.builder = builder
+        self.app = app
+        self.check = check
+        self.lower_use = app.lower_use
+
+    def postgres_field(self, name):
+        return self.builder.lower(self.builder.field(self.builder.use("postgres"), name))
+
+    def loop(self):
+        return self.app.loop()
+
+    def call(self, name, *arguments):
+        builder = self.builder
+        arguments = [
+            (
+                builder.module_builder.as_(
+                    builder.call(self.lower_use(a.name), builder.tuple()), self.postgres_field("bytes_of")
+                )
+                if isinstance(a, Text)
+                else a
+            )
+            for a in arguments
+        ]
+        return builder.call(
+            self.postgres_field(name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
+        )
 
 
 def module(builder):
-    module_builder = builder.module_builder
     app = AppTest(builder)
     for prim in ["u8", "i1"]:
         app.primitive(prim)
@@ -44,9 +111,13 @@ def module(builder):
             ),
         )
     check = app.top_start()
-    top = app.top
-    lowered = app.lower_use
-    top.append(builder.let("postgres_library", builder.import_local("postgres", client.FILE)))
+    pg_let(builder, app.top, client.FILE)
+    return app.finish(checks(builder, Blocking(builder, app, check)))
+
+
+def pg_let(builder, top, file):
+    """The client of the library module `file` (`pg`)."""
+    top.append(builder.let("postgres_library", builder.import_local("postgres", file)))
     top.append(
         builder.let(
             "postgres",
@@ -57,14 +128,15 @@ def module(builder):
         )
     )
 
-    def postgres_field(name):
-        return builder.lower(builder.field(builder.use("postgres"), name))
 
-    def text(name):
-        return module_builder.as_(builder.call(lowered(name), builder.tuple()), postgres_field("bytes_of"))
-
-    def call(name, *arguments):
-        return builder.call(postgres_field(name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
+def checks(builder, h):
+    """The checks (statements) over the harness `h` (`Blocking`, or postgres_uv_test's): `call(name, *args)` a library
+    call, `check(cond)`, `pg(name)` a library member, `lo(name)` a module binding, `loop()`."""
+    module_builder = builder.module_builder
+    lowered = h.lower_use
+    postgres_field = h.postgres_field
+    call = h.call
+    check = h.check
 
     def true():
         return module_builder.as_(builder.boolean(True), lowered("type_i1"))
@@ -76,16 +148,11 @@ def module(builder):
         return module_builder.as_(builder.number(value), lowered("type_u8"))
 
     def same(value, data):
-        """Whether the byte vec expression `value` holds `data` (bytes or text)."""
-        data = data.encode() if isinstance(data, str) else data
-        condition = builder.equal(builder.field(value, "len"), builder.number(len(data)))
-        for i, byte in enumerate(data):
-            condition = builder.if_else(
-                condition,
-                builder.equal(builder.call(builder.field(value, "at"), builder.number(i)), builder.number(byte)),
-                false(),
-            )
-        return condition
+        return bytes_same(builder, lowered, value, data)
+
+    def field(result, i):
+        """Field `i` of the result binding `r` (in place)."""
+        return builder.call(builder.field(builder.field(builder.use(result), "fields"), "at"), builder.number(i))
 
     def column(result, row, i):
         """Column `i` of row `row` of the result binding `result` (a `Column`, in place)."""
@@ -144,7 +211,7 @@ def module(builder):
                                 module_builder.labeled(
                                     "__pop",
                                     builder.foreach(
-                                        app.loop(),
+                                        h.loop(),
                                         "_",
                                         builder.match_of(
                                             builder.call(builder.field(fields, "pop"), builder.tuple()),
@@ -198,24 +265,58 @@ def module(builder):
             None,
         )
 
-    trusted = builder.sequence(
-        builder.let(
-            "connection",
-            call("connect", text("string_path"), text("string_user"), text("string_database"), text("string_empty")),
-        ),
-        builder.let("result_1", call("query", builder.use("connection"), text("string_query_1"))),
-        check(length_is(builder.field(builder.use("result_1"), "fields"), 3)),
-        check(
-            same(
-                builder.field(
-                    builder.call(
-                        builder.field(builder.field(builder.use("result_1"), "fields"), "at"), builder.number(1)
-                    ),
-                    "name",
-                ),
-                "two",
+    def connect(user, password):
+        return call("connect", Text("string_path"), Text(user), Text("string_database"), Text(password))
+
+    def close(c):
+        return call("close", builder.use(c))
+
+    def params(name, values):
+        """Statements binding `<name>_t` to the vec of the parameter type oids and `<name>_p` to the vec of the
+        parameters of `values` ((oid, bytes; None a NULL))."""
+        out = [
+            builder.let(name + "_t", builder.call(postgres_field("oids_new"), builder.tuple())),
+            builder.let(name + "_p", builder.call(postgres_field("columns_new"), builder.tuple())),
+        ]
+        for i, (oid, data) in enumerate(values):
+            out.append(
+                builder.call(
+                    builder.field(builder.use(name + "_t"), "push"),
+                    module_builder.as_(builder.number(oid), lowered("type_i32")),
+                )
             )
-        ),
+            if data is None:
+                out.append(
+                    builder.call(
+                        builder.field(builder.use(name + "_p"), "push"),
+                        builder.call(postgres_field("column_null"), builder.tuple()),
+                    )
+                )
+                continue
+            byte = f"{name}_b{i}"
+            out.append(builder.let(byte, builder.call(postgres_field("buffer_new"), builder.tuple())))
+            out += [builder.call(builder.field(builder.use(byte), "push"), u8(x)) for x in data]
+            out.append(
+                builder.call(
+                    builder.field(builder.use(name + "_p"), "push"),
+                    builder.call(
+                        postgres_field("column_value"), builder.call_method_no_argument(builder.use(byte), "move")
+                    ),
+                )
+            )
+        return out
+
+    def query_params(name, sql):
+        """The parameterized query `sql` (a text name) over the vecs `params(name, ...)` bound."""
+        return call(
+            "query_params", builder.use("connection"), Text(sql), builder.use(name + "_t"), builder.use(name + "_p")
+        )
+
+    trusted = builder.sequence(
+        builder.let("connection", connect("string_user", "string_empty")),
+        builder.let("result_1", call("query", builder.use("connection"), Text("string_query_1"))),
+        check(length_is(builder.field(builder.use("result_1"), "fields"), 3)),
+        check(same(builder.field(field("result_1", 1), "name"), "two")),
         check(length_is(builder.field(builder.use("result_1"), "rows"), 1)),
         check(
             length_is(
@@ -232,37 +333,27 @@ def module(builder):
         check(column_null("result_1", 0, 1)),
         check(column_is("result_1", 0, 2, "hé")),
         check(same(builder.field(builder.use("result_1"), "tag"), "SELECT 1")),
-        builder.let("result_2", call("query", builder.use("connection"), text("string_query_2"))),
+        builder.let("result_2", call("query", builder.use("connection"), Text("string_query_2"))),
         check(same(builder.field(builder.use("result_2"), "tag"), "INSERT 0 2")),
         check(length_is(builder.field(builder.use("result_2"), "fields"), 0)),
         check(length_is(builder.field(builder.use("result_2"), "rows"), 0)),
-        builder.let("result_3", call("query", builder.use("connection"), text("string_query_3"))),
+        builder.let("result_3", call("query", builder.use("connection"), Text("string_query_3"))),
         check(length_is(builder.field(builder.use("result_3"), "rows"), 2)),
         check(column_is("result_3", 1, 0, "2")),
         check(column_is("result_3", 1, 1, "y")),
         *server_error(
             "syntax",
             builder.sequence(
-                builder.let("__result_4", call("query", builder.use("connection"), text("string_query_4")))
+                builder.let("__result_4", call("query", builder.use("connection"), Text("string_query_4")))
             ),
             SYNTAX_ERROR,
         ),
         check(builder.use("syntax")),
-        builder.let("result_5", call("query", builder.use("connection"), text("string_query_5"))),
+        builder.let("result_5", call("query", builder.use("connection"), Text("string_query_5"))),
         check(column_is("result_5", 0, 0, "2")),
-        builder.let("result_7", call("query", builder.use("connection"), text("string_query_6"))),
+        builder.let("result_7", call("query", builder.use("connection"), Text("string_query_6"))),
         check(length_is(builder.field(builder.use("result_7"), "fields"), 2)),
-        check(
-            same(
-                builder.field(
-                    builder.call(
-                        builder.field(builder.field(builder.use("result_7"), "fields"), "at"), builder.number(1)
-                    ),
-                    "name",
-                ),
-                "c",
-            )
-        ),
+        check(same(builder.field(field("result_7", 1), "name"), "connection")),
         check(length_is(builder.field(builder.use("result_7"), "rows"), 1)),
         check(
             length_is(
@@ -278,41 +369,54 @@ def module(builder):
         check(column_is("result_7", 0, 0, "2")),
         check(column_is("result_7", 0, 1, "3")),
         check(same(builder.field(builder.use("result_7"), "tag"), "SELECT 1")),
-        call("close", builder.use("connection")),
+        # the extended query protocol: binary parameters of each type and a NULL, sent back in binary
+        *params("x1", PARAMS),
+        builder.let("rp1", query_params("x1", "s_qp1")),
+        check(length_is(builder.field(builder.use("rp1"), "fields"), len(PARAMS))),
+        check(builder.equal(builder.field(field("rp1", 0), "type_oid"), builder.number(INT4))),
+        check(builder.equal(builder.field(field("rp1", 5), "type_oid"), builder.number(FLOAT8))),
+        check(builder.equal(builder.field(field("rp1", 0), "format"), builder.number(BINARY))),
+        check(length_is(builder.field(builder.use("rp1"), "rows"), 1)),
+        *[check(column_is("rp1", 0, i, data)) for i, (_, data) in enumerate(PARAMS) if data is not None],
+        *[check(column_null("rp1", 0, i)) for i, (_, data) in enumerate(PARAMS) if data is None],
+        check(same(builder.field(builder.use("rp1"), "tag"), "SELECT 1")),
+        # no parameters
+        *params("x2", []),
+        builder.let("rp2", query_params("x2", "s_qp2")),
+        check(length_is(builder.field(builder.use("rp2"), "rows"), 1)),
+        check(column_is("rp2", 0, 0, struct.pack(">i", 2))),
+        # a statement without rows (NoData): its tag; the parameter types left to the server (oid 0)
+        *params("x5", [(0, struct.pack(">i", 3)), (0, b"z")]),
+        builder.let("rp5", query_params("x5", "s_qp5")),
+        check(same(builder.field(builder.use("rp5"), "tag"), "INSERT 0 1")),
+        check(length_is(builder.field(builder.use("rp5"), "fields"), 0)),
+        check(length_is(builder.field(builder.use("rp5"), "rows"), 0)),
+        # a parameter the server refuses at Bind (an int4 of 5 bytes), a failure at Execute: the connection usable
+        *params("x4", [(INT4, b"\0\0\0\0\0")]),
+        *server_error("bind", builder.sequence(builder.let("__rp4", query_params("x4", "s_qp4"))), INVALID_BINARY),
+        check(builder.use("bind")),
+        *params("x3", [(INT4, struct.pack(">i", 0))]),
+        *server_error("execute", builder.sequence(builder.let("__rp3", query_params("x3", "s_qp3"))), DIVISION_BY_ZERO),
+        check(builder.use("execute")),
+        builder.let("rp6", query_params("x2", "s_qp2")),
+        check(column_is("rp6", 0, 0, struct.pack(">i", 2))),
+        builder.let("r8", call("query", builder.use("connection"), Text("string_query_3"))),
+        check(length_is(builder.field(builder.use("r8"), "rows"), 3)),
+        close("connection"),
     )
     password = builder.sequence(
-        builder.let(
-            "connection_password",
-            call(
-                "connect",
-                text("string_path"),
-                text("string_password_user"),
-                text("string_database"),
-                text("string_secret"),
-            ),
-        ),
-        builder.let("result_6", call("query", builder.use("connection_password"), text("string_query_5"))),
+        builder.let("connection_password", connect("string_password_user", "string_secret")),
+        builder.let("result_6", call("query", builder.use("connection_password"), Text("string_query_5"))),
         check(length_is(builder.field(builder.use("result_6"), "rows"), 1)),
-        call("close", builder.use("connection_password")),
+        close("connection_password"),
     )
     wrong = builder.sequence(
         *server_error(
             "password",
-            builder.sequence(
-                builder.let(
-                    "__connection_wrong",
-                    call(
-                        "connect",
-                        text("string_path"),
-                        text("string_password_user"),
-                        text("string_database"),
-                        text("string_wrong"),
-                    ),
-                )
-            ),
+            builder.sequence(builder.let("__connection_wrong", connect("string_password_user", "string_wrong"))),
             INVALID_PASSWORD,
         ),
         check(builder.use("password")),
     )
     # `wrong` is one expected-error try and a check: nothing in it throws past a catch, so it is not guarded
-    return app.finish([guarded(trusted), guarded(password), wrong])
+    return [guarded(trusted), guarded(password), wrong]

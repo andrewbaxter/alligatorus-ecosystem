@@ -190,19 +190,25 @@ def module(builder, mode=APP, instrumented=False):
     top.append(builder.let("type_stream", builder.field(builder.use("executor"), "stream")))
     top.append(builder.let("type_span", builder.field(builder.use("executor"), "span")))
     top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
-    top.append(builder.let("serve_function_type", kit.function_type(["connection", "type_u64"], "type_void")))
+    top.append(builder.let("t_loop", builder.field(builder.use("executor"), "loop")))
+    top.append(builder.let("serve_function_type", kit.function_type(["t_loop", "connection", "type_u64"], "type_void")))
     top.append(
-        builder.let("acceptor_function_type", kit.function_type(["type_stream", "type_i32", "type_u64"], "type_void"))
+        builder.let(
+            "acceptor_function_type", kit.function_type(["t_loop", "type_stream", "type_i32", "type_u64"], "type_void")
+        )
     )
     top.append(
         builder.let(
-            "client_function_type", kit.function_type(["type_i32", "type_u64", "type_u64", "type_u64"], "type_void")
+            "client_function_type",
+            kit.function_type(["t_loop", "type_i32", "type_u64", "type_u64", "type_u64"], "type_void"),
         )
     )
-    top.append(builder.let("stopper_function_type", kit.function_type(["type_i32"], "type_void")))
+    top.append(builder.let("stopper_function_type", kit.function_type(["t_loop", "type_i32"], "type_void")))
     top.append(builder.let("event_type", builder.field(builder.use("executor"), "event")))
     top.append(
-        builder.let("sink_signal_function_type", kit.function_type(["event_type", "type_pointer_u8"], "type_void"))
+        builder.let(
+            "sink_signal_function_type", kit.function_type(["t_loop", "event_type", "type_pointer_u8"], "type_void")
+        )
     )
     for name, text in TEXTS:
         kit.text(top, name, text)
@@ -241,7 +247,7 @@ def module(builder, mode=APP, instrumented=False):
     response = http_glue.response
 
     def now():
-        return io.executor_call("now", builder.tuple())
+        return io.executor_call("now", use("l"))
 
     def fails():
         return kit.at(kit.global_pointer("fails"))
@@ -514,7 +520,9 @@ def module(builder, mode=APP, instrumented=False):
             None,
         ),
     )
-    tasks.coroutine(builder, kit, top, "serve", ["connection", "timeout"], "serve_function_type", serve)
+    tasks.coroutine(
+        builder, kit, top, "serve", ["l", "connection", "timeout"], "serve_function_type", serve, local=True
+    )
 
     # acceptor(listener, port, tmo): `listening on <port>` printed, then a serving task per connection.
     acceptor = builder.sequence(
@@ -524,11 +532,11 @@ def module(builder, mode=APP, instrumented=False):
         http_glue.print_("line"),
         kit.loop(
             "connections",
-            let("tcp_stream", io.executor_call("tcp_new", builder.tuple())),
+            let("tcp_stream", io.executor_call("tcp_new", use("l"))),
             let("status", io.accept(use("listener"), use("tcp_stream"))),
             kit.if_(
                 kit.less(use("status"), builder.number(0)),
-                io.await_operation(io.executor_call("sleep", u64(100))),
+                io.await_operation(io.executor_call("sleep", use("l"), u64(100))),
                 kit.continue_("connections"),
             ),
             # (a connection over a capacity of zero is refused: this server's would be its own bug)
@@ -537,6 +545,8 @@ def module(builder, mode=APP, instrumented=False):
                     builder,
                     kit,
                     "serve",
+                    use("l"),
+                    io.executor_call("loop_clone", use("l")),
                     library_call(
                         "connection_new",
                         builder.call(builder.field(use("tcp_stream"), "move"), builder.tuple()),
@@ -549,7 +559,16 @@ def module(builder, mode=APP, instrumented=False):
             ),
         ),
     )
-    tasks.coroutine(builder, kit, top, "acceptor", ["listener", "port", "timeout"], "acceptor_function_type", acceptor)
+    tasks.coroutine(
+        builder,
+        kit,
+        top,
+        "acceptor",
+        ["l", "listener", "port", "timeout"],
+        "acceptor_function_type",
+        acceptor,
+        local=True,
+    )
 
     # client(port, peer, timeout): the checks over one connection to the server, then one to the peer.
     def header_is(resp, name, value, check_number):
@@ -638,8 +657,10 @@ def module(builder, mode=APP, instrumented=False):
         )
 
     def connected(host):
-        """A new connection to the peer at `bytes_<host>`."""
-        return let("remote", awaited("connect", text_bytes(host), port16("peer"), usize(CAPACITY), use("deadline")))
+        """A new connection to the peer at `b_<host>`."""
+        return let(
+            "remote", awaited("connect", use("l"), text_bytes(host), port16("peer"), usize(CAPACITY), use("deadline"))
+        )
 
     def kind_of():
         """The number of the error `caught`'s kind (`ERROR_KINDS`)."""
@@ -660,7 +681,10 @@ def module(builder, mode=APP, instrumented=False):
         )
 
     client_checks = [
-        let("remote", awaited("connect", text_bytes("localhost"), port16("port"), usize(CAPACITY), use("deadline"))),
+        let(
+            "remote",
+            awaited("connect", use("l"), text_bytes("localhost"), port16("port"), usize(CAPACITY), use("deadline")),
+        ),
         # GET /hello
         exchange(
             request("string_get", "string_hello_path", headers(("string_host", "string_localhost"))),
@@ -898,7 +922,13 @@ def module(builder, mode=APP, instrumented=False):
         let("sink_buffer_pointer", raw_data(use("sink_buffer"))),
         let("sink_event", io.executor_call("event_new", builder.tuple())),
         tasks.spawn(
-            builder, kit, "sink_signal", io.executor_call("event_clone", use("sink_event")), use("sink_buffer_pointer")
+            builder,
+            kit,
+            "sink_signal",
+            use("l"),
+            io.executor_call("loop_clone", use("l")),
+            io.executor_call("event_clone", use("sink_event")),
+            use("sink_buffer_pointer"),
         ),
         sink(34),
         sink(35, ("string_content_length", "string_sink_length")),
@@ -909,7 +939,10 @@ def module(builder, mode=APP, instrumented=False):
         expect_error(
             "io",
             41,
-            let("remote", awaited("connect", text_bytes("loopback"), port16("dead"), usize(CAPACITY), use("deadline"))),
+            let(
+                "remote",
+                awaited("connect", use("l"), text_bytes("loopback"), port16("dead"), usize(CAPACITY), use("deadline")),
+            ),
         ),
         # a name that never resolves (RFC 6761 `.invalid`)
         expect_error(
@@ -917,7 +950,9 @@ def module(builder, mode=APP, instrumented=False):
             42,
             let(
                 "remote",
-                awaited("connect", text_bytes("invalid_host"), port16("port"), usize(CAPACITY), use("deadline")),
+                awaited(
+                    "connect", use("l"), text_bytes("invalid_host"), port16("port"), usize(CAPACITY), use("deadline")
+                ),
             ),
         ),
         # a name holding a NUL is refused by the executor (`uv.e_inval`), not cut short
@@ -928,7 +963,10 @@ def module(builder, mode=APP, instrumented=False):
                 "io",
                 51,
                 let(
-                    "remote", awaited("connect", use("host_with_nul"), port16("port"), usize(CAPACITY), use("deadline"))
+                    "remote",
+                    awaited(
+                        "connect", use("l"), use("host_with_nul"), port16("port"), usize(CAPACITY), use("deadline")
+                    ),
                 ),
             ),
         ),
@@ -936,13 +974,13 @@ def module(builder, mode=APP, instrumented=False):
         expect_error(
             "invalid",
             52,
-            let(
-                "__connection_zero",
-                library_call("connection_new", io.executor_call("tcp_new", builder.tuple()), usize(0)),
-            ),
+            let("__connection_zero", library_call("connection_new", io.executor_call("tcp_new", use("l")), usize(0))),
         ),
         builder.sequence(
-            let("remote", awaited("connect", text_bytes("loopback"), port16("port"), usize(CAPACITY), use("deadline"))),
+            let(
+                "remote",
+                awaited("connect", use("l"), text_bytes("loopback"), port16("port"), usize(CAPACITY), use("deadline")),
+            ),
             # a header value holding CRLF is never written
             expect_error(
                 "invalid",
@@ -1031,7 +1069,14 @@ def module(builder, mode=APP, instrumented=False):
         ),
     )
     tasks.coroutine(
-        builder, kit, top, "sink_signal", ["event", "sink_buffer_pointer"], "sink_signal_function_type", sink_signal
+        builder,
+        kit,
+        top,
+        "sink_signal",
+        ["l", "event", "sink_buffer_pointer"],
+        "sink_signal_function_type",
+        sink_signal,
+        local=True,
     )
 
     client = builder.sequence(
@@ -1052,12 +1097,25 @@ def module(builder, mode=APP, instrumented=False):
         kit.if_(kit.greater(use("peer"), builder.number(0)), guarded(peer_checks, "string_peer_done", 20)),
         guarded(error_checks, "string_errors_done", 40),
     )
-    tasks.coroutine(builder, kit, top, "client", ["port", "peer", "dead", "timeout"], "client_function_type", client)
+    tasks.coroutine(
+        builder,
+        kit,
+        top,
+        "client",
+        ["l", "port", "peer", "dead", "timeout"],
+        "client_function_type",
+        client,
+        local=True,
+    )
 
     stopper = builder.sequence(
-        io.await_operation(io.executor_call("signal", use("signal_number"))), io.executor_call("stop", builder.tuple())
+        io.await_operation(io.executor_call("signal", use("l"), use("signal_number"))),
+        io.executor_call("stop", use("l")),
     )
-    tasks.coroutine(builder, kit, top, "stopper", ["signal_number"], "stopper_function_type", stopper)
+    tasks.coroutine(builder, kit, top, "stopper", ["l", "signal_number"], "stopper_function_type", stopper, local=True)
+
+    def l0():
+        return io.executor_call("loop_clone", use("l0"))
 
     body = tasks.main_body(
         builder,
@@ -1067,7 +1125,9 @@ def module(builder, mode=APP, instrumented=False):
         *http_glue.environment_u64("peer", 0, 0, PORT_MAX, "string_peer_bad"),
         *http_glue.environment_u64("dead", 0, 0, PORT_MAX, "string_dead_bad"),
         *http_glue.environment_u64("timeout", DEFAULT_TIMEOUT_MS, 1, TIMEOUT_MAX_MS, "string_timeout_bad"),
-        let("listener", io.executor_call("tcp_new", builder.tuple())),
+        let("g", io.executor_call("group", i32(1))),
+        let("l0", io.executor_call("loop_at", use("g"), i32(0))),
+        let("listener", io.executor_call("tcp_new", use("l0"))),
         let("loopback", text("string_loopback")),
         let(
             "listen_status",
@@ -1089,6 +1149,8 @@ def module(builder, mode=APP, instrumented=False):
             builder,
             kit,
             "acceptor",
+            use("l0"),
+            l0(),
             builder.call(builder.field(use("listener"), "move"), builder.tuple()),
             use("bound"),
             use("timeout"),
@@ -1096,11 +1158,15 @@ def module(builder, mode=APP, instrumented=False):
         *(
             []
             if instrumented
-            else [tasks.spawn(builder, kit, "client", use("bound"), use("peer"), use("dead"), use("timeout"))]
+            else [
+                tasks.spawn(
+                    builder, kit, "client", use("l0"), l0(), use("bound"), use("peer"), use("dead"), use("timeout")
+                )
+            ]
         ),
-        tasks.spawn(builder, kit, "stopper", kit.lower_field("uv", "sig_term")),
-        tasks.spawn(builder, kit, "stopper", kit.lower_field("uv", "sig_int")),
-        builder.module_builder.return_to("main", io.executor_call("run", builder.tuple())),
+        tasks.spawn(builder, kit, "stopper", use("l0"), l0(), kit.lower_field("uv", "sig_term")),
+        tasks.spawn(builder, kit, "stopper", use("l0"), l0(), kit.lower_field("uv", "sig_int")),
+        builder.module_builder.return_to("main", io.executor_call("run", use("g"))),
     )
     top.append(platform_let(builder))
     top.append(

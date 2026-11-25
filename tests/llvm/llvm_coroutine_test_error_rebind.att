@@ -1,0 +1,4 @@
+{
+  "module": "../../code/llvm/llvm_coroutine_test_error_rebind.atz",
+  "mode": "build_fail"
+}

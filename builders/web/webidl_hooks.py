@@ -302,6 +302,8 @@ def _handle_types(builder, name):
                     builder.call(lower_times(builder, builder.use("release_dependency"), 2), builder.use("self"))
                 ),
             ),
+            # a host object handle: of the browser's one thread
+            entry("elems", builder.list_new(eval_type(builder))),
         ),
     )
 

@@ -1,105 +1,150 @@
-"""executor_uv.atz: a single-threaded executor for llvm coroutines (`llvm.coroutine_function`), the typed layer over
-libuv_1_52.atz (the sys layer: raw pointers, C callbacks), on libuv's default loop.
+"""executor_uv.atz: an executor for llvm coroutines (`llvm.coroutine_function`) over libuv, the typed layer: owned values,
+borrows and the compile-time checks, over executor_uv_core.atz (the scheduler: loops, threads, tasks, operations and
+channel primitives on raw pointers, which imports no safety library; this module is the one place the checks live)
+and libuv_1_52.atz (the sys layer: externs, C callbacks).
+
+Loops and threads: the executor is a value. `group(n)` yields the owned `group` of `n` libuv loops, each on a thread of
+its own (thread-per-core: a task runs on its loop's thread from its spawn to its end, so nothing of a task migrates;
+libuv handles belong to their loop's thread), and nothing is found implicitly: no global, no thread-local.
+`loop_at(ref group, i)` is a `loop` handle (owned, counted on its group: dropping the group while one lives is a bug, a
+trap; `loop_clone(ref loop)` another of the same loop):
+what every spawn names and what a task is given as a parameter (by convention its first, `l`) to make resources and
+operations on. A loop used from a thread that is not its own traps (the core compares thread ids). `run(ref group)`
+(on the thread that made the group) starts the other loops' threads, runs loop 0 on the caller's until the group ends
+and joins them; `stop(ref loop)` stops the loop's group. Dropping the group tears the executor down (`uv_loop_close`
+on every loop, `uv_library_shutdown`: libuv's thread pool joined), so nothing of libuv outlives it; a drop with a loop
+running, a task live or a handle still open (a stream or a signal watch not yet dropped) is a bug (a trap): an app
+drops it once `run` has returned, and what libuv keeps until then is the app's to release
+(platform_linux_heap_check.atz counts it).
 
 Tasks: `task(co)` checks the coroutine `co` (a `coroutine_function` result) can run detached, neither throwing nor
-returning a value (else a compile error at the coroutine), and yields its `spawn`: a function taking a frame by value
-(`co.new(args)`, never resumed) and moving it into a heap task. `run()` resumes ready tasks in FIFO order, each until it
-suspends or completes (its frame is then freed), and when none is ready runs one libuv loop iteration (`uv_run` once: it
-blocks for I/O, timers and signals, whose callbacks wake tasks). It ends when every task has completed (0), when a task
-called `stop()` (0, once the ready tasks have run) or when tasks remain but nothing can wake them (the number of those);
-the tasks still there are then destroyed (their frames' drop glue: what they hold is dropped, so streams close and
+returning a value (else a compile error at the coroutine), that every declared parameter type passes values.atz's
+`detach` walk (nothing in the frame refers to a binding of the spawning function: no borrow, no lifetime level, no loan,
+since the task outlives it) and the `send` walk (the frame may run on another loop's thread: no raw pointer, no
+non-atomic shared value, no owned type not declared `send`), and yields its `spawn(ref loop, frame)`: a function taking
+the address of a frame never resumed (`llvm.addr_of` on `co.new(args)`, a `ptr(frame)`) and moving its bytes (`memcpy`)
+into a heap task of that loop (a frame is never a value: coro.py, the optimizer would unpack it leaf by leaf).
+`task_local(co)` asks `detach` alone: its spawn takes the calling thread's own loop (another's traps), so the frame may
+hold that loop's streams and events. Each loop resumes its ready tasks in FIFO order, each until it suspends or
+completes (its frame is then freed), and when none is ready runs one libuv loop iteration (`uv_run` once: it blocks for
+I/O, timers and signals, whose callbacks wake tasks). The group ends when a task called `stop` (`run` yields 0, once
+each loop's ready tasks have run) or when every loop has nothing ready, nothing pending in libuv and no message from
+another loop in flight (the tasks left wait for what never comes: `run` yields their number; with every task completed,
+0); the tasks still there are then destroyed (their frames' drop glue: what they hold is dropped, so streams close and
 pending operations are cancelled), and `run` returns once libuv is done with what they released. `run` may be called
-again. `teardown()` ends the executor's use in the process: libuv's default loop closed (`uv_loop_close`) and libuv's
-own state released (`uv_library_shutdown`: its thread pool joined), so nothing of libuv outlives it; nothing of the
-executor may be used after it. Called from a task, with tasks spawned and not run, or with a handle still open (a stream
-or a signal watch not yet dropped) it traps. An app calls it once it is done with the executor, before it exits: what
-libuv keeps until it is torn down is the app's to release (platform_linux_heap_check.atz counts it). Before the loop's
-first use, a standard descriptor (0, 1, 2) the process was started without is held by /dev/null opened the other way (fd
-0 write-only, 1 and 2 read-only): its use fails with EBADF as a closed one's does, and no descriptor libuv opens takes
-its number (libuv refuses to close a standard descriptor: the loop's own would trap `teardown`).
+again. `spawn_join(co)` takes a coroutine returning a value (not throwing; its parameters checked as `task`'s, its
+result type passing `detach` and `send`) and yields `{spawn, channel}`: `spawn(ref loop, frame)` (the frame's address,
+as `task`'s) spawns it and yields the receiver of a channel of its result type (`channel`, the record `channel(T)`
+yields for it), which receives the result once the task completes, or closes without one when the task is destroyed
+first. `channel(T)` (a constant element type passing `detach` and `send`) yields `{sender, sender_ref, receiver,
+receiver_ref, pending, received, new, sender_of, sender_clone, send, recv, recv_ready, recv_take}`: `new()` is the owned
+`receiver` (the channel's one receiving end; with no sender alive the channel reads as closed), `sender_of(ref
+receiver)` and `sender_clone(ref sender)` owned `sender`s (any thread's: senders and receivers move to other threads and
+are never shared), `send(ref sender, x)` moves `x` in (0; `uv.e_canceled` once the receiver is gone, `x` dropped),
+`recv(ref loop, ref receiver)` is a pending value (`pending`, a lifetime function's result holding loans on the task's
+loop handle and the receiver) awaited with `recv_ready`/`recv_take` yielding `received`, option_llvm.atz's option of
+`T`: `some(x)` the first element waiting, `none` once every sender is gone and nothing waits; dropping the receiver
+drops what still waits. Shared state between threads is a mutex (mutex_uv.atz) behind an atomic shared pointer
+(shared_atomic_llvm.atz); a mutex guard live across a suspension is refused at compile time (values.atz's `suspend_i`,
+asked by the coroutine lowering at every suspension). Before a group's first use, a standard descriptor (0, 1, 2) the
+process was started without is held by /dev/null opened the other way (fd 0 write-only, 1 and 2 read-only): its use
+fails with EBADF as a closed one's does, and no descriptor libuv opens takes its number (libuv refuses to close a
+standard descriptor: a loop's own would trap the group's drop). Mutable plain globals (`llvm.global_def`) are checked by
+nothing here: they are the unsafe boundary, like the sys layer. The executor's own owned values (`stream`, `file`, `op`,
+the pending values, `event`) are of one loop's thread: none is `send`; a `buf` (a byte vec) is, as every container of
+`send` elements. Every operation names its loop: the resource-free ones take `ref loop` first (`sleep`, `signal`,
+`signal_watch_new`, `tcp_new`, `pipe_new`, `file_new`, `stdout_write`, `fs_open`, `resolve`, `now`; the pending
+`event_wait` and `fs_realpath` too), the others work on a resource that remembers the loop it was made on (a stream's, a
+file's: `stream_loop(ref stream)` is a handle of it, `stream_now(ref stream)` its time).
 
 Waiting: an operation is awaited like a coroutine frame through `llvm.await_function{resume, result}`: the resume is a
-readiness check registering the running task as the one to wake while it is not ready, the result its outcome (an
-i64: negative is a libuv error). Releasing an operation before it completes (dropping it: awaiting does once it is
-done) cancels it: a sleep's or signal's handle closes, a read stops, an accept or event wait stops waiting, an fs
-request is cancelled if the thread pool has not started it; a write or shutdown runs on (the bytes are the
-operation's), and libuv's completion frees what was released. `timeout(operation, milliseconds)` gives an operation a
-deadline: past it the operation is ready with `uv.e_timedout` (awaiting then cancels it); a later `timeout` on the same
-operation replaces the deadline. Operations that refer to nothing the caller holds are owned `operation` values (awaited
-with `operation_ready`/`operation_take`):
-- `sleep(milliseconds)` (0), `signal(signal_number)` (the signal, once delivered: one-shot, the default action is back
-  afterwards);
-- `signal_next(watch)` (the next delivery to a `signal_watch` (`signal_watch_new(signal_number)`, owned: the signal is
-  caught while it lives, deliveries nobody waits for are counted);
+readiness check registering the running task as the one to wake while it is not ready, the result its outcome (an i64:
+negative is a libuv error). Releasing an operation before it completes (dropping it: awaiting does once it is done)
+cancels it: a sleep's or signal's handle closes, a read stops, an accept or event wait stops waiting, an fs request is
+cancelled if the thread pool has not started it; a write or shutdown runs on (the bytes are the operation's), and
+libuv's completion frees what was released. `timeout(operation, milliseconds)` gives an operation a deadline: past it
+the operation is ready with `uv.e_timedout` (awaiting then cancels it); a later `timeout` on the same operation replaces
+the deadline. Operations that refer to nothing the caller holds are owned `operation` values (awaited with
+`operation_ready`/`operation_take`):
+- `sleep(loop, milliseconds)` (0), `signal(loop, signal_number)` (the signal, once delivered: one-shot, the default
+  action is back
+afterwards);
+- `signal_next(watch)` (the next delivery to a `signal_watch` (`signal_watch_new(loop, signal_number)`, owned: the
+  signal is caught while it lives, deliveries nobody waits for are counted);
 - `write(stream, buffer, at, length)` (`length` bytes of the borrowed buffer from `at`, copied, so the buffer is free at
   once), `write_own(stream, buffer, length)` (the owned buffer moves into the write, which drops it once libuv is done:
-  nothing is copied), `write_gather(stream, spans)` (the byte ranges of `spans`, in order, as one write: `spans`
-  is a `spans` slice (slice_llvm.atz, `(ptr, n) as spans_of`) of `span`s, each a slice of u8 (`(ptr, len) as
-  span_of`), views of bytes the caller holds; what the stream takes at once is written straight from them, only the
-  rest copied, so they are free once the call returns), `shutdown(stream)` (the write side, once the pending writes
-  are out); closing the stream
-  completes a pending write with `uv.e_canceled`; `stdout_write(buffer, at, length)` writes to fd 1 (copied; blocking
-  writes on libuv's thread pool, one at a time in the order they were made, so fd 1 keeps its mode and its sharers
-  see whole writes; `uv.e_badf` when fd 1 is closed; `run` returns once the pending ones are out);
-- `fs_open(path, flags, mode)` (`path` a text: a borrowed byte vec, `buffer_ref`, as every text an operation takes; the
+  nothing is copied), `write_gather(stream, spans)` (the byte ranges of `spans`, in order, as one write: `spans` is a
+  `spans` slice (slice_llvm.atz, `(ptr, n) as spans_of`) of `span`s, each a slice of u8 (`(ptr, len) as span_of`), views
+  of bytes the caller holds; what the stream takes at once is written straight from them, only the rest copied, so they
+  are free once the call returns), `shutdown(stream)` (the write side, once the pending writes are out); closing the
+  stream completes a pending write with `uv.e_canceled`; `stdout_write(loop, buffer, at, length)` writes to fd 1
+  (copied; blocking writes on libuv's thread pool, one at a time in the order they were made, so fd 1 keeps its mode and
+  its sharers see whole writes; `uv.e_badf` when fd 1 is closed; `run` returns once the pending ones are out);
+- `fs_open(loop, path, flags, mode)` (`path` a text: a borrowed byte vec, `buffer_ref`, as every text an operation
+  takes;
+the
   executor copies it NUL-terminated for libuv, and one holding a NUL byte is refused with `uv.e_inval`; awaited with
   `fs_open_ready`/`fs_open_take`: an `opened` union, `file` holding the owned file or `error` the status; a result not
   taken closes with the operation), `fs_fstat(file)` (the size of a
   regular file, `uv.e_isdir` for anything else, or the error), `fs_write(file, buffer, at, length, offset)` (copied);
-- `resolve(host, port, milliseconds)` (`uv_getaddrinfo` on the thread pool over the text `host`, a name or a numeric
-  address (a NUL byte in it `uv.e_inval`), and the decimal `port` (u16) as the service, stream sockets of any family,
-  within `milliseconds`; awaited
-  with `resolve_ready`/`resolve_take`: a `resolved` union, `addresses` holding the owned address list or `error` the
-  status, a `uv.e_ai_*` code when the name does not resolve, `uv.e_timedout` past the deadline (released then, the
-  request is cancelled if the thread pool has not started it; a lookup already running finishes and its list is
-  freed); a list not taken is freed with the operation).
+- `resolve(loop, host, port, milliseconds)` (`uv_getaddrinfo` on the thread pool over the text `host`, a name or a
+  numeric address (a NUL byte in it `uv.e_inval`), and the decimal `port` (u16) as the service, stream sockets of any
+  family, within `milliseconds` milliseconds; awaited with `resolve_ready`/`resolve_take`: a `resolved` union,
+  `addresses` holding the owned address list or `error` the status, a `uv.e_ai_*` code when the name does not resolve,
+  `uv.e_timedout` past the deadline (released then, the request is cancelled if the thread pool has not started it; a
+  lookup already running finishes and its list is freed); a list not taken is freed with the operation).
 Operations that use memory or a handle the caller owns are pending values. Each constructor is a lifetime function
 (`lifetimes.call_of`): the resources it is given are borrowed inputs, and the owned pending value it returns holds a
 loan on each (a buffer the operation fills mutably, a stream or event shared) until it is dropped, so the checker
 refuses dropping, moving or reassigning a resource while an operation on it is pending, and any use of a buffer being
-filled; a pending value converts to no type that does not hold its loans, so it never leaves the bindings it
-borrows (bind it where it is made): `read(stream, buffer, at, length)` (into `buffer` from `at`: the byte count,
-`uv.e_eof` at the end),
-`read_within(stream, buffer, at, length, milliseconds)` (with a deadline), `accept(listener, client)` (a connection of
-`listener` accepted into the fresh `client`: 0, or the error), `event_wait(event)` (0, once the event is set;
-`uv.e_busy` while another wait on it is pending), `fs_read(file, buffer, at, length, offset)` (the bytes read, 0 at the
-end), `fs_realpath(path, buffer)` (the canonical form of the text `path` (a NUL byte in it `uv.e_inval`) into `buffer`,
-which must hold it with its NUL: its length, or the error),
-`tcp_connect(stream, addresses, i, milliseconds)` (the fresh TCP `stream` connected to address `i` of `addresses`, an
-index past the list being a bug, within `milliseconds`: 0 once connected, or the error, `uv.e_connrefused` and
-`uv.e_timedout` among them; a failed connect leaves the handle unusable, so the next attempt takes a fresh `tcp_new()`;
-the request runs on when the pending value is released, and closing the stream completes it with `uv.e_canceled`).
-Each is awaited with its `<name>_ready`/`<name>_take`; dropping one releases its operation. A pending fs read fills
-an operation-owned buffer and copies into `buffer` on completion, so a cancelled one that the thread pool had started
-never writes into released memory. A range `at`/`length` past a buffer's end traps (a bug, not an outcome), as does a
-libuv status the executor cannot report (a handle that fails to initialize) and `run()` called from a task.
+filled; a pending value converts to no type that does not hold its loans, so it never leaves the bindings it borrows
+(bind it where it is made): `read(stream, buffer, at, length)` (into `buffer` from `at`: the byte count, `uv.e_eof` at
+the end), `read_within(stream, buffer, at, length, milliseconds)` (with a deadline), `accept(listener, client)` (a
+connection of `listener` accepted into the fresh `client`: 0, or the error), `event_wait(loop, event)` (0, once the
+event is set; `uv.e_busy` while another wait on it is pending), `fs_read(file, buffer, at, length, offset)` (the bytes
+read, 0 at the end), `fs_realpath(loop, path, buffer)` (the canonical form of the text `path` (a NUL byte in it
+`uv.e_inval`) into `buffer`, which must hold it with its NUL: its length, or the error), `tcp_connect(stream, addresses,
+i, milliseconds)` (the fresh TCP `stream` connected to address `i` of `addresses`, an index past the list being a bug,
+within `milliseconds` milliseconds: 0 once connected, or the error, `uv.e_connrefused` and `uv.e_timedout` among them; a
+failed connect leaves the handle unusable, so the next attempt takes a fresh `tcp_new(loop)`; the request runs on when
+the pending value is released, and closing the stream completes it with `uv.e_canceled`)., `pipe_connect(stream, path)`
+(the fresh `pipe_new(loop)` stream connected to the Unix domain socket file at the text `path` (a NUL byte in it, an
+empty path or one too long for `sockaddr_un` `uv.e_inval`, never cut): 0 once connected, or the error, `uv.e_noent` and
+`uv.e_connrefused` among them; no deadline (a local connect completes or fails at once); a failed connect leaves the
+handle unusable, and the request runs on when released, as a TCP connect's). Each is awaited with its
+`<name>_ready`/`<name>_take`; dropping one releases its operation. A pending fs read fills an operation-owned buffer and
+copies into `buffer` on completion, so a cancelled one that the thread pool had started never writes into released
+memory. A range `at`/`length` past a buffer's end traps (a bug, not an outcome), as does a libuv status the executor
+cannot report (a handle that fails to initialize) and `run` called from a task or from a thread other than the group's.
 
 Sizes: every length, offset into a buffer, byte count and index (`at`, `length`, `buffer_new`'s length,
 `addresses_length`, `tcp_connect`'s `i`) is a `usize`; deadlines and times are u64 milliseconds, file offsets i64
 (libuv's `int64_t`) and outcomes i64. `count(outcome)` is an outcome that is a byte count (a read's, a write's, checked
 non-negative first) as a `usize` length: the one conversion from the signed outcome (a negative one traps).
 
-Owned values (destructor.atz): `stream` (`tcp_new()`, `pipe_new()`; set up by `tcp_listen(stream, host, port,
-backlog)` (`host` a text, an IPv4 address, a NUL byte in it `uv.e_inval`; `port` a u16) and `pipe_open(stream,
-descriptor)`, each a libuv status; dropping one closes it, its memory freed once libuv has
-closed the handle; `tcp_port(stream)` is the port a bound or connected TCP stream has, or the error), `file`
-(dropping one closes the descriptor, after the last fs operation still using it, so a descriptor is never reused
-under one), `buffer` (vec_llvm.atz's byte vec, `vec(u8)`: `buffer_new(length)` is one of `length` zero bytes; its own
-`len`, `at(i)`, `data` and growth are the vec's) and `addresses` (what `resolve` yields, an `addrinfo` list freed when
-dropped; `addresses_length(addresses)` counts its addresses); operations take them as borrows (`stream_ref`, `file_ref`,
+Owned values (destructor.atz): `stream` (`tcp_new(loop)`, `pipe_new(loop)`; set up by `tcp_listen(stream, host, port,
+backlog)` (`host` a text, an IPv4 address, a NUL byte in it `uv.e_inval`; `port` a u16; `tcp_listen_flags` takes the
+`uv_tcp_bind` flags too: `uv.tcp_reuseport` lets every loop bind its own listener to one port) and `pipe_open(stream,
+descriptor)`, each a libuv status; dropping one closes it, its memory freed once libuv has closed the handle;
+`tcp_port(stream)` is the port a bound or connected TCP stream has, or the error), `file` (dropping one closes the
+descriptor, after the last fs operation still using it, so a descriptor is never reused under one), `buffer`
+(vec_llvm.atz's byte vec, `vec(u8)`: `buffer_new(len)` is one of `len` zero bytes; its own `len`, `at(i)`, `data` and
+growth are the vec's) and `addresses` (what `resolve` yields, an `addrinfo` list freed when dropped;
+`addresses_length(addresses)` counts its addresses); operations take them as borrows (`stream_ref`, `file_ref`,
 `buffer_ref` (`buffer_mut` for the pending ones filling it), `addresses_ref`); `file_descriptor(file)` is a file's
 descriptor. An `event` (shared_llvm.atz's shared record: `event_new()`, and `event_clone(event)` another owner of the
 same event for another task; the event goes with its last owner) is an auto-reset flag: `event_set(event)` completes the
 pending `event_wait` or, with none, the next one. One read per stream and one accept per listener are pending at a time
-(another is `uv.e_busy`). A listener error with no accept pending is reported by the next accept, once. `now()` is the
-loop's time in milliseconds (for deadlines).
+(another is `uv.e_busy`). A listener error with no accept pending is reported by the next accept, once. `now(loop)` is
+the loop's time in milliseconds (for deadlines).
 """
 
-from ..llvm.kit import Kit
+from ..llvm.kit import Kit, co_record_t
 from ..source_builder import entry
 from ..core import values
 from ..memory import box, destructor
 from ..collections import vec
+from . import executor_core
 from .libuv import SOCKADDR_STORAGE
 from .. import target_builder
 from ..target_builder import errors_type, loc_type, module_fail
@@ -107,54 +152,7 @@ from ..target_builder import errors_type, loc_type, module_fail
 FILE = "executor_uv.atz"
 # the decimal digits of a port (a u16) and the NUL after them: `resolve`'s service text
 SERVICE_LENGTH = 6
-# fcntl's F_GETFD and open's flags (Linux)
-F_GETFD = 1
-O_RDONLY = 0
-O_WRONLY = 1
 
-_TASK = [
-    ("resume", "type_pointer_void"),
-    ("destroy", "type_pointer_void"),
-    ("frame", "type_pointer_void"),
-    ("next", "type_pointer_void"),
-    ("all_next", "type_pointer_void"),
-    ("all_previous", "type_pointer_void"),
-    ("queued", "type_i32"),
-]
-_STATE = [
-    ("head", "type_pointer_void"),
-    ("tail", "type_pointer_void"),
-    ("all", "type_pointer_void"),
-    ("current", "type_pointer_void"),
-    ("out_head", "type_pointer_void"),
-    ("out_tail", "type_pointer_void"),
-    ("out_current", "type_pointer_void"),
-    ("out_callback", "type_pointer_void"),
-    ("running", "type_i32"),
-    ("live", "type_i32"),
-    ("stop", "type_i32"),
-    ("stopping", "type_i32"),
-    ("detached", "type_i32"),
-    ("stdio_held", "type_i32"),
-]
-_OPERATION = [
-    ("task", "type_pointer_void"),
-    ("request", "type_pointer_void"),
-    ("auxiliary", "type_pointer_void"),
-    ("data", "type_pointer_void"),
-    ("target", "type_pointer_void"),
-    ("cancel", "type_pointer_void"),
-    ("context", "type_pointer_void"),
-    ("timer", "type_pointer_void"),
-    ("next", "type_pointer_void"),
-    ("data_drop", "type_pointer_void"),
-    ("capacity", "type_usize"),
-    ("offset", "type_usize"),
-    ("done", "type_i32"),
-    ("abandoned", "type_i32"),
-    ("timed", "type_i32"),
-    ("result", "type_i64"),
-]
 _STREAM = [
     ("handle", "type_pointer_void"),
     ("read_operation", "type_pointer_void"),
@@ -163,15 +161,17 @@ _STREAM = [
     ("accept_operation", "type_pointer_void"),
     ("connections", "type_i32"),
     ("listen_status", "type_i32"),
+    ("loop", "type_pointer_void"),
 ]
 _EVENT = [("flag", "type_i32"), ("operation", "type_pointer_void")]
-_FILE = [("descriptor", "type_i32"), ("operations", "type_i32"), ("closing", "type_i32")]
+_FILE = [("descriptor", "type_i32"), ("operations", "type_i32"), ("closing", "type_i32"), ("loop", "type_pointer_void")]
 _WATCH = [
     ("handle", "type_pointer_void"),
     ("operation", "type_pointer_void"),
     ("count", "type_i32"),
     ("signal_number", "type_i32"),
     ("status", "type_i32"),
+    ("loop", "type_pointer_void"),
 ]
 
 
@@ -212,7 +212,8 @@ PENDING_FUNCTIONS = [
             ("milliseconds", "type_u64"),
         ],
         [("stream", "stream"), ("buffer", "buffer")],
-        lambda kit, use: kit.call(
+        lambda kit, use: kit.library_call(
+            "core",
             "executor_operation_arm",
             kit.call(
                 "executor_read_start", use("stream"), _span(kit, use("buffer"), use("at"), use("length")), use("length")
@@ -222,9 +223,9 @@ PENDING_FUNCTIONS = [
     ),
     (
         "event_wait",
+        [("lr", "loop"), ("event", "event")],
         [("event", "event")],
-        [("event", "event")],
-        lambda kit, use: kit.call("executor_event_wait_start", use("event")),
+        lambda kit, use: kit.call("executor_event_wait_start", use("lr"), use("event")),
     ),
     (
         "accept",
@@ -252,10 +253,11 @@ PENDING_FUNCTIONS = [
     ),
     (
         "fs_realpath",
-        [("path", "text"), ("buffer", "buffer")],
+        [("lr", "loop"), ("path", "text"), ("buffer", "buffer")],
         [("buffer", "buffer")],
         lambda kit, use: kit.call(
             "executor_fs_realpath_start",
+            use("lr"),
             use("path_in"),
             _buffer_data(kit, use("buffer")),
             _buffer_length(kit, use("buffer")),
@@ -265,7 +267,8 @@ PENDING_FUNCTIONS = [
         "tcp_connect",
         [("stream", "stream"), ("addresses", "addresses"), ("i", "type_usize"), ("milliseconds", "type_u64")],
         [("stream", "stream"), ("addresses", "addresses")],
-        lambda kit, use: kit.call(
+        lambda kit, use: kit.library_call(
+            "core",
             "executor_operation_arm",
             kit.call(
                 "executor_connect_start", use("stream"), kit.call("executor_address_at", use("addresses"), use("i"))
@@ -273,13 +276,32 @@ PENDING_FUNCTIONS = [
             use("milliseconds"),
         ),
     ),
+    (
+        "pipe_connect",
+        [("stream", "stream"), ("path", "text")],
+        [("stream", "stream")],
+        lambda kit, use: kit.call("ex_pipe_connect_start", use("stream"), use("path_in")),
+    ),
 ]
 
-# (export, module-level binding): what the module yields besides `task`.
+# What `channel(T)` yields: the types (the owned sender and receiver handles and their borrows, the owned pending
+# receive, the received option) and the functions.
+CHAN_TYPES = ["sender", "sender_ref", "receiver", "receiver_ref", "pending", "received"]
+CHAN_FNS = ["new", "sender_of", "sender_clone", "send", "recv", "recv_ready", "recv_take"]
+# (export, module-level binding): what the module yields besides the spawns and `channel`.
 EXPORTS = [
-    ("run", "executor_run"),
-    ("stop", "executor_stop"),
-    ("teardown", "executor_teardown"),
+    ("group", "ex_group_make"),
+    ("group_type", "group_t"),
+    ("group_ref", "group_ref"),
+    ("run", "ex_run_group"),
+    ("stop", "ex_stop_loop"),
+    ("loop_at", "ex_loop_at_group"),
+    ("loop_clone", "ex_loop_clone"),
+    ("loop", "loop_t"),
+    ("loop_ref", "loop_ref"),
+    ("now", "ex_now_loop"),
+    ("stream_loop", "ex_stream_loop"),
+    ("stream_now", "ex_stream_now"),
     ("timeout", "executor_timeout"),
     ("signal_watch_new", "executor_signal_watch_new"),
     ("signal_next", "executor_signal_next"),
@@ -289,7 +311,6 @@ EXPORTS = [
     ("file_descriptor", "executor_file_descriptor"),
     ("operation_ready", "executor_operation_ready"),
     ("operation_take", "executor_operation_take_ref"),
-    ("now", "executor_now"),
     ("count", "executor_count"),
     ("sleep", "executor_sleep"),
     ("signal", "executor_signal"),
@@ -298,6 +319,7 @@ EXPORTS = [
     ("event_set", "executor_event_set"),
     ("tcp_new", "executor_tcp_new"),
     ("tcp_listen", "executor_tcp_listen"),
+    ("tcp_listen_flags", "ex_tcp_listen_flags"),
     ("pipe_new", "executor_pipe_new"),
     ("pipe_open", "executor_pipe_open"),
     ("buffer_new", "executor_buffer_new"),
@@ -342,8 +364,8 @@ def module(builder):
     top = []
     kit.bind(top)
     top.append(builder.let("uv", builder.import_local("uv", "libuv_1_52.atz")))
+    top.append(builder.let("core", builder.import_local("executor_core", executor_core.FILE)))
     top.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
-    top.append(builder.let("libc_linux", builder.import_local("libc_linux", "libc_linux.atz")))
     top.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
     top.append(builder.let("vec", builder.import_local("vec", vec.FILE_SYS)))
     top.append(builder.let("vec_data_key", builder.field(builder.use("vec"), "data_key")))
@@ -375,14 +397,16 @@ def module(builder):
             ),
         )
     )
-    for name, fields in [
-        ("task", _TASK),
-        ("executor", _STATE),
-        ("op", _OPERATION),
-        ("stream", _STREAM),
-        ("file", _FILE),
-        ("watch", _WATCH),
-    ]:
+    top.append(
+        builder.let(
+            "type_sockname",
+            kit.struct_type("ex.sockname", [("len", "type_i32"), ("socket_address", "type_socket_address_block")]),
+        )
+    )
+    # the scheduler's structs and callback types are the core's (shared with it: a typed value is cast to them)
+    for name in executor_core.TYPE_EXPORTS:
+        top.append(builder.let(name, builder.field(builder.use("core"), name)))
+    for name, fields in [("stream", _STREAM), ("file", _FILE), ("watch", _WATCH)]:
         top.append(builder.let("type_" + name, kit.struct_type("uv_executor." + name, fields)))
         top.append(builder.let("type_pointer_" + name, kit.pointer_type("type_" + name)))
     # buffers: byte vecs (their handle and adopting types for the operations holding one)
@@ -433,12 +457,6 @@ def module(builder):
             ),
         )
     )
-    top.append(builder.let("resume_function_type", kit.function_type(["type_pointer_void"], "type_i1")))
-    top.append(builder.let("destroy_function_type", kit.function_type(["type_pointer_void"], "type_void")))
-    top.append(builder.let("cancel_function_type", kit.function_type(["type_pointer_op"], "type_void")))
-    top.append(builder.let("data_drop_function_type", kit.function_type(["type_pointer_void"], "type_void")))
-    kit.global_zeroed(top, "executor_state", "type_executor")
-    top.append(builder.let("type_pointer_i32", kit.pointer_type("type_i32")))
     kit.text(top, "string_port_format", "%d")
 
     use = builder.use
@@ -454,11 +472,17 @@ def module(builder):
     def uv_constant(name):
         return kit.lower_field("uv", name)
 
-    def state(name):
-        return kit.field(kit.global_pointer("executor_state"), name)
+    def lp(pointer):
+        """A loop pointer (`t_pv` stored in a resource) as the core's loop struct pointer."""
+        return kit.cast(pointer, "t_p_loop")
 
-    def task(task_pointer, name):
-        return kit.field(kit.cast(task_pointer, "type_pointer_task"), name)
+    def detached(l, by):
+        """The loop `l`'s count of handles closing, changed by `by`."""
+        return increment(kit.field(l, "detached"), by)
+
+    def uvl(l):
+        """The libuv loop of the core loop `l`."""
+        return call("ex_loop_uv", l)
 
     operation_field = kit.field
     stream = kit.field
@@ -498,9 +522,6 @@ def module(builder):
     def free(pointer):
         return libc_call("free", pointer)
 
-    def loop():
-        return call("executor_loop")
-
     def i32(value):
         return kit.number(value, "type_i32")
 
@@ -511,6 +532,13 @@ def module(builder):
         return builder.module_builder.as_(builder.boolean(False), kit.lower_use("type_i1"))
 
     def call(function, *arguments):
+        """A call of the module's dependency `f`, or of the core's when it is one of its exports."""
+        if function in executor_core.FN_EXPORTS:
+            return (
+                kit.library_call("core", function, *arguments)
+                if arguments
+                else kit.library_call("core", function, builder.tuple())
+            )
         return kit.call(function, *arguments) if arguments else kit.call(function, builder.tuple())
 
     def increment(place, by):
@@ -518,37 +546,6 @@ def module(builder):
 
     def not_null(pointer):
         return builder.not_(kit.is_null(pointer))
-
-    # libuv's loop on first use, the standard descriptors held first: one the process was started without is
-    # /dev/null opened the other way (fd 0 write-only, 1 and 2 read-only), so its use still fails with EBADF as a
-    # closed one's does, and no descriptor libuv or the app opens takes its number (libuv refuses to close one)
-    kit.text(top, "string_dev_null", "/dev/null")
-    kit.dependency(
-        top,
-        "executor_loop",
-        [],
-        [],
-        "type_pointer_void",
-        kit.if_(
-            kit.equal(state("stdio_held"), builder.number(0)),
-            kit.set(state("stdio_held"), i32(1)),
-            *[
-                kit.if_(
-                    kit.less(kit.library_call("libc_linux", "fcntl", i32(fd), i32(F_GETFD)), builder.number(0)),
-                    kit.if_(
-                        kit.not_equal(
-                            libc_call("open", kit.c_string("string_dev_null"), i32(O_WRONLY if fd == 0 else O_RDONLY)),
-                            builder.number(fd),
-                        ),
-                        trap(),
-                    ),
-                )
-                for fd in range(3)
-            ],
-        ),
-        kit.return_(uv_call("uv_default_loop", builder.tuple())),
-    )
-    kit.dependency(top, "executor_now", [], [], "type_u64", kit.return_(uv_call("uv_now", loop())))
 
     # --- owned types ---
     def owned(name, under, destroy):
@@ -565,236 +562,65 @@ def module(builder):
         top.append(builder.let("own_" + name, builder.field(builder.use(name + "_destructor"), "own")))
         top.append(builder.let(name + "_ref", builder.field(builder.use(name + "_destructor"), "ref")))
 
-    # --- tasks ---
-    kit.dependency(
-        top,
-        "executor_wake",
-        ["task"],
-        ["type_pointer_void"],
-        "type_void",
-        kit.if_(kit.is_null(use("task")), kit.return_()),
-        # Tasks being destroyed are not run again.
-        kit.if_(kit.not_equal(state("stopping"), builder.number(0)), kit.return_()),
-        kit.if_(kit.not_equal(task(use("task"), "queued"), builder.number(0)), kit.return_()),
-        kit.set(task(use("task"), "queued"), i32(1)),
-        kit.set(task(use("task"), "next"), kit.null()),
-        kit.if_else(
-            kit.is_null(state("tail")),
-            kit.set(state("head"), use("task")),
-            kit.set(task(state("tail"), "next"), use("task")),
-        ),
-        kit.set(state("tail"), use("task")),
-    )
-    kit.dependency(
-        top,
-        "executor_spawn",
-        ["frame", "resume", "destroy"],
-        ["type_pointer_void", "type_pointer_void", "type_pointer_void"],
-        "type_void",
-        let("task", allocate(size_of("type_pointer_task"))),
-        kit.set(task(use("task"), "resume"), use("resume")),
-        kit.set(task(use("task"), "destroy"), use("destroy")),
-        kit.set(task(use("task"), "frame"), use("frame")),
-        kit.set(task(use("task"), "next"), kit.null()),
-        kit.set(task(use("task"), "queued"), i32(0)),
-        kit.set(task(use("task"), "all_previous"), kit.null()),
-        kit.set(task(use("task"), "all_next"), state("all")),
-        kit.if_(not_null(state("all")), kit.set(task(state("all"), "all_previous"), use("task"))),
-        kit.set(state("all"), use("task")),
-        increment(state("live"), 1),
-        call("executor_wake", use("task")),
-    )
-    kit.dependency(
-        top,
-        "executor_task_end",
-        ["task"],
-        ["type_pointer_void"],
-        "type_void",
-        let("next", task(use("task"), "all_next")),
-        let("previous", task(use("task"), "all_previous")),
-        kit.if_(not_null(use("next")), kit.set(task(use("next"), "all_previous"), use("previous"))),
-        kit.if_else(
-            not_null(use("previous")),
-            kit.set(task(use("previous"), "all_next"), use("next")),
-            kit.set(state("all"), use("next")),
-        ),
-        free(task(use("task"), "frame")),
-        free(use("task")),
-        increment(state("live"), -1),
-    )
-    kit.dependency(top, "executor_stop", [], [], "type_void", kit.set(state("stop"), i32(1)))
-
-    # --- operations ---
-    kit.dependency(
-        top,
-        "executor_operation_new",
-        ["request_size"],
-        ["type_usize"],
-        "type_pointer_op",
-        let("operation", as_op(allocate(size_of("type_pointer_op")))),
-        kit.set(operation_field(use("operation"), "task"), kit.null()),
-        kit.set(operation_field(use("operation"), "request"), allocate(use("request_size"))),
-        kit.set(operation_field(use("operation"), "auxiliary"), kit.null()),
-        kit.set(operation_field(use("operation"), "data"), kit.null()),
-        kit.set(operation_field(use("operation"), "target"), kit.null()),
-        kit.set(operation_field(use("operation"), "cancel"), kit.null()),
-        kit.set(operation_field(use("operation"), "context"), kit.null()),
-        kit.set(operation_field(use("operation"), "timer"), kit.null()),
-        kit.set(operation_field(use("operation"), "next"), kit.null()),
-        kit.set(operation_field(use("operation"), "data_drop"), kit.null()),
-        kit.set(operation_field(use("operation"), "capacity"), kit.number(0, "type_usize")),
-        kit.set(operation_field(use("operation"), "offset"), kit.number(0, "type_usize")),
-        kit.set(operation_field(use("operation"), "done"), i32(0)),
-        kit.set(operation_field(use("operation"), "abandoned"), i32(0)),
-        kit.set(operation_field(use("operation"), "timed"), i32(0)),
-        kit.set(operation_field(use("operation"), "result"), kit.number(0, "type_i64")),
-        kit.return_(use("operation")),
-    )
-    kit.dependency(
-        top,
-        "executor_operation_free",
-        ["operation"],
-        ["type_pointer_op"],
-        "type_void",
-        free(operation_field(use("operation"), "request")),
-        kit.if_(
-            not_null(operation_field(use("operation"), "auxiliary")),
-            free(operation_field(use("operation"), "auxiliary")),
-        ),
-        # `data` is the operation's: plain bytes, or an owned value it drops through `data_drop`
-        kit.if_else(
-            kit.is_null(operation_field(use("operation"), "data_drop")),
-            kit.if_(
-                not_null(operation_field(use("operation"), "data")), free(operation_field(use("operation"), "data"))
-            ),
+    # the group: owned, torn down when dropped (after `run`: with a task live, a loop running or a loop handle still
+    # held, a bug); the loop handle: a pointer to a loop of the group, any thread's to hold (a loop used from a thread
+    # other than its own traps in the core), counted on the group while it lives
+    owned("group", "t_p_group", call("executor_teardown", use("self")))
+    top.append(
+        builder.let(
+            "loop_r",
             builder.call(
-                kit.function_of(operation_field(use("operation"), "data_drop"), "data_drop_function_type"),
-                operation_field(use("operation"), "data"),
+                builder.field(builder.use("destructor"), "type_thread"),
+                builder.record(
+                    entry("under", builder.use("t_p_loop")),
+                    entry("destroy", builder.stage(call("ex_loop_release", use("self")))),
+                    entry("send", builder.boolean(True)),
+                    entry("sync", builder.boolean(True)),
+                ),
             ),
-        ),
-        free(kit.cast(use("operation"), "type_pointer_void")),
+        )
     )
+    for name, part in [("loop_t", "type"), ("own_loop", "own"), ("loop_ref", "ref")]:
+        top.append(builder.let(name, builder.field(builder.use("loop_r"), part)))
+
+    def as_loop(l):
+        """A fresh handle of the loop `l` (a statement list: counted, then the owned value)."""
+        return sequence(call("ex_loop_hold", l), kit.return_(builder.module_builder.as_(l, kit.lower_use("own_loop"))))
+
     kit.dependency(
         top,
-        "executor_timer_closed",
-        ["handle"],
-        ["type_pointer_void"],
+        "ex_group_make",
+        ["n"],
+        ["type_i32"],
+        "group_t",
+        kit.return_(builder.module_builder.as_(call("ex_group_new", use("n")), kit.lower_use("own_group"))),
+    )
+    kit.dependency(
+        top, "ex_run_group", ["gr"], ["group_ref"], "type_i32", kit.return_(call("executor_run", raw(use("gr"))))
+    )
+    # stopping names a loop: the group is its (a task holds loop handles, never the group)
+    kit.dependency(
+        top,
+        "ex_stop_loop",
+        ["lr"],
+        ["loop_ref"],
         "type_void",
-        free(use("handle")),
-        increment(state("detached"), -1),
+        call("executor_stop", kit.cast(kit.field(raw(use("lr")), "group"), "t_p_group")),
+    )
+    kit.dependency(
+        top, "ex_loop_clone", ["lr"], ["loop_ref"], "loop_t", let("listener", raw(use("lr"))), as_loop(use("listener"))
     )
     kit.dependency(
         top,
-        "executor_operation_disarm",
-        ["operation"],
-        ["type_pointer_op"],
-        "type_void",
-        let("timer", operation_field(use("operation"), "timer")),
-        kit.if_(kit.is_null(use("timer")), kit.return_()),
-        kit.set(operation_field(use("operation"), "timer"), kit.null()),
-        increment(state("detached"), 1),
-        uv_call("uv_close", use("timer"), kit.function_pointer("executor_timer_closed")),
+        "ex_loop_at_group",
+        ["gr", "i"],
+        ["group_ref", "type_i32"],
+        "loop_t",
+        let("listener", call("ex_loop_at", raw(use("gr")), use("i"))),
+        as_loop(use("listener")),
     )
     kit.dependency(
-        top,
-        "executor_operation_finish",
-        ["operation", "result"],
-        ["type_pointer_op", "type_i64"],
-        "type_void",
-        call("executor_operation_disarm", use("operation")),
-        # Released by its owner while pending: nobody waits, the operation goes once libuv is done with it.
-        kit.if_(
-            kit.not_equal(operation_field(use("operation"), "abandoned"), builder.number(0)),
-            increment(state("detached"), -1),
-            call("executor_operation_free", use("operation")),
-            kit.return_(),
-        ),
-        kit.set(operation_field(use("operation"), "result"), use("result")),
-        kit.set(operation_field(use("operation"), "done"), i32(1)),
-        call("executor_wake", operation_field(use("operation"), "task")),
-    )
-    kit.dependency(
-        top,
-        "executor_operation_done",
-        ["operation"],
-        ["type_pointer_op"],
-        "type_i1",
-        kit.if_(kit.not_equal(operation_field(use("operation"), "done"), builder.number(0)), kit.return_(true())),
-        kit.if_(kit.not_equal(operation_field(use("operation"), "timed"), builder.number(0)), kit.return_(true())),
-        kit.set(operation_field(use("operation"), "task"), state("current")),
-        kit.return_(false()),
-    )
-    kit.dependency(
-        top,
-        "executor_operation_take",
-        ["operation"],
-        ["type_pointer_op"],
-        "type_i64",
-        kit.if_(
-            kit.not_equal(operation_field(use("operation"), "done"), builder.number(0)),
-            kit.return_(operation_field(use("operation"), "result")),
-        ),
-        kit.return_(kit.numeric_cast(uv_constant("e_timedout"), "type_i64")),
-    )
-    # The deadline of an operation: past `milliseconds` it is ready, its outcome `uv.e_timedout`, and releasing it (as
-    # awaiting does) cancels what is still running.
-    kit.dependency(
-        top,
-        "executor_on_operation_timer",
-        ["handle"],
-        ["type_pointer_void"],
-        "type_void",
-        let("operation", as_op(uv_call("uv_handle_get_data", use("handle")))),
-        call("executor_operation_disarm", use("operation")),
-        kit.set(operation_field(use("operation"), "timed"), i32(1)),
-        call("executor_wake", operation_field(use("operation"), "task")),
-    )
-    kit.dependency(
-        top,
-        "executor_operation_arm",
-        ["operation", "milliseconds"],
-        ["type_pointer_op", "type_u64"],
-        "type_pointer_op",
-        kit.if_(
-            kit.not_equal(operation_field(use("operation"), "done"), builder.number(0)), kit.return_(use("operation"))
-        ),
-        # a deadline already set is replaced
-        call("executor_operation_disarm", use("operation")),
-        let("handle", allocate(uv_call("uv_handle_size", uv_constant("handle_timer")))),
-        checked(uv_call("uv_timer_init", loop(), use("handle"))),
-        uv_call("uv_handle_set_data", use("handle"), kit.cast(use("operation"), "type_pointer_void")),
-        kit.set(operation_field(use("operation"), "timer"), use("handle")),
-        checked(
-            uv_call(
-                "uv_timer_start",
-                use("handle"),
-                kit.function_pointer("executor_on_operation_timer"),
-                use("milliseconds"),
-                kit.number(0, "type_u64"),
-            )
-        ),
-        kit.return_(use("operation")),
-    )
-    kit.dependency(
-        top,
-        "executor_operation_release",
-        ["operation"],
-        ["type_pointer_op"],
-        "type_void",
-        call("executor_operation_disarm", use("operation")),
-        kit.if_(
-            kit.not_equal(operation_field(use("operation"), "done"), builder.number(0)),
-            call("executor_operation_free", use("operation")),
-            kit.return_(),
-        ),
-        kit.set(operation_field(use("operation"), "abandoned"), i32(1)),
-        increment(state("detached"), 1),
-        let("cancel", operation_field(use("operation"), "cancel")),
-        kit.if_(
-            not_null(use("cancel")),
-            kit.set(operation_field(use("operation"), "cancel"), kit.null()),
-            builder.call(kit.function_of(use("cancel"), "cancel_function_type"), use("operation")),
-        ),
+        top, "ex_now_loop", ["lr"], ["loop_ref"], "type_u64", kit.return_(call("executor_now", raw(use("lr"))))
     )
     owned("operation", "type_pointer_op", call("executor_operation_release", use("self")))
     kit.dependency(
@@ -975,10 +801,14 @@ def module(builder):
         kit.dependency(
             top,
             name,
-            parameters,
-            parameter_types,
+            ["lr"] + parameters,
+            ["loop_ref"] + parameter_types,
             "operation_type",
-            let("operation", call("executor_operation_new", uv_call("uv_handle_size", uv_constant(kind)))),
+            let("listener", raw(use("lr"))),
+            let(
+                "operation",
+                call("executor_operation_new", use("listener"), uv_call("uv_handle_size", uv_constant(kind))),
+            ),
             let("handle", operation_field(use("operation"), "request")),
             # a handle that does not initialize (a signal's pipe: no descriptor) never starts: the operation fails
             # at once, its memory the operation's
@@ -1006,7 +836,7 @@ def module(builder):
         ["milliseconds"],
         ["type_u64"],
         "handle_timer",
-        lambda handle: uv_call("uv_timer_init", loop(), handle),
+        lambda handle: uv_call("uv_timer_init", uvl(use("listener")), handle),
         lambda handle: uv_call(
             "uv_timer_start",
             handle,
@@ -1021,7 +851,7 @@ def module(builder):
         ["signal_number"],
         ["type_i32"],
         "handle_signal",
-        lambda handle: uv_call("uv_signal_init", loop(), handle),
+        lambda handle: uv_call("uv_signal_init", uvl(use("listener")), handle),
         lambda handle: uv_call(
             "uv_signal_start_oneshot", handle, kit.function_pointer("executor_on_signal"), use("signal_number")
         ),
@@ -1086,10 +916,10 @@ def module(builder):
     kit.dependency(
         top,
         "executor_event_wait_start",
-        ["handle"],
-        ["event_raw"],
+        ["listener", "handle"],
+        ["t_p_loop", "event_raw"],
         "type_pointer_op",
-        let("operation", call("executor_operation_new", kit.number(0, "type_usize"))),
+        let("operation", call("executor_operation_new", use("listener"), kit.number(0, "type_usize"))),
         kit.if_(
             not_null(event_field(use("handle"), "operation")),
             finish(use("operation"), uv_constant("e_busy")),
@@ -1117,9 +947,10 @@ def module(builder):
         ["handle"],
         ["type_pointer_void"],
         "type_void",
-        free(uv_call("uv_handle_get_data", use("handle"))),
+        let("watch", as_watch(uv_call("uv_handle_get_data", use("handle")))),
+        detached(lp(watch(use("watch"), "loop")), -1),
+        free(kit.cast(use("watch"), "type_pointer_void")),
         free(use("handle")),
-        increment(state("detached"), -1),
     )
     kit.dependency(
         top,
@@ -1139,7 +970,7 @@ def module(builder):
             free(kit.cast(use("watch"), "type_pointer_void")),
             kit.return_(),
         ),
-        increment(state("detached"), 1),
+        detached(lp(watch(use("watch"), "loop")), 1),
         uv_call("uv_close", watch(use("watch"), "handle"), kit.function_pointer("executor_watch_closed")),
     )
     owned("signal_watch", "type_pointer_watch", call("executor_watch_drop", use("self")))
@@ -1160,16 +991,19 @@ def module(builder):
     kit.dependency(
         top,
         "executor_signal_watch_new",
-        ["signal_number"],
-        ["type_i32"],
+        ["lr", "signal_number"],
+        ["loop_ref", "type_i32"],
         "signal_watch_type",
+        let("listener", raw(use("lr"))),
+        call("ex_loop_check", use("listener")),
         let("watch", as_watch(allocate(size_of("type_pointer_watch")))),
         let("handle", allocate(uv_call("uv_handle_size", uv_constant("handle_signal")))),
+        kit.set(watch(use("watch"), "loop"), kit.cast(use("listener"), "type_pointer_void")),
         kit.set(watch(use("watch"), "handle"), use("handle")),
         kit.set(watch(use("watch"), "operation"), kit.null()),
         kit.set(watch(use("watch"), "count"), i32(0)),
         kit.set(watch(use("watch"), "signal_number"), use("signal_number")),
-        kit.set(watch(use("watch"), "status"), uv_call("uv_signal_init", loop(), use("handle"))),
+        kit.set(watch(use("watch"), "status"), uv_call("uv_signal_init", uvl(use("listener")), use("handle"))),
         kit.if_(
             kit.greater_equal(watch(use("watch"), "status"), builder.number(0)),
             uv_call("uv_handle_set_data", use("handle"), kit.cast(use("watch"), "type_pointer_void")),
@@ -1198,7 +1032,7 @@ def module(builder):
         ["signal_watch_ref"],
         "operation_type",
         let("watch", raw(use("borrowed_watch"))),
-        let("operation", call("executor_operation_new", kit.number(0, "type_usize"))),
+        let("operation", call("executor_operation_new", lp(watch(use("watch"), "loop")), kit.number(0, "type_usize"))),
         kit.if_(
             kit.less(watch(use("watch"), "status"), builder.number(0)),
             finish(use("operation"), watch(use("watch"), "status")),
@@ -1228,10 +1062,10 @@ def module(builder):
         ["handle"],
         ["type_pointer_void"],
         "type_void",
-        let("stream", uv_call("uv_handle_get_data", use("handle"))),
+        let("stream", as_stream(uv_call("uv_handle_get_data", use("handle")))),
+        detached(lp(stream(use("stream"), "loop")), -1),
         free(use("handle")),
-        free(use("stream")),
-        increment(state("detached"), -1),
+        free(kit.cast(use("stream"), "type_pointer_void")),
     )
     kit.dependency(
         top,
@@ -1252,17 +1086,19 @@ def module(builder):
             kit.set(stream(use("stream"), "accept_operation"), kit.null()),
             finish(as_op(use("accept_operation")), uv_constant("e_canceled")),
         ),
-        increment(state("detached"), 1),
+        detached(lp(stream(use("stream"), "loop")), 1),
         uv_call("uv_close", stream(use("stream"), "handle"), kit.function_pointer("executor_stream_closed")),
     )
     owned("stream", "type_pointer_stream", call("executor_stream_close", use("self")))
     kit.dependency(
         top,
         "executor_stream_allocate",
-        ["handle_size"],
-        ["type_usize"],
+        ["listener", "handle_size"],
+        ["t_p_loop", "type_usize"],
         "type_pointer_stream",
+        call("ex_loop_check", use("listener")),
         let("stream", as_stream(allocate(size_of("type_pointer_stream")))),
+        kit.set(stream(use("stream"), "loop"), kit.cast(use("listener"), "type_pointer_void")),
         kit.set(stream(use("stream"), "handle"), allocate(use("handle_size"))),
         kit.set(stream(use("stream"), "read_operation"), kit.null()),
         kit.set(stream(use("stream"), "read_buffer"), kit.null("type_pointer_u8")),
@@ -1276,22 +1112,48 @@ def module(builder):
     kit.dependency(
         top,
         "executor_tcp_new",
-        [],
-        [],
+        ["lr"],
+        ["loop_ref"],
         "stream_type",
-        let("stream", call("executor_stream_allocate", uv_call("uv_handle_size", uv_constant("handle_tcp")))),
-        checked(uv_call("uv_tcp_init", loop(), stream(use("stream"), "handle"))),
+        let("listener", raw(use("lr"))),
+        let(
+            "stream",
+            call("executor_stream_allocate", use("listener"), uv_call("uv_handle_size", uv_constant("handle_tcp"))),
+        ),
+        checked(uv_call("uv_tcp_init", uvl(use("listener")), stream(use("stream"), "handle"))),
         kit.return_(builder.module_builder.as_(use("stream"), kit.lower_use("own_stream"))),
     )
     kit.dependency(
         top,
         "executor_pipe_new",
-        [],
-        [],
+        ["lr"],
+        ["loop_ref"],
         "stream_type",
-        let("stream", call("executor_stream_allocate", uv_call("uv_handle_size", uv_constant("handle_named_pipe")))),
-        checked(uv_call("uv_pipe_init", loop(), stream(use("stream"), "handle"), i32(0))),
+        let("listener", raw(use("lr"))),
+        let(
+            "stream",
+            call(
+                "executor_stream_allocate", use("listener"), uv_call("uv_handle_size", uv_constant("handle_named_pipe"))
+            ),
+        ),
+        checked(uv_call("uv_pipe_init", uvl(use("listener")), stream(use("stream"), "handle"), i32(0))),
         kit.return_(builder.module_builder.as_(use("stream"), kit.lower_use("own_stream"))),
+    )
+    kit.dependency(
+        top,
+        "ex_stream_loop",
+        ["borrowed_stream"],
+        ["stream_ref"],
+        "loop_t",
+        kit.return_(as_loop(lp(stream(raw(use("borrowed_stream")), "loop")))),
+    )
+    kit.dependency(
+        top,
+        "ex_stream_now",
+        ["borrowed_stream"],
+        ["stream_ref"],
+        "type_u64",
+        kit.return_(call("executor_now", lp(stream(raw(use("borrowed_stream")), "loop")))),
     )
     kit.dependency(
         top,
@@ -1317,7 +1179,14 @@ def module(builder):
         ["stream", "data", "length"],
         ["type_pointer_stream", "type_pointer_u8", "type_usize"],
         "type_pointer_op",
-        let("operation", call("executor_operation_new", uv_call("uv_req_size", uv_constant("req_write")))),
+        let(
+            "operation",
+            call(
+                "executor_operation_new",
+                lp(stream(use("stream"), "loop")),
+                uv_call("uv_req_size", uv_constant("req_write")),
+            ),
+        ),
         *copied(use("data"), use("length")),
         *buffer_auxiliary(kit.cast(use("copy"), "type_pointer_u8"), use("length")),
         uv_call(
@@ -1366,7 +1235,14 @@ def module(builder):
         "operation_type",
         let("handle", stream(raw(use("borrowed_stream")), "handle")),
         let("count", kit.number(builder.field(use("spans"), "len"), "type_usize")),
-        let("operation", call("executor_operation_new", uv_call("uv_req_size", uv_constant("req_write")))),
+        let(
+            "operation",
+            call(
+                "executor_operation_new",
+                lp(stream(raw(use("borrowed_stream")), "loop")),
+                uv_call("uv_req_size", uv_constant("req_write")),
+            ),
+        ),
         kit.if_(
             kit.equal(use("count"), builder.number(0)),
             finish(use("operation"), i32(0)),
@@ -1453,166 +1329,21 @@ def module(builder):
         ),
         kit.return_(own_op(use("operation"))),
     )
-    # stdout: blocking writes of fd 1 on the thread pool (`uv_fs_write`), one in flight at a time (`out_current`), the
-    # rest queued in order (`out_head`/`out_tail`, `operation.next`); a short write continues from where it stopped
-    # (`operation.offset` of `operation.capacity`). The completion callback resubmits, so the write stores its address
-    # (`out_callback`) for the submit.
-    kit.dependency(
-        top,
-        "executor_stdout_submit",
-        ["operation"],
-        ["type_pointer_op"],
-        "type_i32",
-        kit.set(state("out_current"), kit.cast(use("operation"), "type_pointer_void")),
-        let("buffer", kit.cast(operation_field(use("operation"), "auxiliary"), "type_pointer_uv_buf")),
-        kit.set(
-            kit.field(use("buffer"), "base"),
-            kit.add(
-                kit.cast(operation_field(use("operation"), "data"), "type_pointer_u8"),
-                operation_field(use("operation"), "offset"),
-            ),
-        ),
-        kit.set(
-            kit.field(use("buffer"), "len"),
-            kit.subtract(operation_field(use("operation"), "capacity"), operation_field(use("operation"), "offset")),
-        ),
-        let(
-            "status",
-            uv_call(
-                "uv_fs_write",
-                loop(),
-                operation_field(use("operation"), "request"),
-                i32(1),
-                use("buffer"),
-                kit.number(1, "type_u32"),
-                kit.number(-1, "type_i64"),
-                state("out_callback"),
-            ),
-        ),
-        kit.if_(
-            kit.less(use("status"), builder.number(0)),
-            uv_call("uv_fs_req_cleanup", operation_field(use("operation"), "request")),
-            kit.set(state("out_current"), kit.null()),
-        ),
-        kit.return_(use("status")),
-    )
-    # The queue runs on until a write is in flight or it is empty.
-    kit.dependency(
-        top,
-        "executor_stdout_pump",
-        [],
-        [],
-        "type_void",
-        kit.loop(
-            "pump",
-            kit.if_(not_null(state("out_current")), kit.break_("pump")),
-            let("queued", state("out_head")),
-            kit.if_(kit.is_null(use("queued")), kit.break_("pump")),
-            kit.set(state("out_head"), operation_field(as_op(use("queued")), "next")),
-            kit.if_(kit.is_null(state("out_head")), kit.set(state("out_tail"), kit.null())),
-            let("status", call("executor_stdout_submit", as_op(use("queued")))),
-            kit.if_(kit.less(use("status"), builder.number(0)), finish(as_op(use("queued")), use("status"))),
-        ),
-    )
-    kit.dependency(
-        top,
-        "executor_on_stdout",
-        ["request"],
-        ["type_pointer_void"],
-        "type_void",
-        let("result", kit.numeric_cast(uv_call("uv_fs_get_result", use("request")), "type_i64")),
-        uv_call("uv_fs_req_cleanup", use("request")),
-        let("operation", as_op(uv_call("uv_req_get_data", use("request")))),
-        kit.set(state("out_current"), kit.null()),
-        kit.if_else(
-            kit.less(use("result"), builder.number(0)),
-            finish(use("operation"), use("result")),
-            sequence(
-                kit.set(
-                    operation_field(use("operation"), "offset"),
-                    kit.add(operation_field(use("operation"), "offset"), call("executor_count", use("result"))),
-                ),
-                kit.if_else(
-                    kit.less(
-                        operation_field(use("operation"), "offset"), operation_field(use("operation"), "capacity")
-                    ),
-                    sequence(
-                        let("status", call("executor_stdout_submit", use("operation"))),
-                        kit.if_(kit.less(use("status"), builder.number(0)), finish(use("operation"), use("status"))),
-                    ),
-                    finish(
-                        use("operation"), kit.numeric_cast(operation_field(use("operation"), "capacity"), "type_i64")
-                    ),
-                ),
-            ),
-        ),
-        call("executor_stdout_pump"),
-    )
-    # Released while queued: it leaves the queue; in flight, the write runs on and frees it.
-    kit.dependency(
-        top,
-        "executor_stdout_cancel",
-        ["operation"],
-        ["type_pointer_op"],
-        "type_void",
-        kit.if_(kit.equal(kit.to_integer(state("out_current")), kit.to_integer(use("operation"))), kit.return_()),
-        let("previous", kit.null()),
-        let("current", state("out_head")),
-        kit.loop(
-            "unlink",
-            kit.if_(kit.is_null(use("current")), kit.break_("unlink")),
-            kit.if_(
-                kit.equal(kit.to_integer(use("current")), kit.to_integer(use("operation"))),
-                kit.if_else(
-                    kit.is_null(use("previous")),
-                    kit.set(state("out_head"), operation_field(use("operation"), "next")),
-                    kit.set(operation_field(as_op(use("previous")), "next"), operation_field(use("operation"), "next")),
-                ),
-                kit.if_(
-                    kit.equal(kit.to_integer(state("out_tail")), kit.to_integer(use("operation"))),
-                    kit.set(state("out_tail"), use("previous")),
-                ),
-                kit.break_("unlink"),
-            ),
-            kit.set(use("previous"), use("current")),
-            kit.set(use("current"), operation_field(as_op(use("current")), "next")),
-        ),
-        finish(use("operation"), uv_constant("e_canceled")),
-    )
-    kit.dependency(
-        top,
-        "executor_stdout_raw",
-        ["data", "length"],
-        ["type_pointer_u8", "type_usize"],
-        "operation_type",
-        kit.set(state("out_callback"), kit.function_pointer("executor_on_stdout")),
-        let("operation", call("executor_operation_new", uv_call("uv_req_size", uv_constant("req_fs")))),
-        *copied(use("data"), use("length")),
-        *buffer_auxiliary(kit.cast(use("copy"), "type_pointer_u8"), use("length")),
-        kit.set(operation_field(use("operation"), "capacity"), use("length")),
-        uv_call(
-            "uv_req_set_data",
-            operation_field(use("operation"), "request"),
-            kit.cast(use("operation"), "type_pointer_void"),
-        ),
-        kit.set(operation_field(use("operation"), "cancel"), kit.function_pointer("executor_stdout_cancel")),
-        kit.if_else(
-            kit.is_null(state("out_tail")),
-            kit.set(state("out_head"), kit.cast(use("operation"), "type_pointer_void")),
-            kit.set(operation_field(as_op(state("out_tail")), "next"), kit.cast(use("operation"), "type_pointer_void")),
-        ),
-        kit.set(state("out_tail"), kit.cast(use("operation"), "type_pointer_void")),
-        call("executor_stdout_pump"),
-        kit.return_(own_op(use("operation"))),
-    )
     kit.dependency(
         top,
         "executor_stdout_write",
-        ["borrowed_buffer", "at", "length"],
-        ["buffer_ref", "type_usize", "type_usize"],
+        ["lr", "borrowed_buffer", "at", "length"],
+        ["loop_ref", "buffer_ref", "type_usize", "type_usize"],
         "operation_type",
         kit.return_(
-            call("executor_stdout_raw", span(raw(use("borrowed_buffer")), use("at"), use("length")), use("length"))
+            own_op(
+                call(
+                    "executor_stdout_raw",
+                    raw(use("lr")),
+                    span(raw(use("borrowed_buffer")), use("at"), use("length")),
+                    use("length"),
+                )
+            )
         ),
     )
     # The drop of an owned buffer an operation holds (`operation.data`, its `data_drop`): adopted back, dropped.
@@ -1642,7 +1373,14 @@ def module(builder):
             target_builder.sys_forget(builder, use("buffer"), kit.lower_field("destructor", "forget_key")),
         ),
         let("base", span(use("forgotten_buffer"), kit.number(0, "type_usize"), use("length"))),
-        let("operation", call("executor_operation_new", uv_call("uv_req_size", uv_constant("req_write")))),
+        let(
+            "operation",
+            call(
+                "executor_operation_new",
+                lp(stream(raw(use("borrowed_stream")), "loop")),
+                uv_call("uv_req_size", uv_constant("req_write")),
+            ),
+        ),
         kit.set(operation_field(use("operation"), "data"), use("forgotten_buffer")),
         kit.set(operation_field(use("operation"), "data_drop"), kit.function_pointer("executor_buffer_drop")),
         *buffer_auxiliary(use("base"), use("length")),
@@ -1669,7 +1407,14 @@ def module(builder):
         ["borrowed_stream"],
         ["stream_ref"],
         "operation_type",
-        let("operation", call("executor_operation_new", uv_call("uv_req_size", uv_constant("req_shutdown")))),
+        let(
+            "operation",
+            call(
+                "executor_operation_new",
+                lp(stream(raw(use("borrowed_stream")), "loop")),
+                uv_call("uv_req_size", uv_constant("req_shutdown")),
+            ),
+        ),
         uv_call(
             "uv_req_set_data",
             operation_field(use("operation"), "request"),
@@ -1684,101 +1429,6 @@ def module(builder):
             )
         ),
         kit.return_(own_op(use("operation"))),
-    )
-
-    kit.dependency(
-        top,
-        "executor_settle",
-        [],
-        [],
-        "type_void",
-        kit.loop(
-            "settle",
-            kit.if_(
-                builder.module_builder.operator_and(
-                    kit.equal(state("detached"), builder.number(0)), kit.is_null(state("out_current"))
-                ),
-                kit.break_("settle"),
-            ),
-            kit.if_(
-                kit.equal(uv_call("uv_run", loop(), uv_constant("run_once")), builder.number(0)), kit.break_("settle")
-            ),
-        ),
-    )
-    kit.dependency(
-        top,
-        "executor_run",
-        [],
-        [],
-        "type_i32",
-        # from inside a task: a bug
-        kit.if_(kit.not_equal(state("running"), builder.number(0)), trap()),
-        kit.set(state("running"), i32(1)),
-        kit.loop(
-            "run",
-            kit.loop(
-                "drain",
-                let("task", state("head")),
-                kit.if_(kit.is_null(use("task")), kit.break_("drain")),
-                kit.set(state("head"), task(use("task"), "next")),
-                kit.if_(kit.is_null(state("head")), kit.set(state("tail"), kit.null())),
-                kit.set(task(use("task"), "queued"), i32(0)),
-                kit.set(state("current"), use("task")),
-                let(
-                    "done",
-                    builder.call(
-                        kit.function_of(task(use("task"), "resume"), "resume_function_type"), task(use("task"), "frame")
-                    ),
-                ),
-                kit.set(state("current"), kit.null()),
-                kit.if_(use("done"), call("executor_task_end", use("task"))),
-            ),
-            kit.if_(kit.not_equal(state("stop"), builder.number(0)), kit.break_("run")),
-            kit.if_(kit.equal(state("live"), builder.number(0)), kit.break_("run")),
-            let("active", uv_call("uv_run", loop(), uv_constant("run_once"))),
-            # Nothing pending in libuv and nothing woken: the remaining tasks wait for what never comes.
-            kit.if_(
-                builder.module_builder.operator_and(
-                    kit.equal(use("active"), builder.number(0)), kit.is_null(state("head"))
-                ),
-                kit.break_("run"),
-            ),
-        ),
-        let("stuck", state("live")),
-        kit.if_(kit.not_equal(state("stop"), builder.number(0)), kit.set(use("stuck"), i32(0))),
-        kit.if_(
-            kit.greater(state("live"), builder.number(0)),
-            kit.set(state("stopping"), i32(1)),
-            kit.loop(
-                "teardown",
-                let("task", state("all")),
-                kit.if_(kit.is_null(use("task")), kit.break_("teardown")),
-                builder.call(
-                    kit.function_of(task(use("task"), "destroy"), "destroy_function_type"), task(use("task"), "frame")
-                ),
-                call("executor_task_end", use("task")),
-            ),
-            kit.set(state("stopping"), i32(0)),
-            kit.set(state("head"), kit.null()),
-            kit.set(state("tail"), kit.null()),
-        ),
-        call("executor_settle"),
-        kit.set(state("stop"), i32(0)),
-        kit.set(state("running"), i32(0)),
-        kit.return_(use("stuck")),
-    )
-    kit.dependency(
-        top,
-        "executor_teardown",
-        [],
-        [],
-        "type_void",
-        # from inside a task, or with tasks spawned and not run: a bug
-        kit.if_(kit.not_equal(state("running"), builder.number(0)), trap()),
-        kit.if_(kit.not_equal(state("live"), builder.number(0)), trap()),
-        # a handle still open (a stream, a signal watch) fails the close: a bug
-        checked(uv_call("uv_loop_close", loop())),
-        uv_call("uv_library_shutdown", builder.tuple()),
     )
 
     # reads
@@ -1823,7 +1473,9 @@ def module(builder):
         ["stream", "base", "length"],
         ["type_pointer_stream", "type_pointer_u8", "type_usize"],
         "type_pointer_op",
-        let("operation", call("executor_operation_new", kit.number(0, "type_usize"))),
+        let(
+            "operation", call("executor_operation_new", lp(stream(use("stream"), "loop")), kit.number(0, "type_usize"))
+        ),
         kit.if_(
             not_null(stream(use("stream"), "read_operation")),
             finish(use("operation"), uv_constant("e_busy")),
@@ -1895,9 +1547,9 @@ def module(builder):
     )
     kit.dependency(
         top,
-        "executor_tcp_listen",
-        ["borrowed_stream", "host", "port", "backlog"],
-        ["stream_ref", "buffer_ref", "type_u16", "type_i32"],
+        "ex_tcp_listen_flags",
+        ["borrowed_stream", "host", "port", "backlog", "flags"],
+        ["stream_ref", "buffer_ref", "type_u16", "type_i32", "type_u32"],
         "type_i32",
         let("host_terminated", call("executor_text_terminated", use("host"))),
         kit.if_(
@@ -1926,8 +1578,12 @@ def module(builder):
                 "uv_ip4_addr",
                 _buffer_data(kit, use("host_terminated")),
                 kit.numeric_cast(use("port"), "type_i32"),
-                use("address"),
+                use("addr"),
             ),
+        ),
+        kit.if_(
+            kit.equal(use("status"), builder.number(0)),
+            kit.set(use("status"), uv_call("uv_tcp_bind", use("handle"), use("addr"), use("flags"))),
         ),
         kit.if_(
             kit.equal(use("status"), builder.number(0)),
@@ -1944,6 +1600,23 @@ def module(builder):
     )
     kit.dependency(
         top,
+        "executor_tcp_listen",
+        ["borrowed_stream", "host", "port", "backlog"],
+        ["stream_ref", "buffer_ref", "type_u16", "type_i32"],
+        "type_i32",
+        kit.return_(
+            call(
+                "ex_tcp_listen_flags",
+                use("borrowed_stream"),
+                use("host"),
+                use("port"),
+                use("backlog"),
+                kit.number(0, "type_u32"),
+            )
+        ),
+    )
+    kit.dependency(
+        top,
         "executor_accept_cancel",
         ["operation"],
         ["type_pointer_op"],
@@ -1957,7 +1630,9 @@ def module(builder):
         ["stream", "client"],
         ["type_pointer_stream", "type_pointer_stream"],
         "type_pointer_op",
-        let("operation", call("executor_operation_new", kit.number(0, "type_usize"))),
+        let(
+            "operation", call("executor_operation_new", lp(stream(use("stream"), "loop")), kit.number(0, "type_usize"))
+        ),
         kit.set(operation_field(use("operation"), "target"), kit.cast(use("client"), "type_pointer_void")),
         let("listen_error", stream(use("stream"), "listen_status")),
         # An error is reported once: the next accept tries again.
@@ -1991,12 +1666,12 @@ def module(builder):
     kit.dependency(
         top,
         "executor_descriptor_close",
-        ["descriptor"],
-        ["type_i32"],
+        ["listener", "descriptor"],
+        ["t_p_loop", "type_i32"],
         "type_void",
         # Synchronously (no callback): a drop cannot wait.
         let("request", allocate(uv_call("uv_req_size", uv_constant("req_fs")))),
-        uv_call("uv_fs_close", loop(), use("request"), use("descriptor"), kit.null()),
+        uv_call("uv_fs_close", uvl(use("listener")), use("request"), use("descriptor"), kit.null()),
         uv_call("uv_fs_req_cleanup", use("request")),
         free(use("request")),
     )
@@ -2006,7 +1681,7 @@ def module(builder):
         ["file"],
         ["type_pointer_file"],
         "type_void",
-        call("executor_descriptor_close", kit.field(use("file"), "descriptor")),
+        call("executor_descriptor_close", lp(kit.field(use("file"), "loop")), kit.field(use("file"), "descriptor")),
         free(kit.cast(use("file"), "type_pointer_void")),
     )
     kit.dependency(
@@ -2024,10 +1699,11 @@ def module(builder):
     kit.dependency(
         top,
         "executor_file_raw",
-        ["descriptor"],
-        ["type_i32"],
+        ["listener", "descriptor"],
+        ["t_p_loop", "type_i32"],
         "type_pointer_file",
         let("file", kit.cast(allocate(size_of("type_pointer_file")), "type_pointer_file")),
+        kit.set(kit.field(use("file"), "loop"), kit.cast(use("listener"), "type_pointer_void")),
         kit.set(kit.field(use("file"), "descriptor"), use("descriptor")),
         kit.set(kit.field(use("file"), "operations"), i32(0)),
         kit.set(kit.field(use("file"), "closing"), i32(0)),
@@ -2036,20 +1712,14 @@ def module(builder):
     kit.dependency(
         top,
         "executor_file_new",
-        ["descriptor"],
-        ["type_i32"],
+        ["lr", "descriptor"],
+        ["loop_ref", "type_i32"],
         "file_type",
         kit.return_(
-            builder.module_builder.as_(call("executor_file_raw", use("descriptor")), kit.lower_use("own_file"))
+            builder.module_builder.as_(
+                call("executor_file_raw", raw(use("lr")), use("descriptor")), kit.lower_use("own_file")
+            )
         ),
-    )
-    kit.dependency(
-        top,
-        "executor_file_descriptor",
-        ["borrowed_file"],
-        ["file_ref"],
-        "type_i32",
-        kit.return_(kit.field(raw(use("borrowed_file")), "descriptor")),
     )
     top.append(builder.let("union", builder.import_local("union", "union_llvm.atz")))
 
@@ -2207,10 +1877,21 @@ def module(builder):
             # Released while opening: nobody will own the descriptor.
             kit.if_else(
                 kit.not_equal(operation_field(use("operation"), "abandoned"), builder.number(0)),
-                call("executor_descriptor_close", kit.wrap(use("result"), "type_i32")),
+                call(
+                    "executor_descriptor_close",
+                    lp(operation_field(use("operation"), "loop")),
+                    kit.wrap(use("result"), "type_i32"),
+                ),
                 kit.set(
                     operation_field(use("operation"), "context"),
-                    kit.cast(call("executor_file_raw", kit.wrap(use("result"), "type_i32")), "type_pointer_void"),
+                    kit.cast(
+                        call(
+                            "executor_file_raw",
+                            lp(operation_field(use("operation"), "loop")),
+                            kit.wrap(use("result"), "type_i32"),
+                        ),
+                        "type_pointer_void",
+                    ),
                 ),
             ),
         ),
@@ -2300,11 +1981,23 @@ def module(builder):
         name, parameters, parameter_types, start, callback="executor_on_fs", before=(), owns=None, file=None, text=None
     ):
         """An fs operation: a request (data: the operation), `before` statements, then `start(callback)`; owned as the
-        adopting type `owns` when given (it refers to nothing the caller holds), else the raw operation a pending
-        value holds. `file`: the parameter of the file it holds until libuv is done. `text`: the parameter that is a
-        text (`buffer_ref`), copied NUL-terminated as `<text>_terminated` for `start` (libuv copies it again before
+        adopting type `owns` when given (it refers to nothing the caller holds), else the raw operation a pending value
+        holds. `file`: the parameter of the file it holds until libuv is done. `text`: the parameter that is a text
+        (`buffer_ref`), copied NUL-terminated as `<text>_terminated` for `start` (libuv copies it again before
         returning); one holding a NUL byte completes the operation with `uv.e_inval` without starting it (the request
-        was never initialized, so nothing of it is cleaned up)."""
+        was never initialized, so nothing of it is cleaned up). The operation's loop is the file's; without a file, the
+        first
+        parameter is the loop: a `loop_ref` in an owned operation, the raw loop `l` in a pending one's start."""
+        if file:
+            loop_let = [let("listener", lp(kit.field(raw(use(file)), "loop")))]
+        elif owns:
+            parameters = ["lr"] + parameters
+            parameter_types = ["loop_ref"] + parameter_types
+            loop_let = [let("listener", raw(use("lr")))]
+        else:
+            parameters = ["listener"] + parameters
+            parameter_types = ["t_p_loop"] + parameter_types
+            loop_let = []
         copy = [let(text + "_terminated", call("executor_text_terminated", use(text)))] if text else []
         if text:
             undo = [
@@ -2350,7 +2043,11 @@ def module(builder):
             parameters,
             parameter_types,
             owns + "_type" if owns else "type_pointer_op",
-            let("operation", call("executor_operation_new", uv_call("uv_req_size", uv_constant("req_fs")))),
+            *loop_let,
+            let(
+                "operation",
+                call("executor_operation_new", use("listener"), uv_call("uv_req_size", uv_constant("req_fs"))),
+            ),
             uv_call(
                 "uv_req_set_data",
                 operation_field(use("operation"), "request"),
@@ -2375,7 +2072,7 @@ def module(builder):
         ["buffer_ref", "type_i32", "type_i32"],
         lambda callback: uv_call(
             "uv_fs_open",
-            loop(),
+            uvl(use("listener")),
             operation_field(use("operation"), "request"),
             _buffer_data(kit, use("path_terminated")),
             use("flags"),
@@ -2391,7 +2088,7 @@ def module(builder):
         ["file"],
         ["file_ref"],
         lambda callback: uv_call(
-            "uv_fs_fstat", loop(), operation_field(use("operation"), "request"), descriptor(), callback
+            "uv_fs_fstat", uvl(use("listener")), operation_field(use("operation"), "request"), descriptor(), callback
         ),
         callback="executor_on_fs_stat",
         owns="operation",
@@ -2403,7 +2100,7 @@ def module(builder):
         ["file_ref", "type_pointer_u8", "type_usize", "type_i64"],
         lambda callback: uv_call(
             "uv_fs_read",
-            loop(),
+            uvl(use("listener")),
             operation_field(use("operation"), "request"),
             descriptor(),
             use("buffer"),
@@ -2425,7 +2122,7 @@ def module(builder):
         ["file_ref", "buffer_ref", "type_usize", "type_usize", "type_i64"],
         lambda callback: uv_call(
             "uv_fs_write",
-            loop(),
+            uvl(use("listener")),
             operation_field(use("operation"), "request"),
             descriptor(),
             use("buffer"),
@@ -2444,7 +2141,7 @@ def module(builder):
         ["buffer_ref", "type_pointer_u8", "type_usize"],
         lambda callback: uv_call(
             "uv_fs_realpath",
-            loop(),
+            uvl(use("listener")),
             operation_field(use("operation"), "request"),
             _buffer_data(kit, use("path_terminated")),
             callback,
@@ -2528,10 +2225,14 @@ def module(builder):
     kit.dependency(
         top,
         "executor_resolve",
-        ["host", "port", "milliseconds"],
-        ["buffer_ref", "type_u16", "type_u64"],
+        ["lr", "host", "port", "milliseconds"],
+        ["loop_ref", "buffer_ref", "type_u16", "type_u64"],
         "resolve_type",
-        let("operation", call("executor_operation_new", uv_call("uv_req_size", uv_constant("req_getaddrinfo")))),
+        let("listener", raw(use("lr"))),
+        let(
+            "operation",
+            call("executor_operation_new", use("listener"), uv_call("uv_req_size", uv_constant("req_getaddrinfo"))),
+        ),
         uv_call(
             "uv_req_set_data",
             operation_field(use("operation"), "request"),
@@ -2558,7 +2259,7 @@ def module(builder):
                 call("executor_text_whole", use("host_terminated")),
                 uv_call(
                     "uv_getaddrinfo",
-                    loop(),
+                    uvl(use("listener")),
                     operation_field(use("operation"), "request"),
                     kit.function_pointer("executor_on_resolve"),
                     _buffer_data(kit, use("host_terminated")),
@@ -2584,7 +2285,14 @@ def module(builder):
         ["stream", "address"],
         ["type_pointer_stream", "type_pointer_void"],
         "type_pointer_op",
-        let("operation", call("executor_operation_new", uv_call("uv_req_size", uv_constant("req_connect")))),
+        let(
+            "operation",
+            call(
+                "executor_operation_new",
+                lp(stream(use("stream"), "loop")),
+                uv_call("uv_req_size", uv_constant("req_connect")),
+            ),
+        ),
         uv_call(
             "uv_req_set_data",
             operation_field(use("operation"), "request"),
@@ -2597,6 +2305,47 @@ def module(builder):
                 stream(use("stream"), "handle"),
                 use("address"),
                 kit.function_pointer("executor_on_write"),
+            )
+        ),
+        kit.return_(use("operation")),
+    )
+    # A Unix domain socket connect: the path (copied NUL-terminated: a NUL byte inside it is `uv.e_inval`, the
+    # operation completing at once; one too long for `sockaddr_un` libuv's `uv.e_inval`, never cut) is copied by
+    # libuv into the socket address before `uv_pipe_connect2` returns. Like a TCP connect it completes with a status
+    # (`ex_on_write`) and is never cancelled.
+    kit.dependency(
+        top,
+        "ex_pipe_connect_start",
+        ["stream", "path"],
+        ["type_pointer_stream", "buffer_ref"],
+        "type_pointer_op",
+        let(
+            "operation",
+            call(
+                "executor_operation_new",
+                lp(stream(use("stream"), "loop")),
+                uv_call("uv_req_size", uv_constant("req_connect")),
+            ),
+        ),
+        uv_call(
+            "uv_req_set_data",
+            operation_field(use("operation"), "request"),
+            kit.cast(use("operation"), "type_pointer_void"),
+        ),
+        let("pz", call("executor_text_terminated", use("path"))),
+        started(
+            builder.if_else(
+                call("executor_text_whole", use("pz")),
+                uv_call(
+                    "uv_pipe_connect2",
+                    operation_field(use("operation"), "request"),
+                    stream(use("stream"), "handle"),
+                    _buffer_data(kit, use("pz")),
+                    kit.subtract(_buffer_length(kit, use("pz")), builder.number(1)),
+                    kit.number(uv_constant("pipe_no_truncate"), "type_u32"),
+                    kit.function_pointer("executor_on_write"),
+                ),
+                kit.number(uv_constant("e_inval"), "type_i32"),
             )
         ),
         kit.return_(use("operation")),
@@ -2665,6 +2414,7 @@ def module(builder):
         "buffer": "buffer_raw",
         "event": "event_raw",
         "addresses": "type_pointer_void",
+        "loop": "t_p_loop",
     }
     borrowed = {
         "stream": "stream_ref",
@@ -2672,6 +2422,7 @@ def module(builder):
         "event": "event_ref",
         "addresses": "addresses_ref",
         "text": "buffer_ref",
+        "loop": "loop_ref",
     }
     for name, parameters, fields, start in PENDING_FUNCTIONS:
         prefix = "pending_" + name
@@ -2763,27 +2514,703 @@ def module(builder):
             )
         )
 
-    # --- task(co): the checked spawn of a coroutine ---
+    # --- task(co), task_local(co): the checked spawn of a coroutine ---
     top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
-    top.append(builder.let("task_definition", builder.define_function(builder.use("definer"), "task")))
-    coroutine_type = builder.record(
-        entry("frame_type", builder.module_builder.eval_type()),
-        entry("init", builder.module_builder.eval_value()),
-        entry("resume", builder.module_builder.eval_value()),
-        entry("destroy", builder.module_builder.eval_value()),
-        entry("result", builder.module_builder.eval_value()),
-        entry("await", builder.module_builder.eval_value()),
-        entry("call", builder.module_builder.eval_value()),
-        entry("new", builder.module_builder.eval_value()),
-        entry("throws", builder.module_builder.types_bool()),
-        entry("returns", builder.module_builder.types_bool()),
-        entry("loc", loc_type(builder)),
-    )
-    # The spawn's body, staged in the host function: module-level names two stages up, the host's locals one.
+    coroutine_type = co_record_t(builder)
+    # The spawn's body, staged in the host function: module-level names two stages up, the host's locals one. The
+    # frame's bytes move from the caller's place into the task's block (never a frame value: the module's doc).
     host_kit = Kit(builder, depth=2)
     frame_pointer_type = host_kit.host("frame_pointer_type")
-    spawn_body = builder.sequence(
+
+    def fn_ptr2(name):
+        return builder.call(
+            host_kit.lower_field("llvm", "function_to_pointer"),
+            builder.record(entry("value", host_kit.host(name)), entry("to", host_kit.lower_use("type_pointer_void"))),
+        )
+
+    def loop_arg():
+        """The loop of the spawn's `lr` argument (a borrow of a loop handle), in the staged body."""
+        return target_builder.sys_raw(builder, use("lr"), host_kit.lower_field("destructor", "raw_key"))
+
+    def spawn_body(on):
+        """The spawn's statements: the frame moved to the heap and the task made on the loop `lr` (local to the
+        calling thread without `on`: a trap when it is another thread's)."""
+        return builder.sequence(
+            let(
+                "p",
+                target_builder.allocate_or_trap(
+                    builder,
+                    host_kit.library_call("c", "malloc", host_kit.size_of(frame_pointer_type)),
+                    host_kit.lower_field("llvm", "pointer_to_integer"),
+                    host_kit.lower_use("type_isize"),
+                    builder.call(host_kit.lower_field("llvm", "trap"), builder.tuple()),
+                ),
+            ),
+            host_kit.library_call(
+                "c",
+                "memcpy",
+                use("p"),
+                host_kit.cast_to(use("frame"), host_kit.lower_use("type_pointer_void")),
+                host_kit.size_of(frame_pointer_type),
+            ),
+            (
+                host_kit.library_call(
+                    "core",
+                    "ex_spawn_at",
+                    loop_arg(),
+                    use("p"),
+                    fn_ptr2("resume"),
+                    fn_ptr2("destroy"),
+                    host_kit.null(),
+                    host_kit.null(),
+                    host_kit.null(),
+                )
+                if on
+                else host_kit.library_call(
+                    "core", "ex_spawn_local", loop_arg(), use("p"), fn_ptr2("resume"), fn_ptr2("destroy")
+                )
+            ),
+        )
+
+    def argument_field(name):
+        return builder.field(builder.use("arg"), name)
+
+    def lowered_llvm(name):
+        return builder.lower(builder.field(builder.use("llvm"), name))
+
+    def thread_checks(on):
+        """Host statements: every declared parameter type of the coroutine passes the detach walk (nothing in the
+        frame refers to a binding of the spawning function: the task outlives it) and, for a spawn onto another loop
+        (`on`), the send walk (the frame runs on that loop's thread), errors at the coroutine (values.atz)."""
+        return [
+            builder.foreach(
+                argument_field("parameters"),
+                "__pt",
+                builder.sequence(
+                    *[
+                        target_builder.module_must(
+                            builder,
+                            builder.call(
+                                builder.lower(builder.field(builder.use("values"), name + "_check")),
+                                builder.record(
+                                    entry("xx", target_builder.runtime_xx(builder)),
+                                    entry("loc", argument_field("loc")),
+                                    entry("type", builder.use("__pt")),
+                                ),
+                            ),
+                        )
+                        for name in (["detach", "send"] if on else ["detach"])
+                    ]
+                ),
+            )
+        ]
+
+    parameters = ["lr", "frame"]
+    parameter_types = [
+        builder.lower(builder.use("loop_ref")),
+        builder.call(lowered_llvm("function_dependency"), argument_field("frame_type")),
+    ]
+    for name, on in [("task", True), ("task_local", False)]:
+        top.append(builder.let(name + "_b", builder.define_function(builder.use("definer"), name)))
+        top.append(
+            builder.function_implementation(
+                builder.use(name + "_b"),
+                coroutine_type,
+                builder.option_type_some(builder.module_builder.eval_value()),
+                # A coroutine that cannot be spawned is the build's compile error (thrown to the module's top level).
+                builder.option_type_some(errors_type(builder)),
+                builder.stage(
+                    builder.sequence(
+                        builder.if_only(
+                            argument_field("throws"),
+                            module_fail(
+                                builder, argument_field("loc"), "executor_uv: a spawned coroutine must not throw"
+                            ),
+                        ),
+                        builder.if_only(
+                            argument_field("returns"),
+                            module_fail(
+                                builder,
+                                argument_field("loc"),
+                                "executor_uv: a spawned coroutine must not return a value",
+                            ),
+                        ),
+                        *thread_checks(on),
+                        builder.let("resume", argument_field("resume")),
+                        builder.let("destroy", argument_field("destroy")),
+                        builder.let(
+                            "frame_pointer_type",
+                            builder.call(lowered_llvm("function_dependency"), argument_field("frame_type")),
+                        ),
+                        builder.return_(
+                            builder.call(
+                                lowered_llvm("function_dependency"),
+                                builder.record(
+                                    entry("name", builder.string("spawn")),
+                                    entry(
+                                        "parameters",
+                                        builder.list_new(
+                                            builder.module_builder.types_string(),
+                                            *[builder.string(parameter_name) for parameter_name in parameters],
+                                        ),
+                                    ),
+                                    entry(
+                                        "type",
+                                        builder.call(
+                                            lowered_llvm("host_function"),
+                                            builder.record(
+                                                entry(
+                                                    "parameters",
+                                                    builder.list_new(
+                                                        builder.module_builder.eval_type(), *parameter_types
+                                                    ),
+                                                ),
+                                                entry("return_type", builder.lower(builder.use("type_void"))),
+                                            ),
+                                        ),
+                                    ),
+                                    entry("body", builder.stage(spawn_body(on))),
+                                ),
+                            )
+                        ),
+                    )
+                ),
+            )
+        )
+
+    # --- channels: channel(T), and spawn_join(co) over one ---
+    top.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
+    # the raw drops the per-type owned handles call: a sender's, a pending receive's
+    kit.dependency(
+        top,
+        "ex_sender_drop",
+        ["ch"],
+        ["type_pointer_void"],
+        "type_void",
+        call("ex_chan_sender_release", kit.cast(use("ch"), "t_p_chan")),
+    )
+    kit.dependency(
+        top,
+        "ex_recv_drop",
+        ["r"],
+        ["type_pointer_void"],
+        "type_void",
+        call("ex_recv_free", kit.cast(use("r"), "t_p_recv")),
+    )
+    label = "executor_uv: channel"
+    chan_pub_t = builder.record(
+        *[entry(n, builder.module_builder.eval_type()) for n in CHAN_TYPES],
+        *[entry(n, builder.module_builder.eval_value()) for n in CHAN_FNS],
+    )
+    target_builder.function_definition(
+        builder,
+        top,
+        "executor",
+        "c_channel",
+        builder.record(
+            entry("xx", target_builder.xx_type(builder)),
+            entry("loc", loc_type(builder)),
+            entry("element", builder.module_builder.eval_type()),
+        ),
+        builder.record(entry("pub", chan_pub_t), entry("receiver_own", builder.module_builder.eval_type())),
+    )
+    target_builder.function_fails(builder, "c_channel")
+    fail = target_builder.Fail(
+        lambda msg: target_builder.fail_error(builder, target_builder.loc(builder), msg),
+        lambda errs: target_builder.fail_errors(builder, errs),
+        True,
+    )
+
+    def hm(name):
+        """A module binding in the host body."""
+        return builder.lower(builder.use(name))
+
+    def m2(name):
+        """A module binding in a body staged from the host body."""
+        return target_builder.lower_times(builder, builder.use(name), 2)
+
+    def lib2(lib, name):
+        return target_builder.lower_times(builder, builder.field(builder.use(lib), name), 2)
+
+    def h1(name):
+        """A host local in a body staged from the host body."""
+        return builder.lower(builder.use(name))
+
+    def core2(f, *arguments):
+        return builder.call(lib2("core", f), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
+
+    def cast2(value, to):
+        return target_builder.convert(builder, lib2("llvm", "pointer_cast"), value, to)
+
+    def pchan(pointer):
+        return cast2(pointer, lib2("core", "t_p_chan"))
+
+    def precv(pointer):
+        return cast2(pointer, lib2("core", "t_p_recv"))
+
+    def pv2(pointer):
+        return cast2(pointer, m2("type_pointer_void"))
+
+    def raw2(ref):
+        return target_builder.sys_raw(builder, ref, lib2("destructor", "raw_key"))
+
+    def null_pelem():
+        return target_builder.convert(
+            builder,
+            lib2("llvm", "integer_to_pointer"),
+            builder.module_builder.as_(builder.number(0), m2("type_isize")),
+            h1("pelem"),
+        )
+
+    def is_null2(pointer):
+        return builder.equal(
+            target_builder.convert(builder, lib2("llvm", "pointer_to_integer"), pointer, m2("type_isize")),
+            builder.number(0),
+        )
+
+    def place2(n):
+        """The element's place in the channel node `n`."""
+        return target_builder.pointer_at(builder, cast2(core2("ex_chan_node_elem", n), h1("pelem")), builder.number(0))
+
+    def take2(n):
+        return builder.call(lib2("values", "element_take"), place2(n))
+
+    def dep(suffix, parameters, parameter_types, return_type, body_):
+        return target_builder.function_dependency(
+            builder,
+            builder.lower(builder.field(builder.use("llvm"), "host_function_dependency")),
+            builder.concatenate(builder.use("cname"), builder.string(suffix)),
+            parameters,
+            target_builder.function_type_of(builder, hm("llvm"), parameter_types, return_type),
+            body_,
+        )
+
+    def mtype(bind, fn_mod, arg_):
+        """Host statements (in the failing body): `bind` the type the const function `fn_mod` yields for `arg_`."""
+        return [
+            builder.let(
+                bind + "_cv", target_builder.must_ok(builder, target_builder.macro_result(builder, fn_mod, arg_))
+            ),
+            *target_builder.const_type_argument(builder, label, builder.use(bind + "_cv"), bind, fail),
+        ]
+
+    def mtypes(bind, fn_mod, arg_, fields, values=()):
+        """Host statements: `bind_<field>` each type field and value field of the record `fn_mod` yields."""
+        return [
+            builder.let(
+                bind + "_cv", target_builder.must_ok(builder, target_builder.macro_result(builder, fn_mod, arg_))
+            ),
+            *target_builder.macro_fields(builder, label, bind, fields, values, fail=fail),
+        ]
+
+    def macro_rec(bind, fields):
+        return mtype(bind, builder.field(builder.use("llvm"), "record"), builder.record(*fields))
+
+    def owned_thread(bind, under, destroy, send):
+        """Host statements: `bind_type`, `bind_ref`, `bind_own` of the owned type over the host local `under`, declared
+        to move to other threads when `send` (destructor_sys's `h_type_thread`: a host call, so `destroy` is staged
+        one below this body), else of one thread like the executor's other operations."""
+        return [
+            builder.let(
+                bind + "_destructor",
+                builder.call(
+                    builder.lower(builder.field(builder.use("destructor"), "h_type_thread")),
+                    builder.record(
+                        entry("under", builder.use(under)),
+                        entry("destroy", destroy),
+                        entry("send", builder.boolean(send)),
+                        entry("sync", builder.boolean(False)),
+                    ),
+                ),
+            ),
+            *[
+                builder.let(bind + "_" + f, builder.field(builder.use(bind + "_destructor"), f))
+                for f in ["type", "ref", "own"]
+            ],
+        ]
+
+    # rx_drop(ch): the receiver's drop: no more sends, the elements left dropped, the channel's count released
+    rx_drop_body = builder.sequence(
+        core2("ex_chan_receiver_close", pchan(builder.use("ch"))),
+        builder.module_builder.labeled(
+            "drain",
+            builder.module_builder.loop(
+                builder.sequence(
+                    builder.let("n", core2("ex_chan_pop", pchan(builder.use("ch")))),
+                    builder.if_only(is_null2(builder.use("n")), builder.module_builder.return_label("drain")),
+                    builder.let("__x", take2(builder.use("n"))),
+                    core2("ex_chan_node_free", builder.use("n")),
+                )
+            ),
+        ),
+        core2("ex_chan_release", pchan(builder.use("ch"))),
+    )
+
+    def handle_of(ch, own, field):
+        """A handle record (`{ch, <field>: null}`) adopted as `own`."""
+        return builder.module_builder.as_(builder.record(entry("ch", ch), entry(field, null_pelem())), h1(own))
+
+    # recv_take(q): the first element (moved out of the receive's buffer, where the core copied it) as `some`, or
+    # `none` when the channel is closed and empty
+    take_body = builder.sequence(
+        builder.let("buffer", core2("ex_recv_take", precv(builder.field(raw2(builder.use("borrowed_pending")), "r")))),
+        builder.return_(
+            builder.if_else(
+                is_null2(builder.use("buffer")),
+                builder.call(h1("opt_none"), builder.tuple()),
+                builder.call(
+                    h1("opt_some"),
+                    builder.call(
+                        lib2("values", "element_take"),
+                        target_builder.pointer_at(
+                            builder, cast2(builder.use("buffer"), h1("pelem")), builder.number(0)
+                        ),
+                    ),
+                ),
+            )
+        ),
+    )
+
+    target_builder.function_implementation(
+        builder,
+        top,
+        "c_channel",
+        target_builder.body(
+            builder,
+            builder.let("element", builder.field(builder.use("arg"), "element")),
+            # the element outlives the sending function and runs on the receiving thread
+            *[
+                target_builder.must_ok(
+                    builder,
+                    builder.call(
+                        builder.lower(builder.field(builder.use("values"), n + "_check")),
+                        builder.record(
+                            entry("xx", target_builder.xx(builder)),
+                            entry("loc", target_builder.loc(builder)),
+                            entry("type", builder.use("element")),
+                        ),
+                    ),
+                )
+                for n in ["detach", "send"]
+            ],
+            *vec.size_of(builder, label, builder.use("element"), "element_size", fail),
+            builder.let(
+                "pelem",
+                builder.call(
+                    builder.lower(builder.field(builder.use("llvm"), "function_dependency")), builder.use("element")
+                ),
+            ),
+            builder.let(
+                "cname",
+                builder.concatenate(
+                    builder.string("chan_"),
+                    target_builder.identifier_of(
+                        builder, target_builder.type_description(builder, builder.use("element"))
+                    ),
+                ),
+            ),
+            # the handles: a record of the channel pointer and a null pointer to the element type, which tells the
+            # channels of one element type from another's and the sender from the receiver (never read)
+            *macro_rec("tx_rec", [entry("ch", m2("type_pointer_void")), entry("tx", h1("pelem"))]),
+            *macro_rec("rx_rec", [entry("ch", m2("type_pointer_void")), entry("rx", h1("pelem"))]),
+            *macro_rec(
+                "pd_rec",
+                [
+                    entry("r", m2("type_pointer_void")),
+                    entry("listener", m2("type_pointer_void")),
+                    entry("rx", h1("pelem")),
+                ],
+            ),
+            *mtypes("opt", builder.field(builder.use("option"), "type"), h1("element"), ["type"], ["some", "none"]),
+            builder.let(
+                "rx_drop",
+                dep("_rx_drop", ["ch"], [hm("type_pointer_void")], hm("type_void"), builder.stage(rx_drop_body)),
+            ),
+            # the owned handles: they move to other threads (nothing of a thread's own in them) but are not shared
+            *owned_thread(
+                "tx",
+                "tx_rec",
+                builder.stage(builder.call(m2("ex_sender_drop"), builder.field(builder.use("self"), "ch"))),
+                True,
+            ),
+            *owned_thread(
+                "rx",
+                "rx_rec",
+                builder.stage(builder.call(h1("rx_drop"), builder.field(builder.use("self"), "ch"))),
+                True,
+            ),
+            # (the pending receive names the task waiting: of one thread)
+            *owned_thread(
+                "pd",
+                "pd_rec",
+                builder.stage(builder.call(m2("ex_recv_drop"), builder.field(builder.use("self"), "r"))),
+                False,
+            ),
+            builder.let(
+                "new_dep",
+                dep(
+                    "_new",
+                    [],
+                    [],
+                    builder.use("rx_type"),
+                    builder.stage(
+                        builder.sequence(
+                            builder.let(
+                                "ch",
+                                core2("ex_chan_new", builder.module_builder.as_(h1("element_size"), m2("type_usize"))),
+                            ),
+                            builder.return_(handle_of(pv2(builder.use("ch")), "rx_own", "rx")),
+                        )
+                    ),
+                ),
+            ),
+            *[
+                builder.let(
+                    name + "_dep",
+                    dep(
+                        "_" + name,
+                        ["r"],
+                        [builder.use(from_ref)],
+                        builder.use("tx_type"),
+                        builder.stage(
+                            builder.sequence(
+                                builder.let("ch", builder.field(raw2(builder.use("r")), "ch")),
+                                core2("ex_chan_sender_add", pchan(builder.use("ch"))),
+                                builder.return_(handle_of(builder.use("ch"), "tx_own", "tx")),
+                            )
+                        ),
+                    ),
+                )
+                for name, from_ref in [("sender_of", "rx_ref"), ("sender_clone", "tx_ref")]
+            ],
+            builder.let(
+                "send_dep",
+                dep(
+                    "_send",
+                    ["stream", "x"],
+                    [builder.use("tx_ref"), builder.use("element")],
+                    hm("type_i32"),
+                    builder.stage(
+                        builder.sequence(
+                            builder.let("ch", pchan(builder.field(raw2(builder.use("stream")), "ch"))),
+                            builder.let("n", core2("ex_chan_node_new", builder.use("ch"))),
+                            builder.call(
+                                lib2("values", "element_put"), builder.tuple(place2(builder.use("n")), builder.use("x"))
+                            ),
+                            builder.let("status", core2("ex_chan_push", builder.use("ch"), builder.use("n"))),
+                            # refused (no receiver): the element is back with the caller's side, dropped here
+                            builder.if_only(
+                                builder.not_(builder.equal(builder.use("status"), builder.number(0))),
+                                builder.sequence(
+                                    builder.let("__x", take2(builder.use("n"))),
+                                    core2("ex_chan_node_free", builder.use("n")),
+                                ),
+                            ),
+                            builder.return_(builder.use("status")),
+                        )
+                    ),
+                ),
+            ),
+            # recv(loop, receiver): a lifetime function over shared borrows of the task's loop handle and the receiver
+            # yielding the owned pending receive, which holds loans on both
+            *mtype(
+                "cin_l",
+                builder.field(builder.use("lifetimes"), "input"),
+                builder.record(entry("level", builder.number(0)), entry("type", m2("loop_ref"))),
+            ),
+            *mtype(
+                "cin",
+                builder.field(builder.use("lifetimes"), "input"),
+                builder.record(entry("level", builder.number(1)), entry("type", h1("rx_ref"))),
+            ),
+            builder.let(
+                "recv_dep",
+                dep(
+                    "_recv",
+                    ["lr", "c"],
+                    [builder.use("cin_l"), builder.use("cin")],
+                    builder.use("pd_type"),
+                    builder.stage(
+                        builder.sequence(
+                            builder.let("r", core2("ex_recv_new", pchan(builder.field(raw2(builder.use("c")), "ch")))),
+                            builder.return_(
+                                builder.module_builder.as_(
+                                    builder.record(
+                                        entry("r", pv2(builder.use("r"))),
+                                        entry("listener", pv2(raw2(builder.use("lr")))),
+                                        entry("rx", null_pelem()),
+                                    ),
+                                    h1("pd_own"),
+                                )
+                            ),
+                        )
+                    ),
+                ),
+            ),
+            builder.let(
+                "recv_fn",
+                target_builder.code_value_value(
+                    builder,
+                    target_builder.must_ok(
+                        builder,
+                        target_builder.macro_result(
+                            builder,
+                            builder.field(builder.use("lifetimes"), "call_of"),
+                            builder.record(
+                                entry("dependency", h1("recv_dep")),
+                                entry("parameters", builder.tuple(h1("cin_l"), h1("cin"))),
+                                entry("return_type", h1("pd_type")),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            builder.let(
+                "ready_dep",
+                dep(
+                    "_recv_ready",
+                    ["borrowed_pending"],
+                    [builder.use("pd_ref")],
+                    hm("type_i1"),
+                    builder.stage(
+                        builder.sequence(
+                            builder.let("q0", raw2(builder.use("borrowed_pending"))),
+                            builder.return_(
+                                core2(
+                                    "ex_recv_ready",
+                                    cast2(builder.field(builder.use("q0"), "listener"), lib2("core", "t_p_loop")),
+                                    precv(builder.field(builder.use("q0"), "r")),
+                                )
+                            ),
+                        )
+                    ),
+                ),
+            ),
+            builder.let(
+                "take_dep",
+                dep(
+                    "_recv_take",
+                    ["borrowed_pending"],
+                    [builder.use("pd_ref")],
+                    builder.use("opt_type"),
+                    builder.stage(take_body),
+                ),
+            ),
+            builder.return_(
+                builder.record(
+                    entry(
+                        "pub",
+                        builder.record(
+                            entry("sender", builder.use("tx_type")),
+                            entry("sender_ref", builder.use("tx_ref")),
+                            entry("receiver", builder.use("rx_type")),
+                            entry("receiver_ref", builder.use("rx_ref")),
+                            entry("pending", builder.use("pd_type")),
+                            entry("received", builder.use("opt_type")),
+                            entry("new", builder.use("new_dep")),
+                            entry("sender_of", builder.use("sender_of_dep")),
+                            entry("sender_clone", builder.use("sender_clone_dep")),
+                            entry("send", builder.use("send_dep")),
+                            entry("recv", builder.use("recv_fn")),
+                            entry("recv_ready", builder.use("ready_dep")),
+                            entry("recv_take", builder.use("take_dep")),
+                        ),
+                    ),
+                    entry("receiver_own", builder.use("rx_own")),
+                )
+            ),
+        ),
+    )
+    target_builder.const_function(
+        builder,
+        top,
+        "channel_b",
+        "executor.channel",
+        target_builder.body(
+            builder,
+            builder.let("argv", builder.field(builder.use("arg"), "argument")),
+            builder.if_only(
+                builder.not_(target_builder.code_value_has_value(builder, builder.use("argv"))),
+                target_builder.return_method(
+                    builder,
+                    target_builder.error_code_value(
+                        builder, target_builder.loc(builder), label + ": argument has no value"
+                    ),
+                ),
+            ),
+            *target_builder.const_type_argument(builder, label, builder.use("argv"), "element"),
+            builder.let(
+                "__c",
+                target_builder.unwrap_or(
+                    builder,
+                    target_builder.host_call_record(
+                        builder,
+                        "c_channel",
+                        entry("xx", target_builder.xx(builder)),
+                        entry("loc", target_builder.loc(builder)),
+                        entry("element", builder.use("element")),
+                    ),
+                    target_builder.fail_return(builder),
+                ),
+            ),
+            target_builder.const_result(
+                builder,
+                *[(n, builder.field(builder.field(builder.use("__c"), "pub"), n)) for n in CHAN_TYPES + CHAN_FNS],
+            ),
+        ),
+        result=("record", [(n, "type") for n in CHAN_TYPES] + [(n, "wrapper") for n in CHAN_FNS]),
+        argument_spec="type",
+    )
+
+    # spawn_join(co): the coroutine returns a value, delivered through a channel of its result type whose receiver the
+    # spawn yields (closed without a value when the task is destroyed instead)
+    name = "spawn_join"
+    top.append(builder.let(name + "_b", builder.define_function(builder.use("definer"), name)))
+
+    def place_j(n):
+        return target_builder.pointer_at(
+            builder,
+            host_kit.cast_to(host_kit.library_call("core", "ex_chan_node_elem", n), host_kit.host("pelem")),
+            builder.number(0),
+        )
+
+    join_end_body = builder.sequence(
+        let("ch", host_kit.cast_to(use("context"), host_kit.lower_field("core", "t_p_chan"))),
+        let("n", host_kit.library_call("core", "ex_chan_node_new", use("ch"))),
+        builder.call(
+            host_kit.lower_field("values", "element_put"),
+            builder.tuple(
+                place_j(use("n")),
+                builder.call(host_kit.host("result"), host_kit.cast_to(use("frame"), frame_pointer_type)),
+            ),
+        ),
+        let("status", host_kit.library_call("core", "ex_chan_push", use("ch"), use("n"))),
+        host_kit.if_(
+            host_kit.not_equal(use("status"), builder.number(0)),
+            let("__x", builder.call(host_kit.lower_field("values", "element_take"), place_j(use("n")))),
+            host_kit.library_call("core", "ex_chan_node_free", use("n")),
+        ),
+        host_kit.library_call("core", "ex_chan_sender_release", use("ch")),
+    )
+    join_abort_body = builder.sequence(
+        host_kit.library_call(
+            "core", "ex_chan_sender_release", host_kit.cast_to(use("context"), host_kit.lower_field("core", "t_p_chan"))
+        )
+    )
+    spawn_join_body = builder.sequence(
+        let(
+            "ch",
+            host_kit.library_call(
+                "core",
+                "ex_chan_new",
+                host_kit.number(
+                    builder.call(host_kit.lower_field("values", "size"), host_kit.host("return_type")), "type_usize"
+                ),
+            ),
+        ),
+        # the task is the channel's one sender
+        host_kit.library_call("core", "ex_chan_sender_add", use("ch")),
         let(
             "frame_copy",
             target_builder.allocate_or_trap(
@@ -2794,37 +3221,61 @@ def module(builder):
                 builder.call(host_kit.lower_field("llvm", "trap"), builder.tuple()),
             ),
         ),
-        host_kit.set(host_kit.at(host_kit.cast_to(use("frame_copy"), frame_pointer_type)), use("frame")),
-        host_kit.call(
-            "executor_spawn",
+        host_kit.library_call(
+            "c",
+            "memcpy",
             use("frame_copy"),
+            host_kit.cast_to(use("frame"), host_kit.lower_use("type_pointer_void")),
+            host_kit.size_of(frame_pointer_type),
+        ),
+        host_kit.library_call(
+            "core",
+            "ex_spawn_at",
+            loop_arg(),
+            use("frame_copy"),
+            fn_ptr2("resume"),
+            fn_ptr2("destroy"),
             builder.call(
                 host_kit.lower_field("llvm", "function_to_pointer"),
                 builder.record(
-                    entry("value", host_kit.host("resume")), entry("to", host_kit.lower_use("type_pointer_void"))
+                    entry("value", builder.lower(builder.use("join_end"))),
+                    entry("to", host_kit.lower_use("type_pointer_void")),
                 ),
             ),
             builder.call(
                 host_kit.lower_field("llvm", "function_to_pointer"),
                 builder.record(
-                    entry("value", host_kit.host("destroy")), entry("to", host_kit.lower_use("type_pointer_void"))
+                    entry("value", builder.lower(builder.use("join_abort"))),
+                    entry("to", host_kit.lower_use("type_pointer_void")),
                 ),
             ),
+            host_kit.cast_to(use("ch"), host_kit.lower_use("type_pointer_void")),
+        ),
+        builder.return_(
+            builder.module_builder.as_(
+                builder.record(
+                    entry("ch", host_kit.cast_to(use("ch"), host_kit.lower_use("type_pointer_void"))),
+                    entry(
+                        "rx",
+                        target_builder.convert(
+                            builder,
+                            host_kit.lower_field("llvm", "integer_to_pointer"),
+                            builder.module_builder.as_(builder.number(0), host_kit.lower_use("type_isize")),
+                            host_kit.host("pelem"),
+                        ),
+                    ),
+                ),
+                host_kit.host("rx_own"),
+            )
         ),
     )
-
-    def argument_field(name):
-        return builder.field(builder.use("arg"), name)
-
-    def lowered_llvm(name):
-        return builder.lower(builder.field(builder.use("llvm"), name))
-
     top.append(
         builder.function_implementation(
-            builder.use("task_definition"),
+            builder.use(name + "_b"),
             coroutine_type,
-            builder.option_type_some(builder.module_builder.eval_value()),
-            # A coroutine that cannot be spawned is the build's compile error (thrown to the module's top level).
+            builder.option_type_some(
+                builder.record(entry("spawn", builder.module_builder.eval_value()), entry("channel", chan_pub_t))
+            ),
             builder.option_type_some(errors_type(builder)),
             builder.stage(
                 builder.sequence(
@@ -2833,42 +3284,81 @@ def module(builder):
                         module_fail(builder, argument_field("loc"), "executor_uv: a spawned coroutine must not throw"),
                     ),
                     builder.if_only(
-                        argument_field("returns"),
+                        builder.not_(argument_field("returns")),
                         module_fail(
-                            builder, argument_field("loc"), "executor_uv: a spawned coroutine must not return a value"
+                            builder,
+                            argument_field("loc"),
+                            "executor_uv: spawn_join takes a coroutine returning a value",
                         ),
                     ),
+                    *thread_checks(on),
+                    builder.let("return_type", argument_field("return_type")),
+                    builder.let(
+                        "chn",
+                        target_builder.module_must(
+                            builder,
+                            target_builder.host_call_record(
+                                builder,
+                                "c_channel",
+                                entry("xx", target_builder.runtime_xx(builder)),
+                                entry("loc", argument_field("loc")),
+                                entry("element", builder.use("return_type")),
+                            ),
+                        ),
+                    ),
+                    builder.let("rx_own", builder.field(builder.use("chn"), "receiver_own")),
                     builder.let("resume", argument_field("resume")),
                     builder.let("destroy", argument_field("destroy")),
+                    builder.let("result", argument_field("result")),
                     builder.let(
                         "frame_pointer_type", builder.call(lowered_llvm("host_pointer"), argument_field("frame_type"))
                     ),
-                    builder.return_(
-                        builder.call(
-                            lowered_llvm("function_dependency"),
-                            builder.record(
-                                entry("name", builder.string("spawn")),
-                                entry(
-                                    "parameters",
-                                    builder.list_new(builder.module_builder.types_string(), builder.string("frame")),
-                                ),
-                                entry(
-                                    "type",
-                                    builder.call(
-                                        lowered_llvm("host_function"),
-                                        builder.record(
-                                            entry(
-                                                "parameters",
-                                                builder.list_new(
-                                                    builder.module_builder.eval_type(), argument_field("frame_type")
-                                                ),
-                                            ),
-                                            entry("return_type", builder.lower(builder.use("type_void"))),
-                                        ),
-                                    ),
-                                ),
-                                entry("body", builder.stage(spawn_body)),
+                    builder.let("pelem", builder.call(lowered_llvm("host_pointer"), builder.use("return_type"))),
+                    builder.let(
+                        "join_end",
+                        target_builder.function_dependency(
+                            builder,
+                            lowered_llvm("host_function_dependency"),
+                            builder.string("join_end"),
+                            ["frame", "context"],
+                            target_builder.function_type_of(
+                                builder, hm("llvm"), [hm("type_pointer_void"), hm("type_pointer_void")], hm("type_void")
                             ),
+                            builder.stage(join_end_body),
+                        ),
+                    ),
+                    builder.let(
+                        "join_abort",
+                        target_builder.function_dependency(
+                            builder,
+                            lowered_llvm("host_function_dependency"),
+                            builder.string("join_abort"),
+                            ["context"],
+                            target_builder.function_type_of(
+                                builder, hm("llvm"), [hm("type_pointer_void")], hm("type_void")
+                            ),
+                            builder.stage(join_abort_body),
+                        ),
+                    ),
+                    builder.return_(
+                        builder.record(
+                            entry(
+                                "spawn",
+                                target_builder.function_dependency(
+                                    builder,
+                                    lowered_llvm("host_function_dependency"),
+                                    builder.string("spawn_join"),
+                                    parameters,
+                                    target_builder.function_type_of(
+                                        builder,
+                                        hm("llvm"),
+                                        parameter_types,
+                                        builder.field(builder.field(builder.use("chn"), "pub"), "receiver"),
+                                    ),
+                                    builder.stage(spawn_join_body),
+                                ),
+                            ),
+                            entry("channel", builder.field(builder.use("chn"), "pub")),
                         )
                     ),
                 )
@@ -2878,7 +3368,10 @@ def module(builder):
 
     top.append(builder.finish(builder.use("definer")))
 
-    fields = [entry("task", builder.field(builder.use("task_definition"), "func"))]
+    fields = [
+        entry(name, builder.field(builder.use(name + "_b"), "func")) for name in ["task", "task_local", "spawn_join"]
+    ]
+    fields.append(entry("channel", builder.field(builder.use("channel_b"), "func")))
     for name, _, _, _ in PENDING_FUNCTIONS:
         fields += [
             entry(name, use(name + "_function")),

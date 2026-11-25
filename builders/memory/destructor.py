@@ -228,6 +228,10 @@ PUBLIC_EXPORTS = [
 ]
 SYS_EXPORTS = [
     "type",
+    "type_thread",
+    "h_type_thread",
+    "h_type_elems",
+    "h_owning_elems",
     "adopt",
     "owned_of",
     "host_type",
@@ -1287,11 +1291,18 @@ def _owned_binding_implementation(builder, out):
     def state():
         return inner_field(builder, "state")
 
-    # the binding is a root (`root_interface`: its own tracker state) and a level holder (`holder_interface`: its
-    # levels)
+    # the binding is a root (`root_m`: its own tracker state) and a level holder (`holder_m`: its levels)
     out.append(
         builder.implement_interface(
             builder.use("owned_binding"), object_type(builder, "root_interface"), entry("tracked", state())
+        )
+    )
+    # the held type (values.atz's `held_i`): what a walk over the live scope asks of a binding
+    out.append(
+        builder.implement_interface(
+            builder.use("owned_binding"),
+            builder.field(builder.use("values"), "held_i"),
+            entry("held_type", inner_field(builder, "owned")),
         )
     )
     out.append(
@@ -1660,6 +1671,9 @@ def _owned(builder, out):
                         entry("destroy", inner_field(builder, "destroy")),
                         entry("local", inner_field(builder, "local")),
                         entry("loans", builder.use("arg")),
+                        entry("send", inner_field(builder, "send")),
+                        entry("sync", inner_field(builder, "sync")),
+                        entry("elems", inner_field(builder, "elems")),
                     ),
                     eval_type(builder),
                 ),
@@ -1684,6 +1698,7 @@ def _owned(builder, out):
                 lower_use(builder, "owned_interface_id"),
                 lower_use(builder, "owner_interface_id"),
                 lower_use(builder, "loans_interface_id"),
+                *target_builder.thread_ids(builder),
             ],
             type_aspect(builder, xx(builder), inner_field(builder, "under"), argument(builder, "key")),
         ),
@@ -1748,6 +1763,118 @@ def _owned(builder, out):
                 )
             ),
         ),
+    )
+    # The thread aspects (values.atz): `send` and `sync` as the constructor declared them, or derived from the element
+    # types it named (every element must pass the walk; the first refusal is the answer); `detach` when nothing in
+    # the value refers to a binding of a function: its under holds no lifetime level (its floor is none) and the type
+    # holds no loans.
+    for name in ["send", "sync"]:
+        out.append(
+            builder.implement_interface(
+                builder.use("owned"),
+                builder.field(builder.use("values"), name + "_i"),
+                entry(
+                    name,
+                    body(
+                        builder,
+                        builder.if_only(
+                            inner_field(builder, name), return_method(builder, target_builder.thread_yes(builder))
+                        ),
+                        builder.if_only(
+                            builder.equal(builder.field(inner_field(builder, "elems"), "len"), builder.int_of(0)),
+                            return_method(
+                                builder,
+                                target_builder.thread_no(
+                                    builder,
+                                    outer(builder),
+                                    builder.string(
+                                        "not declared " + name + " by its constructor (destructor.type_thread declares"
+                                        " it; a container derives it from its element types)"
+                                    ),
+                                ),
+                            ),
+                        ),
+                        builder.foreach(
+                            inner_field(builder, "elems"),
+                            "__el",
+                            builder.sequence(
+                                builder.let(
+                                    "__er",
+                                    builder.call(
+                                        builder.lower(builder.field(builder.use("values"), name + "_check")),
+                                        builder.record(
+                                            entry("xx", xx(builder)),
+                                            entry("loc", loc(builder)),
+                                            entry("type", builder.use("__el")),
+                                        ),
+                                    ),
+                                ),
+                                builder.if_only(
+                                    builder.match_eresult(
+                                        builder.use("__er"),
+                                        "__ok",
+                                        builder.module_builder.as_(
+                                            builder.boolean(False), builder.module_builder.types_bool()
+                                        ),
+                                        builder.module_builder.as_(
+                                            builder.boolean(True), builder.module_builder.types_bool()
+                                        ),
+                                    ),
+                                    return_method(builder, builder.use("__er")),
+                                ),
+                            ),
+                        ),
+                        builder.return_(target_builder.thread_yes(builder)),
+                    ),
+                ),
+            )
+        )
+    out.append(
+        builder.implement_interface(
+            builder.use("owned"),
+            builder.field(builder.use("values"), "detach_i"),
+            entry(
+                "detach",
+                body(
+                    builder,
+                    builder.let("__under_floor", _floor_of(builder, inner_field(builder, "under"), builder.tuple())),
+                    builder.if_only(
+                        builder.field(builder.use("__under_floor"), "is_some"),
+                        return_method(
+                            builder,
+                            target_builder.thread_no(
+                                builder,
+                                outer(builder),
+                                builder.concatenate(
+                                    builder.string("holds a level "),
+                                    to_string(
+                                        builder,
+                                        builder.field(builder.field(builder.use("__under_floor"), "value"), "level"),
+                                    ),
+                                    builder.string(
+                                        " reference of a lifetime set: it is tied to the function's bindings"
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    builder.if_only(
+                        builder.not_(
+                            builder.equal(builder.field(inner_field(builder, "loans"), "len"), builder.int_of(0))
+                        ),
+                        return_method(
+                            builder,
+                            target_builder.thread_no(
+                                builder,
+                                outer(builder),
+                                builder.string("holds loans on bindings of the function: it may not outlive them"),
+                            ),
+                        ),
+                    ),
+                    builder.return_(target_builder.thread_yes(builder)),
+                ),
+            ),
+        )
     )
     bind_wrapping(
         builder,
@@ -2019,6 +2146,7 @@ def _owned_leveled(builder, out):
                 aspect_id(builder, "bind"),
                 aspect_id(builder, "initial_bind"),
                 lower_use(builder, "leveled_interface_id"),
+                builder.lower(builder.field(builder.use("values"), "detach_id")),
             ],
             type_aspect(builder, xx(builder), inner_field(builder, "inner"), argument(builder, "key")),
         ),
@@ -2101,6 +2229,28 @@ def _owned_leveled(builder, out):
                 )
             ),
         ),
+    )
+    # A leveled value lives at a level of a function's lifetime set: it never detaches from the function (values.atz's
+    # `detach_i`); `send` and `sync` are the inner owned type's (delegated above).
+    out.append(
+        builder.implement_interface(
+            builder.use("owned_leveled"),
+            builder.field(builder.use("values"), "detach_i"),
+            entry(
+                "detach",
+                target_builder.thread_no(
+                    builder,
+                    outer(builder),
+                    builder.concatenate(
+                        builder.string("lives at level "),
+                        to_string(builder, inner_field(builder, "level")),
+                        builder.string(
+                            " of a lifetime set of the function: it may not outlive the function's bindings"
+                        ),
+                    ),
+                ),
+            ),
+        )
     )
     bind_wrapping(
         builder,
@@ -3689,6 +3839,7 @@ def _derive_functions(builder, out):
             entry("loc", builder.types_loc()),
             entry("under", eval_type(builder)),
             entry("destroy", builder.module_builder.types_expr()),
+            entry("elems", builder.list_type(eval_type(builder))),
         ),
         builder.record(
             entry("type", eval_type(builder)),
@@ -3713,6 +3864,9 @@ def _derive_functions(builder, out):
                         entry("destroy", builder.field(builder.use("arg"), "destroy")),
                         entry("local", builder.boolean(False)),
                         entry("loans", builder.list_new(lower_use(builder, "loan_type"))),
+                        entry("send", builder.boolean(False)),
+                        entry("sync", builder.boolean(False)),
+                        entry("elems", builder.field(builder.use("arg"), "elems")),
                     ),
                     builder.module_builder.eval_type(),
                 ),
@@ -3755,18 +3909,30 @@ def _derive_functions(builder, out):
 
 def _constructor_functions(builder, out):
     """`destructor.type({under, destroy})`: `{type, own, ref, mut}` for the plain type `under` and the staged body
-    `destroy`, run where a value is destroyed with `self` bound to the under value. `destructor.owning({under,
+    `destroy`, run where a value is destroyed with `self` bound to the under value. `destructor.type_thread({under,
+    destroy, send, sync})` is the same owned type declaring its thread answers (values.atz's `send_i`/`sync_i`: whether
+    a value may move to another thread, whether it may be shared between threads): the declaration is the library
+    author's assertion about what the under holds and the destroy does (as an unsafe impl is), checked by nothing here.
+    `h_type_elems`/`h_owning_elems` (`c_type_elems`, `c_owning_elems`: `{under, destroy[, new], elems}`) derive the
+    answers from the element types `elems` the value holds (a container's): the value moves (is shared) when every
+    element may, never when `elems` is empty. The other constructors declare nothing: false. `destructor.owning({under,
     destroy, new})` yields `new` too: the owning constructor over the constructor type `new` (whose call yields a raw
     `under` value), adopting what it yields, so a collection's `new` yields an owned value. `c_local(T)` is
     `destructor.local`'s: the owned local over the plain type `T` (one that does not drop, checked by
     `destructor.local`), whose destroy does nothing and whose references read as a copy of the value; its `ref` and
     `mut` are the plain borrow types over `T`.
     """
-    for name, with_new, local in [
-        ("host_type", False, False),
-        ("host_owning", True, False),
-        ("host_local", False, True),
+    for name, with_new, local, thread, elems in [
+        ("host_type", False, False, False, False),
+        ("c_type_thread", False, False, True, False),
+        ("c_type_elems", False, False, False, True),
+        ("host_owning", True, False, False, False),
+        ("c_owning_elems", True, False, False, True),
+        ("host_local", False, True, False, False),
     ]:
+        send = argument(builder, "send") if thread else builder.boolean(False)
+        sync = argument(builder, "sync") if thread else builder.boolean(False)
+        elem_types = argument(builder, "elems") if elems else builder.list_new(eval_type(builder))
         if local:
             argument_type = eval_type(builder)
             under = builder.use("arg")
@@ -3776,6 +3942,8 @@ def _constructor_functions(builder, out):
                 entry("under", eval_type(builder)),
                 entry("destroy", builder.module_builder.types_expr()),
                 *([entry("new", builder.module_builder.eval_value())] if with_new else []),
+                *([entry("send", bool_type(builder)), entry("sync", bool_type(builder))] if thread else []),
+                *([entry("elems", builder.list_type(eval_type(builder)))] if elems else []),
             )
             under = argument(builder, "under")
             destroy = argument(builder, "destroy")
@@ -3799,6 +3967,9 @@ def _constructor_functions(builder, out):
                             entry("destroy", destroy),
                             entry("local", builder.boolean(local)),
                             entry("loans", builder.list_new(lower_use(builder, "loan_type"))),
+                            entry("send", send),
+                            entry("sync", sync),
+                            entry("elems", elem_types),
                         ),
                         builder.module_builder.eval_type(),
                     ),
@@ -3871,6 +4042,15 @@ def _constructor_const_functions(builder, out):
         "destructor.type",
         builder.use("host_type"),
         ("record", [("under", "type"), ("destroy", "expr")]),
+        result=target_builder.owner_result(("own", "type")),
+    )
+    target_builder.const_factory(
+        builder,
+        out,
+        "type_thread_b",
+        "destructor.type_thread",
+        builder.use("c_type_thread"),
+        ("record", [("under", "type"), ("destroy", "expr"), ("send", "bool"), ("sync", "bool")]),
         result=target_builder.owner_result(("own", "type")),
     )
     target_builder.const_factory(
@@ -4057,6 +4237,9 @@ def module(builder, variant="public"):
             entry("destroy", builder.module_builder.types_expr()),
             entry("local", bool_type(builder)),
             entry("loans", builder.list_type(builder.use("loan_type"))),
+            entry("send", bool_type(builder)),
+            entry("sync", bool_type(builder)),
+            entry("elems", builder.list_type(eval_type(builder))),
         ),
     )
     define_object(
@@ -4167,6 +4350,10 @@ def module(builder, variant="public"):
         builder.return_(
             builder.record(
                 entry("type", builder.field(builder.use("owned_type_definition"), "func")),
+                entry("type_thread", builder.field(builder.use("type_thread_b"), "func")),
+                entry("h_type_thread", builder.use("c_type_thread")),
+                entry("h_type_elems", builder.use("c_type_elems")),
+                entry("h_owning_elems", builder.use("c_owning_elems")),
                 entry("local", builder.field(builder.use("local_definition"), "func")),
                 entry("ref", builder.use("host_reference")),
                 entry("mut", builder.use("host_mutable")),

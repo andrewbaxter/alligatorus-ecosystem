@@ -3313,7 +3313,15 @@ def _borrow_type_implementation(builder, out):
                     ),
                     builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
-                # a reference carries its under's view (host_wrap applies it where the reference is made) and has none
+                # the thread aspects are the borrow's own (below), whatever it is a borrow of
+                *[
+                    (
+                        builder.equal(argument(builder, "key"), tid),
+                        builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
+                    )
+                    for tid in target_builder.thread_ids(builder)
+                ],
+                # a reference carries its under's view (h_wrap applies it where the reference is made) and has none
                 # of its own: a composite's bind/initial_bind seeing no view binds the borrowed value whole
                 (
                     builder.equal(
@@ -3820,8 +3828,60 @@ def _borrow_type_implementation(builder, out):
             entry("escape", escape_refused(builder, outer(builder))),
         )
     )
-    # A block's result leaving the block (values.atz's `carry_aspect`): its reservation becomes a borrow of its place at
-    # its kind (`promote_in_method`, checked), registered before the block's bindings drop and held by the carried value
+    # The thread aspects (values.atz): a borrow refers to a binding of the function (its root, or the loans of the
+    # value it was reached through), so it never detaches; a mutable borrow moves to another thread when its under
+    # does (the thread then has the only access), a shared one when the under may be shared, and either is shared
+    # between threads when the under is.
+    # (what the borrow refers to: the owned type when it borrows an owned thing, else its under)
+    thread_check = lambda name: builder.call(
+        builder.lower(builder.field(builder.use("values"), name + "_check")),
+        record_xx_loc(
+            builder,
+            entry(
+                "type",
+                builder.if_else(
+                    has_owned(builder, inner_field(builder, "owned")),
+                    builder.field(inner_field(builder, "owned"), "value"),
+                    under(),
+                ),
+            ),
+        ),
+    )
+    out.append(
+        builder.implement_interface(
+            builder.use("borrow_type"),
+            builder.field(builder.use("values"), "detach_i"),
+            entry(
+                "detach",
+                target_builder.thread_no(
+                    builder,
+                    outer(builder),
+                    builder.string("a borrow refers to a binding of the function: it may not outlive the function"),
+                ),
+            ),
+        )
+    )
+    out.append(
+        builder.implement_interface(
+            builder.use("borrow_type"),
+            builder.field(builder.use("values"), "send_i"),
+            entry(
+                "send",
+                builder.if_else(
+                    is_mutable(builder, inner_field(builder, "kind")), thread_check("send"), thread_check("sync")
+                ),
+            ),
+        )
+    )
+    out.append(
+        builder.implement_interface(
+            builder.use("borrow_type"),
+            builder.field(builder.use("values"), "sync_i"),
+            entry("sync", thread_check("sync")),
+        )
+    )
+    # A block's result leaving the block (values.atz's `carry_i`): its reservation becomes a borrow of its place at
+    # its kind (`promote_m`, checked), registered before the block's bindings drop and held by the carried value
     # under the id its type already names (an `if`/`match` arm is converted to the landing's join first, so it holds
     # the join's reservation here: promoting in place keeps the type and the tracker in step; a labeled block's
     # return site is carried as its own type, and its cast to the join after the exit's cleanups moves the borrow

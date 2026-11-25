@@ -102,7 +102,19 @@ GLSL = Kit(
     gaps={},
 )
 
-KITS = [DYNAMIC, LLVM, JS, GLSL]
+# The JVM has no unsigned types; `byte` and `short` compute as ints and narrow.
+JAVA = Kit(
+    target="java",
+    run="run",
+    exclusive=[],
+    types={"int": ["byte", "short", "int", "long"], "uint": [], "float": ["float", "double"]},
+    bits={"byte": 8, "short": 16, "int": 32, "long": 64, "float": 32, "double": 64},
+    exclusions={},
+    check_exclusions={},
+    gaps={},
+)
+
+KITS = [DYNAMIC, LLVM, JS, GLSL, JAVA]
 # The kits whose roots import the llvm target (apps of Linux and WASI, registry.py: a root file per triple) and those
 # whose roots import no llvm target.
 KITS_LLVM = [LLVM]

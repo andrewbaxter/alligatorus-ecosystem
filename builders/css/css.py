@@ -535,22 +535,8 @@ def _spec(builder, statements):
     statements.append(builder.let("json_dynamic", builder.import_local("json_dynamic", "json_dynamic.atz")))
     statements.append(
         builder.let(
-            "spec_file", builder.field(builder.import_git("webref", SPEC_REPOSITORY, SPEC_COMMIT), "ed", "css.json")
-        )
-    )
-    statements.append(
-        builder.let(
             "bytes",
-            unsigned_bytes(
-                builder,
-                builder.call_method(
-                    builder.use("spec_file"),
-                    "read",
-                    builder.record(
-                        entry("offset", builder.int_of(0)), entry("len", builder.field(builder.use("spec_file"), "len"))
-                    ),
-                ),
-            ),
+            unsigned_bytes(builder, builder.file_bytes(builder.open_git(SPEC_REPOSITORY, SPEC_COMMIT, "ed/css.json"))),
         )
     )
     statements.append(

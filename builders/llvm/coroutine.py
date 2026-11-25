@@ -11,9 +11,18 @@ once, like any function, then splits its instruction list at every `suspend` int
   definition, reloaded at each use outside its block) or read by the drop glue below, and the result; the other
   slots are the `resume` function's own allocas;
 - `<sym>.init(ptr frame, parameters...)` stores the parameters into their frame slots and the state 0;
-- `<sym>.new(parameters...) -> frame` is a frame by value, `init`ed: a frame never resumed holds only its parameters
-  and its state, so it moves freely (a binding of it, a parameter, the heap); once resumed it may address itself
-  (an escaped slot), so it stays where it is until it is finished or destroyed;
+- a frame is never a register value: `new(parameters...)` (the `lco_new_t` value a coroutine's result carries, no
+  function of its own) makes a fresh slot of the frame type in the calling function and `init`s it there, and what
+  it yields is that place (an unbound slot: a binding adopts it, `addr_of` is its address), so a frame moves only
+  as memory (an executor copies the bytes of a frame never resumed into its heap task; once resumed a frame may
+  address itself through an escaped slot, so it stays where it is until it is finished or destroyed). Passing,
+  returning, loading or storing a whole frame would make the optimizer unpack it leaf by leaf (SROA, then
+  InstCombine superlinear on the insertvalue chains: minutes to hours on a large app), so the frame type refuses
+  it: the frame is llvm_ir's `lt_frame` (a struct-shaped type of its own, `_frame_type`), whose values a binding
+  adopts from `new`'s slot and a reference addresses, and nothing else takes: every path into a register (`h_ssa`,
+  `h_operand`: a rebinding, an argument, a return, an assignment, a composite part or an aggregate holding a frame)
+  is a compile error (`_frame_refuse`), as is a function parameter of the frame type (no parameter binding) and a
+  `new(...)` temporary used as a value (bound or addressed, or refused the same way);
 - `<sym>.resume(ptr frame) -> i1` addresses every frame field, dispatches on the state to the label after the
   matching suspension (0: the start; -1 or -2: finished, true at once; anything else: a trap), and runs the body with
   each suspension storing its number and returning false, each return storing the result, the state -1 and
@@ -28,7 +37,7 @@ once, like any function, then splits its instruction list at every `suspend` int
   then at -2, so a result is read once.
 
 `llvm.coroutine_dependency{name, parameters, type, body}` is the same coroutine as dependencies, for a library: the body
-compiles at the definition into a builder of its own, and each of the five functions is a function dependency over the
+compiles at the definition into a builder of its own, and each of the four functions is a function dependency over the
 unit `<symbol>.<part>` (its cell), so a module using any of them links it, as a `function_dependency`
 (`dependency_definitions`). An aggregate parameter's part places (addresses over its slot, made with the parameter
 stores) are made again in `resume` and `destroy`, whose bodies and glue use them; `init` alone holds the stores.
@@ -108,8 +117,6 @@ from . import llvm_ir
 CONST_FUNCTIONS = ["await_function"]
 
 FRAME = "%fr"
-# `new`'s own frame (its one alloca).
-NEW_FRAME = "%fnew"
 
 
 def integer_type(builder):
@@ -198,6 +205,10 @@ def host_definitions(builder, statements):
                 builder.sequence(),
                 entry("load", push(builder, out, parameter_field(builder, "pointer"))),
                 entry("store", push(builder, out, parameter_field(builder, "pointer"))),
+                entry("atomic_load", push(builder, out, parameter_field(builder, "pointer"))),
+                entry("atomic_store", push(builder, out, parameter_field(builder, "pointer"))),
+                entry("atomicrmw", push(builder, out, parameter_field(builder, "pointer"))),
+                entry("cmpxchg", push(builder, out, parameter_field(builder, "pointer"))),
             ),
             builder.return_(out),
         ),
@@ -233,6 +244,16 @@ def host_definitions(builder, statements):
                 entry("convert", references(parameter_field(builder, "operand"))),
                 entry("load", builder.sequence()),
                 entry("store", references(parameter_field(builder, "value"))),
+                entry("atomic_load", builder.sequence()),
+                entry("atomic_store", references(parameter_field(builder, "value"))),
+                entry("atomicrmw", references(parameter_field(builder, "value"))),
+                entry(
+                    "cmpxchg",
+                    builder.sequence(
+                        references(parameter_field(builder, "compare")), references(parameter_field(builder, "new"))
+                    ),
+                ),
+                entry("fence", builder.sequence()),
                 entry(
                     "getelementptr",
                     builder.sequence(
@@ -323,6 +344,11 @@ def host_definitions(builder, statements):
                     entry("br_conditional", none),
                     entry("switch", none),
                     entry("store", none),
+                    entry("atomic_store", none),
+                    entry("fence", none),
+                    entry("atomic_load", some),
+                    entry("atomicrmw", some),
+                    entry("cmpxchg", some),
                     entry("ret", none),
                     entry("trap", none),
                     entry("metadata", none),
@@ -466,23 +492,54 @@ def host_definitions(builder, statements):
                         ),
                     ),
                     entry(
-                        "load",
+                        "atomic_load",
                         rebuilt(
-                            "load",
+                            "atomic_load",
                             entry("result", parameter_field(builder, "result")),
                             entry("pointer", substitute_reference(parameter_field(builder, "pointer"))),
+                            entry("ordering", parameter_field(builder, "ordering")),
+                            entry("align", parameter_field(builder, "align")),
                         ),
                     ),
                     entry(
-                        "store",
+                        "atomic_store",
                         rebuilt(
-                            "store",
+                            "atomic_store",
                             entry("value", substitute_value(parameter_field(builder, "value"))),
                             entry("pointer", substitute_reference(parameter_field(builder, "pointer"))),
+                            entry("ordering", parameter_field(builder, "ordering")),
+                            entry("align", parameter_field(builder, "align")),
                         ),
                     ),
                     entry(
-                        "getelementptr",
+                        "atomicrmw",
+                        rebuilt(
+                            "atomicrmw",
+                            entry("result", parameter_field(builder, "result")),
+                            entry("operator", parameter_field(builder, "operator")),
+                            entry("pointer", substitute_reference(parameter_field(builder, "pointer"))),
+                            entry("value", substitute_value(parameter_field(builder, "value"))),
+                            entry("ordering", parameter_field(builder, "ordering")),
+                            entry("align", parameter_field(builder, "align")),
+                        ),
+                    ),
+                    entry(
+                        "cmpxchg",
+                        rebuilt(
+                            "cmpxchg",
+                            entry("result", parameter_field(builder, "result")),
+                            entry("agg", parameter_field(builder, "agg")),
+                            entry("pointer", substitute_reference(parameter_field(builder, "pointer"))),
+                            entry("compare", substitute_value(parameter_field(builder, "compare"))),
+                            entry("new", substitute_value(parameter_field(builder, "new"))),
+                            entry("success", parameter_field(builder, "success")),
+                            entry("failure", parameter_field(builder, "failure")),
+                            entry("align", parameter_field(builder, "align")),
+                        ),
+                    ),
+                    entry("fence", argument(builder, "instruction")),
+                    entry(
+                        "load",
                         rebuilt(
                             "getelementptr",
                             entry("result", parameter_field(builder, "result")),
@@ -663,9 +720,19 @@ def type_definitions(builder, statements):
         return graft(builder, code_value_of(builder, code_none(builder, loc(builder)), builder.use(name)))
 
     def suspension(instructions, glue):
-        """Host statements of a suspension's call: the instructions `prelude_instructions` (a host list) then the
-        `suspend` instruction, numbered, with `glue` (a code) its drop glue."""
+        """Host statements of a suspension's call: the live scope checked (values.atz's `suspend_check`: a binding
+        that may not stay live across a suspension, a mutex guard, is refused), then the instructions `instructions` (a
+        host
+        list) and the `suspend` instruction, numbered, with `glue` (a code) its drop glue."""
         return [
+            target_builder.unwrap_method(
+                builder,
+                builder.call(
+                    builder.lower(builder.field(builder.use("values"), "suspend_check")),
+                    builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
+                ),
+                builder.module_builder.types_code_value(),
+            ),
             builder.let("module", llvm_ir._current_module(builder)),
             builder.let("state_number", builder.call_method(builder.use("module"), "fresh_number", builder.tuple())),
             builder.call_method(
@@ -908,137 +975,24 @@ def type_definitions(builder, statements):
         ],
         exception_type=throws_of(inner_field(builder, "resume")),
     )
-    # `type_call{new, resume, result, destroy}`: a coroutine's `call`, the coroutine awaited in place on the call's
-    # argument (as Rust's `f(args).await`): a frame made by `new` in a binding of the caller's, awaited there
-    # (`type_await_in`), its result. The arguments convert to the parameters at `new` as a call's do, so a borrow passed
-    # is reborrowed for the call, and the call lasts until the await completes: the caller, suspended meanwhile, has its
-    # borrow back after it. The frame never leaves the call, so nothing it holds outlives it: a destroy of the caller
-    # while the await is suspended destroys the frame first (`type_suspend_in`).
-    callable_type(
-        builder,
-        statements,
-        "type_call",
-        builder.string("awaited call"),
-        [
-            ("new", eval_type(builder)),
-            ("resume", eval_type(builder)),
-            ("result", eval_type(builder)),
-            ("destroy", eval_type(builder)),
-        ],
-        lambda other: and_bool(
-            builder,
-            and_bool(
-                builder,
-                is_equal(
-                    builder,
-                    xx(builder),
-                    inner_field(builder, "new"),
-                    aspect_call(builder, xx(builder), other, "type_call_interface", "new"),
-                ),
-                is_equal(
-                    builder,
-                    xx(builder),
-                    inner_field(builder, "destroy"),
-                    aspect_call(builder, xx(builder), other, "type_call_interface", "destroy"),
-                ),
-            ),
-            and_bool(
-                builder,
-                is_equal(
-                    builder,
-                    xx(builder),
-                    inner_field(builder, "resume"),
-                    aspect_call(builder, xx(builder), other, "type_call_interface", "resume"),
-                ),
-                is_equal(
-                    builder,
-                    xx(builder),
-                    inner_field(builder, "result"),
-                    aspect_call(builder, xx(builder), other, "type_call_interface", "result"),
-                ),
-            ),
-        ),
-        "binding_empty_value",
-        [
-            builder.let("new_value", empty(inner_field(builder, "new"))),
-            builder.let(
-                "await_here_value",
-                empty(
-                    builder.module_builder.as_(
-                        construct(
-                            builder,
-                            "type_await_in",
-                            entry("resume", inner_field(builder, "resume")),
-                            entry("result", inner_field(builder, "result")),
-                            entry("destroy", inner_field(builder, "destroy")),
-                        ),
-                        eval_type(builder),
-                    )
-                ),
-            ),
-            builder.return_(
-                const_eval_in(
-                    builder,
-                    xx(builder),
-                    loc(builder),
-                    builder.stage(
-                        builder.module_builder.labeled(
-                            "__call_await",
-                            builder.sequence(
-                                builder.let(
-                                    "__call_frame",
-                                    builder.call(
-                                        grafted_value("new_value"), graft(builder, argument(builder, "argument"))
-                                    ),
-                                ),
-                                builder.module_builder.return_to(
-                                    "__call_await",
-                                    builder.call(grafted_value("await_here_value"), builder.use("__call_frame")),
-                                ),
-                            ),
-                        )
-                    ),
-                )
-            ),
-        ],
-        exception_type=throws_of(inner_field(builder, "resume")),
-    )
-    # `type_coroutine_in{fn}`: a coroutine's `new` or `init` (`fn`), refusing what a reference parameter would keep in
-    # the frame of the caller's: a reference the borrow checker tracks (values.atz's `escape_aspect` refuses) or the
-    # address of a place (an argument that is no reference: a local, a part of one). A frame by value can be spawned or
-    # stored, outliving what it borrows; `call` lends a borrow for the await instead. A reference without a root (a raw
-    # handle as a borrow) is kept as it is.
-    callable_type(
-        builder,
-        statements,
-        "type_coroutine_in",
-        builder.string("coroutine frame constructor"),
-        [("fn", eval_type(builder))],
-        lambda other: is_equal(
-            builder,
-            xx(builder),
-            inner_field(builder, "fn"),
-            aspect_call(builder, xx(builder), other, "type_coroutine_in_interface", "fn"),
-        ),
-        "binding_empty_value",
-        [
+
+    def frame_arg_stmts(fn_ty, n_single):
+        """Host statements binding `ps` (the parameters of the callable type `fn_ty`, a host expression) and `elems`
+        (the call's arguments as code values: the argument itself when the callee takes `n_single` parameters, else
+        its tuple's parts)."""
+        return [
             builder.let(
                 "parameter_types",
                 lowered_interface_call_no_argument(
                     builder,
                     "aspect_function",
                     "parameters",
-                    aspect_of(
-                        builder,
-                        xx(builder),
-                        callee_function_type(builder, inner_field(builder, "fn")),
-                        "aspect_function",
-                    ),
+                    aspect_of(builder, xx(builder), callee_function_type(builder, fn_ty), "aspect_function"),
                 ),
             ),
             builder.let("elements", builder.list_new(target_builder.code_value_type(builder))),
             builder.if_else(
-                builder.equal(builder.field(builder.use("parameter_types"), "len"), builder.int_of(1)),
+                builder.equal(builder.field(builder.use("parameter_types"), "len"), builder.int_of(n_single)),
                 builder.push(builder.use("elements"), argument(builder, "argument")),
                 builder.sequence(
                     builder.let(
@@ -1060,18 +1014,36 @@ def type_definitions(builder, statements):
                     ),
                 ),
             ),
+        ]
+
+    def escape_check_stmts(offset):
+        """Host statements refusing (the gathered errors `__esc`) an argument in `elems` that a reference parameter
+        of `ps` (one with values.atz's `under_i`: a borrow type; element `i` converts to parameter `i + offset`)
+        would keep in the frame while it refers to the caller's places: (a) a reference the borrow checker tracks
+        (values.atz's `escape_i` refuses: nothing bounds how long the frame holds its root), or (b) an argument that
+        is no reference (no `under_i`: an owned binding, which the call's conversion to the parameter borrows; a
+        plain value converts to no borrow type at all), whose address the frame would hold. A reference without a
+        root (a raw handle as a borrow: lifetimes_sys's `unchecked`) is kept as it is, and a raw pointer parameter
+        (`ptr(T)`, no `under_i`) is not a reference the check sees: a pointer is the unsafe hatch of the sys layers,
+        for `new` and `init` as for every other call."""
+        return [
             target_builder.gather_let(builder, "__escape_errors"),
             count_let(builder, "element_index"),
             builder.foreach(
                 builder.use("elements"),
                 "element",
                 builder.sequence(
+                    builder.let(
+                        "pi",
+                        builder.module_builder.operator_add(
+                            builder.field(builder.use("ei"), "value"), builder.int_of(offset)
+                        ),
+                    ),
                     builder.if_only(
                         and_bool(
                             builder,
                             builder.module_builder.operator_lt(
-                                builder.field(builder.use("element_index"), "value"),
-                                builder.field(builder.use("parameter_types"), "len"),
+                                builder.use("pi"), builder.field(builder.use("parameter_types"), "len")
                             ),
                             and_bool(
                                 builder,
@@ -1079,11 +1051,7 @@ def type_definitions(builder, statements):
                                 target_builder.has_aspect_type(
                                     builder,
                                     xx(builder),
-                                    builder.call_method(
-                                        builder.use("parameter_types"),
-                                        "get",
-                                        builder.field(builder.use("element_index"), "value"),
-                                    ),
+                                    builder.call_method(builder.use("parameter_types"), "get", builder.use("pi")),
                                     values_aspect("under_aspect"),
                                 ),
                             ),
@@ -1152,6 +1120,210 @@ def type_definitions(builder, statements):
                 ),
             ),
             target_builder.fail_gathered(builder, "__escape_errors", target_builder.fail_return(builder)),
+        ]
+
+    def new_frame_stmts(init_ty):
+        """Host statements (after `frame_arg_stmts(_, 2)`: `ps` are `init`'s parameters, `elems` the coroutine's
+        arguments) binding `__nf` to the frame made: a fresh slot of the frame type (the pointee of `init`'s first
+        parameter) in the current function, `init` (the callable type `init_ty`) called on its address and the
+        arguments (a tuple the call converts to the parameters as any call does: a borrow passed is reborrowed, the
+        argument borrows held for the call), and the value that slot (unbound: a binding adopts it, `addr_of` is its
+        address; a frame is never a register value, see the module docstring). Inside a coroutine body the slot's
+        address escapes into the call, so the split keeps it in the parent frame."""
+        tuple_code = builder.if_else(
+            builder.equal(builder.field(builder.use("ps"), "len"), builder.int_of(2)),
+            code_none(builder, loc(builder)),
+            code_value_code(builder, argument(builder, "argument")),
+        )
+        return [
+            builder.let("frame_pointer_type", builder.call_method(builder.use("ps"), "get", builder.int_of(0))),
+            builder.let(
+                "fr_t", aspect_call(builder, xx(builder), builder.use("frame_pointer_type"), "lptr", "pointee")
+            ),
+            builder.let("slot", builder.call_method(llvm_ir._current_module(builder), "slot", builder.use("fr_t"))),
+            builder.let(
+                "nelems",
+                builder.list_new(
+                    target_builder.code_value_type(builder),
+                    code_value_of(
+                        builder,
+                        code_none(builder, loc(builder)),
+                        llvm_ir._llvm_value_new(builder, builder.use("frame_pointer_type"), builder.use("slot")),
+                    ),
+                ),
+            ),
+            builder.foreach(builder.use("elements"), "ne", builder.push(builder.use("nelems"), builder.use("ne"))),
+            builder.let("ntys", builder.list_new(eval_type(builder))),
+            builder.let("nkeys", builder.list_new(builder.module_builder.types_constkey())),
+            count_let(builder, "new_argument_index"),
+            builder.foreach(
+                builder.use("nelems"),
+                "ne2",
+                builder.sequence(
+                    builder.push(builder.use("ntys"), code_value_value_type(builder, builder.use("ne2"))),
+                    builder.push(
+                        builder.use("nkeys"),
+                        target_builder.index_key(builder, builder.field(builder.use("new_argument_index"), "value")),
+                    ),
+                    builder.increment(builder.field(builder.use("new_argument_index"), "value")),
+                ),
+            ),
+            builder.let(
+                "nty",
+                llvm_ir._composite_type(builder, builder.use("ntys"), builder.use("nkeys"), llvm_ir._held_new(builder)),
+            ),
+            builder.let("init_v", empty(init_ty)),
+            # a callee of one parameter takes its argument itself (a coroutine without parameters: the pointer alone,
+            # carrying the argument's code), any other the tuple
+            builder.let(
+                "ntup",
+                builder.if_else(
+                    builder.equal(builder.field(builder.use("ps"), "len"), builder.int_of(1)),
+                    code_value_of(
+                        builder,
+                        code_value_code(builder, argument(builder, "argument")),
+                        llvm_ir._llvm_value_new(builder, builder.use("frame_pointer_type"), builder.use("slot")),
+                    ),
+                    code_value_of(
+                        builder,
+                        tuple_code,
+                        llvm_ir._llvm_value_components(builder, builder.use("nty"), builder.use("nelems")),
+                    ),
+                ),
+            ),
+            builder.let(
+                "ncall",
+                unwrap_code_value_method(
+                    builder,
+                    const_eval_in(
+                        builder,
+                        xx(builder),
+                        loc(builder),
+                        builder.stage(builder.call(grafted_value("init_v"), graft(builder, builder.use("ntup")))),
+                    ),
+                ),
+            ),
+            builder.let(
+                "__nf",
+                code_value_of(
+                    builder,
+                    code_value_code(builder, builder.use("ncall")),
+                    llvm_ir._llvm_value_slot(builder, builder.use("fr_t"), builder.use("slot")),
+                ),
+            ),
+        ]
+
+    # `lcall_t{init, resume, result, destroy}`: a coroutine's `call`, the coroutine awaited in place on the call's
+    # argument (as Rust's `f(args).await`): a frame made in a binding of the caller's (`new_frame_stmts` over `init`,
+    # unchecked: the call lends), awaited there (`lawait_in_t`), its result. The arguments convert to the parameters
+    # at `init` as a call's do, so a borrow passed is reborrowed for the call, and the call lasts until the await
+    # completes: the caller, suspended meanwhile, has its borrow back after it. The frame never leaves the call, so
+    # nothing it holds outlives it: a destroy of the caller while the await is suspended destroys the frame first
+    # (`lsuspend_in_t`).
+    callable_type(
+        builder,
+        statements,
+        "type_call",
+        builder.string("awaited call"),
+        [
+            ("init", eval_type(builder)),
+            ("resume", eval_type(builder)),
+            ("result", eval_type(builder)),
+            ("destroy", eval_type(builder)),
+        ],
+        lambda other: and_bool(
+            builder,
+            and_bool(
+                builder,
+                is_equal(
+                    builder,
+                    xx(builder),
+                    inner_field(builder, "init"),
+                    aspect_call(builder, xx(builder), other, "lcall_t_m", "init"),
+                ),
+                is_equal(
+                    builder,
+                    xx(builder),
+                    inner_field(builder, "destroy"),
+                    aspect_call(builder, xx(builder), other, "lcall_t_m", "destroy"),
+                ),
+            ),
+            and_bool(
+                builder,
+                is_equal(
+                    builder,
+                    xx(builder),
+                    inner_field(builder, "resume"),
+                    aspect_call(builder, xx(builder), other, "lcall_t_m", "resume"),
+                ),
+                is_equal(
+                    builder,
+                    xx(builder),
+                    inner_field(builder, "result"),
+                    aspect_call(builder, xx(builder), other, "lcall_t_m", "result"),
+                ),
+            ),
+        ),
+        "binding_empty_value",
+        [
+            *frame_arg_stmts(inner_field(builder, "init"), 2),
+            *new_frame_stmts(inner_field(builder, "init")),
+            builder.let(
+                "await_here_value",
+                empty(
+                    builder.module_builder.as_(
+                        construct(
+                            builder,
+                            "type_await_in",
+                            entry("resume", inner_field(builder, "resume")),
+                            entry("result", inner_field(builder, "result")),
+                            entry("destroy", inner_field(builder, "destroy")),
+                        ),
+                        eval_type(builder),
+                    )
+                ),
+            ),
+            builder.return_(
+                const_eval_in(
+                    builder,
+                    xx(builder),
+                    loc(builder),
+                    builder.stage(
+                        builder.module_builder.labeled(
+                            "__call_await",
+                            builder.sequence(
+                                builder.let("__call_frame", graft(builder, builder.use("__nf"))),
+                                builder.module_builder.return_to(
+                                    "__call_await",
+                                    builder.call(grafted_value("await_here_value"), builder.use("__call_frame")),
+                                ),
+                            ),
+                        )
+                    ),
+                )
+            ),
+        ],
+        exception_type=throws_of(inner_field(builder, "resume")),
+    )
+    # `lco_in_t{fn}`: a coroutine's `init` (`fn`), refusing what a reference parameter would keep in the frame of
+    # the caller's (`escape_check_stmts`): a frame can be spawned or stored, outliving what it borrows; `call` lends
+    # a borrow for the await instead.
+    callable_type(
+        builder,
+        statements,
+        "type_coroutine_in",
+        builder.string("coroutine frame init"),
+        [("fn", eval_type(builder))],
+        lambda other: is_equal(
+            builder,
+            xx(builder),
+            inner_field(builder, "fn"),
+            aspect_call(builder, xx(builder), other, "type_coroutine_in_interface", "fn"),
+        ),
+        "binding_empty_value",
+        [
+            *frame_arg_stmts(inner_field(builder, "fn"), 1),
+            *escape_check_stmts(0),
             builder.let("function_value", empty(inner_field(builder, "fn"))),
             builder.return_(
                 const_eval_in(
@@ -1161,6 +1333,83 @@ def type_definitions(builder, statements):
                     builder.stage(
                         builder.call(grafted_value("function_value"), graft(builder, argument(builder, "argument")))
                     ),
+                )
+            ),
+        ],
+    )
+    # `lco_new_t{fn}`: a coroutine's `new` over its `init` (`fn`): the same check on the coroutine's arguments
+    # (element `i` is `init`'s parameter `i + 1`, after the frame pointer), then the frame made in a fresh slot of the
+    # calling function (`new_frame_stmts`), the value being that place.
+    callable_type(
+        builder,
+        statements,
+        "lco_new_t",
+        builder.string("coroutine frame constructor"),
+        [("fn", eval_type(builder))],
+        lambda other: is_equal(
+            builder,
+            xx(builder),
+            inner_field(builder, "fn"),
+            aspect_call(builder, xx(builder), other, "lco_new_t_m", "fn"),
+        ),
+        "binding_empty_value",
+        [
+            *frame_arg_stmts(inner_field(builder, "fn"), 2),
+            *escape_check_stmts(1),
+            *new_frame_stmts(inner_field(builder, "fn")),
+            builder.return_(ok_code_value(builder, builder.use("__nf"))),
+        ],
+    )
+    # `lbox_t{fn, dep}`: the boxing of a coroutine (coroutine_dyn_llvm.atz, `h_coro_box`): the frame made in a fresh
+    # slot of the calling function over the coroutine's `init` (`fn`, the function a checked `lco_in_t` holds; the
+    # arguments convert at `init` as a call's do), then `dep` (a function over the frame's pointer: the block allocation
+    # moving the bytes) called on the slot's address; its value. No escape check (`escape_check_stmts`): the box's call
+    # is a lifetime function (lifetimes.atz's `call_of`) whose owned result holds a loan on every argument borrowed for
+    # the call, and both halves of the check are borrows the call makes: (a) a tracked reference argument is reborrowed
+    # into the parameter, (b) an owned binding passed to a reference parameter is borrowed by the conversion; either
+    # loan moves to the dyn value, which cannot outlive its roots. What the check does not see for `new` and `init` it
+    # does not see here either: a raw pointer parameter (no `under_i`) is the sys layers' unsafe hatch, bounded by
+    # nothing.
+    callable_type(
+        builder,
+        statements,
+        "lbox_t",
+        builder.string("coroutine box"),
+        [("fn", eval_type(builder)), ("dep", eval_type(builder))],
+        lambda other: and_bool(
+            builder,
+            is_equal(
+                builder,
+                xx(builder),
+                inner_field(builder, "fn"),
+                aspect_call(builder, xx(builder), other, "lbox_t_m", "fn"),
+            ),
+            is_equal(
+                builder,
+                xx(builder),
+                inner_field(builder, "dep"),
+                aspect_call(builder, xx(builder), other, "lbox_t_m", "dep"),
+            ),
+        ),
+        "binding_empty_value",
+        [
+            *frame_arg_stmts(inner_field(builder, "fn"), 2),
+            *new_frame_stmts(inner_field(builder, "fn")),
+            builder.let("dep_v", empty(inner_field(builder, "dep"))),
+            builder.let(
+                "__bp",
+                code_value_of(
+                    builder,
+                    code_value_code(builder, builder.use("__nf")),
+                    llvm_ir._llvm_value_new(builder, builder.use("frame_pointer_type"), builder.use("slot")),
+                ),
+            ),
+            builder.return_(
+                const_eval_in(
+                    builder,
+                    xx(builder),
+                    loc(builder),
+                    builder.stage(builder.call(grafted_value("dep_v"), graft(builder, builder.use("__bp")))),
                 )
             ),
         ],
@@ -1311,10 +1560,10 @@ def result_type(builder):
         entry("resume_type", eval_type(builder)),
         entry("destroy_type", eval_type(builder)),
         entry("result_type", eval_type(builder)),
-        entry("new", string_type(builder)),
-        entry("new_type", eval_type(builder)),
         entry("throws", bool_type(builder)),
         entry("returns", bool_type(builder)),
+        entry("parameters", builder.list_type(eval_type(builder))),
+        entry("ret", eval_type(builder)),
     )
 
 
@@ -2186,10 +2435,9 @@ def split_tail(builder, ok_type):
             "frame_type",
             construct(
                 builder,
-                "type_struct",
+                "lt_frame",
                 entry("name", builder.concatenate(builder.use("function_name"), builder.string(".frame"))),
                 entry("fields", builder.use("fields")),
-                entry("tail", builder.option_none(lowered_object_type(builder, "struct_tail"))),
             ),
         ),
         builder.let(
@@ -2604,86 +2852,6 @@ def split_tail(builder, ok_type):
                 builder.option_none(eval_type(builder)),
             ),
         ),
-        # new: a frame by value, `init`ed from the parameters in a stack frame of its own (a frame never resumed
-        # moves freely: it holds the parameters and the state 0, nothing addressing itself).
-        builder.let("new_instructions", llvm_ir._instructions_new(builder)),
-        builder.let(
-            "new_arguments",
-            builder.list_new(
-                llvm_value_type,
-                llvm_ir._llvm_value_new(builder, builder.use("frame_pointer_type"), builder.string(NEW_FRAME)),
-            ),
-        ),
-        count_let(builder, "new_argument_index"),
-        builder.foreach(
-            builder.use("parameter_types"),
-            "parameter_type",
-            builder.sequence(
-                push(
-                    builder,
-                    builder.use("new_arguments"),
-                    llvm_ir._llvm_value_new(
-                        builder,
-                        builder.use("parameter_type"),
-                        builder.concatenate(
-                            builder.string("%a"),
-                            to_string(builder, builder.field(builder.use("new_argument_index"), "value")),
-                        ),
-                    ),
-                ),
-                builder.increment(builder.field(builder.use("new_argument_index"), "value")),
-            ),
-        ),
-        push(
-            builder,
-            builder.use("new_instructions"),
-            llvm_ir._instruction(
-                builder,
-                loc_,
-                "call",
-                entry("result", builder.option_none(llvm_value_type)),
-                entry(
-                    "function",
-                    llvm_ir._llvm_value_new(
-                        builder,
-                        builder.use("init_function_type"),
-                        builder.concatenate(builder.string("@"), builder.use("function_name"), builder.string(".init")),
-                    ),
-                ),
-                entry("arguments", builder.use("new_arguments")),
-            ),
-        ),
-        builder.let("new_frame_value", fresh()),
-        push(
-            builder,
-            builder.use("new_instructions"),
-            load(builder.use("new_frame_value"), builder.use("frame_type"), builder.string(NEW_FRAME)),
-        ),
-        push(
-            builder,
-            builder.use("new_instructions"),
-            return_instruction(
-                builder.option_some(
-                    llvm_value_type,
-                    llvm_ir._llvm_value_new(builder, builder.use("frame_type"), builder.use("new_frame_value")),
-                )
-            ),
-        ),
-        define(
-            builder.concatenate(builder.use("function_name"), builder.string(".new")),
-            builder.use("frame_type"),
-            builder.use("signature"),
-            builder.use("new_instructions"),
-            builder.list_new(
-                lowered_object_type(builder, "function_slot"),
-                construct(
-                    builder,
-                    "function_slot",
-                    entry("name", builder.string(NEW_FRAME)),
-                    entry("type", builder.use("frame_type")),
-                ),
-            ),
-        ),
         builder.return_(
             builder.eresult_ok(
                 ok_type,
@@ -2744,8 +2912,19 @@ def split_tail(builder, ok_type):
                             builder.option_none(eval_type(builder)),
                         ),
                     ),
+                    entry(
+                        "result_type",
+                        function_type(
+                            builder,
+                            builder.list_new(eval_type(builder), builder.use("frame_pointer_type")),
+                            builder.use("function_result_type"),
+                            builder.option_none(eval_type(builder)),
+                        ),
+                    ),
                     entry("throws", builder.field(builder.use("throws"), "is_some")),
                     entry("returns", builder.not_(builder.use("is_void"))),
+                    entry("parameters", builder.use("parameter_types")),
+                    entry("ret", builder.use("function_result_type")),
                 ),
             )
         ),
@@ -2753,35 +2932,39 @@ def split_tail(builder, ok_type):
 
 
 # The functions a coroutine splits into, each a dependency of its own under `<sym>.<part>`.
-DEPENDENCY_PARTS = ["init", "resume", "destroy", "result", "new"]
-# The parts storing their arguments in a frame (`type_coroutine_in`: no tracked borrow is kept there).
-CHECKED_PARTS = ["init", "new"]
+DEPENDENCY_PARTS = ["init", "resume", "destroy", "result"]
 
 
 def coroutine_result_type(builder):
-    """What `coroutine_function` and `coroutine_dependency` yield: the frame type, the five functions, the `await`,
-    whether the coroutine throws and returns, where its body is."""
+    """What `coro_fn` and `coro_dep` yield: the frame type, the four functions (`init` checked: `lco_in_t`), `new`
+    (the frame constructor over `init`: `lco_new_t`), the `await`, the `call`, the coroutine's declared function type
+    `ty` (its parameters, result and exception: what a library taking a coroutine reads, `llvm.h_fn_parts`) and its
+    declared parameter types `params` and result type `ret` (the language-level types of its `ty`: what a library
+    checking what a frame holds asks about, never the frame struct's own parts), whether it throws and returns, where
+    its body is."""
     return builder.record(
         entry("frame_type", eval_type(builder)),
         *[entry(part, builder.module_builder.eval_value()) for part in DEPENDENCY_PARTS],
+        entry("new", builder.module_builder.eval_value()),
         entry("await", builder.module_builder.eval_value()),
         entry("call", builder.module_builder.eval_value()),
+        entry("type", eval_type(builder)),
         entry("throws", bool_type(builder)),
         entry("returns", bool_type(builder)),
+        entry("parameters", builder.list_type(eval_type(builder))),
+        entry("ret", eval_type(builder)),
         entry("loc", target_builder.loc_type(builder)),
     )
 
 
 def dependency_definitions(builder, statements):
-    """`c_coroutine_dependency{name, parameters, type, body, sip}` (exported as `llvm.coroutine_dependency`): a
-    coroutine as dependencies, what a library module defines where an application's module defines a
-    `coroutine_function`. The body compiles at the definition into a builder of the dependency's identity
-    (`siphash_cell` the module's SipHash cell, as `function_dependency`), split as `coro_at` splits it; each of its five
-    functions is a function dependency (`type_function_dependency`) over its own cell holding that unit, named
-    `<symbol>.<part>` (the symbol the identity's, `sym_of`), so a module using any of them (a spawn, an await, a frame
-    allocation) links that unit and, through its needs, the frame type. The result is `coroutine_function`'s record
-    (`coroutine_result_type`); the body's compile errors are the module's (`fn_module_throws`).
-    """
+    """`c_coro_dep{name, params, ty, body, sip}` (exported as `llvm.coro_dep`): a coroutine as dependencies, what a
+    library module defines where an application's module defines a `coro_fn`. The body compiles at the definition
+    into a builder of the dependency's identity (`sip` the module's SipHash cell, as `func_dep`), split as `coro_at`
+    splits it; each of its four functions is a function dependency (`lfdep`) over its own cell holding that unit,
+    named `<symbol>.<part>` (the symbol the identity's, `sym_of`), so a module using any of them (a spawn, an
+    await, a frame allocation) links that unit and, through its needs, the frame type. The result is `coro_fn`'s
+    record (`co_result_t`); the body's compile errors are the module's (`fn_module_throws`)."""
     llvm_ir._function_definition(
         builder,
         statements,
@@ -2887,7 +3070,7 @@ def dependency_definitions(builder, statements):
                 builder.not_(
                     builder.equal(builder.field(builder.use("units"), "len"), builder.int_of(len(DEPENDENCY_PARTS)))
                 ),
-                builder.module_builder.panic(builder.string("c_coro_dep: a coroutine's builder holds its five units")),
+                builder.module_builder.panic(builder.string("c_coro_dep: a coroutine's builder holds its four units")),
             ),
             builder.let("frame_parameters", builder.list_new(string_type(builder), builder.string("fr"))),
             builder.let("init_parameters", builder.list_new(string_type(builder), builder.string("fr"))),
@@ -2900,26 +3083,20 @@ def dependency_definitions(builder, statements):
             *dependency_of("resume", builder.use("frame_parameters")),
             *dependency_of("destroy", builder.use("frame_parameters")),
             *dependency_of("result", builder.use("frame_parameters")),
-            *dependency_of("new", argument(builder, "parameters")),
             builder.return_(
                 builder.record(
                     entry("frame_type", builder.field(builder.use("split"), "frame_type")),
-                    *[
-                        (
-                            entry(
-                                part,
-                                lower_wrapper(
-                                    builder,
-                                    construct(
-                                        builder, "type_coroutine_in", entry("fn", builder.use("dependency_" + part))
-                                    ),
-                                ),
-                            )
-                            if part in CHECKED_PARTS
-                            else entry(part, builder.use("value_" + part))
-                        )
-                        for part in DEPENDENCY_PARTS
-                    ],
+                    entry(
+                        "init",
+                        lower_wrapper(
+                            builder, construct(builder, "type_coroutine_in", entry("fn", builder.use("d_init")))
+                        ),
+                    ),
+                    *[entry(part, builder.use("value_" + part)) for part in DEPENDENCY_PARTS if part != "init"],
+                    entry(
+                        "new",
+                        lower_wrapper(builder, construct(builder, "lco_new_t", entry("fn", builder.use("d_init")))),
+                    ),
                     entry(
                         "await",
                         lower_wrapper(
@@ -2939,15 +3116,18 @@ def dependency_definitions(builder, statements):
                             construct(
                                 builder,
                                 "type_call",
-                                entry("new", builder.use("dependency_new")),
+                                entry("init", builder.use("d_init")),
                                 entry("resume", builder.use("dependency_resume")),
                                 entry("result", builder.use("dependency_result")),
                                 entry("destroy", builder.use("dependency_destroy")),
                             ),
                         ),
                     ),
+                    entry("type", argument(builder, "type")),
                     entry("throws", builder.field(builder.use("split"), "throws")),
                     entry("returns", builder.field(builder.use("split"), "returns")),
+                    entry("parameters", builder.field(builder.use("split"), "parameters")),
+                    entry("ret", builder.field(builder.use("split"), "ret")),
                     entry("loc", builder.call(builder.eval_builtin("expr_loc"), argument(builder, "body"))),
                 )
             ),
@@ -2956,10 +3136,11 @@ def dependency_definitions(builder, statements):
 
 
 def outer_stage_definitions(builder, statements, exported, module_type):
-    """`llvm.suspend` and `llvm.coroutine_function{module, name, parameters, type, body}` → `{frame_type, init, resume,
-    destroy, result, await, new, throws, returns, loc}` (see the module docstring); `await` is the `await_t` value other
-    coroutine bodies await this one with; `throws` and `returns` say whether its type throws and has a result, `loc` is
-    where its body is (what a library checking a coroutine it takes reports errors at)."""
+    """`llvm.suspend` and `llvm.coro_fn{mod, name, params, ty, body}` → `{frame_t, init, resume, destroy, result,
+    await, call, new, ty, throws, returns, params, ret, loc}` (see the module docstring); `await` is the `await_t`
+    value other coroutine bodies await this one with; `ty` is the declared function type, `params` and `ret` its
+    declared parameter and result types, `throws` and `returns` say whether it throws and has a result, `loc` is where
+    its body is (what a library checking a coroutine it takes reports errors at)."""
     exported.append("suspend")
     statements.append(
         builder.let("suspend", lower_wrapper(builder, lowered_type_instance(builder, "type_suspend", builder.tuple())))
@@ -2992,12 +3173,13 @@ def outer_stage_definitions(builder, statements, exported, module_type):
             eval_type(builder),
         )
 
-    def coroutine_in(function_name):
-        """Host expression: the checked `new`/`init` over the global `fn` (`type_coroutine_in`)."""
+    def coroutine_in(obj, function_name):
+        """Host expression: the checked `init` (`lco_in_t`) or the frame constructor `new` (`lco_new_t`) over the
+        global `function_name`, `init`'s."""
         return lower_wrapper(
             builder,
             builder.call(
-                builder.field(builder.lower_use("type_stage"), "type_coroutine_in_new"),
+                builder.field(builder.lower_use("type_stage"), obj + "_new"),
                 builder.record(entry("fn", builder.use(function_name))),
             ),
         )
@@ -3061,16 +3243,10 @@ def outer_stage_definitions(builder, statements, exported, module_type):
                     builder.field(builder.use("split"), "result"), builder.field(builder.use("split"), "result_type")
                 ),
             ),
-            builder.let(
-                "new_global",
-                global_type(
-                    builder.field(builder.use("split"), "new"), builder.field(builder.use("split"), "new_type")
-                ),
-            ),
             builder.return_(
                 builder.record(
                     entry("frame_type", builder.field(builder.use("split"), "frame_type")),
-                    entry("init", coroutine_in("init_global")),
+                    entry("init", coroutine_in("type_coroutine_in", "init_global")),
                     entry(
                         "resume", builder.call(builder.module_builder.eval_lower_empty(), builder.use("resume_global"))
                     ),
@@ -3081,9 +3257,12 @@ def outer_stage_definitions(builder, statements, exported, module_type):
                     entry(
                         "result", builder.call(builder.module_builder.eval_lower_empty(), builder.use("result_global"))
                     ),
-                    entry("new", coroutine_in("new_global")),
+                    entry("new", coroutine_in("lco_new_t", "init_global")),
+                    entry("type", argument(builder, "type")),
                     entry("throws", builder.field(builder.use("split"), "throws")),
                     entry("returns", builder.field(builder.use("split"), "returns")),
+                    entry("parameters", builder.field(builder.use("split"), "parameters")),
+                    entry("ret", builder.field(builder.use("split"), "ret")),
                     entry("loc", builder.call(builder.eval_builtin("expr_loc"), argument(builder, "body"))),
                     entry(
                         "await",
@@ -3105,7 +3284,7 @@ def outer_stage_definitions(builder, statements, exported, module_type):
                             builder.call(
                                 builder.field(builder.lower_use("type_stage"), "type_call_new"),
                                 builder.record(
-                                    entry("new", builder.use("new_global")),
+                                    entry("init", builder.use("init_global")),
                                     entry("resume", builder.use("resume_global")),
                                     entry("result", builder.use("result_global")),
                                     entry("destroy", builder.use("destroy_global")),

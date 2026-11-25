@@ -66,6 +66,19 @@ Aspects on types (looked up through the type's aspect dispatch):
 - `identity_aspect`: `identity(()) -> unique`, the identity of the type's kind. A type answers it for itself, never by
   delegating to a representation, so a wrapper (a handle, a read-only view) is told apart from the type it reads as:
   two types are equal only when their identities agree and the type accepts the other's parameters.
+- the thread aspects, each `({xx, loc}) -> eresult(())`, an `ok` answering yes and an error (naming the type and the
+  reason) answering no: `send_i`: `send`, a value of the type may move to another thread; `sync_i`: `sync`, a value
+  may be read through shared references from several threads at once; `detach_i`: `detach`, a value may outlive
+  every binding of the function it is in (nothing in it refers to a binding: no borrow, no lifetime level, no loan).
+  A target's leaf types answer them (an integer: yes to all; a raw pointer: it may alias anything, so no `send`, no
+  `sync`, but `detach`); a composite answers through `parts_i` (the walks below); a safety library's types answer
+  for what they track (lifetimes.atz's borrows and levels refuse `detach`; destructor.atz's owned types say what
+  their constructor declared). A type with no answer and no parts is refused: the walks fail closed.
+- `suspend_i`: `suspend({xx, loc}) -> eresult(())`, answered by a type whose bindings may not stay live across a
+  coroutine suspension (a mutex guard: the thread's other tasks would wait on the lock); an error refuses. A target's
+  coroutine lowering asks `suspend_check` at every suspension. `held_i`: `held_type(()) -> type`, answered by a
+  binding (not a type) for the type of the value it holds (destructor.atz's owned bindings), what the walk over the
+  live scope reads.
 
 Host functions: `element_use_function({xx, loc, cv})`, `element_put_function({xx, loc, place, cv})` and
 `element_take_function({xx, loc, cv})` (each `-> eresult(cve)`) are the element aspect's methods of the place's type, a
@@ -74,19 +87,25 @@ viewed as `type`, the dynamic target's values and the target libraries' value ob
 caller), and `is_dynamic_value({xx, loc, cv}) -> bool`, whether `cv` holds such a value; `argument_hold({xx, loc, type})
 -> eresult(int)` and `argument_release({xx, loc, type, id}) -> int`, a call argument's `argument_aspect` (id -1: a type
 holding no borrow); `carry({xx, loc, cv}) -> eresult(cve)`, a block's carried result's `carry_aspect` (the value itself
-for a type without it). The type of a block landing over its arrivals' types (the valued arms of an `if`/`match`, the
-value of a try and its catch, a labeled block's return sites and its fall-through) is no aspect of this module: it is
-every type's `merge` (the `eval.type` method, asked of the first valued arrival's type with the other arrivals' types in
-order; every arrival is then cast to the answer by the ordinary cast), which lifetimes.atz's borrow and level types
-answer for a list of their own kind.
+for a type without it). `send_check`, `sync_check` and `detach_check` (each `({xx, loc, type}) -> eresult(())`) walk a
+type for a thread aspect: the type's own answer when it has one, else every part (`parts_i`) checked, their errors
+gathered under one naming the whole; a type with neither is an error (never assumed safe). `suspend_check({xx, loc}) ->
+eresult(())` walks the live scope's bindings (`eval.scope_bindings`, a composite's parts too) and the scope's live
+temporaries (`eval.scope_temp_types`) and refuses when one holds a value whose type refuses `suspend_i`, itself or
+through its parts (`suspend_type_check({xx, loc, type})`). The type of a block landing over its arrivals' types (the
+valued arms of an `if`/`match`, the value of a try and its catch, a labeled block's return sites and its fall-through)
+is no aspect of this module: it is every type's `merge` (the `eval.type` method, asked of the first valued arrival's
+type with the other arrivals' types in order; every arrival is then cast to the answer by the ordinary cast), which
+lifetimes.atz's borrow and level types answer for a list of their own kind.
 
 Callables for use in target code: `element_use(place)`, `element_put((place, v))` and `element_take(place)` (the element
-operations above), `hash(v)`, `equal((a, b))`, `size(type)` and `alignment(type)` (host integers) and
-`zero(type)`; each errors when the type lacks the aspect. The aspect ids (`drop_aspect_id`, `element_aspect_id`,
-`size_aspect_id`, `alignment_aspect_id`, `hash_aspect_id`, `equal_aspect_id`, `zero_aspect_id`, `identity_aspect_id`,
-`leaves_aspect_id`, `escape_aspect_id`, `argument_aspect_id`, `carry_aspect_id`, `plain_aspect_id`,
-`method_kind_aspect_id`, `dereference_aspect_id`, `under_aspect_id`, `parts_aspect_id`, `loans_aspect_id`) are exported
-for type dispatch tables.
+operations above), `hash(v)`, `equal((a, b))`, `size(type)` and `alignment(type)` (host integers) and `zero(type)`; each
+errors when the type lacks the aspect. `is_send(type)`, `is_sync(type)` and `is_detach(type)` are constant bools:
+whether the walk above accepts the type (a refusal of any kind, an unknown type among them, is false). The aspect ids
+(`drop_aspect_id`, `element_aspect_id`, `size_aspect_id`, `alignment_aspect_id`, `hash_aspect_id`, `equal_aspect_id`,
+`zero_aspect_id`, `identity_aspect_id`, `leaves_aspect_id`, `escape_aspect_id`, `argument_aspect_id`, `carry_aspect_id`,
+`plain_aspect_id`, `method_kind_aspect_id`, `dereference_aspect_id`, `under_aspect_id`, `parts_aspect_id`,
+`loans_aspect_id`, `send_id`, `sync_id`, `detach_id`) are exported for type dispatch tables.
 """
 
 from .. import target_builder
@@ -412,6 +431,315 @@ def _element_operations(builder, top):
     )
 
 
+# The thread aspects: each an interface `<name>_i` with the method `<name>({xx, loc}) -> eresult(())`, a walk
+# `<name>_check({xx, loc, type})` and a constant `is_<name>(type)`.
+THREAD_ASPECTS = ["send", "sync", "detach"]
+THREAD_WHAT = {
+    "send": "move to another thread",
+    "sync": "be shared between threads",
+    "detach": "outlive the function's bindings",
+}
+
+
+def _thread_check(builder, top, name):
+    """`<name>_check({xx, loc, type}) -> eresult(())`: the type's own answer to the thread aspect `<name>_i`; else
+    every part (`parts_i`) walked, the parts' errors gathered under one naming the type; else an error: the type
+    declares nothing and has no parts, so it is not assumed safe. `is_<name>(type)`: the constant bool, true when
+    the walk accepts the type."""
+    check = name + "_check"
+    label = "values." + check
+    iface = builder.lower(builder.field(builder.use(name + "_i"), "type"))
+    parts_aspect = builder.lower(builder.field(builder.use("parts_aspect"), "type"))
+    unit = builder.tuple()
+    function_definition(
+        builder,
+        top,
+        "values",
+        check,
+        builder.record(
+            entry("xx", xx_type(builder)),
+            entry("loc", loc_type(builder)),
+            entry("type", builder.module_builder.eval_type()),
+        ),
+        unit,
+    )
+    target_builder.function_fails(builder, check)
+
+    def part_check(part_type):
+        return builder.call(
+            builder.lower(builder.use(check)),
+            builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), entry("type", part_type)),
+        )
+
+    function_implementation(
+        builder,
+        top,
+        check,
+        body(
+            builder,
+            builder.if_only(
+                builder.field(aspect_lookup(builder, xx(builder), argument(builder, "type"), iface), "is_some"),
+                builder.sequence(
+                    target_builder.must_ok(
+                        builder,
+                        interface_call(
+                            builder,
+                            iface,
+                            name,
+                            builder.field(
+                                aspect_lookup(builder, xx(builder), argument(builder, "type"), iface), "value"
+                            ),
+                            builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
+                        ),
+                    ),
+                    return_method(builder, unit),
+                ),
+            ),
+            builder.if_only(
+                builder.field(aspect_lookup(builder, xx(builder), argument(builder, "type"), parts_aspect), "is_some"),
+                builder.sequence(
+                    target_builder.gather_let(builder, "__tc"),
+                    builder.foreach(
+                        interface_call(
+                            builder,
+                            parts_aspect,
+                            "part_types",
+                            builder.field(
+                                aspect_lookup(builder, xx(builder), argument(builder, "type"), parts_aspect), "value"
+                            ),
+                            unit,
+                        ),
+                        "__tuple_parts",
+                        builder.module_builder.labeled(
+                            "__tpl",
+                            builder.sequence(
+                                target_builder.unwrap_or(
+                                    builder,
+                                    target_builder.as_eresult(
+                                        builder, part_check(builder.field(builder.use("__tuple_parts"), "value")), unit
+                                    ),
+                                    target_builder.fail_collect(
+                                        builder, "__tc", builder.module_builder.return_label("__tpl")
+                                    ),
+                                )
+                            ),
+                        ),
+                    ),
+                    builder.if_only(
+                        builder.not_(builder.equal(builder.field(builder.use("__tc"), "len"), builder.int_of(0))),
+                        builder.sequence(
+                            target_builder.fail_collect(builder, "__tc", builder.sequence())(
+                                builder.concatenate(
+                                    builder.string(label + ": a part of "),
+                                    type_description(builder, argument(builder, "type")),
+                                    builder.string(" may not " + THREAD_WHAT[name]),
+                                )
+                            ),
+                            target_builder.fail_errors(builder, builder.use("__tc")),
+                        ),
+                    ),
+                    return_method(builder, unit),
+                ),
+            ),
+            target_builder.fail_error(
+                builder,
+                loc(builder),
+                builder.concatenate(
+                    builder.string(label + ": "),
+                    type_description(builder, argument(builder, "type")),
+                    builder.string(
+                        " declares no " + name + " answer and has no parts: it is not assumed to " + THREAD_WHAT[name]
+                    ),
+                ),
+            ),
+        ),
+    )
+    const_function(
+        builder,
+        top,
+        "is_" + name + "_definition",
+        "values.is_" + name,
+        body(
+            builder,
+            *_argument_code_value(builder, "values.is_" + name),
+            *const_type_argument(builder, "values.is_" + name, builder.use("argument_value"), "argument_type"),
+            builder.let(
+                "yes",
+                builder.match_eresult(
+                    part_check(builder.use("argument_type")),
+                    "__r",
+                    builder.module_builder.as_(builder.boolean(True), builder.module_builder.types_bool()),
+                    builder.module_builder.as_(builder.boolean(False), builder.module_builder.types_bool()),
+                ),
+            ),
+            builder.return_(
+                const_eval_in(builder, xx(builder), loc(builder), builder.stage(builder.lower(builder.use("yes"))))
+            ),
+        ),
+    )
+
+
+def _suspend_check(builder, top):
+    """`suspend_type_check({xx, loc, type}) -> eresult(())`: the type's own `suspend_i` answer when it has one, else
+    every part (`parts_i`) checked, else accepted (a type that answers nothing may stay live).
+    `suspend_check({xx, loc}) -> eresult(())`: every binding live in the scope (`eval.scope_bindings`, the parts of
+    a composite binding too) whose held type (`held_i`) refuses that walk is an error, as is every temporary the scope
+    keeps alive (`eval.scope_temp_types`: a statement's unnamed intermediates) whose type refuses it."""
+    unit = builder.tuple()
+    suspend_i = builder.lower(builder.field(builder.use("suspend_i"), "type"))
+    held_i = builder.lower(builder.field(builder.use("held_i"), "type"))
+    parts_aspect = builder.lower(builder.field(builder.use("binding_parts"), "type"))
+    type_parts_i = builder.lower(builder.field(builder.use("parts_aspect"), "type"))
+    function_definition(
+        builder,
+        top,
+        "values",
+        "suspend_type_check",
+        builder.record(
+            entry("xx", xx_type(builder)),
+            entry("loc", loc_type(builder)),
+            entry("type", builder.module_builder.eval_type()),
+        ),
+        unit,
+    )
+    target_builder.function_fails(builder, "suspend_type_check")
+
+    def type_check(t):
+        return builder.call(
+            builder.lower(builder.use("suspend_type_check")),
+            builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), entry("type", t)),
+        )
+
+    function_implementation(
+        builder,
+        top,
+        "suspend_type_check",
+        body(
+            builder,
+            builder.if_only(
+                builder.field(aspect_lookup(builder, xx(builder), argument(builder, "type"), suspend_i), "is_some"),
+                builder.sequence(
+                    target_builder.must_ok(
+                        builder,
+                        interface_call(
+                            builder,
+                            suspend_i,
+                            "suspend",
+                            builder.field(
+                                aspect_lookup(builder, xx(builder), argument(builder, "type"), suspend_i), "value"
+                            ),
+                            builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
+                        ),
+                    ),
+                    return_method(builder, unit),
+                ),
+            ),
+            builder.if_only(
+                builder.field(aspect_lookup(builder, xx(builder), argument(builder, "type"), type_parts_i), "is_some"),
+                builder.foreach(
+                    interface_call(
+                        builder,
+                        type_parts_i,
+                        "part_types",
+                        builder.field(
+                            aspect_lookup(builder, xx(builder), argument(builder, "type"), type_parts_i), "value"
+                        ),
+                        unit,
+                    ),
+                    "__sp",
+                    # (a failing function's call: its errors leave this one)
+                    builder.sequence(type_check(builder.field(builder.use("__sp"), "value"))),
+                ),
+            ),
+            builder.return_(unit),
+        ),
+    )
+    function_definition(
+        builder,
+        top,
+        "values",
+        "suspend_check",
+        builder.record(entry("xx", xx_type(builder)), entry("loc", loc_type(builder))),
+        unit,
+    )
+    target_builder.function_fails(builder, "suspend_check")
+    function_implementation(
+        builder,
+        top,
+        "suspend_check",
+        body(
+            builder,
+            builder.let("__wl", builder.list_new(builder.module_builder.eval_binding())),
+            builder.foreach(
+                builder.call(builder.eval_builtin("scope_bindings"), xx(builder)),
+                "__sb",
+                builder.push(builder.use("__wl"), builder.use("__sb")),
+            ),
+            builder.let("__wi", builder.record(entry("count", builder.int_of(0)))),
+            builder.module_builder.labeled(
+                "__wk",
+                builder.module_builder.loop(
+                    builder.sequence(
+                        builder.if_only(
+                            builder.not_(
+                                builder.module_builder.operator_lt(
+                                    builder.field(builder.use("__wi"), "count"),
+                                    builder.field(builder.use("__wl"), "len"),
+                                )
+                            ),
+                            builder.module_builder.return_label("__wk"),
+                        ),
+                        builder.let(
+                            "__sb",
+                            builder.call_method(
+                                builder.use("__wl"), "get", builder.field(builder.use("__wi"), "count")
+                            ),
+                        ),
+                        builder.increment(builder.field(builder.use("__wi"), "count")),
+                        builder.let(
+                            "__pp",
+                            target_builder.reinterpret_option(builder, builder.use("__sb"), parts_aspect, "__ppv"),
+                        ),
+                        builder.if_only(
+                            builder.field(builder.use("__pp"), "is_some"),
+                            builder.foreach(
+                                interface_call(
+                                    builder,
+                                    parts_aspect,
+                                    "binding_parts",
+                                    builder.field(builder.use("__pp"), "value"),
+                                    unit,
+                                ),
+                                "__pb",
+                                builder.push(builder.use("__wl"), builder.use("__pb")),
+                            ),
+                        ),
+                        builder.let(
+                            "__h", target_builder.reinterpret_option(builder, builder.use("__sb"), held_i, "__hv")
+                        ),
+                        builder.if_only(
+                            builder.field(builder.use("__h"), "is_some"),
+                            builder.sequence(
+                                type_check(
+                                    interface_call(
+                                        builder, held_i, "held_type", builder.field(builder.use("__h"), "value"), unit
+                                    )
+                                )
+                            ),
+                        ),
+                    )
+                ),
+            ),
+            builder.foreach(
+                builder.call(builder.eval_builtin("scope_temp_types"), xx(builder)),
+                "__tt",
+                builder.sequence(type_check(builder.use("__tt"))),
+            ),
+            builder.return_(unit),
+        ),
+    )
+
+
 def module(builder):
     top = []
     top.append(builder.let("definer", builder.define()))
@@ -709,6 +1037,21 @@ def module(builder):
         ),
         id_name="loans_aspect_id",
     )
+    for iface in THREAD_ASPECTS + ["suspend"]:
+        define_interface(
+            builder,
+            top,
+            iface + "_i",
+            (
+                iface,
+                builder.record(entry("xx", xx_type(builder)), entry("loc", loc_type(builder))),
+                builder.call(builder.module_builder.types_eresult(), builder.tuple()),
+            ),
+            id_name=iface + "_id",
+        )
+    define_interface(
+        builder, top, "held_i", ("held_type", builder.tuple(), builder.module_builder.eval_type()), id_name="held_id"
+    )
     define_interface(
         builder,
         top,
@@ -954,9 +1297,11 @@ def module(builder):
             builder.return_(builder.field(builder.use("__loans_ended"), "count")),
         ),
     )
-    # `argument_hold({xx, loc, type})`: a call's argument of `type` (converted to its parameter) holds its borrow for
-    # the call's duration (`argument_aspect`); its id, -1 for a value holding none. `argument_release({xx, loc, type,
-    # id})` ends it.
+    for iface in THREAD_ASPECTS:
+        _thread_check(builder, top, iface)
+    _suspend_check(builder, top)
+    # `arg_hold({xx, loc, type})`: a call's argument of `type` (converted to its parameter) holds its borrow for the
+    # call's duration (`arg_i`); its id, -1 for a value holding none. `arg_release({xx, loc, type, id})` ends it.
     eresult_int = builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_int_box())
     function_definition(
         builder,
@@ -1253,6 +1598,10 @@ def module(builder):
         entry("under_aspect", builder.field(builder.use("under_aspect"), "type")),
         entry("parts_aspect", builder.field(builder.use("parts_aspect"), "type")),
         entry("loans_aspect", builder.field(builder.use("loans_aspect"), "type")),
+        *[entry(n + "_i", builder.field(builder.use(n + "_i"), "type")) for n in THREAD_ASPECTS + ["suspend", "held"]],
+        *[entry(n + "_id", builder.use(n + "_id")) for n in THREAD_ASPECTS + ["suspend", "held"]],
+        *[entry(n + "_check", builder.use(n + "_check")) for n in THREAD_ASPECTS + ["suspend", "suspend_type"]],
+        *[entry("is_" + n, builder.field(builder.use("is_" + n + "_definition"), "func")) for n in THREAD_ASPECTS],
         entry("borrow_kind_type", builder.field(builder.use("borrow_kind_union"), "type")),
         entry("borrow_kind_ref", builder.use("borrow_kind_ref")),
         entry("borrow_kind_mut", builder.use("borrow_kind_mut")),

@@ -1,5 +1,6 @@
-"""What an llvm app on executor_uv.atz builds the same way: the imports, coroutines with their checked spawns, the
-awaits, buffers of constant text and stdout writes (`Io`); and what a server over http.atz builds the same way
+"""What an llvm app on executor_uv.atz builds the same way: the imports, coroutines with their checked spawns (onto an
+explicit loop handle, which every coroutine takes as its first parameter `l` by convention), the awaits, buffers of
+constant text and stdout writes (`Io`); and what a server over http.atz builds the same way
 (`Http`): texts as byte vecs built by vec operations (no formatting into scratch memory), the responses, the
 refusals of a head the library refuses and their statuses, the environment's numbers and the SIGPIPE disposition."""
 
@@ -40,9 +41,11 @@ def bind_text(builder, top):
     )
 
 
-def coroutine(builder, kit, top, name, parameters, function_type, body, spawned=True):
-    """The coroutine `name` (module `llvm_module`) over its parameter names, its type binding `function_type` and its
-    body; when `spawned`, its checked spawn (`executor.task`) as `<name>_spawn`."""
+def coroutine(builder, kit, top, name, parameters, function_type, body, spawned=True, local=False):
+    """The coroutine `name` (module `ll`) over its parameter names, its type binding `fn_t` and its body; when
+    `spawned`, its checked spawn as `<name>_spawn` (`ex.task`, any loop of the group: the parameters must be `send`;
+    with `local`, `ex.task_local`: the calling thread's own loop, the parameters `detach` alone) and its frame pointer
+    type as `<name>_frame_p`."""
     top.append(
         builder.let(
             name,
@@ -63,39 +66,58 @@ def coroutine(builder, kit, top, name, parameters, function_type, body, spawned=
     if spawned:
         top.append(
             builder.let(
-                name + "_spawn", builder.call(builder.field(builder.use("executor"), "task"), builder.use(name))
+                name + "_spawn",
+                builder.call(
+                    builder.field(builder.use("executor"), "task_local" if local else "task"), builder.use(name)
+                ),
+            )
+        )
+        top.append(
+            builder.let(
+                name + "_frame_p", builder.call(kit.llvm("ptr"), builder.field(builder.use(name), "frame_type"))
             )
         )
 
 
-def spawn(builder, kit, name, *arguments):
-    """Spawns the coroutine `name` on `arguments`: its frame by value (`new`), moved into a task."""
+def spawn(builder, kit, name, loop, *arguments):
+    """Spawns the coroutine `name` onto the loop handle `loop` (an expression: a binding of an `ex.loop`, borrowed)
+    with `args`: its frame made in the caller's function (`new`, a place), its address (`<name>_frame_p`) given to the
+    task, which copies the bytes into its heap block."""
+    frame = builder.call(
+        kit.lower_field(name, "new"), builder.tuple(*arguments) if len(arguments) != 1 else arguments[0]
+    )
     return kit.call(
         name + "_spawn",
-        builder.call(kit.lower_field(name, "new"), builder.tuple(*arguments) if len(arguments) != 1 else arguments[0]),
+        loop,
+        convert(builder, kit.lower_field("llvm", "address_of"), frame, kit.lower_use(name + "_frame_p")),
     )
 
 
 def main_body(builder, kit, *statements):
-    """The body of an app's `main` on the executor: `statements` in a block labeled `main` (left by `return_to("main",
-    status)`, an i32), whose values are dropped when it ends; then the executor torn down (`executor.teardown`: what
-    libuv holds released, which the heap check counts) and the status returned."""
+    """The body of an app's `main` on the executor: `stmts` in a block labeled `main` (left by `return_to("main",
+    status)`, an i32), whose values are dropped when it ends (the group among them: dropping it tears the executor
+    down, what libuv holds released, which the heap check counts); then the status returned."""
     return builder.sequence(
         builder.let("main_status", builder.module_builder.labeled("main", builder.sequence(*statements))),
-        kit.library_call("executor", "teardown", builder.tuple()),
         builder.return_(builder.use("main_status")),
     )
 
 
 class Io:
-    """Executor calls and awaits in coroutine bodies."""
+    """Executor calls and awaits in coroutine bodies, whose loop handle is the binding `loop` (a coroutine's first
+    parameter by convention: the operations that take the loop get it)."""
 
-    def __init__(self, builder, kit):
+    def __init__(self, builder, kit, loop="l"):
         self.builder = builder
         self.kit = kit
+        self.loop = loop
 
     def executor_call(self, name, *arguments):
         return self.kit.library_call("executor", name, *arguments)
+
+    def l(self):
+        """The body's loop handle."""
+        return self.builder.use(self.loop)
 
     def _await(self, ready, take, pending):
         builder = self.builder
@@ -117,7 +139,8 @@ class Io:
 
     def await_pending(self, name, pending):
         """Awaits the pending value an executor constructor `name` made (`read`, `read_within`, `accept`,
-        `event_wait`, `fs_read`, `fs_realpath`; a temporary, or a binding's `.move()`): its i64 result."""
+        `event_wait`, `fs_read`, `fs_realpath`, `tcp_connect`, `pipe_connect`; a temporary, or a binding's
+        `.move()`): its i64 result."""
         kit = self.kit
         return self._await(
             kit.lower_field("executor", name + "_ready"), kit.lower_field("executor", name + "_take"), pending
@@ -161,8 +184,8 @@ class Io:
         return self.executor_call("count", outcome)
 
     def event_wait(self, event):
-        """Waits for `event` (an `executor.event`) to be set: 0, or `uv.e_busy` while another wait on it is pending."""
-        return self.await_pending("event_wait", self.executor_call("event_wait", event))
+        """Waits for `event` (an `ex.event`) to be set: 0, or `uv.e_busy` while another wait on it is pending."""
+        return self.await_pending("event_wait", self.executor_call("event_wait", self.l(), event))
 
     def open(self, path, flags, mode):
         """Opens `path` (a text: a byte vec, borrowed; one holding a NUL byte is `error` `uv.e_inval`): an
@@ -171,7 +194,7 @@ class Io:
         return self._await(
             kit.lower_field("executor", "fs_open_ready"),
             kit.lower_field("executor", "fs_open_take"),
-            self.executor_call("fs_open", path, flags, mode),
+            self.executor_call("fs_open", self.l(), path, flags, mode),
         )
 
     def resolve(self, host, port, milliseconds):
@@ -182,13 +205,18 @@ class Io:
         return self._await(
             kit.lower_field("executor", "resolve_ready"),
             kit.lower_field("executor", "resolve_take"),
-            self.executor_call("resolve", host, port, milliseconds),
+            self.executor_call("resolve", self.l(), host, port, milliseconds),
         )
 
     def tcp_connect(self, stream, addresses, i, milliseconds):
         """Connects the fresh TCP `stream` to address `i` of `addresses` (an `executor.addresses`) within `milliseconds`
         milliseconds: 0, `uv.e_timedout` or an error."""
         return self.await_pending("tcp_connect", self.executor_call("tcp_connect", stream, addresses, i, milliseconds))
+
+    def pipe_connect(self, stream, path):
+        """Connects the fresh pipe `stream` to the Unix domain socket file at `path` (a text: a byte vec, borrowed; a
+        NUL byte in it `uv.e_inval`): 0 or an error."""
+        return self.await_pending("pipe_connect", self.executor_call("pipe_connect", stream, path))
 
     def read(self, stream, buffer, at, length):
         """Reads up to `length` bytes from `stream` into `buffer` (an `executor.buffer`) at `at` (both usize): the byte
@@ -218,11 +246,11 @@ class Io:
     def real_path(self, path, buffer):
         """The canonical form of `path` (a text: a byte vec, borrowed; a NUL byte in it `uv.e_inval`) into `buffer`
         (which must hold it with its NUL): its length or an error."""
-        return self.await_pending("fs_realpath", self.executor_call("fs_realpath", path, buffer))
+        return self.await_pending("fs_realpath", self.executor_call("fs_realpath", self.l(), path, buffer))
 
     def stdout_write(self, buffer, at, length):
-        """Writes `length` bytes of `buffer` (an `executor.buffer`) from `at` to stdout (awaited)."""
-        return self.await_operation(self.executor_call("stdout_write", buffer, at, length))
+        """Writes `len_` bytes of `buf` (an `ex.buf`) from `at` to stdout (awaited)."""
+        return self.await_operation(self.executor_call("stdout_write", self.l(), buffer, at, length))
 
     def print_(self, text):
         """Writes the text dependency `text` to stdout (awaited)."""

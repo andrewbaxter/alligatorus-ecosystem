@@ -13,8 +13,9 @@ FILE = "jiff_tzdb.atz"
 
 def module(builder):
     """jiff_tzdb.atz: the bundled database, built as the module compiles (once: importers get the value): tz 2026e's
-    sources (an import_git at zic_db.TZ_COMMIT) through FILE_BUILD's `tzdb_bundle_compile`, flattened (`flat_lets`);
-    exports the record of the three flat lists, FLAT (the sources are the pinned database: their failing to compile
+    sources (each opened with `open_git` at zic_db.TZ_COMMIT) through FILE_BUILD's `tzdb_bundle_compile`, flattened
+    (`flat_lets`); exports the record of the three flat lists, FLAT (the sources are the pinned database: their failing
+    to compile
     is a panic)."""
     statements = [builder.let("jiff", builder.import_local("jiff", kit_dynamic.FILE_BUILD)), *build(builder)]
     statements += flat_lets(builder, lambda: builder.use("tzdb_bundled"))
@@ -93,8 +94,7 @@ def build(builder):
     """jiff_tzdb.atz's statements binding `tzdb_bundled`, the `tzdb_bundle` of the database, over the database
     builder's kit (kit_dynamic.FILE_BUILD) bound as `jiff`."""
     statements = []
-    statements.append(builder.let("tzdb_git", builder.import_git("tz", zic_db.TZ_REPOSITORY, zic_db.TZ_COMMIT)))
-    statements += source_files(builder, lambda: builder.use("tzdb_git"))
+    statements += source_files(builder)
     built = builder.match_of(
         builder.call(builder.field(builder.use("jiff"), "tzdb_bundle_compile"), builder.use("tzdb_files")),
         "tzdb_compiled",
@@ -109,23 +109,15 @@ def build(builder):
     return statements
 
 
-def source_files(builder, tz):
+def source_files(builder):
     """Module-level statements binding `tzdb_files`, a `list(byte)` per source file (`text`s of the dynamic kit) of
-    the git import `tz()` (a thunk), in zic_db.TZ_FILES's order."""
+    the tz repository at zic_db.TZ_COMMIT (each opened with `open_git`), in zic_db.TZ_FILES's order."""
     out = [builder.let("tzdb_files", builder.list_new(kit_dynamic.text_type(builder)))]
     for name in zic_db.TZ_FILES:
-
-        def file_text(name=name):
-            return builder.field(tz(), name)
-
         out.append(
             builder.push(
                 builder.use("tzdb_files"),
-                builder.call_method(
-                    file_text(),
-                    "read",
-                    builder.record(entry("offset", builder.int_of(0)), entry("len", builder.field(file_text(), "len"))),
-                ),
+                builder.file_bytes(builder.open_git(zic_db.TZ_REPOSITORY, zic_db.TZ_COMMIT, name)),
             )
         )
     return out

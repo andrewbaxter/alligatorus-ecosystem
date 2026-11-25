@@ -583,23 +583,8 @@ def _event_reads(builder):
     reads = []
     for file in SPEC_EVENT_FILES:
         reads.append(
-            builder.sequence(
-                builder.let(
-                    "file", builder.field(builder.import_git("webref", SPEC_REPO, SPEC_COMMIT), "ed", "events", file)
-                ),
-                builder.return_(
-                    builder.module_builder.as_(
-                        builder.call_method(
-                            builder.use("file"),
-                            "read",
-                            builder.record(
-                                builder.entry("offset", builder.int_of(0)),
-                                builder.entry("len", builder.field(builder.use("file"), "len")),
-                            ),
-                        ),
-                        byte_list,
-                    )
-                ),
+            builder.module_builder.as_(
+                builder.file_bytes(builder.open_git(SPEC_REPO, SPEC_COMMIT, "ed/events/" + file)), byte_list
             )
         )
     return builder.list_new(byte_list, *reads)
@@ -4501,26 +4486,11 @@ def module(builder):
     texts = []
     for file in SPEC_FILES:
         texts.append(
-            builder.sequence(
-                builder.let(
-                    "file",
-                    builder.field(builder.import_git("webref", SPEC_REPO, SPEC_COMMIT), "ed", "idl", file),
-                ),
-                builder.return_(
-                    _utf8(
-                        builder,
-                        builder.module_builder.as_(
-                            builder.call_method(
-                                builder.use("file"),
-                                "read",
-                                builder.record(
-                                    builder.entry("offset", builder.int_of(0)),
-                                    builder.entry("len", builder.field(builder.use("file"), "len")),
-                                ),
-                            ),
-                            builder.list_type(builder.module_builder.types_byte()),
-                        ),
-                    )
+            _utf8(
+                builder,
+                builder.module_builder.as_(
+                    builder.file_bytes(builder.open_git(SPEC_REPO, SPEC_COMMIT, "ed/idl/" + file)),
+                    builder.list_type(builder.module_builder.types_byte()),
                 ),
             )
         )

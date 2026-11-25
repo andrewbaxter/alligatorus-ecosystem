@@ -1,0 +1,11 @@
+empty: 0 bytes same crc 0
+stored: 3232 bytes same crc 2522172628
+fixed: 2101 bytes same crc 143366649
+dynamic: 10221 bytes same crc 447091706
+multi: 4864 bytes same crc 860515978
+block_type: fails as expected
+truncated: fails as expected
+stored_length: fails as expected
+oversubscribed: fails as expected
+incomplete: fails as expected
+distance: fails as expected

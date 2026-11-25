@@ -1,14 +1,15 @@
 """libuv_1_52.atz: libuv externs, the C structs its API passes by layout and its constants.
 
 Handles and requests are opaque here: their sizes come from `uv_handle_size`/`uv_req_size` at runtime and their user
-data goes through `uv_handle_set_data`/`uv_req_set_data` (and the `get` twins), so only the structs libuv documents
-as public layout are declared: `uv_buf` (`uv_buf_t`: base, len), `timeval64` (`uv_timeval64_t`), `timespec`
+data goes through `uv_handle_set_data`/`uv_req_set_data` (and the `get` twins), so only the structs libuv documents as
+public layout are declared: `uv_buf` (`uv_buf_t`: base, len), `timeval64` (`uv_timeval64_t`), `timespec`
 (`uv_timespec_t`), `stat` (`uv_stat_t`), `sockaddr_in` (`struct sockaddr_in`, filled by `uv_ip4_addr`), `addrinfo`
 (`struct addrinfo` as glibc lays it out on 64-bit Linux: what `uv_getaddrinfo` yields and takes as hints). Callbacks are
 `ptr(void)` parameters (a function through `llvm.function_to_pointer`). Constants are ints: the handle and request
-kinds, the run modes, the errors the executor and its users compare against, the `uv_fs_open` flags and the signal
-numbers (Linux). Linked as `uv`: the sys layer, raw pointers and C callbacks; executor_uv.atz is the typed layer over
-it.
+kinds, the run modes, the pipe flags, the errors the executor and its users compare against, the `uv_fs_open` flags, the
+`uv_tcp_bind` flags, the signal numbers (Linux) and the sizes of the opaque thread structs (`uv_thread_t`, `uv_mutex_t`:
+Linux x86_64 glibc), which a caller allocates as blocks of that many bytes. Linked as `uv`: the sys layer, raw pointers
+and C callbacks; executor_uv.atz is the typed layer over it.
 """
 
 from collections import namedtuple
@@ -53,6 +54,9 @@ EXTERNS = [
     Extern("uv_ip4_addr", ["pointer_u8", "i32", "pointer_sockaddr_in"], "i32", False),
     Extern("uv_pipe_init", ["pointer_void", "pointer_void", "i32"], "i32", False),
     Extern("uv_pipe_open", ["pointer_void", "i32"], "i32", False),
+    Extern(
+        "uv_pipe_connect2", ["pointer_void", "pointer_void", "pointer_u8", "usize", "u32", "pointer_void"], "i32", False
+    ),
     Extern("uv_listen", ["pointer_void", "i32", "pointer_void"], "i32", False),
     Extern("uv_accept", ["pointer_void", "pointer_void"], "i32", False),
     Extern("uv_read_start", ["pointer_void", "pointer_void", "pointer_void"], "i32", False),
@@ -85,6 +89,21 @@ EXTERNS = [
     Extern("uv_signal_start", ["pointer_void", "pointer_void", "i32"], "i32", False),
     Extern("uv_signal_start_oneshot", ["pointer_void", "pointer_void", "i32"], "i32", False),
     Extern("uv_signal_stop", ["pointer_void"], "i32", False),
+    Extern("uv_ref", ["pointer_void"], "void", False),
+    Extern("uv_unref", ["pointer_void"], "void", False),
+    # loops of a thread's own, async wakeups, threads and mutexes (the executor's threaded form); their structs are
+    # opaque: `thread_size`, `mutex_size` below
+    Extern("uv_loop_init", ["pointer_void"], "i32", False),
+    Extern("uv_loop_size", [], "usize", False),
+    Extern("uv_async_init", ["pointer_void", "pointer_void", "pointer_void"], "i32", False),
+    Extern("uv_async_send", ["pointer_void"], "i32", False),
+    Extern("uv_thread_create", ["pointer_void", "pointer_void", "pointer_void"], "i32", False),
+    Extern("uv_thread_join", ["pointer_void"], "i32", False),
+    Extern("uv_thread_self", [], "usize", False),
+    Extern("uv_mutex_init", ["pointer_void"], "i32", False),
+    Extern("uv_mutex_destroy", ["pointer_void"], "void", False),
+    Extern("uv_mutex_lock", ["pointer_void"], "void", False),
+    Extern("uv_mutex_unlock", ["pointer_void"], "void", False),
 ]
 
 _Field = namedtuple("_Field", ["name", "type_name"])
@@ -137,10 +156,13 @@ STRUCTS = [
 ]
 # The size of `struct sockaddr_storage`: a block any socket address fits.
 SOCKADDR_STORAGE = 128
+# The size of `uv_mutex_t` (pthread_mutex_t on Linux x86_64 glibc): the header of a mutex block (memory/box.py).
+MUTEX_SIZE = 40
 
 CONSTANTS = [
     # uv_handle_type
     ("handle_unknown", 0),
+    ("handle_async", 1),
     ("handle_named_pipe", 7),
     ("handle_tcp", 12),
     ("handle_timer", 13),
@@ -153,10 +175,18 @@ CONSTANTS = [
     ("req_shutdown", 4),
     ("req_fs", 6),
     ("req_getaddrinfo", 8),
+    # the sizes of the opaque thread structs (Linux x86_64 glibc: pthread_t, pthread_mutex_t), for the blocks holding
+    # them
+    ("thread_size", 8),
+    ("mutex_size", MUTEX_SIZE),
+    # uv_tcp_bind flags
+    ("tcp_reuseport", 2),
     # address families and socket types (`addrinfo` hints)
     ("af_unspec", 0),
     ("sock_stream", 1),
     ("sockaddr_storage", SOCKADDR_STORAGE),
+    # uv_pipe_flags: a socket path too long for `sockaddr_un` refused (`uv.e_inval`) rather than cut
+    ("pipe_no_truncate", 1),
     # uv_run_mode
     ("run_default", 0),
     ("run_once", 1),

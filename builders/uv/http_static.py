@@ -152,14 +152,19 @@ def module(builder, mode=APP):
     top.append(builder.let("type_pointer_timeval64", builder.field(builder.use("uv"), "pointer_timeval64")))
     top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
     top.append(builder.let("type_stream", builder.field(builder.use("executor"), "stream")))
-    top.append(builder.let("ticker_function_type", kit.function_type(["type_u64"], "type_void")))
+    top.append(builder.let("t_loop", builder.field(builder.use("executor"), "loop")))
+    top.append(builder.let("ticker_function_type", kit.function_type(["t_loop", "type_u64"], "type_void")))
     top.append(
-        builder.let("acceptor_function_type", kit.function_type(["type_stream", "type_u64", "type_u64"], "type_void"))
+        builder.let(
+            "acceptor_function_type", kit.function_type(["t_loop", "type_stream", "type_u64", "type_u64"], "type_void")
+        )
     )
     top.append(
-        builder.let("handler_function_type", kit.function_type(["connection", "bytes", "type_u64"], "type_void"))
+        builder.let(
+            "handler_function_type", kit.function_type(["t_loop", "connection", "bytes", "type_u64"], "type_void")
+        )
     )
-    top.append(builder.let("stopper_function_type", kit.function_type(["type_i32"], "type_void")))
+    top.append(builder.let("stopper_function_type", kit.function_type(["t_loop", "type_i32"], "type_void")))
     # what the process exits with when a task stops the executor over a failure (the root unresolved)
     kit.global_zeroed(top, "exit_status", "type_i32")
     texts = [
@@ -226,7 +231,7 @@ def module(builder, mode=APP):
         return kit.number(value, "type_u8")
 
     def now():
-        return io.executor_call("now", builder.tuple())
+        return io.executor_call("now", use("l"))
 
     library_call = http_glue.library_call
     awaited = http_glue.awaited
@@ -657,7 +662,7 @@ def module(builder, mode=APP):
     ticker = builder.sequence(
         kit.loop(
             "ticks",
-            io.await_operation(io.executor_call("sleep", use("milliseconds"))),
+            io.await_operation(io.executor_call("sleep", use("l"), use("milliseconds"))),
             let("time_of_day", kit.remainder(kit.call("time_now", builder.tuple()), builder.number(SECONDS_PER_DAY))),
             let("line", library_call("bytes_new", builder.tuple())),
             kit.call("push_two_digits", use("line"), kit.divide(use("time_of_day"), builder.number(3600))),
@@ -673,7 +678,7 @@ def module(builder, mode=APP):
             http_glue.print_("line"),
         ),
     )
-    tasks.coroutine(builder, kit, top, "ticker", ["milliseconds"], "ticker_function_type", ticker)
+    tasks.coroutine(builder, kit, top, "ticker", ["l", "milliseconds"], "ticker_function_type", ticker, local=True)
 
     # handler(connection, root, timeout): the requests of one connection, each answered; then the connection (owned)
     # closes as the task ends.
@@ -896,7 +901,16 @@ def module(builder, mode=APP):
             None,
         ),
     )
-    tasks.coroutine(builder, kit, top, "handler", ["connection", "root", "timeout"], "handler_function_type", handler)
+    tasks.coroutine(
+        builder,
+        kit,
+        top,
+        "handler",
+        ["l", "connection", "root", "timeout"],
+        "handler_function_type",
+        handler,
+        local=True,
+    )
 
     # acceptor(listener, port, tmo): the root resolved (the working directory; a failure stops the server with status
     # 1), then a handler task per connection, each owning its connection and a copy of the root; an accept that
@@ -920,7 +934,7 @@ def module(builder, mode=APP):
         http_glue.print_("line"),
         kit.loop(
             "connections",
-            let("tcp_stream", io.executor_call("tcp_new", builder.tuple())),
+            let("tcp_stream", io.executor_call("tcp_new", use("l"))),
             let("accept_status", io.accept(use("listener"), use("tcp_stream"))),
             kit.if_(
                 kit.less(use("accept_status"), builder.number(0)),
@@ -929,7 +943,7 @@ def module(builder, mode=APP):
                 io.append(use("message"), use("error_text"), libc_call("strlen", use("error_text"))),
                 push_byte(use("message"), "\n"),
                 http_glue.print_("message"),
-                io.await_operation(io.executor_call("sleep", u64(ACCEPT_RETRY_MS))),
+                io.await_operation(io.executor_call("sleep", use("l"), u64(ACCEPT_RETRY_MS))),
                 kit.continue_("connections"),
             ),
             # (a connection over a capacity of zero is refused: this server's would be its own bug)
@@ -938,6 +952,8 @@ def module(builder, mode=APP):
                     builder,
                     kit,
                     "handler",
+                    use("l"),
+                    io.executor_call("loop_clone", use("l")),
                     library_call(
                         "connection_new", builder.call_method_no_argument(use("tcp_stream"), "move"), usize(CAPACITY)
                     ),
@@ -959,18 +975,31 @@ def module(builder, mode=APP):
                 let("message", text("string_root_failed")),
                 http_glue.print_("message"),
                 kit.set(kit.at(kit.global_pointer("exit_status")), i32(1)),
-                io.executor_call("stop", builder.tuple()),
+                io.executor_call("stop", use("l")),
             ),
             accepting,
         ),
     )
-    tasks.coroutine(builder, kit, top, "acceptor", ["listener", "port", "timeout"], "acceptor_function_type", acceptor)
+    tasks.coroutine(
+        builder,
+        kit,
+        top,
+        "acceptor",
+        ["l", "listener", "port", "timeout"],
+        "acceptor_function_type",
+        acceptor,
+        local=True,
+    )
 
     # stopper(signum): once the signal comes, the executor stops.
     stopper = builder.sequence(
-        io.await_operation(io.executor_call("signal", use("signal_number"))), io.executor_call("stop", builder.tuple())
+        io.await_operation(io.executor_call("signal", use("l"), use("signal_number"))),
+        io.executor_call("stop", use("l")),
     )
-    tasks.coroutine(builder, kit, top, "stopper", ["signal_number"], "stopper_function_type", stopper)
+    tasks.coroutine(builder, kit, top, "stopper", ["l", "signal_number"], "stopper_function_type", stopper, local=True)
+
+    def l0():
+        return io.executor_call("loop_clone", use("l0"))
 
     body = tasks.main_body(
         builder,
@@ -978,7 +1007,9 @@ def module(builder, mode=APP):
         http_glue.sigpipe_ignored(),
         *http_glue.environment_u64("port", DEFAULT_PORT, 1, PORT_MAX, "string_port_bad"),
         *http_glue.environment_u64("timeout", DEFAULT_TIMEOUT_MS, 1, TIMEOUT_MAX_MS, "string_timeout_bad"),
-        let("listener", io.executor_call("tcp_new", builder.tuple())),
+        let("g", io.executor_call("group", i32(1))),
+        let("l0", io.executor_call("loop_at", use("g"), i32(0))),
+        let("listener", io.executor_call("tcp_new", use("l0"))),
         let("any", text("string_any")),
         let(
             "listen_status",
@@ -995,18 +1026,20 @@ def module(builder, mode=APP):
             ),
             builder.module_builder.return_to("main", i32(1)),
         ),
-        tasks.spawn(builder, kit, "ticker", u64(TICK_MS)),
+        tasks.spawn(builder, kit, "ticker", use("l0"), l0(), u64(TICK_MS)),
         tasks.spawn(
             builder,
             kit,
             "acceptor",
+            use("l0"),
+            l0(),
             builder.call_method_no_argument(use("listener"), "move"),
             use("port"),
             use("timeout"),
         ),
-        tasks.spawn(builder, kit, "stopper", kit.lower_field("uv", "sig_term")),
-        tasks.spawn(builder, kit, "stopper", kit.lower_field("uv", "sig_int")),
-        let("run_status", io.executor_call("run", builder.tuple())),
+        tasks.spawn(builder, kit, "stopper", use("l0"), l0(), kit.lower_field("uv", "sig_term")),
+        tasks.spawn(builder, kit, "stopper", use("l0"), l0(), kit.lower_field("uv", "sig_int")),
+        let("run_status", io.executor_call("run", use("g"))),
         # a task that stopped the executor over a failure set the status
         builder.module_builder.return_to(
             "main",

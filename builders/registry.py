@@ -34,7 +34,7 @@ from .jiff import table as jiff_table
 from .matrix import kits as matrix_kits
 from .matrix import table as matrix_table
 from .model import inarybay_llvm_cases
-from .ormning import sqlite_db_spec
+from .ormning import pg_db_spec, sqlite_db_spec
 
 # How an llvm app module ends (root_mode.py `root_mode_finish`, the mode argument of the builders taking one): build an
 # app, or log the rendered IR (the `-ir` modules, checked by tests/tools/ir_lines.sh).
@@ -101,6 +101,8 @@ SYS_IMPORTERS = (
             "leveled_test",
             "leveled_loop_llvm",
             "tracker_body_llvm",
+            "thread_aspects_test",
+            "static",
         ]
     }
     | {
@@ -129,6 +131,7 @@ SYS_IMPORTERS = (
     }
     | {
         ("llvm", "scratch"),
+        ("llvm", "coro_dyn"),
         ("llvm", "llvm_coroutine_test"),
         ("llvm", "llvm_coroutine_dependency_test"),
         ("llvm", "llvm_exception_test"),
@@ -136,8 +139,13 @@ SYS_IMPORTERS = (
         ("web", "webidl_hooks"),
         ("pipewire", "pipewire"),
         ("uv", "executor"),
+        # box.py's mutex variant (an owned type over a raw block, as the other box variants)
+        ("uv", "mutex"),
+        # the executor's escape probes own heap blocks through destructor_sys's `type`
+        ("uv", "executor_test"),
         # the executor's cancellation test: libc's `pipe` fills descriptor pairs in vec storage through vec's `data_key`
         ("uv", "executor_cancel_test"),
+        ("uv", "coro_dyn_test"),
         ("sqlite", "sqlite_rarray"),
         ("sqlite", "sqlite"),
         ("net", "socket"),
@@ -165,6 +173,31 @@ SYS_IMPORTERS = (
 # The modules importing no llvm target, by project: (name, builder module, arguments).
 FREE = {
     "matrix": [matrix_table.LIBRARY, *matrix_table.entries(matrix_kits.KITS_FREE)],
+    "compress": [
+        ("crc32.atz", "crc32", ()),
+        ("inflate.atz", "inflate", ()),
+        ("inflate_test.atz", "inflate_test", ()),
+        ("zip_read.atz", "zip_read", ()),
+        ("zip_read_test.atz", "zip_read_test", ()),
+    ],
+    "jvm": [
+        ("jvm_classfile.atz", "classfile", ()),
+        ("jvm_classfile_test.atz", "classfile_test", ()),
+        ("jvm_jar.atz", "jar", ()),
+        ("jvm_jar_test.atz", "jar_test", ()),
+        ("jvm_asm.atz", "asm", ()),
+        ("jvm_asm_test.atz", "asm_test", ()),
+        ("jvm_asm_fail_limit.atz", "asm_fail_test", ("limit",)),
+        ("jvm_asm_fail_unmarked.atz", "asm_fail_test", ("unmarked",)),
+        ("jvm_asm_fail_dead.atz", "asm_fail_test", ("dead",)),
+        ("java.atz", "java", ()),
+        ("java_test.atz", "java_test", ()),
+        ("java_jar_test.atz", "java_jar_test", ("run",)),
+        ("java_jar_app_test.atz", "java_jar_test", ("app",)),
+        ("java_jar_fail_overload.atz", "java_jar_test", ("overload",)),
+        ("java_jar_fail_protected.atz", "java_jar_test", ("protected",)),
+        ("java_jar_fail_dup.atz", "java_jar_test", ("dup",)),
+    ],
     "ormning": [
         ("good_ormning_sqlite.atz", "sqlite", ()),
         ("good_ormning_sqlite_test.atz", "sqlite_test", ()),
@@ -319,6 +352,7 @@ LIBS = {
         ("llvm_arch.atz", "llvm_arch", (), (ARCH_X86_64, ARCH_WASM32)),
         ("llvm_x86_64.atz", "llvm_x86_64", (), (ARCH_X86_64,)),
         ("llvm_wasm32.atz", "llvm_wasm32", (), (ARCH_WASM32,)),
+        ("coroutine_dyn_llvm.atz", "coro_dyn", (), (ARCH_X86_64, ARCH_WASM32)),
     ],
     "libc": [("libc_core.atz", "libc_core", (), (ARCH_X86_64, ARCH_WASM32))],
     "numeric": [
@@ -330,6 +364,8 @@ LIBS = {
         ("box_llvm.atz", "box", ("box",), (ARCH_X86_64, ARCH_WASM32)),
         ("shared_llvm.atz", "box", ("shared",), (ARCH_X86_64, ARCH_WASM32)),
         ("cell_llvm.atz", "box", ("cell",), (ARCH_X86_64, ARCH_WASM32)),
+        ("shared_atomic_llvm.atz", "box", ("shared_atomic",), (ARCH_X86_64, ARCH_WASM32)),
+        ("static_llvm.atz", "static", (), (ARCH_X86_64, ARCH_WASM32)),
         ("view_test_library_llvm.atz", "view_test_lib", (), (ARCH_X86_64, ARCH_WASM32)),
         ("receiver_test_library_llvm.atz", "receiver_test_library", (), (ARCH_X86_64, ARCH_WASM32)),
     ],
@@ -434,17 +470,27 @@ JIFF_LLVM_TESTS = [
 # The modules of each triple, by project: (name, builder module, arguments), a production app's with `PRODUCTION`
 # fourth.
 LINUX = {
-    "ormning": sqlite_db_spec.registry_entries(),
+    "ormning": [
+        *sqlite_db_spec.registry_entries(),
+        *pg_db_spec.registry_entries(),
+        ("good_ormning_pg_uv.atz", "pg_uv", ()),
+        ("good_ormning_pg_uv_test.atz", "pg_uv_test", ()),
+    ],
     "matrix": matrix_table.entries(matrix_kits.KITS_LLVM),
     "numeric": NUMERIC_TESTS,
     "llvm": [
         *LLVM_TESTS,
         ("struct_declaration_error.atz", "struct_declaration_test", ("error",)),
         ("llvm_exception_test_error_thrown_use.atz", "llvm_exception_test", ("error_thrown_use",)),
+        ("llvm_coroutine_test_error_rebind.atz", "llvm_coroutine_test", ("err_rebind",)),
+        ("llvm_coroutine_test_error_pass.atz", "llvm_coroutine_test", ("error_pass",)),
+        ("llvm_coroutine_test_error_temporary.atz", "llvm_coroutine_test", ("error_temporary",)),
         ("f80_test.atz", "f80_test", ()),
         ("f80_test_ir.atz", "f80_test", (IR,)),
         ("f80_test_error_plain.atz", "f80_test", ("error_plain",)),
         ("f80_test_error_core.atz", "f80_test", ("error_core",)),
+        ("llvm_atomic_test.atz", "llvm_atomic_test", ()),
+        ("llvm_atomic_test_ir.atz", "llvm_atomic_test", (IR,)),
     ],
     "net": [
         ("socket_raw.atz", "socket_raw", ()),
@@ -455,6 +501,8 @@ LINUX = {
         ("postgres_protocol.atz", "protocol", ()),
         ("postgres.atz", "client", ()),
         ("postgres_test.atz", "client_test", ()),
+        ("postgres_uv.atz", "client_uv", ()),
+        ("postgres_uv_test.atz", "client_uv_test", ()),
     ],
     "http": [
         ("http_protocol.atz", "protocol", ()),
@@ -482,16 +530,38 @@ LINUX = {
     ],
     "uv": [
         ("libuv_1_52.atz", "libuv", ()),
+        ("mutex_uv.atz", "mutex", ()),
+        ("executor_uv_core.atz", "executor_core", ()),
         ("executor_uv.atz", "executor", ()),
         ("executor_uv_test.atz", "executor_test", ()),
         ("executor_uv_test_error_return.atz", "executor_test", ("error_return",)),
         ("executor_uv_test_error_throw.atz", "executor_test", ("error_throw",)),
         ("executor_uv_test_error_pending.atz", "executor_test", ("error_pending",)),
         ("executor_uv_test_error_borrow.atz", "executor_test", ("error_borrow",)),
+        ("executor_uv_test_error_leveled.atz", "executor_test", ("err_leveled",)),
+        ("executor_uv_test_error_loaned.atz", "executor_test", ("err_loaned",)),
         ("executor_uv_cancel_test.atz", "executor_cancel_test", ()),
         ("executor_uv_cancel_test_error_pending_stream.atz", "executor_cancel_test", ("error_pending_stream",)),
         ("executor_uv_destroy_test.atz", "executor_destroy_test", ()),
+        ("coroutine_dyn_uv_test.atz", "coro_dyn_test", ()),
+        ("coroutine_dyn_uv_test_error_borrow.atz", "coro_dyn_test", ("error_borrow",)),
+        ("executor_uv_threads_test.atz", "executor_threads_test", ()),
+        ("executor_uv_threads_test_error_raw.atz", "executor_threads_test", ("error_raw",)),
+        ("executor_uv_threads_test_error_shared.atz", "executor_threads_test", ("err_shared",)),
+        ("executor_uv_threads_test_error_borrow.atz", "executor_threads_test", ("error_borrow",)),
+        ("executor_uv_threads_test_error_slice.atz", "executor_threads_test", ("err_slice",)),
+        ("executor_uv_threads_test_error_chan_raw.atz", "executor_threads_test", ("err_chan_raw",)),
+        ("executor_uv_threads_test_error_arc_raw.atz", "executor_threads_test", ("err_arc_raw",)),
+        ("executor_uv_threads_test_error_arc_sender.atz", "executor_threads_test", ("err_arc_sender",)),
+        ("executor_uv_threads_test_error_join_throws.atz", "executor_threads_test", ("err_join_throws",)),
+        ("executor_uv_threads_test_error_join_void.atz", "executor_threads_test", ("err_join_void",)),
+        ("executor_uv_threads_test_error_join_raw.atz", "executor_threads_test", ("err_join_raw",)),
+        ("executor_uv_threads_test_error_task_stream.atz", "executor_threads_test", ("err_task_stream",)),
+        ("executor_uv_threads_test_error_guard.atz", "executor_threads_test", ("err_guard",)),
+        ("executor_uv_threads_test_error_guard_temp.atz", "executor_threads_test", ("err_guard_temp",)),
+        ("executor_uv_threads_test_error_static.atz", "executor_threads_test", ("err_static",)),
         ("http_static_uv.atz", "http_static", (), PRODUCTION),
+        ("http_echo_threads_uv.atz", "http_echo_threads", ()),
     ],
     "pipewire": [
         ("pipewire_1_6.atz", "pipewire", ()),
@@ -559,6 +629,7 @@ LINUX = {
         ("public_test_error_type.atz", "public_test", ("error_type",)),
         ("public_test_error_raw.atz", "public_test", ("error_raw",)),
         ("public_test_error_forget.atz", "public_test", ("error_forget",)),
+        ("thread_aspects_test.atz", "thread_aspects_test", ()),
         ("tracker_body_test.atz", "tracker_body_llvm", ("loop",)),
         ("tracker_body_test_error_borrow.atz", "tracker_body_llvm", ("error_borrow",)),
         ("owned_returns_test.atz", "owned_returns", ()),

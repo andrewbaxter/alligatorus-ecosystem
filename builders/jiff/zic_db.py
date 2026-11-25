@@ -7,7 +7,6 @@ panics naming the file."""
 import json
 import pathlib
 
-from ..source_builder import entry
 from . import kit_dynamic
 
 TZ_REPOSITORY = "https://github.com/eggert/tz"
@@ -74,17 +73,12 @@ def module(builder):
     fail = lambda what: module_builder.panic(builder.concatenate(builder.string("zic_db: "), what))  # noqa: E731
     statements = [
         builder.let("jiff", builder.import_local("jiff", kit_dynamic.FILE)),
-        builder.let("tz", builder.import_git("tz", TZ_REPOSITORY, TZ_COMMIT)),
         builder.let("files", builder.list_new(kit_dynamic.text_type(builder))),
     ]
     for name in TZ_FILES:
-        source_file = lambda name=name: builder.field(builder.use("tz"), name)  # noqa: E731
-        read = builder.call_method(
-            source_file(),
-            "read",
-            builder.record(entry("offset", builder.int_of(0)), entry("len", builder.field(source_file(), "len"))),
+        statements.append(
+            builder.push(builder.use("files"), builder.file_bytes(builder.open_git(TZ_REPOSITORY, TZ_COMMIT, name)))
         )
-        statements.append(builder.push(builder.use("files"), read))
     statements.append(
         builder.let(
             "outputs",

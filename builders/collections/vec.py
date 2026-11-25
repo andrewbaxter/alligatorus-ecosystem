@@ -941,7 +941,7 @@ def _setup(builder, target, out):
         builder.let(
             "owned",
             builder.call(
-                builder.lower(builder.field(builder.use("destructor"), "host_owning")),
+                builder.lower(builder.field(builder.use("destructor"), "h_owning_elems")),
                 builder.record(
                     entry("under", builder.use("raw")),
                     entry(
@@ -949,6 +949,8 @@ def _setup(builder, target, out):
                         builder.stage(builder.call(builder.lower(builder.use("free_vec")), builder.use("self"))),
                     ),
                     entry("new", builder.use("new")),
+                    # the vec moves to another thread (is shared between threads) when its elements do
+                    entry("elems", builder.list_new(eval_type(builder), builder.use("element"))),
                 ),
             ),
         )

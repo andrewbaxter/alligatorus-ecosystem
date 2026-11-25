@@ -1,20 +1,28 @@
-"""llvm_coroutine_test.atz: an app checking llvm coroutines (`llvm.coroutine_function`): a coroutine summing 0..limit-1
-one step per resume (its bindings live in the frame across suspends), driven to completion by `init`/`resume`/`result`
-from `main`, then from another coroutine awaiting it twice through one frame (the awaiting coroutine's own frame pointer
-register is live across its suspends), a coroutine suspending inside a `foreach` over `llvm.range` (the desugared loop's
-cursor binding lives in the frame), and a coroutine holding an owned value (destructor.atz) destroyed mid-way (`destroy`
-drops the value once; the frame is then finished, a resume returns true at once, a destroy of a finished frame does
-nothing), at its start (the parameter drops), and run to completion (the value drops with the body); a coroutine holding
-an owned value inside a `foreach` body destroyed there (the loop body's binding drops); a throwing coroutine
-(`llvm.function_throws`) whose exception leaves through `resume` after its bindings drop, caught by `main`, and awaited
-by another throwing coroutine whose exception the awaiter's `resume` raises in turn; a coroutine with an owned parameter
-destroyed before its first step (the parameter drops once) and run to completion; `new` frames moved while unstarted and
-awaited in place through `llvm.address_of`; the exit status is the number of failed checks.
+"""llvm_coroutine_test.atz: an app checking llvm coroutines (`llvm.coroutine_function`): a coroutine summing 0..limit-1 one step per
+resume (its bindings live in the frame across suspends), driven to completion by `init`/`resume`/`result` from
+`main`, then from another coroutine awaiting it twice through one frame (the awaiting coroutine's own frame
+pointer register is live across its suspends), a coroutine suspending inside a `foreach` over `llvm.range` (the
+desugared loop's cursor binding lives in the frame), and a coroutine holding an owned value (destructor.atz)
+destroyed mid-way (`destroy` drops the value once; the frame is then finished, a resume returns true at once, a
+destroy of a finished frame does nothing), at its start (the parameter drops), and run to completion (the value drops
+with the body); a coroutine holding an owned value inside a `foreach` body destroyed there (the loop body's binding
+drops); a throwing coroutine (`llvm.function_throws`) whose exception leaves through `resume` after its bindings drop,
+caught by `main`, and awaited by another throwing coroutine whose exception the awaiter's `resume` raises in turn;
+a coroutine with an owned parameter destroyed before its first step (the parameter drops once) and run to
+completion; `new` frames (places in a binding) awaited in place through `llvm.address_of` and `init`ed again; the exit
+status is the number of failed checks. The failing variants misuse a frame as a value, which its type refuses (a frame
+is a place, never a register): ERR_REBIND rebinds a frame binding (`let b = a`), ERR_PASS passes one by value to a
+declared function taking the frame type, ERR_TEMP uses a `new` temporary as a value (a part of a tuple literal); each
+must fail to compile.
 """
 
 from .. import target_builder
 from .app import fails_check, frame_dependency, module_function, llvm_setup
-from ..root_mode import APP, root_mode_finish
+from ..root_mode import APP, IR, root_mode_finish
+
+ERR_REBIND = "err_rebind"
+ERR_PASS = "error_pass"
+ERR_TEMP = "error_temporary"
 
 
 def module(builder, mode=APP):
@@ -349,8 +357,8 @@ def module(builder, mode=APP):
         )
     )
     top.append(frame("awaiter"))
-    # inplace(limit): count(limit) as a frame value (`new`), moved once while unstarted, then awaited where it lives
-    # (the binding: in inplace's own frame, since its address escapes) twice over: count(limit) + count(limit + 1).
+    # inplace(n): count(n) made in a binding (`new`: a place, never a value), awaited where it lives (in inplace's own
+    # frame, since its address escapes), then `init`ed again there and awaited again: count(n) + count(n + 1).
     top.append(
         builder.let(
             "count_frame_pointer",
@@ -374,13 +382,12 @@ def module(builder, mode=APP):
             "limit",
             "outer_function_type",
             builder.sequence(
-                builder.let("unstarted", builder.call(lower_field("count", "new"), limit)),
-                builder.let("count_frame_value", builder.use("unstarted")),
+                builder.let("count_frame_value", builder.call(lower_field("count", "new"), limit)),
                 builder.let("first_sum", builder.call(lower_field("count", "await"), address_of("count_frame_value"))),
-                builder.module_builder.set(
-                    builder.use("count_frame_value"),
-                    builder.call(
-                        lower_field("count", "new"), builder.module_builder.operator_add(limit, builder.number(1))
+                builder.call(
+                    lower_field("count", "init"),
+                    builder.tuple(
+                        address_of("count_frame_value"), builder.module_builder.operator_add(limit, builder.number(1))
                     ),
                 ),
                 builder.let("second_sum", builder.call(lower_field("count", "await"), address_of("count_frame_value"))),
@@ -629,7 +636,7 @@ def module(builder, mode=APP):
                 builder.call(lower_field("inplace", "result"), builder.use("inplace_frame_value")), builder.number(9)
             )
         ),
-        # A frame value driven from main through its address.
+        # A frame made in a binding of main's, driven through its address.
         builder.let("moved_frame_value", builder.call(lower_field("count", "new"), i32(5))),
         builder.let("moved_steps", i32(0)),
         drive(
@@ -645,6 +652,45 @@ def module(builder, mode=APP):
         ),
         check(builder.equal(builder.use("moved_steps"), builder.number(5))),
     ]
+    if mode == ERR_REBIND:
+        inplace_checks.append(builder.let("mf2", builder.use("moved_frame_value")))
+    if mode == ERR_PASS:
+        top.append(
+            builder.let(
+                "take_frame_fn_t",
+                builder.call(
+                    builder.field(builder.use("llvm"), "function"),
+                    builder.record(
+                        builder.entry("parameters", builder.tuple(builder.field(builder.use("count"), "frame_type"))),
+                        builder.entry("return_type", builder.use("type_i32")),
+                    ),
+                ),
+            )
+        )
+        top.append(
+            builder.let(
+                "take_frame",
+                builder.call(
+                    builder.field(builder.use("llvm"), "func_declare"),
+                    builder.record(
+                        builder.entry("name", builder.string("take_frame")),
+                        builder.entry("parameters", builder.tuple(builder.string("frame_pointer"))),
+                        builder.entry("type", builder.use("take_frame_fn_t")),
+                    ),
+                ),
+            )
+        )
+        inplace_checks.append(
+            check(
+                builder.equal(
+                    builder.call(lower_use("take_frame"), builder.use("moved_frame_value")), builder.number(0)
+                )
+            )
+        )
+    if mode == ERR_TEMP:
+        inplace_checks.append(
+            builder.let("mt", builder.tuple(builder.call(lower_field("count", "new"), i32(1)), i32(2)))
+        )
     body = builder.sequence(
         *base_checks,
         *loop_checks,
@@ -668,5 +714,7 @@ def module(builder, mode=APP):
             ),
         )
     )
-    top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("llvm_module")))
+    top.append(
+        root_mode_finish(IR if mode == IR else APP, builder, builder.use("platform"), builder.use("llvm_module"))
+    )
     return top

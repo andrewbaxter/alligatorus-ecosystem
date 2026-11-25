@@ -16,71 +16,15 @@ from ..sqlite.sqlite import FILE as SQLITE_FILE
 from ..sqlite.sqlite_rarray import FILE as RARRAY_FILE
 from . import sqlite
 from . import sqlite_db_spec as spec
-from ..source_builder import entry
 from .sqlite_test import Case
+from . import test_common
 
 
 class CaseDb(Case):
-    """sqlite_test.py's case renderer, plus the query macro's forms the spec cases need: `("null", "any_null")` (the
-    macro's `null`, of type AnyNull) and `("agg", call, cond or None, [(x, order)...])` (the function call `call`
-    with the aggregate clauses `filter (where cond)` and the in-argument `order by`)."""
+    """sqlite_test.py's case renderer, plus the query macro's forms the spec cases need (test_common.macro_expr)."""
 
     def expr(self, spec):
-        if spec == ("null", "any_null"):
-            builder, module_builder = self.builder, self.module_builder
-            simple = builder.record(
-                entry("custom", builder.option_none(module_builder.types_string())),
-                entry("type", builder.call(self.library("primitives", "any_null"), builder.tuple())),
-            )
-            false_constant = module_builder.as_(builder.boolean(False), module_builder.types_bool())
-            any_null = module_builder.as_(
-                builder.record(entry("arr", false_constant), entry("opt", false_constant), entry("type", simple)),
-                self.library("types", "type"),
-            )
-            return builder.call(self.library("expr", "lit_null"), any_null)
-        if spec[0] == "agg":
-            builder, module_builder = self.builder, self.module_builder
-            _, call, filter_, order = spec
-
-            def call_field(key):
-                return builder.field(builder.use("call"), key)
-
-            expr_type = self.library("expr", "type")
-            order_by = builder.list_new(
-                self.library("expr", "order_by_type"),
-                *[
-                    module_builder.as_(
-                        builder.record(
-                            entry("expr", self.expr(ordered)),
-                            entry("order", builder.call(self.library("order", direction), builder.tuple())),
-                        ),
-                        self.library("expr", "order_by_type"),
-                    )
-                    for ordered, direction in order
-                ],
-            )
-            changed = module_builder.as_(
-                builder.record(
-                    *[entry(key, call_field(key)) for key in ["func", "args", "compute_type", "distinct"]],
-                    entry(
-                        "filter",
-                        (
-                            builder.option_none(expr_type)
-                            if filter_ is None
-                            else builder.option_some(expr_type, self.expr(filter_))
-                        ),
-                    ),
-                    entry("order_by", order_by),
-                ),
-                self.library("expr", "call_type"),
-            )
-            return builder.match_of(
-                builder.call_method_no_argument(self.expr(call), "view"),
-                "call",
-                builder.module_builder.panic(builder.string_constant("aggregate clauses on a non-call")),
-                ("call", builder.call(self.library("expr", "call"), changed)),
-            )
-        return Case.expr(self, spec)
+        return test_common.macro_expr(self, spec, Case.expr)
 
 
 def _parameters(spec, out):

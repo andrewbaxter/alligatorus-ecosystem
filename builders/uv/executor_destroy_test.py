@@ -18,7 +18,8 @@ def module(builder):
     top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     tasks.bind_libraries(builder, kit, top)
     top.append(builder.let("type_event", builder.field(builder.use("executor"), "event")))
-    top.append(builder.let("event_function_type", kit.function_type(["type_event"], "type_void")))
+    top.append(builder.let("t_loop", builder.field(builder.use("executor"), "loop")))
+    top.append(builder.let("event_function_type", kit.function_type(["t_loop", "type_event"], "type_void")))
     top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
     top.append(
         builder.let(
@@ -43,41 +44,55 @@ def module(builder):
         """A body: a buffer of 16 bytes bound as `name`, then `statements`."""
         return builder.sequence(let(name, io.executor_call("buffer_new", kit.number(16, "type_usize"))), *statements)
 
+    def move(name):
+        return builder.call_method_no_argument(use(name), "move")
+
     tasks.coroutine(
         builder,
         kit,
         top,
         "inner",
-        ["event"],
+        ["l", "event"],
         "event_function_type",
         holding("inner_buffer", io.event_wait(use("event"))),
         spawned=False,
     )
-    middle = holding("middle_buffer", builder.call(kit.lower_field("inner", "call"), use("event")))
-    tasks.coroutine(builder, kit, top, "middle", ["event"], "event_function_type", middle, spawned=False)
-    outer = holding("outer_buffer", builder.call(kit.lower_field("middle", "call"), use("event")))
-    tasks.coroutine(builder, kit, top, "outer", ["event"], "event_function_type", outer)
+    # (the awaited frames take the loop handle and the event: moved in, the awaiter's own are gone)
+    middle = holding(
+        "middle_buffer", builder.call(kit.lower_field("inner", "call"), builder.tuple(move("l"), move("event")))
+    )
+    tasks.coroutine(builder, kit, top, "middle", ["l", "event"], "event_function_type", middle, spawned=False)
+    outer = holding(
+        "outer_buffer", builder.call(kit.lower_field("middle", "call"), builder.tuple(move("l"), move("event")))
+    )
+    tasks.coroutine(builder, kit, top, "outer", ["l", "event"], "event_function_type", outer, local=True)
     tasks.coroutine(
         builder,
         kit,
         top,
         "setter",
-        ["event"],
+        ["l", "event"],
         "event_function_type",
         builder.sequence(io.executor_call("event_set", use("event"))),
+        local=True,
     )
+
+    def l0():
+        return io.executor_call("loop_clone", use("l0"))
 
     body = tasks.main_body(
         builder,
         kit,
         kit.set(fails(), kit.number(0, "type_i32")),
+        let("g", io.executor_call("group", kit.number(1, "type_i32"))),
+        let("l0", io.executor_call("loop_at", use("g"), kit.number(0, "type_i32"))),
         let("event", io.executor_call("event_new", builder.tuple())),
-        tasks.spawn(builder, kit, "outer", io.executor_call("event_clone", use("event"))),
-        count(kit.equal(io.executor_call("run", builder.tuple()), builder.number(1))),
+        tasks.spawn(builder, kit, "outer", use("l0"), l0(), io.executor_call("event_clone", use("event"))),
+        count(kit.equal(io.executor_call("run", use("g")), builder.number(1))),
         let("event_again", io.executor_call("event_new", builder.tuple())),
-        tasks.spawn(builder, kit, "outer", io.executor_call("event_clone", use("event_again"))),
-        tasks.spawn(builder, kit, "setter", io.executor_call("event_clone", use("event_again"))),
-        count(kit.equal(io.executor_call("run", builder.tuple()), builder.number(0))),
+        tasks.spawn(builder, kit, "outer", use("l0"), l0(), io.executor_call("event_clone", use("event_again"))),
+        tasks.spawn(builder, kit, "setter", use("l0"), l0(), io.executor_call("event_clone", use("event_again"))),
+        count(kit.equal(io.executor_call("run", use("g")), builder.number(0))),
         builder.module_builder.return_to("main", fails()),
     )
     top.append(platform_let(builder))
