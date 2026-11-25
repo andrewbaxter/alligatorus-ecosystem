@@ -1,27 +1,27 @@
 """Jar dependencies of the java target: `java.jar{bytes}` (a host function over the bytes of a jar, called inside a
 lowered block so its result is a constant: an `eval.value` lifts as itself) yields the jar as a constant of its own type
-(`vt_jar` is an object that is its own type, `self_type`, answering `field` and `bind` at compile time).
+(`type_jar` is an object that is its own type, `self_type`, answering `field` and `bind` at compile time).
 `deps."pkg/Cls"` (a string key: the JVM internal name) finds `pkg/Cls.class` in the archive, decodes it
-(jvm_classfile.atz over zip_read.atz) and yields the class view, a constant of its own type `vt_jcls` whose fields are
-`type` (the host type: a `host_class`, or a `host_interface` when the class file is an interface), `new` (`vt_jnew`: the
-constructor of a descriptor key, `deps."pkg/Cls".new."(I)V"`, a `host_new`) and `static` (`vt_jstatic`: a static method
-or field by its key, `static_fn`/`static_iface_fn`/`static_field`). A missing class entry, a key that is not a string
-and a member the class has not are captured errors naming what was asked. Members are the public ones only (protected,
-private, package-private, synthetic and bridge members and `<clinit>` are skipped: the target cannot extend a host
-class, so application code could never legally reach a protected member); the instance methods and fields of the type
-merge those its superclasses and interfaces within the jar declare (`sub.baseMethod()` resolves as in Java, invoked
-through the type's own class), the static members are the class's own: a static method of an interface is a `vstatic`
-with `is_iface` set (its `invokestatic` holds an `InterfaceMethodref`), a static field of an interface a plain
-`getstatic`. Every member is keyed by its qualified key: a method by name + descriptor (`add(I)I`), a field by
-`name:desc` (`count:I`), and by its plain name too when it is the only member of that name in its set (methods and
-fields together; statics apart; a plain lookup of an overloaded name is a captured error naming the qualified keys).
-Descriptor types map to the target's types (primitives, `java/lang/String` -> `string`, arrays, classes of the jar
-decoded recursively, any other class a member-less host class memoized per jar; generics erased); a method's
+(jvm_classfile.atz over zip_read.atz) and yields the class view, a constant of its own type `type_jar_class` whose
+fields are `type` (the host type: a `host_class`, or a `host_interface` when the class file is an interface), `new`
+(`type_jar_constructors`: the constructor of a descriptor key, `deps."pkg/Cls".new."(I)V"`, a `host_new`) and `static`
+(`type_jar_statics`: a static method or field by its key, `static_fn`/`static_iface_fn`/`static_field`). A missing class
+entry, a key that is not a string and a member the class has not are captured errors naming what was asked. Members are
+the public ones only (protected, private, package-private, synthetic and bridge members and `<clinit>` are skipped: the
+target cannot extend a host class, so application code could never legally reach a protected member); the instance
+methods and fields of the type merge those its superclasses and interfaces within the jar declare (`sub.baseMethod()`
+resolves as in Java, invoked through the type's own class), the static members are the class's own: a static method of
+an interface is a `java_static` with `is_interface` set (its `invokestatic` holds an `InterfaceMethodref`), a static
+field of an interface a plain `getstatic`. Every member is keyed by its qualified key: a method by name + descriptor
+(`add(I)I`), a field by `name:desc` (`count:I`), and by its plain name too when it is the only member of that name in
+its set (methods and fields together; statics apart; a plain lookup of an overloaded name is a captured error naming the
+qualified keys). Descriptor types map to the target's types (primitives, `java/lang/String` -> `string`, arrays, classes
+of the jar decoded recursively, any other class a member-less host class memoized per jar; generics erased); a method's
 `Exceptions` attribute makes its type `fn_throws` (one exception: that type; several: `java/lang/Throwable`). Supers and
 interfaces named in a class resolve through the jar when present, feeding the application's class hierarchy for frame
 joins.
 
-The jar is one unit (`vunitspec` `jar`): every type decoded from it carries the unit, recorded by the uses of its
+The jar is one unit (`java_unit_spec` `jar`): every type decoded from it carries the unit, recorded by the uses of its
 members, constructors, `is`/`cast` and statics, so `app` ships the jar's entries only when something reached it
 (`fat_jar_stmts`: the entries verbatim, directories, the manifest and signature files left out, a duplicate path a
 compile error).
@@ -32,11 +32,11 @@ compile error).
 `open` (the handle's bytes go to `java.jar`); neither resolves anything: the transitive closure and the hashes are
 produced outside (a lockfile of coordinates).
 
-Limits: members inherited from classes outside the jar (the JDK) are not reachable through the jar's type (`cast` to
-a hand-declared host type for those); protected members return when the target can extend host classes; a jar's
+Limits: members inherited from classes outside the jar (the JDK) are not reachable through the jar's type (`cast` to a
+hand-declared host type for those); protected members return when the target can extend host classes; a jar's
 `java/lang/Object` and other foreign names are distinct types from a hand-declared `host_class` of the same name."""
 
-from .. import target_builder as tm
+from .. import target_builder
 from ..source_builder import entry
 from ..target_builder import (
     argument,
@@ -69,32 +69,32 @@ from .asm_tables import ACCESS
 from .java_core import (
     TARGET,
     THROWABLE,
-    desc_of,
+    descriptor_of,
     empty_needs,
-    fn_type_of,
-    hf,
-    ret_type,
-    ret_wrapper,
-    staged_const,
+    function_type_of,
+    host_call,
+    return_type_object,
+    return_wrapper,
+    staged_constant,
     unit_of,
 )
-from .java_decls import member_t, members_t, named_hint
-from .java_types import array_t, string_t
+from .java_declarations import member_type, members_type, named_hint
+from .java_types import java_array_type, java_string_type
 
 PUBLIC = ACCESS["public"]
 STATIC = ACCESS["static"]
 INTERFACE = ACCESS["interface"]
 HIDDEN = ACCESS["bridge"] | ACCESS["synthetic"]
 PRIMITIVES = {
-    "B": "vt_byte",
-    "C": "vt_char",
-    "D": "vt_double",
-    "F": "vt_float",
-    "I": "vt_int",
-    "J": "vt_long",
-    "S": "vt_short",
-    "Z": "vt_bool",
-    "V": "vt_void",
+    "B": "type_byte",
+    "C": "type_char",
+    "D": "type_double",
+    "F": "type_float",
+    "I": "type_int",
+    "J": "type_long",
+    "S": "type_short",
+    "Z": "type_bool",
+    "V": "type_void",
 }
 STRING = "java/lang/String"
 MANIFEST = "META-INF/MANIFEST.MF"
@@ -102,85 +102,95 @@ META_INF = "META-INF/"
 SIGNATURES = [".SF", ".RSA", ".DSA", ".EC"]
 JAR_KINDS = ["maven_url", "maven"]
 VIEW_OBJECTS = [
-    ("vt_jcls", "java jar class view"),
-    ("vt_jnew", "java jar constructors"),
-    ("vt_jstatic", "java jar statics"),
+    ("type_jar_class", "java jar class view"),
+    ("type_jar_constructors", "java jar constructors"),
+    ("type_jar_statics", "java jar statics"),
 ]
-MAVEN_REPO = "https://repo1.maven.org/maven2/"
+MAVEN_REPOSITORY = "https://repo1.maven.org/maven2/"
 
 
-def smember_t(builder):
-    """A static member: `is_field` for a static field (a method otherwise), `is_iface` for a method of an interface."""
+def static_member_type(builder):
+    """A static member: `is_field` for a static field (a method otherwise), `is_interface` for a method of an
+    interface."""
     return builder.record(
         entry("key", builder.module_builder.types_constkey()),
         entry("name", string_type(builder)),
         entry("ty", eval_type(builder)),
-        entry("is_field", tm.bool_type(builder)),
-        entry("is_iface", tm.bool_type(builder)),
+        entry("is_field", target_builder.bool_type(builder)),
+        entry("is_interface", target_builder.bool_type(builder)),
     )
 
 
-def smembers_t(builder):
-    return builder.list_type(smember_t(builder))
+def static_members_type(builder):
+    return builder.list_type(static_member_type(builder))
 
 
-def jmembers_t(builder):
+def jar_members_type(builder):
     """A class's qualified instance members (its own and, once inherited, its supers')."""
-    return builder.record(entry("methods", members_t(builder)), entry("fields", members_t(builder)))
+    return builder.record(entry("methods", members_type(builder)), entry("fields", members_type(builder)))
 
 
-def view_t(builder):
+def view_type(builder):
     """A decoded class: its host type, its constructors (keyed by descriptor) and its static members."""
     return builder.record(
         entry("ty", eval_type(builder)),
-        entry("constructors", members_t(builder)),
-        entry("statics", smembers_t(builder)),
+        entry("constructors", members_type(builder)),
+        entry("statics", static_members_type(builder)),
     )
 
 
-def jar_rec_t(builder):
+def jar_record_type(builder):
     """A jar reached by an application, with the location of its first use."""
-    return builder.record(entry("jar", lowered_object_type(builder, "vt_jar")), entry("loc", loc_type(builder)))
+    return builder.record(entry("jar", lowered_object_type(builder, "type_jar")), entry("loc", loc_type(builder)))
 
 
-def jar_objects(builder, x, j):
-    """The jar object type and the types of its class views (`vt_jcls{jar, name}`, `vt_jnew{jar, name}`,
-    `vt_jstatic{jar, name}`), their identity markers (`vjar_m{id}`, `vjview_m{jar_id, name}`) and the binding of
-    their constants (`vjbinding{value}`), declared ahead of the bodies that refer to them (`jar_views`)."""
-    define_interface(builder, x, "vjar_m", ("id", tm.unique_type(builder)))
-    define_interface(builder, x, "vjview_m", ("jar_id", tm.unique_type(builder)), ("name", string_type(builder)))
+def jar_objects(builder, statements, shorthands):
+    """The jar object type and the types of its class views (`type_jar_class{jar, name}`, `type_jar_constructors{jar,
+    name}`, `type_jar_statics{jar, name}`), their identity markers (`aspect_jar{id}`, `aspect_jar_view{jar_id, name}`)
+    and the binding of their constants (`java_jar_binding{value}`), declared ahead of the bodies that refer to them
+    (`jar_views`)."""
+    define_interface(builder, statements, "aspect_jar", ("id", target_builder.unique_type(builder)))
+    define_interface(
+        builder,
+        statements,
+        "aspect_jar_view",
+        ("jar_id", target_builder.unique_type(builder)),
+        ("name", string_type(builder)),
+    )
     define_object(
         builder,
-        x,
-        "vjbinding",
+        statements,
+        "java_jar_binding",
         "java jar constant binding",
         builder.record(entry("value", builder.module_builder.eval_value())),
     )
     define_object(
         builder,
-        x,
-        "vt_jar",
+        statements,
+        "type_jar",
         "java jar",
         builder.record(
-            entry("id", tm.unique_type(builder)),
-            entry("bytes", j.bytes),
-            entry("entries", builder.map_type(string_type(builder), builder.field(builder.use("zr"), "entry_type"))),
+            entry("id", target_builder.unique_type(builder)),
+            entry("bytes", shorthands.bytes),
+            entry(
+                "entries", builder.map_type(string_type(builder), builder.field(builder.use("zip_read"), "entry_type"))
+            ),
             entry("classes", builder.map_type(string_type(builder), eval_type(builder))),
-            entry("views", builder.map_type(string_type(builder), view_t(builder))),
+            entry("views", builder.map_type(string_type(builder), view_type(builder))),
             entry("supers", builder.map_type(string_type(builder), string_type(builder))),
             entry("parents", builder.map_type(string_type(builder), builder.list_type(string_type(builder)))),
-            entry("members", builder.map_type(string_type(builder), jmembers_t(builder))),
+            entry("members", builder.map_type(string_type(builder), jar_members_type(builder))),
             entry("pending", builder.list_type(string_type(builder))),
-            entry("unit", builder.call(builder.module_builder.types_option(), object_type(builder, "vunit"))),
+            entry("unit", builder.call(builder.module_builder.types_option(), object_type(builder, "java_unit"))),
         ),
     )
-    for obj, desc in VIEW_OBJECTS:
+    for object_name, descriptor in VIEW_OBJECTS:
         define_object(
             builder,
-            x,
-            obj,
-            desc,
-            builder.record(entry("jar", object_type(builder, "vt_jar")), entry("name", string_type(builder))),
+            statements,
+            object_name,
+            descriptor,
+            builder.record(entry("jar", object_type(builder, "type_jar")), entry("name", string_type(builder))),
         )
 
 
@@ -192,12 +202,14 @@ def _bit(builder, flags, mask):
 
 def _imported(builder, flags):
     """Whether a member with the access flags `flags` is imported: public, not synthetic or bridge."""
-    return tm.and_bool(builder, _bit(builder, flags, PUBLIC), builder.not_(_bit(builder, flags, HIDDEN)))
+    return target_builder.and_bool(builder, _bit(builder, flags, PUBLIC), builder.not_(_bit(builder, flags, HIDDEN)))
 
 
-def _str_bytes(builder, s):
-    """The UTF-8 bytes of the string `s` as a `list(byte)`."""
-    return builder.call(builder.eval_builtin("bytes_to_list"), builder.call(builder.module_builder.eval_str_utf8(), s))
+def _string_bytes(builder, text):
+    """The UTF-8 bytes of the string `text` as a `list(byte)`."""
+    return builder.call(
+        builder.eval_builtin("bytes_to_list"), builder.call(builder.module_builder.eval_str_utf8(), text)
+    )
 
 
 def _byte_at(builder, bytes_, i):
@@ -206,94 +218,122 @@ def _byte_at(builder, bytes_, i):
 
 def _bytes_match(builder, bytes_, text, from_end):
     """Whether `bytes_` (a `list(byte)`) starts (`from_end` false) or ends with the ASCII `text`."""
-    n = len(text)
-    len_ = builder.field(bytes_, "len")
-    cond = builder.module_builder.operator_ge(len_, builder.int_of(n))
-    for k, ch in enumerate(text):
-        at = builder.module_builder.operator_sub(len_, builder.int_of(n - k)) if from_end else builder.int_of(k)
-        cond = tm.and_bool(builder, cond, builder.equal(_byte_at(builder, bytes_, at), builder.int_of(ord(ch))))
-    return cond
+    text_length = len(text)
+    bytes_length = builder.field(bytes_, "len")
+    condition = builder.module_builder.operator_ge(bytes_length, builder.int_of(text_length))
+    for offset, character in enumerate(text):
+        position = (
+            builder.module_builder.operator_sub(bytes_length, builder.int_of(text_length - offset))
+            if from_end
+            else builder.int_of(offset)
+        )
+        condition = target_builder.and_bool(
+            builder, condition, builder.equal(_byte_at(builder, bytes_, position), builder.int_of(ord(character)))
+        )
+    return condition
 
 
 def _name_count(builder, label, name, lists):
     """The number of members of `lists` named `name`."""
-    n = builder.use(label + "n")
+    count = builder.use(label + "_count")
     return builder.module_builder.labeled(
         label,
         builder.sequence(
-            builder.let(label + "n", builder.int_of(0)),
+            builder.let(label + "_count", builder.int_of(0)),
             *[
                 builder.foreach(
-                    ms,
-                    label + "m",
+                    members,
+                    label + "_member",
                     builder.if_only(
-                        builder.equal(builder.field(builder.use(label + "m"), "name"), name), builder.increment(n)
+                        builder.equal(builder.field(builder.use(label + "_member"), "name"), name),
+                        builder.increment(count),
                     ),
                 )
-                for ms in lists
+                for members in lists
             ],
-            builder.module_builder.return_to(label, n),
+            builder.module_builder.return_to(label, count),
         ),
     )
 
 
-def _with_plain(builder, label, out, own, lists, elem_t, plain_of):
+def _with_plain(builder, label, out, own, lists, element_type, plain_of):
     """Statements binding `out`: the members `own` and, for each whose name is unique across `lists`, its plain-key
     twin `plain_of(member)`."""
-    m = builder.use(label + "p")
+    plain_member = builder.use(label + "_plain")
     return [
-        builder.let(out, builder.list_new(elem_t)),
-        builder.foreach(own, label + "c", tm.push(builder, builder.use(out), builder.use(label + "c"))),
+        builder.let(out, builder.list_new(element_type)),
+        builder.foreach(
+            own, label + "_copied", target_builder.push(builder, builder.use(out), builder.use(label + "_copied"))
+        ),
         builder.foreach(
             own,
-            label + "p",
+            label + "_plain",
             builder.if_only(
-                builder.equal(_name_count(builder, label + "k", builder.field(m, "name"), lists), builder.int_of(1)),
-                tm.push(builder, builder.use(out), plain_of(m)),
+                builder.equal(
+                    _name_count(builder, label + "_key_count", builder.field(plain_member, "name"), lists),
+                    builder.int_of(1),
+                ),
+                target_builder.push(builder, builder.use(out), plain_of(plain_member)),
             ),
         ),
     ]
 
 
-def _plain_member(builder, m):
+def _plain_member(builder, member):
     return builder.record(
-        entry("key", builder.module_builder.as_(builder.field(m, "name"), builder.module_builder.types_constkey())),
-        entry("name", builder.field(m, "name")),
-        entry("ty", builder.field(m, "ty")),
+        entry(
+            "key", builder.module_builder.as_(builder.field(member, "name"), builder.module_builder.types_constkey())
+        ),
+        entry("name", builder.field(member, "name")),
+        entry("ty", builder.field(member, "ty")),
     )
 
 
-def _plain_smember(builder, m):
+def _plain_static_member(builder, member):
     return builder.record(
-        entry("key", builder.module_builder.as_(builder.field(m, "name"), builder.module_builder.types_constkey())),
-        entry("name", builder.field(m, "name")),
-        entry("ty", builder.field(m, "ty")),
-        entry("is_field", builder.field(m, "is_field")),
-        entry("is_iface", builder.field(m, "is_iface")),
+        entry(
+            "key", builder.module_builder.as_(builder.field(member, "name"), builder.module_builder.types_constkey())
+        ),
+        entry("name", builder.field(member, "name")),
+        entry("ty", builder.field(member, "ty")),
+        entry("is_field", builder.field(member, "is_field")),
+        entry("is_interface", builder.field(member, "is_interface")),
     )
 
 
 def _key_in(builder, members, key):
     return builder.field(
-        tm.member_find(builder, members, member_t(builder), lambda m: builder.field(m, "key"), key), "is_some"
+        target_builder.member_find(
+            builder, members, member_type(builder), lambda member: builder.field(member, "key"), key
+        ),
+        "is_some",
     )
 
 
-def jar_x(builder, x, j):
-    """The jar object's methods (`load`: a class decoded at its first use, memoized) and `h_jar_skip`."""
-    zr_ = lambda *fs: builder.lower(builder.field(builder.use("zr"), *fs))  # noqa: E731
-    cf_ = lambda *fs: builder.lower(builder.field(builder.use("cf"), *fs))  # noqa: E731
-    int_t = builder.module_builder.types_int()
-    byte_t = builder.module_builder.types_byte()
-    opt_ty = builder.call(builder.module_builder.types_option(), eval_type(builder))
-    er_ty = builder.call(builder.module_builder.types_eresult(), eval_type(builder))
-    unit_t = builder.tuple()
-    xxl = [entry("xx", builder.types_expr_context()), entry("loc", loc_type(builder))]
+def define_jar(builder, statements, shorthands):
+    """The jar object's methods (`load`: a class decoded at its first use, memoized) and `host_jar_skip`."""
+
+    def zip_read_field(*fields):
+        return builder.lower(builder.field(builder.use("zip_read"), *fields))
+
+    def class_file_field(*fields):
+        return builder.lower(builder.field(builder.use("class_file"), *fields))
+
+    int_type = builder.module_builder.types_int()
+    byte_type = builder.module_builder.types_byte()
+    option_type = builder.call(builder.module_builder.types_option(), eval_type(builder))
+    eresult_type = builder.call(builder.module_builder.types_eresult(), eval_type(builder))
+    unit_type = builder.tuple()
+    context_fields = [entry("xx", builder.types_expr_context()), entry("loc", loc_type(builder))]
     entries = inner_field(builder, "entries")
     classes = inner_field(builder, "classes")
     views = inner_field(builder, "views")
-    wrap = lambda v: builder.call_method(v, "wrap", int_t)  # noqa: E731
-    cls_file = lambda n: builder.concatenate(n, builder.string(".class"))  # noqa: E731
+
+    def wrap(value):
+        return builder.call_method(value, "wrap", int_type)
+
+    def class_file_name(name):
+        return builder.concatenate(name, builder.string(".class"))
 
     def self_call(method_name, **fields):
         """A call of this object's method `method_name` with the arguments `fields` after the body's `xx` and
@@ -304,298 +344,342 @@ def jar_x(builder, x, j):
             builder.record(
                 entry("xx", argument(builder, "xx")),
                 entry("loc", argument(builder, "loc")),
-                *[entry(k, v) for k, v in fields.items()],
+                *[entry(key, value) for key, value in fields.items()],
             ),
         )
 
-    def check(res):
+    def check(result):
         """The eresult(()) `res` checked: its errors leave the body (an eresult method) with them."""
         return builder.match_eresult(
-            res,
-            "__r",
+            result,
+            "__result_value",
             builder.sequence(),
-            return_method(builder, builder.eresult_errors(builder.use("__rt"), builder.use("__r"))),
+            return_method(builder, builder.eresult_errors(builder.use("__result_type"), builder.use("__result_value"))),
         )
 
-    def ok(res_t, v):
-        return return_method(builder, builder.eresult_ok(res_t, v))
+    def ok(result_type, value):
+        return return_method(builder, builder.eresult_ok(result_type, value))
 
     def utf8_at(pool, index):
-        return builder.call(cf_("attr", "utf8_at"), builder.tuple(pool, index))
+        return builder.call(class_file_field("attr", "utf8_at"), builder.tuple(pool, index))
 
     def class_name(pool, index):
         """The name of the `Class` pool entry at `index` (a ushort)."""
         return utf8_at(
             pool,
-            j.match(
-                builder.call(cf_("attr", "entry_at"), builder.tuple(pool, wrap(index))),
-                "__c",
-                [("Class", builder.use("__c"))],
+            shorthands.match(
+                builder.call(class_file_field("attr", "entry_at"), builder.tuple(pool, wrap(index))),
+                "__class_entry",
+                [("Class", builder.use("__class_entry"))],
                 builder.module_builder.panic(builder.string("java jar: a class reference is not a Class entry")),
             ),
         )
 
     # --- the jar ---
-    accessor(builder, x, "vt_jar", "id", tm.unique_type(builder))
-    accessor(builder, x, "vt_jar", "bytes", j.bytes)
+    accessor(builder, statements, "type_jar", "id", target_builder.unique_type(builder))
+    accessor(builder, statements, "type_jar", "bytes", shorthands.bytes)
     accessor(
         builder,
-        x,
-        "vt_jar",
+        statements,
+        "type_jar",
         "entries",
-        builder.map_type(string_type(builder), builder.field(builder.use("zr"), "entry_type")),
+        builder.map_type(string_type(builder), builder.field(builder.use("zip_read"), "entry_type")),
     )
-    accessor(builder, x, "vt_jar", "supers", builder.map_type(string_type(builder), string_type(builder)))
+    accessor(builder, statements, "type_jar", "supers", builder.map_type(string_type(builder), string_type(builder)))
     # unit(loc): the jar's unit, made at the first class access
     method(
         builder,
-        x,
-        "vt_jar",
+        statements,
+        "type_jar",
         "unit",
         loc_type(builder),
-        object_type(builder, "vunit"),
+        object_type(builder, "java_unit"),
         body(
             builder,
             builder.match_of(
                 inner_field(builder, "unit"),
-                "__u",
+                "__unit",
                 None,
-                entry("some", return_method(builder, builder.use("__u"))),
+                entry("some", return_method(builder, builder.use("__unit"))),
                 entry("none", builder.sequence()),
             ),
             builder.let(
-                "__nu",
+                "__new_unit",
                 unit_of(
                     builder,
-                    j,
-                    tm.symbol_of(builder, builder.string("jar"), inner_field(builder, "id"), "$"),
+                    shorthands,
+                    target_builder.symbol_of(builder, builder.string("jar"), inner_field(builder, "id"), "$"),
                     "jar",
-                    tm.object_value(builder, "vt_jar", outer(builder)),
+                    target_builder.object_value(builder, "type_jar", outer(builder)),
                     empty_needs(builder),
                     builder.use("arg"),
                 ),
             ),
             builder.module_builder.set(
                 inner_field(builder, "unit"),
-                builder.option_some(lowered_object_type(builder, "vunit"), builder.use("__nu")),
+                builder.option_some(lowered_object_type(builder, "java_unit"), builder.use("__new_unit")),
             ),
-            return_method(builder, builder.use("__nu")),
+            return_method(builder, builder.use("__new_unit")),
         ),
     )
     # class_type({xx, loc, name}): the host type of the class `name`: decoded from the jar when it has the class,
     # a member-less foreign class otherwise; memoized
     method(
         builder,
-        x,
-        "vt_jar",
+        statements,
+        "type_jar",
         "class_type",
-        builder.record(*xxl, entry("name", string_type(builder))),
-        er_ty,
+        builder.record(*context_fields, entry("name", string_type(builder))),
+        eresult_type,
         body(
             builder,
-            builder.let("__rt", eval_type(builder)),
-            builder.let("__n", argument(builder, "name")),
+            builder.let("__result_type", eval_type(builder)),
+            builder.let("__name", argument(builder, "name")),
             builder.if_only(
-                builder.call_method(classes, "has", builder.use("__n")),
-                ok(eval_type(builder), builder.call_method(classes, "get", builder.use("__n"))),
+                builder.call_method(classes, "has", builder.use("__name")),
+                ok(eval_type(builder), builder.call_method(classes, "get", builder.use("__name"))),
             ),
             builder.if_only(
-                builder.call_method(entries, "has", cls_file(builder.use("__n"))),
+                builder.call_method(entries, "has", class_file_name(builder.use("__name"))),
                 builder.sequence(
-                    check(self_call("decode", name=builder.use("__n"))),
-                    ok(eval_type(builder), builder.call_method(classes, "get", builder.use("__n"))),
+                    check(self_call("decode", name=builder.use("__name"))),
+                    ok(eval_type(builder), builder.call_method(classes, "get", builder.use("__name"))),
                 ),
             ),
             builder.let(
-                "__sh",
+                "__shape",
                 builder.module_builder.as_(
                     construct(
                         builder,
-                        "vt_obj",
-                        entry("id", tm.fresh_unique(builder)),
-                        entry("name", builder.use("__n")),
-                        entry("host", builder.module_builder.as_(builder.boolean(True), tm.bool_type(builder))),
-                        entry("itf", builder.module_builder.as_(builder.boolean(False), tm.bool_type(builder))),
-                        entry("methods", builder.list_new(member_t(builder))),
-                        entry("fields", builder.list_new(member_t(builder))),
-                        entry("unit", builder.option_none(lowered_object_type(builder, "vunit"))),
+                        "type_object",
+                        entry("id", target_builder.fresh_unique(builder)),
+                        entry("name", builder.use("__name")),
+                        entry(
+                            "host", builder.module_builder.as_(builder.boolean(True), target_builder.bool_type(builder))
+                        ),
+                        entry(
+                            "itf", builder.module_builder.as_(builder.boolean(False), target_builder.bool_type(builder))
+                        ),
+                        entry("methods", builder.list_new(member_type(builder))),
+                        entry("fields", builder.list_new(member_type(builder))),
+                        entry("unit", builder.option_none(lowered_object_type(builder, "java_unit"))),
                     ),
                     eval_type(builder),
                 ),
             ),
-            builder.call_method(classes, "put", builder.tuple(builder.use("__n"), builder.use("__sh"))),
-            ok(eval_type(builder), builder.use("__sh")),
+            builder.call_method(classes, "put", builder.tuple(builder.use("__name"), builder.use("__shape"))),
+            ok(eval_type(builder), builder.use("__shape")),
         ),
     )
     # desc_type({xx, loc, desc, at}): the type the descriptor bytes `desc` hold at `at`, and where it ends
-    dt_t = builder.record(entry("ty", eval_type(builder)), entry("end", int_t))
-    er_dt = builder.call(builder.module_builder.types_eresult(), dt_t)
-    fail_dt = tm.fail_eresult(builder, dt_t, argument(builder, "loc"))
-    d, i = builder.use("__d"), builder.use("__i")
-    prim_arms = [
+    descriptor_type_type = builder.record(entry("ty", eval_type(builder)), entry("end", int_type))
+    eresult_descriptor_type = builder.call(builder.module_builder.types_eresult(), descriptor_type_type)
+    fail_descriptor_type = target_builder.fail_eresult(builder, descriptor_type_type, argument(builder, "loc"))
+    descriptor_bytes, position = builder.use("__descriptor_bytes"), builder.use("__position")
+    primitive_arms = [
         builder.if_only(
-            builder.equal(builder.use("__ch"), builder.int_of(ord(ch))),
+            builder.equal(builder.use("__character"), builder.int_of(ord(character))),
             ok(
-                dt_t,
+                descriptor_type_type,
                 builder.record(
                     entry(
                         "ty",
                         builder.module_builder.as_(
-                            tm.construct_with(builder, obj, builder.tuple()), eval_type(builder)
+                            target_builder.construct_with(builder, object_name, builder.tuple()), eval_type(builder)
                         ),
                     ),
-                    entry("end", builder.module_builder.operator_add(i, builder.int_of(1))),
+                    entry("end", builder.module_builder.operator_add(position, builder.int_of(1))),
                 ),
             ),
         )
-        for ch, obj in PRIMITIVES.items()
+        for character, object_name in PRIMITIVES.items()
     ]
     method(
         builder,
-        x,
-        "vt_jar",
+        statements,
+        "type_jar",
         "desc_type",
-        builder.record(*xxl, entry("desc", builder.list_type(byte_t)), entry("at", int_t)),
-        er_dt,
+        builder.record(*context_fields, entry("desc", builder.list_type(byte_type)), entry("at", int_type)),
+        eresult_descriptor_type,
         body(
             builder,
-            builder.let("__rt", dt_t),
-            builder.let("__d", argument(builder, "desc")),
-            builder.let("__i", argument(builder, "at")),
+            builder.let("__result_type", descriptor_type_type),
+            builder.let("__descriptor_bytes", argument(builder, "desc")),
+            builder.let("__position", argument(builder, "at")),
             builder.if_only(
-                builder.module_builder.operator_ge(i, builder.field(d, "len")),
-                fail_dt("java jar: a descriptor ends early"),
+                builder.module_builder.operator_ge(position, builder.field(descriptor_bytes, "len")),
+                fail_descriptor_type("java jar: a descriptor ends early"),
             ),
-            builder.let("__ch", _byte_at(builder, d, i)),
-            *prim_arms,
+            builder.let("__character", _byte_at(builder, descriptor_bytes, position)),
+            *primitive_arms,
             builder.if_only(
-                builder.equal(builder.use("__ch"), builder.int_of(ord("["))),
+                builder.equal(builder.use("__character"), builder.int_of(ord("["))),
                 builder.sequence(
                     builder.let(
-                        "__el",
-                        tm.unwrap_method(
+                        "__element",
+                        target_builder.unwrap_method(
                             builder,
                             self_call(
-                                "desc_type", desc=d, at=builder.module_builder.operator_add(i, builder.int_of(1))
+                                "desc_type",
+                                desc=descriptor_bytes,
+                                at=builder.module_builder.operator_add(position, builder.int_of(1)),
                             ),
-                            dt_t,
+                            descriptor_type_type,
                         ),
                     ),
                     ok(
-                        dt_t,
+                        descriptor_type_type,
                         builder.record(
                             entry(
                                 "ty",
-                                array_t(
+                                java_array_type(
                                     builder,
-                                    builder.field(builder.use("__el"), "ty"),
-                                    desc_of(builder, argument(builder, "xx"), builder.field(builder.use("__el"), "ty")),
+                                    builder.field(builder.use("__element"), "ty"),
+                                    descriptor_of(
+                                        builder, argument(builder, "xx"), builder.field(builder.use("__element"), "ty")
+                                    ),
                                 ),
                             ),
-                            entry("end", builder.field(builder.use("__el"), "end")),
+                            entry("end", builder.field(builder.use("__element"), "end")),
                         ),
                     ),
                 ),
             ),
             builder.if_only(
-                builder.not_(builder.equal(builder.use("__ch"), builder.int_of(ord("L")))),
-                fail_dt("java jar: a descriptor holds an unknown type character"),
+                builder.not_(builder.equal(builder.use("__character"), builder.int_of(ord("L")))),
+                fail_descriptor_type("java jar: a descriptor holds an unknown type character"),
             ),
-            builder.let("__nb", builder.list_new(byte_t)),
-            builder.let("__j", builder.module_builder.operator_add(i, builder.int_of(1))),
-            j.L.while_(
-                "__ln",
-                tm.and_bool(
+            builder.let("__name_bytes", builder.list_new(byte_type)),
+            builder.let("__name_position", builder.module_builder.operator_add(position, builder.int_of(1))),
+            shorthands.L.while_(
+                "__name_loop",
+                target_builder.and_bool(
                     builder,
-                    builder.module_builder.operator_lt(builder.use("__j"), builder.field(d, "len")),
-                    builder.not_(builder.equal(_byte_at(builder, d, builder.use("__j")), builder.int_of(ord(";")))),
+                    builder.module_builder.operator_lt(
+                        builder.use("__name_position"), builder.field(descriptor_bytes, "len")
+                    ),
+                    builder.not_(
+                        builder.equal(
+                            _byte_at(builder, descriptor_bytes, builder.use("__name_position")),
+                            builder.int_of(ord(";")),
+                        )
+                    ),
                 ),
-                tm.push(builder, builder.use("__nb"), builder.call_method(d, "get", builder.use("__j"))),
-                builder.increment(builder.use("__j")),
+                target_builder.push(
+                    builder,
+                    builder.use("__name_bytes"),
+                    builder.call_method(descriptor_bytes, "get", builder.use("__name_position")),
+                ),
+                builder.increment(builder.use("__name_position")),
             ),
             builder.if_only(
-                builder.module_builder.operator_ge(builder.use("__j"), builder.field(d, "len")),
-                fail_dt("java jar: a descriptor ends early"),
+                builder.module_builder.operator_ge(
+                    builder.use("__name_position"), builder.field(descriptor_bytes, "len")
+                ),
+                fail_descriptor_type("java jar: a descriptor ends early"),
             ),
             builder.let(
-                "__cn",
+                "__class_name",
                 builder.match_of(
-                    builder.call(builder.eval_builtin("str_from_utf8"), builder.use("__nb")),
-                    "__s",
+                    builder.call(builder.eval_builtin("str_from_utf8"), builder.use("__name_bytes")),
+                    "__name_string",
                     None,
-                    entry("some", builder.use("__s")),
-                    entry("none", fail_dt("java jar: a descriptor holds a class name that is not UTF-8")),
+                    entry("some", builder.use("__name_string")),
+                    entry("none", fail_descriptor_type("java jar: a descriptor holds a class name that is not UTF-8")),
                 ),
             ),
-            builder.let("__end", builder.module_builder.operator_add(builder.use("__j"), builder.int_of(1))),
+            builder.let(
+                "__end", builder.module_builder.operator_add(builder.use("__name_position"), builder.int_of(1))
+            ),
             builder.if_only(
-                builder.equal(builder.use("__cn"), builder.string(STRING)),
-                ok(dt_t, builder.record(entry("ty", string_t(builder)), entry("end", builder.use("__end")))),
+                builder.equal(builder.use("__class_name"), builder.string(STRING)),
+                ok(
+                    descriptor_type_type,
+                    builder.record(entry("ty", java_string_type(builder)), entry("end", builder.use("__end"))),
+                ),
             ),
             ok(
-                dt_t,
+                descriptor_type_type,
                 builder.record(
-                    entry("ty", tm.unwrap_method(builder, self_call("class_type", name=builder.use("__cn")), dt_t)),
+                    entry(
+                        "ty",
+                        target_builder.unwrap_method(
+                            builder, self_call("class_type", name=builder.use("__class_name")), descriptor_type_type
+                        ),
+                    ),
                     entry("end", builder.use("__end")),
                 ),
             ),
         ),
     )
     # fn_of({xx, loc, desc, throws}): the function type of the method descriptor `desc`
-    fail_ty = tm.fail_eresult(builder, eval_type(builder), argument(builder, "loc"))
+    fail_type = target_builder.fail_eresult(builder, eval_type(builder), argument(builder, "loc"))
     method(
         builder,
-        x,
-        "vt_jar",
+        statements,
+        "type_jar",
         "fn_of",
-        builder.record(*xxl, entry("desc", string_type(builder)), entry("throws", opt_ty)),
-        er_ty,
+        builder.record(*context_fields, entry("desc", string_type(builder)), entry("throws", option_type)),
+        eresult_type,
         body(
             builder,
-            builder.let("__rt", eval_type(builder)),
-            builder.let("__d", _str_bytes(builder, argument(builder, "desc"))),
+            builder.let("__result_type", eval_type(builder)),
+            builder.let("__descriptor_bytes", _string_bytes(builder, argument(builder, "desc"))),
             builder.if_only(
-                tm.or_bool(
+                target_builder.or_bool(
                     builder,
-                    builder.equal(builder.field(d, "len"), builder.int_of(0)),
-                    builder.not_(builder.equal(_byte_at(builder, d, builder.int_of(0)), builder.int_of(ord("(")))),
+                    builder.equal(builder.field(descriptor_bytes, "len"), builder.int_of(0)),
+                    builder.not_(
+                        builder.equal(_byte_at(builder, descriptor_bytes, builder.int_of(0)), builder.int_of(ord("(")))
+                    ),
                 ),
-                fail_ty("java jar: a method descriptor must start with ("),
+                fail_type("java jar: a method descriptor must start with ("),
             ),
-            builder.let("__ps", builder.list_new(eval_type(builder))),
-            builder.let("__i", builder.int_of(1)),
-            j.L.while_(
-                "__fp",
-                tm.and_bool(
+            builder.let("__parameters", builder.list_new(eval_type(builder))),
+            builder.let("__position", builder.int_of(1)),
+            shorthands.L.while_(
+                "__parameter_loop",
+                target_builder.and_bool(
                     builder,
-                    builder.module_builder.operator_lt(i, builder.field(d, "len")),
-                    builder.not_(builder.equal(_byte_at(builder, d, i), builder.int_of(ord(")")))),
+                    builder.module_builder.operator_lt(position, builder.field(descriptor_bytes, "len")),
+                    builder.not_(
+                        builder.equal(_byte_at(builder, descriptor_bytes, position), builder.int_of(ord(")")))
+                    ),
                 ),
                 builder.let(
-                    "__pt", tm.unwrap_method(builder, self_call("desc_type", desc=d, at=i), eval_type(builder))
+                    "__parameter_type",
+                    target_builder.unwrap_method(
+                        builder, self_call("desc_type", desc=descriptor_bytes, at=position), eval_type(builder)
+                    ),
                 ),
-                tm.push(builder, builder.use("__ps"), builder.field(builder.use("__pt"), "ty")),
-                builder.module_builder.set(i, builder.field(builder.use("__pt"), "end")),
+                target_builder.push(
+                    builder, builder.use("__parameters"), builder.field(builder.use("__parameter_type"), "ty")
+                ),
+                builder.module_builder.set(position, builder.field(builder.use("__parameter_type"), "end")),
             ),
             builder.if_only(
-                builder.module_builder.operator_ge(i, builder.field(d, "len")),
-                fail_ty("java jar: a method descriptor ends early"),
+                builder.module_builder.operator_ge(position, builder.field(descriptor_bytes, "len")),
+                fail_type("java jar: a method descriptor ends early"),
             ),
             builder.let(
-                "__r",
-                tm.unwrap_method(
+                "__result_value",
+                target_builder.unwrap_method(
                     builder,
-                    self_call("desc_type", desc=d, at=builder.module_builder.operator_add(i, builder.int_of(1))),
+                    self_call(
+                        "desc_type",
+                        desc=descriptor_bytes,
+                        at=builder.module_builder.operator_add(position, builder.int_of(1)),
+                    ),
                     eval_type(builder),
                 ),
             ),
             ok(
                 eval_type(builder),
-                fn_type_of(
+                function_type_of(
                     builder,
                     argument(builder, "xx"),
-                    builder.use("__ps"),
-                    builder.field(builder.use("__r"), "ty"),
+                    builder.use("__parameters"),
+                    builder.field(builder.use("__result_value"), "ty"),
                     argument(builder, "throws"),
                 ),
             ),
@@ -604,97 +688,113 @@ def jar_x(builder, x, j):
     # member_type({xx, loc, desc}): the type of a field descriptor
     method(
         builder,
-        x,
-        "vt_jar",
+        statements,
+        "type_jar",
         "member_type",
-        builder.record(*xxl, entry("desc", string_type(builder))),
-        er_ty,
+        builder.record(*context_fields, entry("desc", string_type(builder))),
+        eresult_type,
         body(
             builder,
-            builder.let("__rt", eval_type(builder)),
-            builder.let("__d", _str_bytes(builder, argument(builder, "desc"))),
+            builder.let("__result_type", eval_type(builder)),
+            builder.let("__descriptor_bytes", _string_bytes(builder, argument(builder, "desc"))),
             builder.let(
-                "__r",
-                tm.unwrap_method(builder, self_call("desc_type", desc=d, at=builder.int_of(0)), eval_type(builder)),
+                "__result_value",
+                target_builder.unwrap_method(
+                    builder, self_call("desc_type", desc=descriptor_bytes, at=builder.int_of(0)), eval_type(builder)
+                ),
             ),
             builder.if_only(
-                builder.not_(builder.equal(builder.field(builder.use("__r"), "end"), builder.field(d, "len"))),
-                fail_ty("java jar: a field descriptor has trailing characters"),
+                builder.not_(
+                    builder.equal(
+                        builder.field(builder.use("__result_value"), "end"), builder.field(descriptor_bytes, "len")
+                    )
+                ),
+                fail_type("java jar: a field descriptor has trailing characters"),
             ),
-            ok(eval_type(builder), builder.field(builder.use("__r"), "ty")),
+            ok(eval_type(builder), builder.field(builder.use("__result_value"), "ty")),
         ),
     )
     # decode({xx, loc, name}): the class `name` (an entry of the jar) decoded: its shell memoized first (cycles end
     # there), its supers and interfaces resolved, its own members typed; queued for `inherit`
-    er_unit = tm.empty_eresult_type(builder)
-    fail_u = tm.fail_eresult(builder, unit_t, argument(builder, "loc"))
-    n = builder.use("__n")
-    c = builder.use("__c")
+    eresult_unit = target_builder.empty_eresult_type(builder)
+    fail_unit = target_builder.fail_eresult(builder, unit_type, argument(builder, "loc"))
+    decoded_name = builder.use("__name")
+    class_read = builder.use("__class_read")
     pool = builder.use("__pool")
 
     def jar_error(text):
-        return fail_u(builder.concatenate(builder.string("java jar: "), n, builder.string(".class: "), text))
+        return fail_unit(
+            builder.concatenate(builder.string("java jar: "), decoded_name, builder.string(".class: "), text)
+        )
 
-    def resolve_parent(name_v):
+    def resolve_parent(name_value):
         """Statements resolving a super or interface `name_v` of the class through the jar when it has it."""
         return builder.if_only(
-            builder.call_method(entries, "has", cls_file(name_v)),
+            builder.call_method(entries, "has", class_file_name(name_value)),
             builder.sequence(
-                check(self_call("class_type", name=name_v)), tm.push(builder, builder.use("__pa"), name_v)
+                check(self_call("class_type", name=name_value)),
+                target_builder.push(builder, builder.use("__parents"), name_value),
             ),
         )
 
-    def member(key, name_v, ty_v):
+    def member(key, name_value, type_value):
         return builder.record(
             entry("key", builder.module_builder.as_(key, builder.module_builder.types_constkey())),
-            entry("name", name_v),
-            entry("ty", ty_v),
+            entry("name", name_value),
+            entry("ty", type_value),
         )
 
-    def smember(key, name_v, ty_v, is_field, is_iface):
+    def smember(key, name_value, type_value, is_field, is_interface):
         return builder.record(
             entry("key", builder.module_builder.as_(key, builder.module_builder.types_constkey())),
-            entry("name", name_v),
-            entry("ty", ty_v),
-            entry("is_field", builder.module_builder.as_(builder.boolean(is_field), tm.bool_type(builder))),
-            entry("is_iface", is_iface),
+            entry("name", name_value),
+            entry("ty", type_value),
+            entry("is_field", builder.module_builder.as_(builder.boolean(is_field), target_builder.bool_type(builder))),
+            entry("is_interface", is_interface),
         )
 
-    m = builder.use("__m")
-    f = builder.use("__f")
+    class_method = builder.use("__method")
+    class_field = builder.use("__field")
     method(
         builder,
-        x,
-        "vt_jar",
+        statements,
+        "type_jar",
         "decode",
-        builder.record(*xxl, entry("name", string_type(builder))),
-        er_unit,
+        builder.record(*context_fields, entry("name", string_type(builder))),
+        eresult_unit,
         body(
             builder,
-            builder.let("__rt", unit_t),
-            builder.let("__n", argument(builder, "name")),
-            builder.let("__u", builder.call_method(outer(builder), "unit", argument(builder, "loc"))),
+            builder.let("__result_type", unit_type),
+            builder.let("__name", argument(builder, "name")),
+            builder.let("__unit", builder.call_method(outer(builder), "unit", argument(builder, "loc"))),
             builder.let(
-                "__cb",
+                "__class_bytes",
                 builder.module_builder.try_catch_finally(
                     builder.call(
-                        zr_("entry_bytes"),
-                        builder.tuple(inner_field(builder, "bytes"), builder.call_method(entries, "get", cls_file(n))),
+                        zip_read_field("entry_bytes"),
+                        builder.tuple(
+                            inner_field(builder, "bytes"),
+                            builder.call_method(entries, "get", class_file_name(decoded_name)),
+                        ),
                     ),
-                    ("__ze", zr_("error", "type"), jar_error(builder.call(zr_("error", "text"), builder.use("__ze")))),
+                    (
+                        "__zip_error",
+                        zip_read_field("error", "type"),
+                        jar_error(builder.call(zip_read_field("error", "text"), builder.use("__zip_error"))),
+                    ),
                     None,
                 ),
             ),
             builder.let(
-                "__c",
+                "__class_read",
                 builder.module_builder.try_catch_finally(
-                    builder.call(cf_("read_class"), builder.use("__cb")),
+                    builder.call(class_file_field("read_class"), builder.use("__class_bytes")),
                     (
-                        "__ce",
-                        cf_("error_type"),
+                        "__error",
+                        class_file_field("error_type"),
                         jar_error(
                             builder.call(
-                                builder.lower(builder.field(builder.use("ibd"), "error", "text")),
+                                builder.lower(builder.field(builder.use("inarybay_dynamic"), "error", "text")),
                                 builder.use("__error"),
                             )
                         ),
@@ -702,142 +802,160 @@ def jar_x(builder, x, j):
                     None,
                 ),
             ),
-            builder.let("__pool", builder.field(c, "constant_pool")),
-            builder.let("__itf", _bit(builder, wrap(builder.field(c, "access_flags")), INTERFACE)),
+            builder.let("__pool", builder.field(class_read, "constant_pool")),
+            builder.let("__is_interface", _bit(builder, wrap(builder.field(class_read, "access_flags")), INTERFACE)),
             builder.let(
-                "__sh",
+                "__shape",
                 builder.module_builder.as_(
                     construct(
                         builder,
-                        "vt_obj",
-                        entry("id", tm.fresh_unique(builder)),
-                        entry("name", n),
-                        entry("host", builder.module_builder.as_(builder.boolean(True), tm.bool_type(builder))),
-                        entry("itf", builder.use("__itf")),
-                        entry("methods", builder.list_new(member_t(builder))),
-                        entry("fields", builder.list_new(member_t(builder))),
-                        entry("unit", builder.option_some(lowered_object_type(builder, "vunit"), builder.use("__u"))),
+                        "type_object",
+                        entry("id", target_builder.fresh_unique(builder)),
+                        entry("name", decoded_name),
+                        entry(
+                            "host", builder.module_builder.as_(builder.boolean(True), target_builder.bool_type(builder))
+                        ),
+                        entry("itf", builder.use("__is_interface")),
+                        entry("methods", builder.list_new(member_type(builder))),
+                        entry("fields", builder.list_new(member_type(builder))),
+                        entry(
+                            "unit",
+                            builder.option_some(lowered_object_type(builder, "java_unit"), builder.use("__unit")),
+                        ),
                     ),
                     eval_type(builder),
                 ),
             ),
-            builder.call_method(classes, "put", builder.tuple(n, builder.use("__sh"))),
+            builder.call_method(classes, "put", builder.tuple(decoded_name, builder.use("__shape"))),
             # the hierarchy: the superclass (recorded for frame joins), the interfaces; those in the jar decoded
-            builder.let("__pa", builder.list_new(string_type(builder))),
+            builder.let("__parents", builder.list_new(string_type(builder))),
             builder.if_only(
-                builder.not_(builder.equal(wrap(builder.field(c, "super_class")), builder.int_of(0))),
+                builder.not_(builder.equal(wrap(builder.field(class_read, "super_class")), builder.int_of(0))),
                 builder.sequence(
-                    builder.let("__sn", class_name(pool, builder.field(c, "super_class"))),
-                    builder.call_method(inner_field(builder, "supers"), "put", builder.tuple(n, builder.use("__sn"))),
-                    resolve_parent(builder.use("__sn")),
+                    builder.let("__super_name", class_name(pool, builder.field(class_read, "super_class"))),
+                    builder.call_method(
+                        inner_field(builder, "supers"), "put", builder.tuple(decoded_name, builder.use("__super_name"))
+                    ),
+                    resolve_parent(builder.use("__super_name")),
                 ),
             ),
             builder.foreach(
-                builder.field(c, "interfaces"),
-                "__ii",
+                builder.field(class_read, "interfaces"),
+                "__interface_index",
                 builder.sequence(
-                    builder.let("__in", class_name(pool, builder.use("__ii"))), resolve_parent(builder.use("__in"))
+                    builder.let("__interface_name", class_name(pool, builder.use("__interface_index"))),
+                    resolve_parent(builder.use("__interface_name")),
                 ),
             ),
-            builder.call_method(inner_field(builder, "parents"), "put", builder.tuple(n, builder.use("__pa"))),
-            tm.push(builder, inner_field(builder, "pending"), n),
+            builder.call_method(
+                inner_field(builder, "parents"), "put", builder.tuple(decoded_name, builder.use("__parents"))
+            ),
+            target_builder.push(builder, inner_field(builder, "pending"), decoded_name),
             # the members
-            builder.let("__ms", builder.list_new(member_t(builder))),
-            builder.let("__fs", builder.list_new(member_t(builder))),
-            builder.let("__ct", builder.list_new(member_t(builder))),
-            builder.let("__st", builder.list_new(smember_t(builder))),
+            builder.let("__methods", builder.list_new(member_type(builder))),
+            builder.let("__fields", builder.list_new(member_type(builder))),
+            builder.let("__constructors", builder.list_new(member_type(builder))),
+            builder.let("__statics", builder.list_new(static_member_type(builder))),
             builder.foreach(
-                builder.field(c, "methods"),
-                "__m",
+                builder.field(class_read, "methods"),
+                "__method",
                 builder.sequence(
-                    builder.let("__mf", wrap(builder.field(m, "access_flags"))),
-                    builder.let("__mn", utf8_at(pool, builder.field(m, "name_index"))),
+                    builder.let("__method_flags", wrap(builder.field(class_method, "access_flags"))),
+                    builder.let("__method_name", utf8_at(pool, builder.field(class_method, "name_index"))),
                     builder.if_only(
-                        tm.and_bool(
+                        target_builder.and_bool(
                             builder,
-                            _imported(builder, builder.use("__mf")),
-                            builder.not_(builder.equal(builder.use("__mn"), builder.string("<clinit>"))),
+                            _imported(builder, builder.use("__method_flags")),
+                            builder.not_(builder.equal(builder.use("__method_name"), builder.string("<clinit>"))),
                         ),
                         builder.sequence(
-                            builder.let("__md", utf8_at(pool, builder.field(m, "descriptor_index"))),
-                            builder.let("__th", builder.option_none(eval_type(builder))),
+                            builder.let(
+                                "__method_descriptor", utf8_at(pool, builder.field(class_method, "descriptor_index"))
+                            ),
+                            builder.let("__throws", builder.option_none(eval_type(builder))),
                             builder.foreach(
-                                builder.field(m, "attributes"),
-                                "__at",
+                                builder.field(class_method, "attributes"),
+                                "__attribute",
                                 builder.sequence(
                                     builder.let(
-                                        "__ab",
+                                        "__attribute_body",
                                         builder.module_builder.try_catch_finally(
                                             builder.call(
-                                                cf_("attr", "attr_decode"), builder.tuple(pool, builder.use("__at"))
+                                                class_file_field("attr", "attr_decode"),
+                                                builder.tuple(pool, builder.use("__attribute")),
                                             ),
                                             (
-                                                "__ae",
-                                                cf_("error_type"),
+                                                "__attribute_error",
+                                                class_file_field("error_type"),
                                                 jar_error(
                                                     builder.call(
                                                         builder.lower(
-                                                            builder.field(builder.use("ibd"), "error", "text")
+                                                            builder.field(
+                                                                builder.use("inarybay_dynamic"), "error", "text"
+                                                            )
                                                         ),
-                                                        builder.use("__ae"),
+                                                        builder.use("__attribute_error"),
                                                     )
                                                 ),
                                             ),
                                             None,
                                         ),
                                     ),
-                                    j.match(
-                                        builder.use("__ab"),
-                                        "__ex",
+                                    shorthands.match(
+                                        builder.use("__attribute_body"),
+                                        "__exceptions_attribute",
                                         [
                                             (
                                                 "Exceptions",
                                                 builder.sequence(
                                                     builder.let(
-                                                        "__exs", builder.field(builder.use("__ex"), "v", "exceptions")
+                                                        "__exceptions",
+                                                        builder.field(
+                                                            builder.use("__exceptions_attribute"), "v", "exceptions"
+                                                        ),
                                                     ),
                                                     builder.if_only(
                                                         builder.equal(
-                                                            builder.field(builder.use("__exs"), "len"),
+                                                            builder.field(builder.use("__exceptions"), "len"),
                                                             builder.int_of(1),
                                                         ),
                                                         builder.module_builder.set(
-                                                            builder.use("__th"),
+                                                            builder.use("__throws"),
                                                             builder.option_some(
                                                                 eval_type(builder),
-                                                                tm.unwrap_method(
+                                                                target_builder.unwrap_method(
                                                                     builder,
                                                                     self_call(
                                                                         "class_type",
                                                                         name=class_name(
                                                                             pool,
                                                                             builder.call_method(
-                                                                                builder.use("__exs"),
+                                                                                builder.use("__exceptions"),
                                                                                 "get",
                                                                                 builder.int_of(0),
                                                                             ),
                                                                         ),
                                                                     ),
-                                                                    unit_t,
+                                                                    unit_type,
                                                                 ),
                                                             ),
                                                         ),
                                                     ),
                                                     builder.if_only(
                                                         builder.module_builder.operator_gt(
-                                                            builder.field(builder.use("__exs"), "len"),
+                                                            builder.field(builder.use("__exceptions"), "len"),
                                                             builder.int_of(1),
                                                         ),
                                                         builder.module_builder.set(
-                                                            builder.use("__th"),
+                                                            builder.use("__throws"),
                                                             builder.option_some(
                                                                 eval_type(builder),
-                                                                tm.unwrap_method(
+                                                                target_builder.unwrap_method(
                                                                     builder,
                                                                     self_call(
                                                                         "class_type", name=builder.string(THROWABLE)
                                                                     ),
-                                                                    unit_t,
+                                                                    unit_type,
                                                                 ),
                                                             ),
                                                         ),
@@ -850,40 +968,50 @@ def jar_x(builder, x, j):
                                 ),
                             ),
                             builder.let(
-                                "__fty",
-                                tm.unwrap_method(
+                                "__function_type",
+                                target_builder.unwrap_method(
                                     builder,
-                                    self_call("fn_of", desc=builder.use("__md"), throws=builder.use("__th")),
-                                    unit_t,
+                                    self_call(
+                                        "fn_of", desc=builder.use("__method_descriptor"), throws=builder.use("__throws")
+                                    ),
+                                    unit_type,
                                 ),
                             ),
                             builder.if_else(
-                                builder.equal(builder.use("__mn"), builder.string("<init>")),
-                                tm.push(
+                                builder.equal(builder.use("__method_name"), builder.string("<init>")),
+                                target_builder.push(
                                     builder,
-                                    builder.use("__ct"),
-                                    member(builder.use("__md"), builder.use("__md"), builder.use("__fty")),
+                                    builder.use("__constructors"),
+                                    member(
+                                        builder.use("__method_descriptor"),
+                                        builder.use("__method_descriptor"),
+                                        builder.use("__function_type"),
+                                    ),
                                 ),
                                 builder.if_else(
-                                    _bit(builder, builder.use("__mf"), STATIC),
-                                    tm.push(
+                                    _bit(builder, builder.use("__method_flags"), STATIC),
+                                    target_builder.push(
                                         builder,
-                                        builder.use("__st"),
+                                        builder.use("__statics"),
                                         smember(
-                                            builder.concatenate(builder.use("__mn"), builder.use("__md")),
-                                            builder.use("__mn"),
-                                            builder.use("__fty"),
+                                            builder.concatenate(
+                                                builder.use("__method_name"), builder.use("__method_descriptor")
+                                            ),
+                                            builder.use("__method_name"),
+                                            builder.use("__function_type"),
                                             False,
-                                            builder.use("__itf"),
+                                            builder.use("__is_interface"),
                                         ),
                                     ),
-                                    tm.push(
+                                    target_builder.push(
                                         builder,
-                                        builder.use("__ms"),
+                                        builder.use("__methods"),
                                         member(
-                                            builder.concatenate(builder.use("__mn"), builder.use("__md")),
-                                            builder.use("__mn"),
-                                            builder.use("__fty"),
+                                            builder.concatenate(
+                                                builder.use("__method_name"), builder.use("__method_descriptor")
+                                            ),
+                                            builder.use("__method_name"),
+                                            builder.use("__function_type"),
                                         ),
                                     ),
                                 ),
@@ -893,40 +1021,52 @@ def jar_x(builder, x, j):
                 ),
             ),
             builder.foreach(
-                builder.field(c, "fields"),
-                "__f",
+                builder.field(class_read, "fields"),
+                "__field",
                 builder.sequence(
-                    builder.let("__ff", wrap(builder.field(f, "access_flags"))),
+                    builder.let("__field_flags", wrap(builder.field(class_field, "access_flags"))),
                     builder.if_only(
-                        _imported(builder, builder.use("__ff")),
+                        _imported(builder, builder.use("__field_flags")),
                         builder.sequence(
-                            builder.let("__fn", utf8_at(pool, builder.field(f, "name_index"))),
-                            builder.let("__fd", utf8_at(pool, builder.field(f, "descriptor_index"))),
+                            builder.let("__field_name", utf8_at(pool, builder.field(class_field, "name_index"))),
                             builder.let(
-                                "__fk",
-                                builder.concatenate(builder.use("__fn"), builder.string(":"), builder.use("__fd")),
+                                "__field_descriptor", utf8_at(pool, builder.field(class_field, "descriptor_index"))
                             ),
                             builder.let(
-                                "__fty",
-                                tm.unwrap_method(builder, self_call("member_type", desc=builder.use("__fd")), unit_t),
+                                "__field_key",
+                                builder.concatenate(
+                                    builder.use("__field_name"), builder.string(":"), builder.use("__field_descriptor")
+                                ),
+                            ),
+                            builder.let(
+                                "__function_type",
+                                target_builder.unwrap_method(
+                                    builder, self_call("member_type", desc=builder.use("__field_descriptor")), unit_type
+                                ),
                             ),
                             builder.if_else(
-                                _bit(builder, builder.use("__ff"), STATIC),
-                                tm.push(
+                                _bit(builder, builder.use("__field_flags"), STATIC),
+                                target_builder.push(
                                     builder,
-                                    builder.use("__st"),
+                                    builder.use("__statics"),
                                     smember(
-                                        builder.use("__fk"),
-                                        builder.use("__fn"),
-                                        builder.use("__fty"),
+                                        builder.use("__field_key"),
+                                        builder.use("__field_name"),
+                                        builder.use("__function_type"),
                                         True,
-                                        builder.module_builder.as_(builder.boolean(False), tm.bool_type(builder)),
+                                        builder.module_builder.as_(
+                                            builder.boolean(False), target_builder.bool_type(builder)
+                                        ),
                                     ),
                                 ),
-                                tm.push(
+                                target_builder.push(
                                     builder,
-                                    builder.use("__fs"),
-                                    member(builder.use("__fk"), builder.use("__fn"), builder.use("__fty")),
+                                    builder.use("__fields"),
+                                    member(
+                                        builder.use("__field_key"),
+                                        builder.use("__field_name"),
+                                        builder.use("__function_type"),
+                                    ),
                                 ),
                             ),
                         ),
@@ -937,40 +1077,43 @@ def jar_x(builder, x, j):
                 inner_field(builder, "members"),
                 "put",
                 builder.tuple(
-                    n, builder.record(entry("methods", builder.use("__ms")), entry("fields", builder.use("__fs")))
+                    decoded_name,
+                    builder.record(
+                        entry("methods", builder.use("__methods")), entry("fields", builder.use("__fields"))
+                    ),
                 ),
             ),
             *_with_plain(
                 builder,
-                "__sp",
-                "__sa",
-                builder.use("__st"),
-                [builder.use("__st")],
-                smember_t(builder),
-                lambda sm: _plain_smember(builder, sm),
+                "__statics_plain",
+                "__plain_statics",
+                builder.use("__statics"),
+                [builder.use("__statics")],
+                static_member_type(builder),
+                lambda static_member: _plain_static_member(builder, static_member),
             ),
             builder.call_method(
                 views,
                 "put",
                 builder.tuple(
-                    n,
+                    decoded_name,
                     builder.record(
-                        entry("ty", builder.use("__sh")),
-                        entry("constructors", builder.use("__ct")),
-                        entry("statics", builder.use("__sa")),
+                        entry("ty", builder.use("__shape")),
+                        entry("constructors", builder.use("__constructors")),
+                        entry("statics", builder.use("__plain_statics")),
                     ),
                 ),
             ),
-            ok(unit_t, builder.tuple()),
+            ok(unit_type, builder.tuple()),
         ),
     )
     # inherit(()): the classes decoded since the last access complete their instance members with their parents'
     # (queued parents first, so a parent's merged members are final when its subclass merges them), then get
     # their plain keys and their members set
-    pn = builder.use("__pn")
-    x.append(
+    pending_name = builder.use("__pending_name")
+    statements.append(
         builder.method_implementation(
-            builder.use("vt_jar"),
+            builder.use("type_jar"),
             "inherit",
             builder.tuple(),
             builder.option_type_none(),
@@ -979,57 +1122,71 @@ def jar_x(builder, x, j):
                 builder.sequence(
                     builder.foreach(
                         inner_field(builder, "pending"),
-                        "__pn",
+                        "__pending_name",
                         builder.sequence(
-                            builder.let("__own", builder.call_method(inner_field(builder, "members"), "get", pn)),
-                            builder.let("__qm", builder.list_new(member_t(builder))),
-                            builder.let("__qf", builder.list_new(member_t(builder))),
+                            builder.let(
+                                "__own", builder.call_method(inner_field(builder, "members"), "get", pending_name)
+                            ),
+                            builder.let("__queued_methods", builder.list_new(member_type(builder))),
+                            builder.let("__queued_fields", builder.list_new(member_type(builder))),
                             builder.foreach(
                                 builder.field(builder.use("__own"), "methods"),
-                                "__om",
-                                tm.push(builder, builder.use("__qm"), builder.use("__om")),
+                                "__own_method",
+                                target_builder.push(
+                                    builder, builder.use("__queued_methods"), builder.use("__own_method")
+                                ),
                             ),
                             builder.foreach(
                                 builder.field(builder.use("__own"), "fields"),
-                                "__of",
-                                tm.push(builder, builder.use("__qf"), builder.use("__of")),
+                                "__own_field",
+                                target_builder.push(
+                                    builder, builder.use("__queued_fields"), builder.use("__own_field")
+                                ),
                             ),
                             builder.foreach(
-                                builder.call_method(inner_field(builder, "parents"), "get", pn),
-                                "__pa",
+                                builder.call_method(inner_field(builder, "parents"), "get", pending_name),
+                                "__parents",
                                 builder.sequence(
                                     builder.let(
-                                        "__pm",
+                                        "__parent_members",
                                         builder.call_method(
-                                            inner_field(builder, "members"), "get", builder.use("__pa")
+                                            inner_field(builder, "members"), "get", builder.use("__parents")
                                         ),
                                     ),
                                     builder.foreach(
-                                        builder.field(builder.use("__pm"), "methods"),
-                                        "__im",
+                                        builder.field(builder.use("__parent_members"), "methods"),
+                                        "__inherited_method",
                                         builder.if_only(
                                             builder.not_(
                                                 _key_in(
                                                     builder,
-                                                    builder.use("__qm"),
-                                                    builder.field(builder.use("__im"), "key"),
+                                                    builder.use("__queued_methods"),
+                                                    builder.field(builder.use("__inherited_method"), "key"),
                                                 )
                                             ),
-                                            tm.push(builder, builder.use("__qm"), builder.use("__im")),
+                                            target_builder.push(
+                                                builder,
+                                                builder.use("__queued_methods"),
+                                                builder.use("__inherited_method"),
+                                            ),
                                         ),
                                     ),
                                     builder.foreach(
-                                        builder.field(builder.use("__pm"), "fields"),
-                                        "__if",
+                                        builder.field(builder.use("__parent_members"), "fields"),
+                                        "__inherited_field",
                                         builder.if_only(
                                             builder.not_(
                                                 _key_in(
                                                     builder,
-                                                    builder.use("__qf"),
-                                                    builder.field(builder.use("__if"), "key"),
+                                                    builder.use("__queued_fields"),
+                                                    builder.field(builder.use("__inherited_field"), "key"),
                                                 )
                                             ),
-                                            tm.push(builder, builder.use("__qf"), builder.use("__if")),
+                                            target_builder.push(
+                                                builder,
+                                                builder.use("__queued_fields"),
+                                                builder.use("__inherited_field"),
+                                            ),
                                         ),
                                     ),
                                 ),
@@ -1038,36 +1195,37 @@ def jar_x(builder, x, j):
                                 inner_field(builder, "members"),
                                 "put",
                                 builder.tuple(
-                                    pn,
+                                    pending_name,
                                     builder.record(
-                                        entry("methods", builder.use("__qm")), entry("fields", builder.use("__qf"))
+                                        entry("methods", builder.use("__queued_methods")),
+                                        entry("fields", builder.use("__queued_fields")),
                                     ),
                                 ),
                             ),
                             *_with_plain(
                                 builder,
-                                "__mp",
-                                "__fm",
-                                builder.use("__qm"),
-                                [builder.use("__qm"), builder.use("__qf")],
-                                member_t(builder),
-                                lambda mm: _plain_member(builder, mm),
+                                "__methods_plain",
+                                "__plain_methods",
+                                builder.use("__queued_methods"),
+                                [builder.use("__queued_methods"), builder.use("__queued_fields")],
+                                member_type(builder),
+                                lambda member: _plain_member(builder, member),
                             ),
                             *_with_plain(
                                 builder,
-                                "__fp",
-                                "__ff",
-                                builder.use("__qf"),
-                                [builder.use("__qm"), builder.use("__qf")],
-                                member_t(builder),
-                                lambda mm: _plain_member(builder, mm),
+                                "__fields_plain",
+                                "__plain_fields",
+                                builder.use("__queued_fields"),
+                                [builder.use("__queued_methods"), builder.use("__queued_fields")],
+                                member_type(builder),
+                                lambda member: _plain_member(builder, member),
                             ),
                             builder.call_method(
-                                reinterpret(builder, builder.call_method(classes, "get", pn), "vt_obj"),
+                                reinterpret(builder, builder.call_method(classes, "get", pending_name), "type_object"),
                                 "set_members",
                                 builder.record(
-                                    entry("methods", builder.use("__fm")),
-                                    entry("fields", builder.use("__ff")),
+                                    entry("methods", builder.use("__plain_methods")),
+                                    entry("fields", builder.use("__plain_fields")),
                                     entry("unit", inner_field(builder, "unit")),
                                 ),
                             ),
@@ -1079,101 +1237,117 @@ def jar_x(builder, x, j):
         )
     )
     # load({xx, loc, name}): the class `name` of the jar (an entry) decoded at its first use
-    er_view = builder.call(builder.module_builder.types_eresult(), view_t(builder))
-    fail_v = tm.fail_eresult(builder, view_t(builder), argument(builder, "loc"))
+    eresult_view = builder.call(builder.module_builder.types_eresult(), view_type(builder))
+    fail_view = target_builder.fail_eresult(builder, view_type(builder), argument(builder, "loc"))
     method(
         builder,
-        x,
-        "vt_jar",
+        statements,
+        "type_jar",
         "load",
-        builder.record(*xxl, entry("name", string_type(builder))),
-        er_view,
+        builder.record(*context_fields, entry("name", string_type(builder))),
+        eresult_view,
         body(
             builder,
-            builder.let("__rt", view_t(builder)),
-            builder.let("__n", argument(builder, "name")),
+            builder.let("__result_type", view_type(builder)),
+            builder.let("__name", argument(builder, "name")),
             builder.if_only(
-                builder.not_(builder.call_method(views, "has", n)),
+                builder.not_(builder.call_method(views, "has", decoded_name)),
                 builder.sequence(
                     builder.if_only(
-                        builder.not_(builder.call_method(entries, "has", cls_file(n))),
-                        fail_v(builder.concatenate(builder.string("java jar: no entry "), n, builder.string(".class"))),
+                        builder.not_(builder.call_method(entries, "has", class_file_name(decoded_name))),
+                        fail_view(
+                            builder.concatenate(
+                                builder.string("java jar: no entry "), decoded_name, builder.string(".class")
+                            )
+                        ),
                     ),
                     builder.match_eresult(
-                        self_call("decode", name=n),
-                        "__r",
+                        self_call("decode", name=decoded_name),
+                        "__result_value",
                         builder.call_method(outer(builder), "inherit", builder.tuple()),
                         builder.sequence(
                             builder.module_builder.set(
                                 inner_field(builder, "pending"), builder.list_new(string_type(builder))
                             ),
-                            return_method(builder, builder.eresult_errors(view_t(builder), builder.use("__r"))),
+                            return_method(
+                                builder, builder.eresult_errors(view_type(builder), builder.use("__result_value"))
+                            ),
                         ),
                     ),
                 ),
             ),
-            ok(view_t(builder), builder.call_method(views, "get", n)),
+            ok(view_type(builder), builder.call_method(views, "get", decoded_name)),
         ),
     )
-    # h_jar_skip(name): whether a jar entry is left out of the application: directories, the manifest, signatures
-    tm.function_definition(builder, x, TARGET, "h_jar_skip", j.str, j.bool)
-    nb = builder.use("__nb")
-    tm.function_implementation(
+    # host_jar_skip(name): whether a jar entry is left out of the application: directories, the manifest, signatures
+    target_builder.function_definition(builder, statements, TARGET, "host_jar_skip", shorthands.str, shorthands.bool)
+    name_bytes = builder.use("__name_bytes")
+    target_builder.function_implementation(
         builder,
-        x,
-        "h_jar_skip",
+        statements,
+        "host_jar_skip",
         builder.module_builder.labeled(
-            "__js",
+            "__jar_string",
             builder.sequence(
-                builder.let("__nb", _str_bytes(builder, builder.use("arg"))),
+                builder.let("__name_bytes", _string_bytes(builder, builder.use("arg"))),
                 builder.if_only(
-                    _bytes_match(builder, nb, "/", True),
-                    builder.module_builder.return_to("__js", builder.module_builder.as_(builder.boolean(True), j.bool)),
+                    _bytes_match(builder, name_bytes, "/", True),
+                    builder.module_builder.return_to(
+                        "__jar_string", builder.module_builder.as_(builder.boolean(True), shorthands.bool)
+                    ),
                 ),
                 builder.if_only(
                     builder.equal(builder.use("arg"), builder.string(MANIFEST)),
-                    builder.module_builder.return_to("__js", builder.module_builder.as_(builder.boolean(True), j.bool)),
+                    builder.module_builder.return_to(
+                        "__jar_string", builder.module_builder.as_(builder.boolean(True), shorthands.bool)
+                    ),
                 ),
                 builder.if_only(
-                    _bytes_match(builder, nb, META_INF, False),
+                    _bytes_match(builder, name_bytes, META_INF, False),
                     builder.sequence(
                         *[
                             builder.if_only(
-                                _bytes_match(builder, nb, suffix, True),
+                                _bytes_match(builder, name_bytes, suffix, True),
                                 builder.module_builder.return_to(
-                                    "__js", builder.module_builder.as_(builder.boolean(True), j.bool)
+                                    "__jar_string", builder.module_builder.as_(builder.boolean(True), shorthands.bool)
                                 ),
                             )
                             for suffix in SIGNATURES
                         ]
                     ),
                 ),
-                builder.module_builder.return_to("__js", builder.module_builder.as_(builder.boolean(False), j.bool)),
+                builder.module_builder.return_to(
+                    "__jar_string", builder.module_builder.as_(builder.boolean(False), shorthands.bool)
+                ),
             ),
         ),
     )
-    jar_views(builder, x)
+    jar_views(builder, statements)
 
 
-def _self_value(builder, inst):
+def _self_value(builder, instance):
     """The object `inst`, an object that is its own type (`self_type`), as the constant `eval.value` of that type: a
     `value_object_const` whose type and data are both `inst`, so a field access on the constant reaches the object's
     `field` aspect, which reads the object back from the value (`value_obj`)."""
     return builder.call(
         builder.eval_builtin("value_object_const"),
-        builder.record(entry("type", builder.module_builder.as_(inst, eval_type(builder))), entry("data", inst)),
+        builder.record(
+            entry("type", builder.module_builder.as_(instance, eval_type(builder))), entry("data", instance)
+        ),
     )
 
 
-def _ret_self(builder, obj, bind, *fields):
+def _return_self(builder, object_name, bind, *fields):
     """The statement returning a fresh `obj` of `fields` (bound as `bind`) as the body's constant result."""
     return builder.sequence(
-        builder.let(bind, construct(builder, obj, *fields)),
+        builder.let(bind, construct(builder, object_name, *fields)),
         return_method(
             builder,
-            tm.ok_code_value(
+            target_builder.ok_code_value(
                 builder,
-                tm.code_value_of(builder, tm.code_none(builder, loc(builder)), _self_value(builder, builder.use(bind))),
+                target_builder.code_value_of(
+                    builder, target_builder.code_none(builder, loc(builder)), _self_value(builder, builder.use(bind))
+                ),
             ),
         ),
     )
@@ -1184,12 +1358,12 @@ def _key_name(builder, what):
     error (`what` is reached by a string key)."""
     return [
         builder.let(
-            "__kn",
+            "__member_key",
             builder.match_of(
                 builder.call(builder.eval_builtin("constkey_str"), argument(builder, "key")),
-                "__ks",
+                "__key_string",
                 None,
-                entry("some", builder.use("__ks")),
+                entry("some", builder.use("__key_string")),
                 entry(
                     "none",
                     return_method(
@@ -1199,7 +1373,7 @@ def _key_name(builder, what):
                             loc(builder),
                             builder.concatenate(
                                 builder.string("java jar: " + what + " is reached by a string key, not "),
-                                tm.key_string(builder, argument(builder, "key")),
+                                target_builder.key_string(builder, argument(builder, "key")),
                             ),
                         ),
                     ),
@@ -1209,43 +1383,52 @@ def _key_name(builder, what):
     ]
 
 
-def jar_views(builder, x):
-    """The jar and its class views as the types of constants: `vt_jar`, `vt_jcls`, `vt_jnew` and `vt_jstatic` are
-    their own types (`self_type`), each answering `field` (the lookups: a view's object read back from the constant,
-    its class loaded through the jar, memoized) and `bind` (a `vjbinding`, whose use yields the constant again); two
-    are equal when they are of one kind over the same jar (by id) and class (by name); a value converts to its own
-    type only."""
-    jar_ = lambda v: builder.call_method(v, "jar", builder.tuple())  # noqa: E731
-    name_ = lambda v: builder.call_method(v, "name", builder.tuple())  # noqa: E731
-    other = argument(builder, "other")
-    found = builder.use("__fd")
+def jar_views(builder, statements):
+    """The jar and its class views as the types of constants: `type_jar`, `type_jar_class`, `type_jar_constructors` and
+    `type_jar_statics` are their own types (`self_type`), each answering `field` (the lookups: a view's object read back
+    from the constant, its class loaded through the jar, memoized) and `bind` (a `java_jar_binding`, whose use yields
+    the constant again); two are equal when they are of one kind over the same jar (by id) and class (by name); a value
+    converts to its own type only."""
 
-    def load(jar_v, name_v):
+    def jar_(view):
+        return builder.call_method(view, "jar", builder.tuple())
+
+    def name_(view):
+        return builder.call_method(view, "name", builder.tuple())
+
+    other = argument(builder, "other")
+    found = builder.use("__found")
+
+    def load(jar_value, name_value):
         return builder.call_method(
-            jar_v, "load", builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), entry("name", name_v))
+            jar_value,
+            "load",
+            builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), entry("name", name_value)),
         )
 
-    def self_obj(obj):
-        return tm.value_object(builder, obj, tm.code_value_value(builder, argument(builder, "value")))
+    def self_object(object_name):
+        return target_builder.value_object(
+            builder, object_name, target_builder.code_value_value(builder, argument(builder, "value"))
+        )
 
-    def define(obj, desc, marker, is_equal_, field_body):
+    def define(object_name, descriptor, marker, is_equal_body, field_body):
         self_type(
             builder,
-            x,
-            obj,
-            desc,
+            statements,
+            object_name,
+            descriptor,
             builder.aspect_dispatch(
                 aspect_id(builder, "field"), aspect_id(builder, "bind"), lower_use(builder, marker + "_id")
             ),
-            tm.can_cast_from_self(builder),
-            tm.cast_from_self(builder),
-            tm.no_cast_to(builder),
-            tm.cast_to_panic(builder),
-            is_equal_,
+            target_builder.can_cast_from_self(builder),
+            target_builder.cast_from_self(builder),
+            target_builder.no_cast_to(builder),
+            target_builder.cast_to_panic(builder),
+            is_equal_body,
         )
-        x.append(
+        statements.append(
             builder.implement_interface(
-                builder.use(obj),
+                builder.use(object_name),
                 builder.module_builder.eval_aspect_bind(),
                 entry(
                     "bind",
@@ -1254,13 +1437,15 @@ def jar_views(builder, x):
                         builder.call(
                             builder.module_builder.eval_bind_result(),
                             builder.record(
-                                entry("code", tm.code_value_code(builder, argument(builder, "cv"))),
+                                entry("code", target_builder.code_value_code(builder, argument(builder, "cv"))),
                                 entry(
                                     "binding",
                                     construct(
                                         builder,
-                                        "vjbinding",
-                                        entry("value", tm.code_value_value(builder, argument(builder, "cv"))),
+                                        "java_jar_binding",
+                                        entry(
+                                            "value", target_builder.code_value_value(builder, argument(builder, "cv"))
+                                        ),
                                     ),
                                 ),
                             ),
@@ -1269,9 +1454,9 @@ def jar_views(builder, x):
                 ),
             )
         )
-        x.append(
+        statements.append(
             builder.implement_interface(
-                builder.use(obj), aspect_interface(builder, "field"), entry("field", field_body)
+                builder.use(object_name), aspect_interface(builder, "field"), entry("field", field_body)
             )
         )
 
@@ -1279,17 +1464,18 @@ def jar_views(builder, x):
         return body(
             builder,
             builder.return_(
-                tm.and_bool(
+                target_builder.and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), other, "vjview_m"),
-                    tm.and_bool(
+                    has_aspect(builder, xx(builder), other, "aspect_jar_view"),
+                    target_builder.and_bool(
                         builder,
                         builder.equal(
                             builder.call_method(inner_field(builder, "jar"), "id", builder.tuple()),
-                            aspect_call(builder, xx(builder), other, "vjview_m", "jar_id"),
+                            aspect_call(builder, xx(builder), other, "aspect_jar_view", "jar_id"),
                         ),
                         builder.equal(
-                            inner_field(builder, "name"), aspect_call(builder, xx(builder), other, "vjview_m", "name")
+                            inner_field(builder, "name"),
+                            aspect_call(builder, xx(builder), other, "aspect_jar_view", "name"),
                         ),
                     ),
                 )
@@ -1305,102 +1491,131 @@ def jar_views(builder, x):
                     builder.string("java jar: the class "),
                     name_(view),
                     builder.string(" has no " + what + " "),
-                    builder.use("__kn"),
+                    builder.use("__member_key"),
                     tail,
                 ),
             ),
         )
 
     # the binding of a constant of these types: its use is the constant again, dropping it is nothing
-    x.append(
+    statements.append(
         builder.implement_interface(
-            builder.use("vjbinding"),
+            builder.use("java_jar_binding"),
             builder.module_builder.eval_binding(),
             entry(
                 "use",
-                tm.ok_code_value(
+                target_builder.ok_code_value(
                     builder,
-                    tm.code_value_of(builder, tm.code_none(builder, loc(builder)), inner_field(builder, "value")),
+                    target_builder.code_value_of(
+                        builder, target_builder.code_none(builder, loc(builder)), inner_field(builder, "value")
+                    ),
                 ),
             ),
-            entry("drop", builder.eresult_ok(builder.module_builder.types_code(), tm.code_none(builder, loc(builder)))),
+            entry(
+                "drop",
+                builder.eresult_ok(
+                    builder.module_builder.types_code(), target_builder.code_none(builder, loc(builder))
+                ),
+            ),
             entry("fork", outer(builder)),
             entry("merge", builder.eresult_ok(builder.module_builder.eval_binding(), outer(builder))),
         )
     )
     # the jar: `deps."pkg/Cls"` loads the class (decoded at its first use) and yields its view
-    x.append(
+    statements.append(
         builder.implement_interface(
-            builder.use("vt_jar"), object_type(builder, "vjar_m"), entry("id", inner_field(builder, "id"))
+            builder.use("type_jar"), object_type(builder, "aspect_jar"), entry("id", inner_field(builder, "id"))
         )
     )
     define(
-        "vt_jar",
+        "type_jar",
         builder.string("java jar"),
-        "vjar_m",
+        "aspect_jar",
         body(
             builder,
             builder.return_(
-                tm.and_bool(
+                target_builder.and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), other, "vjar_m"),
-                    builder.equal(inner_field(builder, "id"), aspect_call(builder, xx(builder), other, "vjar_m", "id")),
+                    has_aspect(builder, xx(builder), other, "aspect_jar"),
+                    builder.equal(
+                        inner_field(builder, "id"), aspect_call(builder, xx(builder), other, "aspect_jar", "id")
+                    ),
                 )
             ),
         ),
         body(
             builder,
-            builder.let("__jar", self_obj("vt_jar")),
+            builder.let("__jar", self_object("type_jar")),
             *_key_name(builder, "a class of a jar"),
             builder.match_eresult(
-                load(builder.use("__jar"), builder.use("__kn")),
-                "__r",
+                load(builder.use("__jar"), builder.use("__member_key")),
+                "__result_value",
                 builder.sequence(),
                 return_method(
-                    builder, builder.eresult_errors(builder.module_builder.types_code_value(), builder.use("__r"))
+                    builder,
+                    builder.eresult_errors(builder.module_builder.types_code_value(), builder.use("__result_value")),
                 ),
             ),
-            _ret_self(
-                builder, "vt_jcls", "__cv", entry("jar", builder.use("__jar")), entry("name", builder.use("__kn"))
+            _return_self(
+                builder,
+                "type_jar_class",
+                "__class_view_self",
+                entry("jar", builder.use("__jar")),
+                entry("name", builder.use("__member_key")),
             ),
         ),
     )
-    for obj, _ in VIEW_OBJECTS:
-        accessor(builder, x, obj, "jar", object_type(builder, "vt_jar"))
-        accessor(builder, x, obj, "name", string_type(builder))
-        x.append(
+    for object_name, _ in VIEW_OBJECTS:
+        accessor(builder, statements, object_name, "jar", object_type(builder, "type_jar"))
+        accessor(builder, statements, object_name, "name", string_type(builder))
+        statements.append(
             builder.implement_interface(
-                builder.use(obj),
-                object_type(builder, "vjview_m"),
+                builder.use(object_name),
+                object_type(builder, "aspect_jar_view"),
                 entry("jar_id", builder.call_method(inner_field(builder, "jar"), "id", builder.tuple())),
                 entry("name", inner_field(builder, "name")),
             )
         )
     # the class view: `type`, `new`, `static`
-    c = builder.use("__c")
+    class_view = builder.use("__class_view")
     define(
-        "vt_jcls",
+        "type_jar_class",
         builder.concatenate(builder.string("java jar class "), inner_field(builder, "name")),
-        "vjview_m",
+        "aspect_jar_view",
         view_eq(),
         body(
             builder,
-            builder.let("__c", self_obj("vt_jcls")),
+            builder.let("__class_view", self_object("type_jar_class")),
             *_key_name(builder, "a member set of a class view"),
             builder.if_only(
-                builder.equal(builder.use("__kn"), builder.string("type")),
+                builder.equal(builder.use("__member_key"), builder.string("type")),
                 builder.sequence(
-                    builder.let("__v", tm.unwrap_code_value_method(builder, load(jar_(c), name_(c)))),
-                    ret_type(builder, builder.field(builder.use("__v"), "ty")),
+                    builder.let(
+                        "__loaded",
+                        target_builder.unwrap_code_value_method(builder, load(jar_(class_view), name_(class_view))),
+                    ),
+                    return_type_object(builder, builder.field(builder.use("__loaded"), "ty")),
                 ),
             ),
             builder.if_only(
-                builder.equal(builder.use("__kn"), builder.string("new")),
-                _ret_self(builder, "vt_jnew", "__nv", entry("jar", jar_(c)), entry("name", name_(c))),
+                builder.equal(builder.use("__member_key"), builder.string("new")),
+                _return_self(
+                    builder,
+                    "type_jar_constructors",
+                    "__constructors_view_self",
+                    entry("jar", jar_(class_view)),
+                    entry("name", name_(class_view)),
+                ),
             ),
             builder.if_only(
-                builder.equal(builder.use("__kn"), builder.string("static")),
-                _ret_self(builder, "vt_jstatic", "__sv", entry("jar", jar_(c)), entry("name", name_(c))),
+                builder.equal(builder.use("__member_key"), builder.string("static")),
+                _return_self(
+                    builder,
+                    "type_jar_statics",
+                    "__statics_view_self",
+                    entry("jar", jar_(class_view)),
+                    entry("name", name_(class_view)),
+                ),
             ),
             builder.return_(
                 error_code_value(
@@ -1408,9 +1623,9 @@ def jar_views(builder, x):
                     loc(builder),
                     builder.concatenate(
                         builder.string("java jar: the class view of "),
-                        name_(c),
+                        name_(class_view),
                         builder.string(" has no field "),
-                        builder.use("__kn"),
+                        builder.use("__member_key"),
                         builder.string("; its fields are type, new and static"),
                     ),
                 )
@@ -1418,39 +1633,48 @@ def jar_views(builder, x):
         ),
     )
     # the constructors: by descriptor key
-    h = builder.use("__h")
+    constructors_view = builder.use("__constructors_view")
     define(
-        "vt_jnew",
+        "type_jar_constructors",
         builder.concatenate(builder.string("java jar constructors of "), inner_field(builder, "name")),
-        "vjview_m",
+        "aspect_jar_view",
         view_eq(),
         body(
             builder,
-            builder.let("__h", self_obj("vt_jnew")),
+            builder.let("__constructors_view", self_object("type_jar_constructors")),
             *_key_name(builder, "a constructor"),
-            builder.let("__v", tm.unwrap_code_value_method(builder, load(jar_(h), name_(h)))),
+            builder.let(
+                "__loaded",
+                target_builder.unwrap_code_value_method(
+                    builder, load(jar_(constructors_view), name_(constructors_view))
+                ),
+            ),
             builder.match_of(
-                tm.member_find(
+                target_builder.member_find(
                     builder,
-                    builder.field(builder.use("__v"), "constructors"),
-                    member_t(builder),
-                    lambda mm: builder.field(mm, "key"),
+                    builder.field(builder.use("__loaded"), "constructors"),
+                    member_type(builder),
+                    lambda member: builder.field(member, "key"),
                     argument(builder, "key"),
                 ),
-                "__fd",
+                "__found",
                 None,
                 entry(
                     "some",
-                    ret_wrapper(
+                    return_wrapper(
                         builder,
                         construct(
                             builder,
-                            "vt_hnew",
-                            entry("cls", builder.field(builder.use("__v"), "ty")),
+                            "type_host_new",
+                            entry("class", builder.field(builder.use("__loaded"), "ty")),
                             entry(
                                 "parameters",
                                 aspect_call(
-                                    builder, xx(builder), builder.field(found, "m", "ty"), "vfn_m", "parameters"
+                                    builder,
+                                    xx(builder),
+                                    builder.field(found, "member", "ty"),
+                                    "aspect_function",
+                                    "parameters",
                                 ),
                             ),
                         ),
@@ -1458,59 +1682,65 @@ def jar_views(builder, x):
                 ),
                 entry("none", builder.sequence()),
             ),
-            builder.let("__ks", builder.list_new(builder.module_builder.types_constkey())),
+            builder.let("__keys", builder.list_new(builder.module_builder.types_constkey())),
             builder.foreach(
-                builder.field(builder.use("__v"), "constructors"),
-                "__ck",
-                tm.push(builder, builder.use("__ks"), builder.field(builder.use("__ck"), "key")),
+                builder.field(builder.use("__loaded"), "constructors"),
+                "__constructor",
+                target_builder.push(builder, builder.use("__keys"), builder.field(builder.use("__constructor"), "key")),
             ),
             no_member(
-                h,
+                constructors_view,
                 "constructor",
                 builder.concatenate(
-                    builder.string("; its constructors are keyed "), tm.keys_joined(builder, builder.use("__ks"), ", ")
+                    builder.string("; its constructors are keyed "),
+                    target_builder.keys_joined(builder, builder.use("__keys"), ", "),
                 ),
             ),
         ),
     )
     # the statics: a method or field by its qualified key, or its plain name when unique
     define(
-        "vt_jstatic",
+        "type_jar_statics",
         builder.concatenate(builder.string("java jar statics of "), inner_field(builder, "name")),
-        "vjview_m",
+        "aspect_jar_view",
         view_eq(),
         body(
             builder,
-            builder.let("__h", self_obj("vt_jstatic")),
+            builder.let("__constructors_view", self_object("type_jar_statics")),
             *_key_name(builder, "a static member"),
-            builder.let("__v", tm.unwrap_code_value_method(builder, load(jar_(h), name_(h)))),
+            builder.let(
+                "__loaded",
+                target_builder.unwrap_code_value_method(
+                    builder, load(jar_(constructors_view), name_(constructors_view))
+                ),
+            ),
             builder.match_of(
-                tm.member_find(
+                target_builder.member_find(
                     builder,
-                    builder.field(builder.use("__v"), "statics"),
-                    smember_t(builder),
-                    lambda sm: builder.field(sm, "key"),
+                    builder.field(builder.use("__loaded"), "statics"),
+                    static_member_type(builder),
+                    lambda static_member: builder.field(static_member, "key"),
                     argument(builder, "key"),
                 ),
-                "__fd",
+                "__found",
                 None,
                 entry(
                     "some",
-                    ret_wrapper(
+                    return_wrapper(
                         builder,
                         construct(
                             builder,
-                            "vstatic",
-                            entry("owner", name_(h)),
-                            entry("name", builder.field(found, "m", "name")),
-                            entry("ty", builder.field(found, "m", "ty")),
-                            entry("is_field", builder.field(found, "m", "is_field")),
-                            entry("is_iface", builder.field(found, "m", "is_iface")),
+                            "java_static",
+                            entry("owner", name_(constructors_view)),
+                            entry("name", builder.field(found, "member", "name")),
+                            entry("ty", builder.field(found, "member", "ty")),
+                            entry("is_field", builder.field(found, "member", "is_field")),
+                            entry("is_interface", builder.field(found, "member", "is_interface")),
                             entry(
                                 "unit",
                                 builder.option_some(
-                                    lowered_object_type(builder, "vunit"),
-                                    builder.call_method(jar_(h), "unit", loc(builder)),
+                                    lowered_object_type(builder, "java_unit"),
+                                    builder.call_method(jar_(constructors_view), "unit", loc(builder)),
                                 ),
                             ),
                         ),
@@ -1519,85 +1749,98 @@ def jar_views(builder, x):
                 entry("none", builder.sequence()),
             ),
             no_member(
-                h,
+                constructors_view,
                 "static",
-                named_hint(builder, argument(builder, "key"), [builder.field(builder.use("__v"), "statics")]),
+                named_hint(builder, argument(builder, "key"), [builder.field(builder.use("__loaded"), "statics")]),
             ),
         ),
     )
 
 
-def fat_jar_stmts(builder, j, jrecs, entries, apc):
-    """Statements of `app` adding the entries of the jars `jrecs` (`jar_rec_t` values) to the application's
+def fat_jar_statements(builder, shorthands, jar_records, entries, application_errors):
+    """Statements of `app` adding the entries of the jars `jar_records` (`jar_rec_t` values) to the application's
     `entries` verbatim (the raw data with its method, CRC and sizes): directories, the manifest and signature files
     are left out; an entry whose path another jar or a class of the application holds is a compile error (gathered
     in `apc`) at the jar's location, as is a jar whose entry cannot be read."""
-    zr_ = lambda *fs: builder.lower(builder.field(builder.use("zr"), *fs))  # noqa: E731
-    names = builder.use("__names")
-    jr = builder.use("__jr")
-    en = builder.use("__entry")
-    ent = builder.use("__ent")
 
-    def out(loc_, msg):
-        return tm._error_out(
+    def zip_read_field(*fields):
+        return builder.lower(builder.field(builder.use("zip_read"), *fields))
+
+    names = builder.use("__names")
+    jar_record = builder.use("__jar_record")
+    zip_entry = builder.use("__entry")
+    jar_entry = builder.use("__jar_entry")
+
+    def out(loc_, message):
+        return target_builder._error_out(
             builder,
             loc_,
-            msg,
-            lambda errs: builder.foreach(errs, "__error", builder.push(builder.use(apc), builder.use("__error"))),
+            message,
+            lambda errors: builder.foreach(
+                errors, "__error", builder.push(builder.use(application_errors), builder.use("__error"))
+            ),
         )
 
     return [
-        builder.let("__names", builder.map_new(j.str, j.str)),
+        builder.let("__names", builder.map_new(shorthands.str, shorthands.str)),
         builder.foreach(
             entries,
-            "__ae",
+            "__application_entry",
             builder.call_method(
                 names,
                 "put",
-                builder.tuple(builder.field(builder.use("__ae"), "name"), builder.field(builder.use("__ae"), "name")),
+                builder.tuple(
+                    builder.field(builder.use("__application_entry"), "name"),
+                    builder.field(builder.use("__application_entry"), "name"),
+                ),
             ),
         ),
         builder.foreach(
-            jrecs,
-            "__jr",
+            jar_records,
+            "__jar_record",
             builder.sequence(
-                builder.let("__jb", builder.call_method(builder.field(jr, "jar"), "bytes", builder.tuple())),
+                builder.let(
+                    "__jar_bytes", builder.call_method(builder.field(jar_record, "jar"), "bytes", builder.tuple())
+                ),
                 builder.foreach(
-                    builder.call_method(builder.field(jr, "jar"), "entries", builder.tuple()),
-                    "__je",
+                    builder.call_method(builder.field(jar_record, "jar"), "entries", builder.tuple()),
+                    "__jar_entry_pair",
                     builder.sequence(
-                        builder.let("__entry", builder.field(builder.use("__je"), "key")),
-                        builder.let("__ent", builder.field(builder.use("__je"), "value")),
+                        builder.let("__entry", builder.field(builder.use("__jar_entry_pair"), "key")),
+                        builder.let("__jar_entry", builder.field(builder.use("__jar_entry_pair"), "value")),
                         builder.if_only(
-                            builder.not_(hf(builder, "h_jar_skip", en)),
+                            builder.not_(host_call(builder, "host_jar_skip", zip_entry)),
                             builder.if_else(
-                                builder.call_method(names, "has", en),
+                                builder.call_method(names, "has", zip_entry),
                                 out(
-                                    builder.field(jr, "loc"),
+                                    builder.field(jar_record, "loc"),
                                     builder.concatenate(
                                         builder.string("java app: the jar entry "),
-                                        en,
+                                        zip_entry,
                                         builder.string(" is in another jar, or is a class of the application"),
                                     ),
                                 ),
                                 builder.sequence(
-                                    builder.call_method(names, "put", builder.tuple(en, en)),
+                                    builder.call_method(names, "put", builder.tuple(zip_entry, zip_entry)),
                                     builder.module_builder.try_catch_finally(
                                         builder.sequence(
                                             builder.let(
                                                 "__raw",
-                                                builder.call(zr_("entry_raw"), builder.tuple(builder.use("__jb"), ent)),
+                                                builder.call(
+                                                    zip_read_field("entry_raw"),
+                                                    builder.tuple(builder.use("__jar_bytes"), jar_entry),
+                                                ),
                                             ),
-                                            tm.push(
+                                            target_builder.push(
                                                 builder,
                                                 entries,
                                                 builder.module_builder.as_(
                                                     builder.record(
-                                                        entry("name", en),
-                                                        entry("method", builder.field(ent, "method")),
-                                                        entry("crc", builder.field(ent, "crc")),
-                                                        entry("csize", builder.field(ent, "csize")),
-                                                        entry("usize", builder.field(ent, "usize")),
+                                                        entry("name", zip_entry),
+                                                        entry("method", builder.field(jar_entry, "method")),
+                                                        entry("crc", builder.field(jar_entry, "crc")),
+                                                        entry("csize", builder.field(jar_entry, "csize")),
+                                                        entry("usize", builder.field(jar_entry, "usize")),
                                                         entry("data", builder.use("__raw")),
                                                     ),
                                                     builder.lower(builder.field(builder.use("jar"), "entry_type")),
@@ -1605,15 +1848,17 @@ def fat_jar_stmts(builder, j, jrecs, entries, apc):
                                             ),
                                         ),
                                         (
-                                            "__ze",
-                                            zr_("error", "type"),
+                                            "__zip_error",
+                                            zip_read_field("error", "type"),
                                             out(
-                                                builder.field(jr, "loc"),
+                                                builder.field(jar_record, "loc"),
                                                 builder.concatenate(
                                                     builder.string("java app: the jar entry "),
-                                                    en,
+                                                    zip_entry,
                                                     builder.string(": "),
-                                                    builder.call(zr_("error", "text"), builder.use("__ze")),
+                                                    builder.call(
+                                                        zip_read_field("error", "text"), builder.use("__zip_error")
+                                                    ),
                                                 ),
                                             ),
                                         ),
@@ -1629,35 +1874,37 @@ def fat_jar_stmts(builder, j, jrecs, entries, apc):
     ]
 
 
-def _maven_url_stmts(builder, arg, bind):
+def _maven_url_statements(builder, specification, bind):
     """Statements binding `bind` to the repo1 URL of the jar of the Maven coordinates `arg("group")`,
     `arg("artifact")`, `arg("version")` (host strings): the group's dots become path separators."""
-    byte_t = builder.module_builder.types_byte()
+    byte_type = builder.module_builder.types_byte()
     return [
-        builder.let("__gb", builder.list_new(byte_t)),
+        builder.let("__group_bytes", builder.list_new(byte_type)),
         builder.foreach(
-            _str_bytes(builder, arg("group")),
-            "__gc",
-            tm.push(
+            _string_bytes(builder, specification("group")),
+            "__group_character",
+            target_builder.push(
                 builder,
-                builder.use("__gb"),
+                builder.use("__group_bytes"),
                 builder.if_else(
                     builder.equal(
-                        builder.call_method(builder.use("__gc"), "wrap", builder.module_builder.types_int()),
+                        builder.call_method(
+                            builder.use("__group_character"), "wrap", builder.module_builder.types_int()
+                        ),
                         builder.int_of(ord(".")),
                     ),
-                    builder.call_method(builder.int_of(ord("/")), "wrap", byte_t),
-                    builder.use("__gc"),
+                    builder.call_method(builder.int_of(ord("/")), "wrap", byte_type),
+                    builder.use("__group_character"),
                 ),
             ),
         ),
         builder.let(
-            "__gp",
+            "__group_path",
             builder.match_of(
-                builder.call(builder.eval_builtin("str_from_utf8"), builder.use("__gb")),
-                "__gs",
+                builder.call(builder.eval_builtin("str_from_utf8"), builder.use("__group_bytes")),
+                "__group_string",
                 None,
-                entry("some", builder.use("__gs")),
+                entry("some", builder.use("__group_string")),
                 entry(
                     "none",
                     builder.module_builder.panic(
@@ -1669,87 +1916,91 @@ def _maven_url_stmts(builder, arg, bind):
         builder.let(
             bind,
             builder.concatenate(
-                builder.string(MAVEN_REPO),
-                builder.use("__gp"),
+                builder.string(MAVEN_REPOSITORY),
+                builder.use("__group_path"),
                 builder.string("/"),
-                arg("artifact"),
+                specification("artifact"),
                 builder.string("/"),
-                arg("version"),
+                specification("version"),
                 builder.string("/"),
-                arg("artifact"),
+                specification("artifact"),
                 builder.string("-"),
-                arg("version"),
+                specification("version"),
                 builder.string(".jar"),
             ),
         ),
     ]
 
 
-def _hex_digest_stmts(builder, hex_, bind, fail):
+def _hex_digest_statements(builder, hex_text, bind, fail):
     """Statements binding `bind` to the `list(byte)` the hex text `hex_` (a host string: 64 digits, either case)
     spells; another text leaves by `fail(message)`."""
-    byte_t = builder.module_builder.types_byte()
-    n = builder.use("__hn")
-    d = builder.use("__hd")
+    byte_type = builder.module_builder.types_byte()
+    digit_number = builder.use("__digit_number")
+    digit = builder.use("__digit")
 
-    def between(lo, hi):
-        return tm.and_bool(
+    def between(low, high):
+        return target_builder.and_bool(
             builder,
-            builder.module_builder.operator_ge(n, builder.int_of(ord(lo))),
-            builder.module_builder.operator_le(n, builder.int_of(ord(hi))),
+            builder.module_builder.operator_ge(digit_number, builder.int_of(ord(low))),
+            builder.module_builder.operator_le(digit_number, builder.int_of(ord(high))),
         )
 
     return [
-        builder.let("__hb", _str_bytes(builder, hex_)),
+        builder.let("__hex_bytes", _string_bytes(builder, hex_text)),
         builder.if_only(
-            builder.not_(builder.equal(builder.field(builder.use("__hb"), "len"), builder.int_of(64))),
+            builder.not_(builder.equal(builder.field(builder.use("__hex_bytes"), "len"), builder.int_of(64))),
             fail("java maven: sha256 must be 64 hex digits"),
         ),
-        builder.let(bind, builder.list_new(byte_t)),
-        builder.let("__hh", builder.int_of(-1)),
+        builder.let(bind, builder.list_new(byte_type)),
+        builder.let("__high_digit", builder.int_of(-1)),
         builder.foreach(
-            builder.use("__hb"),
-            "__hc",
+            builder.use("__hex_bytes"),
+            "__hex_character",
             builder.sequence(
                 builder.let(
-                    "__hn", builder.call_method(builder.use("__hc"), "wrap", builder.module_builder.types_int())
+                    "__digit_number",
+                    builder.call_method(builder.use("__hex_character"), "wrap", builder.module_builder.types_int()),
                 ),
                 builder.let(
-                    "__hd",
+                    "__digit",
                     builder.if_else(
                         between("0", "9"),
-                        builder.module_builder.operator_sub(n, builder.int_of(ord("0"))),
+                        builder.module_builder.operator_sub(digit_number, builder.int_of(ord("0"))),
                         builder.if_else(
                             between("a", "f"),
-                            builder.module_builder.operator_sub(n, builder.int_of(ord("a") - 10)),
+                            builder.module_builder.operator_sub(digit_number, builder.int_of(ord("a") - 10)),
                             builder.if_else(
                                 between("A", "F"),
-                                builder.module_builder.operator_sub(n, builder.int_of(ord("A") - 10)),
+                                builder.module_builder.operator_sub(digit_number, builder.int_of(ord("A") - 10)),
                                 builder.int_of(-1),
                             ),
                         ),
                     ),
                 ),
                 builder.if_only(
-                    builder.module_builder.operator_lt(d, builder.int_of(0)),
+                    builder.module_builder.operator_lt(digit, builder.int_of(0)),
                     fail("java maven: sha256 holds a non-hex character"),
                 ),
                 builder.if_else(
-                    builder.module_builder.operator_lt(builder.use("__hh"), builder.int_of(0)),
-                    builder.module_builder.set(builder.use("__hh"), d),
+                    builder.module_builder.operator_lt(builder.use("__high_digit"), builder.int_of(0)),
+                    builder.module_builder.set(builder.use("__high_digit"), digit),
                     builder.sequence(
-                        tm.push(
+                        target_builder.push(
                             builder,
                             builder.use(bind),
                             builder.call_method(
                                 builder.module_builder.operator_add(
-                                    builder.module_builder.operator_mul(builder.use("__hh"), builder.int_of(16)), d
+                                    builder.module_builder.operator_mul(
+                                        builder.use("__high_digit"), builder.int_of(16)
+                                    ),
+                                    digit,
                                 ),
                                 "wrap",
-                                byte_t,
+                                byte_type,
                             ),
                         ),
-                        builder.module_builder.set(builder.use("__hh"), builder.int_of(-1)),
+                        builder.module_builder.set(builder.use("__high_digit"), builder.int_of(-1)),
                     ),
                 ),
             ),
@@ -1757,49 +2008,59 @@ def _hex_digest_stmts(builder, hex_, bind, fail):
     ]
 
 
-def maven_fns(builder, x):
+def maven_functions(builder, statements):
     """`java.maven_url{group, artifact, version}` (the repo1 URL of the coordinates' jar, a constant string) and
     `java.maven{group, artifact, version, sha256}` (the `source.remote.http` spec of that URL with the hex digest, for
     `open`)."""
-    arg = lambda f: builder.field(builder.use("df"), f)  # noqa: E731
-    coords = [("group", "string"), ("artifact", "string"), ("version", "string")]
 
-    def define(kind, fields, *stmts):
-        tm.const_function(
+    def specification_field(field_name):
+        return builder.field(builder.use("definition"), field_name)
+
+    coordinates = [("group", "string"), ("artifact", "string"), ("version", "string")]
+
+    def define(kind, fields, *body_statements):
+        target_builder.const_function(
             builder,
-            x,
-            kind + "_b",
+            statements,
+            kind + "_definition",
             TARGET + "." + kind,
             body(
                 builder,
-                *tm.const_argument(
-                    builder, "java " + kind, argument(builder, "argument"), ("record", coords + fields), "df"
+                *target_builder.const_argument(
+                    builder,
+                    "java " + kind,
+                    argument(builder, "argument"),
+                    ("record", coordinates + fields),
+                    "definition",
                 ),
-                *stmts,
+                *body_statements,
             ),
         )
 
     define(
         "maven_url",
         [],
-        *_maven_url_stmts(builder, arg, "__url"),
-        return_method(builder, tm.ok_code_value(builder, staged_const(builder, builder.lower(builder.use("__url"))))),
+        *_maven_url_statements(builder, specification_field, "__url"),
+        return_method(
+            builder,
+            target_builder.ok_code_value(builder, staged_constant(builder, builder.lower(builder.use("__url")))),
+        ),
     )
     define(
         "maven",
         [("sha256", "string")],
-        *_maven_url_stmts(builder, arg, "__url"),
-        *_hex_digest_stmts(
+        *_maven_url_statements(builder, specification_field, "__url"),
+        *_hex_digest_statements(
             builder,
-            arg("sha256"),
+            specification_field("sha256"),
             "__digest",
-            lambda msg: return_method(builder, error_code_value(builder, loc(builder), msg)),
+            lambda message: return_method(builder, error_code_value(builder, loc(builder), message)),
         ),
         return_method(
             builder,
-            tm.ok_code_value(
+            target_builder.ok_code_value(
                 builder,
-                staged_const(
+                staged_constant(
                     builder,
                     builder.call(
                         builder.module_builder.builtin("source", "remote", "http"),
@@ -1817,43 +2078,43 @@ def maven_fns(builder, x):
     )
 
 
-def jar_fns(builder, x, j):
+def jar_functions(builder, statements, shorthands):
     """`java.jar{bytes}`: the jar over the archive's bytes (its directory read; a malformed archive throws zip_read's
     error) as the constant of its own type (`_self_value`; the call's block lowered, the constant is the block's
     value: an `eval.value` lifts as itself), whose fields are its class views (`jar_views`); and `maven_fns` (together
     JAR_KINDS)."""
-    tm.set_function(
+    target_builder.set_function(
         builder,
-        x,
+        statements,
         TARGET,
         "jar",
-        builder.record(entry("bytes", j.bytes)),
+        builder.record(entry("bytes", shorthands.bytes)),
         builder.module_builder.eval_value(),
         builder.sequence(
             builder.let(
-                "__j",
+                "__jar",
                 construct(
                     builder,
-                    "vt_jar",
-                    entry("id", tm.fresh_unique(builder)),
+                    "type_jar",
+                    entry("id", target_builder.fresh_unique(builder)),
                     entry("bytes", argument(builder, "bytes")),
                     entry(
                         "entries",
                         builder.call(
-                            builder.lower(builder.field(builder.use("zr"), "entries")), argument(builder, "bytes")
+                            builder.lower(builder.field(builder.use("zip_read"), "entries")), argument(builder, "bytes")
                         ),
                     ),
                     entry("classes", builder.map_new(string_type(builder), eval_type(builder))),
-                    entry("views", builder.map_new(string_type(builder), view_t(builder))),
+                    entry("views", builder.map_new(string_type(builder), view_type(builder))),
                     entry("supers", builder.map_new(string_type(builder), string_type(builder))),
                     entry("parents", builder.map_new(string_type(builder), builder.list_type(string_type(builder)))),
-                    entry("members", builder.map_new(string_type(builder), jmembers_t(builder))),
+                    entry("members", builder.map_new(string_type(builder), jar_members_type(builder))),
                     entry("pending", builder.list_new(string_type(builder))),
-                    entry("unit", builder.option_none(lowered_object_type(builder, "vunit"))),
+                    entry("unit", builder.option_none(lowered_object_type(builder, "java_unit"))),
                 ),
             ),
-            builder.return_(_self_value(builder, builder.use("__j"))),
+            builder.return_(_self_value(builder, builder.use("__jar"))),
         ),
-        exception_type=builder.field(builder.use("zr"), "error", "type"),
+        exception_type=builder.field(builder.use("zip_read"), "error", "type"),
     )
-    maven_fns(builder, x)
+    maven_functions(builder, statements)

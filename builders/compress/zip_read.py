@@ -43,7 +43,7 @@ def module(builder):
     top = [
         builder.let("inf", builder.import_local("inf", inflate.FILE)),
         builder.let("crc", builder.import_local("crc", crc32.FILE)),
-        builder.let("d", builder.define()),
+        builder.let("definer", builder.define()),
         builder.option_type_let(),
     ]
     L = Library(builder, QUAL, "zip_read")
@@ -73,7 +73,7 @@ def module(builder):
     for name in FUNCTIONS:
         L.declare(top, name)
     _functions(builder, L, top, ui)
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     top.append(
         builder.return_(
             builder.record(

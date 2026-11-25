@@ -13,13 +13,13 @@ java_jar_app_test.atz (`app`): one line printed, the app built for tests/jvm/jav
 the fat jar (the fixture's resources, no directories, one manifest) and runs it. java_jar_fail_overload.atz
 (`overload`): a plain-name lookup of an overloaded method, a compile error (tests/jvm/java_jar_fail_overload.att).
 java_jar_fail_protected.atz (`protected`): a protected method of the fixture reached by its qualified key, a compile
-error: only public members are imported (tests/jvm/java_jar_fail_protected.att). java_jar_fail_dup.atz (`dup`): the
-fixture imported as two jar values, both reached, so the app has every path twice: a compile error
-(tests/jvm/java_jar_fail_dup.att)."""
+error: only public members are imported (tests/jvm/java_jar_fail_protected.att). java_jar_fail_duplicate.atz
+(`duplicate`): the fixture imported as two jar values, both reached, so the app has every path twice: a compile error
+(tests/jvm/java_jar_fail_duplicate.att)."""
 
 import pathlib
 
-from .. import target_builder as tm
+from .. import target_builder
 from ..compress.test_util import hex_bytes
 from ..source_builder import entry
 from . import java
@@ -29,52 +29,57 @@ RUN = "run"
 APP = "app"
 OVERLOAD = "overload"
 PROTECTED = "protected"
-DUP = "dup"
-COORDS = [entry("group", "org.example.lib"), entry("artifact", "thing"), entry("version", "1.2.3")]
+DUPLICATE = "duplicate"
+COORDINATES = [entry("group", "org.example.lib"), entry("artifact", "thing"), entry("version", "1.2.3")]
 DIGEST = "00112233445566778899aabbccddeeffAABBCCDDEEFF00112233445566778899"
 MAVEN_URL = "https://repo1.maven.org/maven2/org/example/lib/thing/1.2.3/thing-1.2.3.jar"
 
 
 def module(builder, kind):
-    jv = lambda *fs: builder.field(builder.use("java"), *fs)  # noqa: E731
-    lo = lambda *fs: builder.lower(builder.field(builder.use("java"), *fs))  # noqa: E731
+    def java_field(*path):
+        return builder.field(builder.use("java"), *path)
 
-    def fn_t(params, ret):
-        return builder.call(jv("fn"), builder.record(entry("parameters", builder.tuple(*params)), entry("ret", ret)))
+    def java_lowered(*path):
+        return builder.lower(builder.field(builder.use("java"), *path))
 
-    def i(n):
-        return builder.module_builder.as_(builder.number(n), lo("int"))
+    def function_type(parameters, return_type):
+        return builder.call(
+            java_field("fn"), builder.record(entry("parameters", builder.tuple(*parameters)), entry("ret", return_type))
+        )
 
-    def s(text):
-        return builder.module_builder.as_(builder.string(text), lo("string"))
+    def int_of(number):
+        return builder.module_builder.as_(builder.number(number), java_lowered("int"))
 
-    def cls(name):
-        return builder.field(builder.use("deps"), name, "type")
+    def string_of(text):
+        return builder.module_builder.as_(builder.string(text), java_lowered("string"))
 
-    def new(name, desc):
-        return builder.field(builder.use("deps"), name, "new", desc)
+    def class_type(name):
+        return builder.field(builder.use("dependencies"), name, "type")
 
-    def static(name, key, deps="deps"):
-        return builder.field(builder.use(deps), name, "static", key)
+    def new(name, descriptor):
+        return builder.field(builder.use("dependencies"), name, "new", descriptor)
+
+    def static(name, key, dependencies="dependencies"):
+        return builder.field(builder.use(dependencies), name, "static", key)
 
     def jar_value():
         return builder.lower(
             builder.sequence(
-                builder.let("jh", builder.import_local("jh", java.FILE)),
+                builder.let("java", builder.import_local("java", java.FILE)),
                 builder.return_(
                     builder.module_builder.try_catch_finally(
                         builder.call(
-                            builder.field(builder.use("jh"), "jar"),
+                            builder.field(builder.use("java"), "jar"),
                             builder.record(entry("bytes", hex_bytes(builder, JAR.read_bytes()))),
                         ),
                         (
-                            "__je",
-                            builder.field(builder.use("jh"), "jar_error"),
+                            "__jar_error",
+                            builder.field(builder.use("java"), "jar_error"),
                             builder.module_builder.panic(
                                 builder.concatenate(
                                     builder.string("jar: "),
                                     builder.call(
-                                        builder.field(builder.use("jh"), "jar_error_text"), builder.use("__je")
+                                        builder.field(builder.use("java"), "jar_error_text"), builder.use("__jar_error")
                                     ),
                                 )
                             ),
@@ -86,24 +91,26 @@ def module(builder, kind):
         )
 
     def coords(*fields):
-        return builder.record(*[entry(k, builder.string(v)) for k, v in COORDS], *fields)
+        return builder.record(*[entry(key, builder.string(value)) for key, value in COORDINATES], *fields)
 
     top = [
         builder.let("java", builder.import_local("java", java.FILE)),
-        builder.let("m", builder.call(jv("new"), builder.tuple())),
+        builder.let("java_module", builder.call(java_field("new"), builder.tuple())),
         builder.let(
-            "out_t",
-            builder.call(jv("host_class"), builder.record(entry("name", builder.string("java/io/PrintStream")))),
+            "print_stream_type",
+            builder.call(
+                java_field("host_class"), builder.record(entry("name", builder.string("java/io/PrintStream")))
+            ),
         ),
         builder.call(
-            jv("members"),
+            java_field("members"),
             builder.record(
-                entry("object", builder.use("out_t")),
+                entry("object", builder.use("print_stream_type")),
                 entry(
                     "methods",
                     builder.record(
-                        entry("println", fn_t([jv("int")], jv("void"))),
-                        entry("print", fn_t([jv("string")], jv("void"))),
+                        entry("println", function_type([java_field("int")], java_field("void"))),
+                        entry("print", function_type([java_field("string")], java_field("void"))),
                     ),
                 ),
                 entry("fields", builder.record()),
@@ -112,110 +119,121 @@ def module(builder, kind):
         builder.let(
             "out",
             builder.call(
-                jv("static_field"),
+                java_field("static_field"),
                 builder.record(
                     entry("owner", builder.string("java/lang/System")),
                     entry("name", builder.string("out")),
-                    entry("ty", builder.use("out_t")),
+                    entry("ty", builder.use("print_stream_type")),
                 ),
             ),
         ),
         # the jar value is a constant of its own type: the host function runs in a lowered block (with its own import
         # of the target); a malformed archive would panic with its error text; its fields are the class views
-        builder.let("deps", jar_value()),
-        builder.let("base_t", cls("fix/Base")),
+        builder.let("dependencies", jar_value()),
+        builder.let("base_type", class_type("fix/Base")),
         builder.let("new_base", new("fix/Base", "(I)V")),
         builder.let("twice", static("fix/Base", "twice")),
         builder.let("make", static("fix/Base", "make")),
         builder.let("total", static("fix/Base", "TOTAL")),
         builder.let("name", static("fix/Base", "NAME")),
-        builder.let("greeter_t", cls("fix/Greeter")),
-        builder.let("sub_t", cls("fix/Sub")),
+        builder.let("greeter_type", class_type("fix/Greeter")),
+        builder.let("sub_type", class_type("fix/Sub")),
         builder.let("new_sub", new("fix/Sub", "(I)V")),
-        builder.let("exc_t", cls("fix/FixException")),
+        builder.let("fix_exception_type", class_type("fix/FixException")),
         builder.let("greeter_of", static("fix/Greeter", "of")),
         builder.let("version", static("fix/Greeter", "VERSION")),
         builder.let(
-            "list_t",
-            builder.call(jv("host_interface"), builder.record(entry("name", builder.string("java/util/List")))),
+            "list_type",
+            builder.call(java_field("host_interface"), builder.record(entry("name", builder.string("java/util/List")))),
         ),
         builder.call(
-            jv("members"),
+            java_field("members"),
             builder.record(
-                entry("object", builder.use("list_t")),
-                entry("methods", builder.record(entry("size", fn_t([], jv("int"))))),
+                entry("object", builder.use("list_type")),
+                entry("methods", builder.record(entry("size", function_type([], java_field("int"))))),
                 entry("fields", builder.record()),
             ),
         ),
         builder.let(
             "list_of",
             builder.call(
-                jv("static_iface_fn"),
+                java_field("static_iface_fn"),
                 builder.record(
                     entry("owner", builder.string("java/util/List")),
                     entry("name", builder.string("of")),
-                    entry("ty", fn_t([], builder.use("list_t"))),
+                    entry("ty", function_type([], builder.use("list_type"))),
                 ),
             ),
         ),
-        builder.let("to_greeter", builder.call(jv("cast"), builder.record(entry("ty", builder.use("greeter_t"))))),
-        builder.let("to_base", builder.call(jv("cast"), builder.record(entry("ty", builder.use("base_t"))))),
-        builder.let("is_sub", builder.call(jv("is"), builder.record(entry("ty", builder.use("sub_t"))))),
-        builder.let("url", builder.call(jv("maven_url"), coords())),
-        builder.let("spec", builder.call(jv("maven"), coords(entry("sha256", builder.string(DIGEST))))),
+        builder.let(
+            "to_greeter", builder.call(java_field("cast"), builder.record(entry("ty", builder.use("greeter_type"))))
+        ),
+        builder.let("to_base", builder.call(java_field("cast"), builder.record(entry("ty", builder.use("base_type"))))),
+        builder.let(
+            "is_subclass", builder.call(java_field("is"), builder.record(entry("ty", builder.use("sub_type"))))
+        ),
+        builder.let("url", builder.call(java_field("maven_url"), coords())),
+        builder.let("spec", builder.call(java_field("maven"), coords(entry("sha256", builder.string(DIGEST))))),
     ]
-    if kind == DUP:
-        top.append(builder.let("deps2", jar_value()))
-        top.append(builder.let("twice2", static("fix/Base", "twice", "deps2")))
-    o = builder.use("o")
+    if kind == DUPLICATE:
+        top.append(builder.let("duplicate_dependencies", jar_value()))
+        top.append(builder.let("duplicate_twice", static("fix/Base", "twice", "duplicate_dependencies")))
+    output = builder.use("output")
 
-    def println(v):
-        return builder.call_method(o, "println", v)
+    def println(value):
+        return builder.call_method(output, "println", value)
 
-    def print_line(v):
-        return builder.call_method(o, "print", builder.module_builder.operator_add(v, s("\n")))
+    def print_line(value):
+        return builder.call_method(output, "print", builder.module_builder.operator_add(value, string_of("\n")))
 
-    def flag(b):
-        return println(builder.if_else(b, i(1), i(0)))
+    def flag(condition):
+        return println(builder.if_else(condition, int_of(1), int_of(0)))
 
-    b = builder.use("b")
+    base = builder.use("base")
     if kind == RUN:
         body = [
-            builder.let("o", builder.lower(builder.use("out"))),
-            println(builder.call(builder.lower(builder.use("twice")), i(21))),
-            builder.let("b", builder.call(builder.lower(builder.use("new_base")), i(5))),
-            println(builder.call_method(b, "add(I)I", i(3))),
-            println(builder.call_method(b, "add(II)I", builder.tuple(i(1), i(2)))),
-            println(builder.field(b, "count")),
+            builder.let("output", builder.lower(builder.use("out"))),
+            println(builder.call(builder.lower(builder.use("twice")), int_of(21))),
+            builder.let("base", builder.call(builder.lower(builder.use("new_base")), int_of(5))),
+            println(builder.call_method(base, "add(I)I", int_of(3))),
+            println(builder.call_method(base, "add(II)I", builder.tuple(int_of(1), int_of(2)))),
+            println(builder.field(base, "count")),
             println(builder.lower(builder.use("total"))),
             print_line(builder.lower(builder.use("name"))),
-            print_line(builder.call_method(b, "greet", s("z"))),
+            print_line(builder.call_method(base, "greet", string_of("z"))),
             builder.let(
-                "g",
+                "greeter",
                 builder.call(
-                    builder.lower(builder.use("to_greeter")), builder.call(builder.lower(builder.use("make")), i(1))
+                    builder.lower(builder.use("to_greeter")),
+                    builder.call(builder.lower(builder.use("make")), int_of(1)),
                 ),
             ),
-            print_line(builder.call_method(builder.use("g"), "greet", s("x"))),
-            builder.let("b2", builder.call(builder.lower(builder.use("make")), i(2))),
-            print_line(builder.call_method(builder.use("b2"), "greet", s("y"))),
-            flag(builder.call(builder.lower(builder.use("is_sub")), builder.use("b2"))),
-            builder.let("sb", builder.call(builder.lower(builder.use("new_sub")), i(3))),
-            print_line(builder.call_method(builder.use("sb"), "greet", s("q"))),
+            print_line(builder.call_method(builder.use("greeter"), "greet", string_of("x"))),
+            builder.let("second_base", builder.call(builder.lower(builder.use("make")), int_of(2))),
+            print_line(builder.call_method(builder.use("second_base"), "greet", string_of("y"))),
+            flag(builder.call(builder.lower(builder.use("is_subclass")), builder.use("second_base"))),
+            builder.let("sub", builder.call(builder.lower(builder.use("new_sub")), int_of(3))),
+            print_line(builder.call_method(builder.use("sub"), "greet", string_of("q"))),
             println(
                 builder.call_method(
-                    builder.call(builder.lower(builder.use("to_base")), builder.use("sb")), "add(I)I", i(4)
+                    builder.call(builder.lower(builder.use("to_base")), builder.use("sub")), "add(I)I", int_of(4)
                 )
             ),
-            println(builder.call_method(builder.use("sb"), "add(II)I", builder.tuple(i(1), i(1)))),
-            println(builder.field(builder.use("sb"), "count")),
+            println(builder.call_method(builder.use("sub"), "add(II)I", builder.tuple(int_of(1), int_of(1)))),
+            println(builder.field(builder.use("sub"), "count")),
             builder.module_builder.try_catch_finally(
-                builder.call_method(b, "fail", i(1)),
-                ("ex", builder.lower(builder.use("exc_t")), println(builder.field(builder.use("ex"), "code"))),
+                builder.call_method(base, "fail", int_of(1)),
+                (
+                    "exception",
+                    builder.lower(builder.use("fix_exception_type")),
+                    println(builder.field(builder.use("exception"), "code")),
+                ),
                 None,
             ),
             print_line(
-                builder.call_method(builder.call(builder.lower(builder.use("greeter_of")), s("hey ")), "greet", s("w"))
+                builder.call_method(
+                    builder.call(builder.lower(builder.use("greeter_of")), string_of("hey ")), "greet", string_of("w")
+                )
             ),
             println(builder.lower(builder.use("version"))),
             println(
@@ -223,36 +241,44 @@ def module(builder, kind):
                     builder.call(builder.lower(builder.use("list_of")), builder.tuple()), "size", builder.tuple()
                 )
             ),
-            print_line(builder.module_builder.as_(builder.lower(builder.use("url")), lo("string"))),
+            print_line(builder.module_builder.as_(builder.lower(builder.use("url")), java_lowered("string"))),
         ]
     elif kind == APP:
         body = [
-            builder.let("o", builder.lower(builder.use("out"))),
+            builder.let("output", builder.lower(builder.use("out"))),
             print_line(
-                builder.call_method(builder.call(builder.lower(builder.use("new_base")), i(5)), "greet", s("jar"))
+                builder.call_method(
+                    builder.call(builder.lower(builder.use("new_base")), int_of(5)), "greet", string_of("jar")
+                )
             ),
         ]
-    elif kind == DUP:
+    elif kind == DUPLICATE:
         body = [
-            builder.let("o", builder.lower(builder.use("out"))),
-            println(builder.call(builder.lower(builder.use("twice")), i(1))),
-            println(builder.call(builder.lower(builder.use("twice2")), i(2))),
+            builder.let("output", builder.lower(builder.use("out"))),
+            println(builder.call(builder.lower(builder.use("twice")), int_of(1))),
+            println(builder.call(builder.lower(builder.use("duplicate_twice")), int_of(2))),
         ]
     elif kind == PROTECTED:
         body = [
-            builder.let("o", builder.lower(builder.use("out"))),
-            builder.let("b", builder.call(builder.lower(builder.use("new_base")), i(5))),
-            println(builder.call_method(b, "protectedTwice()I", builder.tuple())),
+            builder.let("output", builder.lower(builder.use("out"))),
+            builder.let("base", builder.call(builder.lower(builder.use("new_base")), int_of(5))),
+            println(builder.call_method(base, "protectedTwice()I", builder.tuple())),
         ]
     else:
         assert kind == OVERLOAD
         body = [
-            builder.let("o", builder.lower(builder.use("out"))),
-            builder.let("b", builder.call(builder.lower(builder.use("new_base")), i(5))),
-            println(builder.call_method(b, "add", i(3))),
+            builder.let("output", builder.lower(builder.use("out"))),
+            builder.let("base", builder.call(builder.lower(builder.use("new_base")), int_of(5))),
+            println(builder.call_method(base, "add", int_of(3))),
         ]
     top.append(
-        tm.module_must(builder, builder.call_method(builder.use("m"), "run", builder.stage(builder.sequence(*body))))
+        target_builder.module_must(
+            builder, builder.call_method(builder.use("java_module"), "run", builder.stage(builder.sequence(*body)))
+        )
     )
-    top.append(builder.return_(tm.module_must(builder, builder.call_method(builder.use("m"), "app", builder.tuple()))))
+    top.append(
+        builder.return_(
+            target_builder.module_must(builder, builder.call_method(builder.use("java_module"), "app", builder.tuple()))
+        )
+    )
     return top

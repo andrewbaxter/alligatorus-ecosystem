@@ -123,7 +123,7 @@ def _state(builder, L, top):
     inner = lambda *xs: builder.field(builder.use("inner"), *xs)  # noqa: E731
     input_, pos, bitbuf, bitcnt, out = inner("input"), inner("pos"), inner("bitbuf"), inner("bitcnt"), inner("out")
     fail = lambda kind, **fields: errors.throw(builder, L, kind, pos, **fields)  # noqa: E731
-    top.append(builder.let("state", builder.define_object(builder.use("d"), QUAL + ".state")))
+    top.append(builder.let("state", builder.define_object(builder.use("definer"), QUAL + ".state")))
     top.append(
         builder.object_implementation(
             builder.use("state"),
@@ -640,7 +640,7 @@ def _functions(builder, L, top):
 
 
 def module(builder):
-    top = [builder.let("d", builder.define()), builder.option_type_let()]
+    top = [builder.let("definer", builder.define()), builder.option_type_let()]
     L = Library(builder, QUAL, "inflate")
     _records(builder, L, top)
     _tables(builder, L, top)
@@ -648,7 +648,7 @@ def module(builder):
     for name in FUNCTIONS:
         L.declare(top, name)
     _functions(builder, L, top)
-    top.append(builder.finish(builder.use("d")))
+    top.append(builder.finish(builder.use("definer")))
     top.append(
         builder.return_(
             builder.record(

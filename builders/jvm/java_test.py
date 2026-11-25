@@ -7,176 +7,202 @@ as `==`, a field assigned and re-read), a declared exception thrown with a paylo
 a tagged union matched through its variants, an implementation method over `inner` and a parameter; each result
 printed through `System.out`; the module's app is the jar (tests/jvm/java_test.att runs it)."""
 
-from .. import target_builder as tm
+from .. import target_builder
 from ..source_builder import entry
 from . import java
 
 
 def module(builder):
-    jv = lambda *fs: builder.field(builder.use("java"), *fs)  # noqa: E731
-    lo = lambda *fs: builder.lower(builder.field(builder.use("java"), *fs))  # noqa: E731
+    def java_field(*path):
+        return builder.field(builder.use("java"), *path)
 
-    def fn_t(params, ret, **throws):
+    def java_lowered(*path):
+        return builder.lower(builder.field(builder.use("java"), *path))
+
+    def function_type(parameters, return_type, **throws):
         """`java.fn{params, ret}`, or `java.fn_throws{params, ret, throws}` with a `throws=` type."""
-        fields = [entry("parameters", builder.tuple(*params)), entry("ret", ret)] + [
-            entry(k, v) for k, v in throws.items()
+        fields = [entry("parameters", builder.tuple(*parameters)), entry("ret", return_type)] + [
+            entry(key, value) for key, value in throws.items()
         ]
-        return builder.call(jv("fn_throws" if throws else "fn"), builder.record(*fields))
+        return builder.call(java_field("fn_throws" if throws else "fn"), builder.record(*fields))
 
     def host(name, kind="host_class"):
-        return builder.call(jv(kind), builder.record(entry("name", builder.string(name))))
+        return builder.call(java_field(kind), builder.record(entry("name", builder.string(name))))
 
-    def members(obj, methods, fields=()):
+    def members(object_, methods, fields=()):
         return builder.call(
-            jv("members"),
+            java_field("members"),
             builder.record(
-                entry("object", obj),
-                entry("methods", builder.record(*[entry(n, t_) for n, t_ in methods])),
-                entry("fields", builder.record(*[entry(n, t_) for n, t_ in fields])),
+                entry("object", object_),
+                entry("methods", builder.record(*[entry(name, type_) for name, type_ in methods])),
+                entry("fields", builder.record(*[entry(name, type_) for name, type_ in fields])),
             ),
         )
 
-    def typed(v, ty):
-        return builder.module_builder.as_(v, builder.lower(ty))
+    def typed(value, type_):
+        return builder.module_builder.as_(value, builder.lower(type_))
 
-    def i(n):
-        return builder.module_builder.as_(builder.number(n), lo("int"))
+    def int_of(number):
+        return builder.module_builder.as_(builder.number(number), java_lowered("int"))
 
-    def func(name, params, ty, body):
+    def function_declaration(name, parameters, type_, body):
         return [
             builder.let(
                 name,
                 builder.call(
-                    jv("func_declare"),
+                    java_field("func_declare"),
                     builder.record(
                         entry("name", builder.string(name)),
-                        entry("parameters", builder.tuple(*params)),
-                        entry("ty", ty),
+                        entry("parameters", builder.tuple(*parameters)),
+                        entry("type", type_),
                     ),
                 ),
             ),
             builder.let(
                 name,
                 builder.call(
-                    jv("func_impl"), builder.record(entry("dep", builder.use(name)), entry("body", builder.stage(body)))
+                    java_field("func_impl"),
+                    builder.record(entry("dep", builder.use(name)), entry("body", builder.stage(body))),
                 ),
             ),
         ]
 
     top = [
         builder.let("java", builder.import_local("java", java.FILE)),
-        builder.let("m", builder.call(jv("new"), builder.tuple())),
-        builder.let("out_t", host("java/io/PrintStream")),
+        builder.let("java_module", builder.call(java_field("new"), builder.tuple())),
+        builder.let("print_stream_type", host("java/io/PrintStream")),
         members(
-            builder.use("out_t"),
-            [("println", fn_t([jv("int")], jv("void"))), ("print", fn_t([jv("string")], jv("void")))],
+            builder.use("print_stream_type"),
+            [
+                ("println", function_type([java_field("int")], java_field("void"))),
+                ("print", function_type([java_field("string")], java_field("void"))),
+            ],
         ),
         builder.let(
             "out",
             builder.call(
-                jv("static_field"),
+                java_field("static_field"),
                 builder.record(
                     entry("owner", builder.string("java/lang/System")),
                     entry("name", builder.string("out")),
-                    entry("ty", builder.use("out_t")),
+                    entry("ty", builder.use("print_stream_type")),
                 ),
             ),
         ),
-        builder.let("nfe_t", host("java/lang/NumberFormatException")),
-        builder.let("obj_t", host("java/lang/Object")),
-        members(builder.use("obj_t"), [("toString", fn_t([], jv("string")))]),
-        builder.let("jstr_t", host("java/lang/String")),
-        members(builder.use("jstr_t"), [("endsWith", fn_t([jv("string")], jv("bool")))]),
-        builder.let("to_jstr", builder.call(jv("cast"), builder.record(entry("ty", builder.use("jstr_t"))))),
+        builder.let("number_format_exception_type", host("java/lang/NumberFormatException")),
+        builder.let("object_type", host("java/lang/Object")),
+        members(builder.use("object_type"), [("toString", function_type([], java_field("string")))]),
+        builder.let("java_string_type", host("java/lang/String")),
+        members(
+            builder.use("java_string_type"), [("endsWith", function_type([java_field("string")], java_field("bool")))]
+        ),
+        builder.let(
+            "to_jstr", builder.call(java_field("cast"), builder.record(entry("ty", builder.use("java_string_type"))))
+        ),
         # a record, an exception, a host interface over a host constructor, host instance fields, a union, an impl
         builder.let(
-            "point_type", builder.call(jv("record_declare"), builder.record(entry("name", builder.string("Pt"))))
+            "record_point_type",
+            builder.call(java_field("record_declare"), builder.record(entry("name", builder.string("Pt")))),
         ),
         builder.call(
-            jv("record_implementation"),
+            java_field("record_implementation"),
             builder.record(
-                entry("rec", builder.use("point_type")),
-                entry("fields", builder.record(entry("x", jv("int")), entry("y", jv("int")))),
+                entry("rec", builder.use("record_point_type")),
+                entry("fields", builder.record(entry("x", java_field("int")), entry("y", java_field("int")))),
             ),
         ),
         builder.let(
-            "err_t", builder.call(jv("exception_declare"), builder.record(entry("name", builder.string("MyErr"))))
+            "my_error_type",
+            builder.call(java_field("exception_declare"), builder.record(entry("name", builder.string("MyErr")))),
         ),
         builder.call(
-            jv("exception_impl"),
+            java_field("exception_implementation"),
             builder.record(
-                entry("exc", builder.use("err_t")), entry("fields", builder.record(entry("code", jv("int"))))
+                entry("exc", builder.use("my_error_type")),
+                entry("fields", builder.record(entry("code", java_field("int")))),
             ),
         ),
-        builder.let("list_t", host("java/util/List", "host_interface")),
+        builder.let("list_type", host("java/util/List", "host_interface")),
         members(
-            builder.use("list_t"), [("add", fn_t([builder.use("obj_t")], jv("bool"))), ("size", fn_t([], jv("int")))]
+            builder.use("list_type"),
+            [
+                ("add", function_type([builder.use("object_type")], java_field("bool"))),
+                ("size", function_type([], java_field("int"))),
+            ],
         ),
-        builder.let("alist_t", host("java/util/ArrayList")),
+        builder.let("array_list_type", host("java/util/ArrayList")),
         builder.let(
-            "new_alist",
+            "new_array_list",
             builder.call(
-                jv("host_new"),
-                builder.record(entry("cls", builder.use("alist_t")), entry("parameters", builder.tuple())),
+                java_field("host_new"),
+                builder.record(entry("class", builder.use("array_list_type")), entry("parameters", builder.tuple())),
             ),
         ),
-        builder.let("to_list", builder.call(jv("cast"), builder.record(entry("ty", builder.use("list_t"))))),
+        builder.let("to_list", builder.call(java_field("cast"), builder.record(entry("ty", builder.use("list_type"))))),
         builder.let("point_type", host("java/awt/Point")),
-        members(builder.use("point_type"), [], [("x", jv("int")), ("y", jv("int"))]),
+        members(builder.use("point_type"), [], [("x", java_field("int")), ("y", java_field("int"))]),
         builder.let(
             "new_point",
             builder.call(
-                jv("host_new"),
+                java_field("host_new"),
                 builder.record(
-                    entry("cls", builder.use("point_type")), entry("parameters", builder.tuple(jv("int"), jv("int")))
+                    entry("class", builder.use("point_type")),
+                    entry("parameters", builder.tuple(java_field("int"), java_field("int"))),
                 ),
             ),
         ),
         builder.let(
-            "shape_t", builder.call(jv("tagged_declare"), builder.record(entry("name", builder.string("Shape"))))
+            "shape_type",
+            builder.call(java_field("tagged_declare"), builder.record(entry("name", builder.string("Shape")))),
         ),
         builder.call(
-            jv("tagged_impl"),
+            java_field("tagged_impl"),
             builder.record(
-                entry("ty", builder.use("shape_t")),
-                entry("variants", builder.record(entry("circle", jv("int")), entry("empty", jv("unit")))),
+                entry("ty", builder.use("shape_type")),
+                entry(
+                    "variants", builder.record(entry("circle", java_field("int")), entry("empty", java_field("unit")))
+                ),
             ),
         ),
         builder.let(
             "circle",
             builder.call(
-                jv("variant"),
-                builder.record(entry("ty", builder.use("shape_t")), entry("key", builder.string("circle"))),
+                java_field("variant"),
+                builder.record(entry("ty", builder.use("shape_type")), entry("key", builder.string("circle"))),
             ),
         ),
         builder.let(
             "empty",
             builder.call(
-                jv("variant"),
-                builder.record(entry("ty", builder.use("shape_t")), entry("key", builder.string("empty"))),
+                java_field("variant"),
+                builder.record(entry("ty", builder.use("shape_type")), entry("key", builder.string("empty"))),
             ),
         ),
-        builder.let("counter_t", builder.call(jv("object"), builder.record(entry("name", builder.string("Counter"))))),
-        members(builder.use("counter_t"), [("add", fn_t([jv("int")], jv("int")))]),
         builder.let(
-            "counter_impl",
+            "counter_type", builder.call(java_field("object"), builder.record(entry("name", builder.string("Counter"))))
+        ),
+        members(builder.use("counter_type"), [("add", function_type([java_field("int")], java_field("int")))]),
+        builder.let(
+            "counter_implementation",
             builder.call(
-                jv("impl"),
+                java_field("impl"),
                 builder.record(
                     entry("name", builder.string("CounterImpl")),
-                    entry("object", builder.use("counter_t")),
-                    entry("inner", jv("int")),
+                    entry("object", builder.use("counter_type")),
+                    entry("inner", java_field("int")),
                     entry(
                         "methods",
                         builder.record(
                             entry(
                                 "add",
                                 builder.record(
-                                    entry("parameters", builder.tuple(builder.string("k"))),
+                                    entry("parameters", builder.tuple(builder.string("amount"))),
                                     entry(
                                         "body",
                                         builder.stage(
-                                            builder.module_builder.operator_add(builder.use("inner"), builder.use("k"))
+                                            builder.module_builder.operator_add(
+                                                builder.use("inner"), builder.use("amount")
+                                            )
                                         ),
                                     ),
                                 ),
@@ -188,122 +214,150 @@ def module(builder):
         ),
         builder.let(
             "new_counter",
-            builder.call(jv("implementation_new"), builder.record(entry("ty", builder.use("counter_impl")))),
+            builder.call(
+                java_field("implementation_new"), builder.record(entry("ty", builder.use("counter_implementation")))
+            ),
         ),
         builder.let(
             "parse_int",
             builder.call(
-                jv("static_fn"),
+                java_field("static_fn"),
                 builder.record(
                     entry("owner", builder.string("java/lang/Integer")),
                     entry("name", builder.string("parseInt")),
-                    entry("ty", fn_t([jv("string")], jv("int"), throws=builder.use("nfe_t"))),
+                    entry(
+                        "ty",
+                        function_type(
+                            [java_field("string")],
+                            java_field("int"),
+                            throws=builder.use("number_format_exception_type"),
+                        ),
+                    ),
                 ),
             ),
         ),
-        builder.let("arr_new", builder.call(jv("array_new"), builder.record(entry("element", jv("int"))))),
-        builder.let("to_obj", builder.call(jv("cast"), builder.record(entry("ty", builder.use("obj_t"))))),
-        builder.let("to_str", builder.call(jv("cast"), builder.record(entry("ty", jv("string"))))),
-        builder.let("is_str", builder.call(jv("is"), builder.record(entry("ty", jv("string"))))),
-        # fact(n): n <= 1 ? 1 : n * fact(n - 1)
-        *func(
-            "fact",
-            [builder.string("n")],
-            fn_t([jv("int")], jv("int")),
+        builder.let(
+            "int_array_new", builder.call(java_field("array_new"), builder.record(entry("element", java_field("int"))))
+        ),
+        builder.let(
+            "to_object", builder.call(java_field("cast"), builder.record(entry("ty", builder.use("object_type"))))
+        ),
+        builder.let("to_string", builder.call(java_field("cast"), builder.record(entry("ty", java_field("string"))))),
+        builder.let("is_string", builder.call(java_field("is"), builder.record(entry("ty", java_field("string"))))),
+        # factorial(number): number <= 1 ? 1 : number * factorial(number - 1)
+        *function_declaration(
+            "factorial",
+            [builder.string("number")],
+            function_type([java_field("int")], java_field("int")),
             builder.sequence(
                 builder.return_(
                     builder.if_else(
-                        builder.module_builder.operator_le(builder.use("n"), i(1)),
-                        i(1),
+                        builder.module_builder.operator_le(builder.use("number"), int_of(1)),
+                        int_of(1),
                         builder.module_builder.operator_mul(
-                            builder.use("n"),
+                            builder.use("number"),
                             builder.call(
-                                builder.lower(builder.use("fact")),
-                                builder.module_builder.operator_sub(builder.use("n"), i(1)),
+                                builder.lower(builder.use("factorial")),
+                                builder.module_builder.operator_sub(builder.use("number"), int_of(1)),
                             ),
                         ),
                     )
                 )
             ),
         ),
-        # apply(f, x): f(x), the function a value
-        *func(
+        # apply(function, argument): function(argument), the function a value
+        *function_declaration(
             "apply",
-            [builder.string("f"), builder.string("x")],
-            fn_t([fn_t([jv("int")], jv("int")), jv("int")], jv("int")),
-            builder.sequence(builder.return_(builder.call(builder.use("f"), builder.use("x")))),
+            [builder.string("function"), builder.string("argument")],
+            function_type(
+                [function_type([java_field("int")], java_field("int")), java_field("int")], java_field("int")
+            ),
+            builder.sequence(builder.return_(builder.call(builder.use("function"), builder.use("argument")))),
         ),
-        # parse_or(s): parseInt, its exception caught and thrown again
-        *func(
+        # parse_or(text): parseInt, its exception caught and thrown again
+        *function_declaration(
             "parse_or",
-            [builder.string("s")],
-            fn_t([jv("string")], jv("int"), throws=builder.use("nfe_t")),
+            [builder.string("text")],
+            function_type(
+                [java_field("string")], java_field("int"), throws=builder.use("number_format_exception_type")
+            ),
             builder.sequence(
                 builder.return_(
                     builder.module_builder.try_catch_finally(
-                        builder.call(builder.lower(builder.use("parse_int")), builder.use("s")),
-                        ("ex", builder.lower(builder.use("nfe_t")), builder.call(lo("throw"), builder.use("ex"))),
+                        builder.call(builder.lower(builder.use("parse_int")), builder.use("text")),
+                        (
+                            "exception",
+                            builder.lower(builder.use("number_format_exception_type")),
+                            builder.call(java_lowered("throw"), builder.use("exception")),
+                        ),
                         None,
                     )
                 )
             ),
         ),
-        # boom(n): throws MyErr{code: n}
-        *func(
+        # boom(code): throws MyErr{code: code}
+        *function_declaration(
             "boom",
-            [builder.string("n")],
-            fn_t([jv("int")], jv("void"), throws=builder.use("err_t")),
+            [builder.string("code")],
+            function_type([java_field("int")], java_field("void"), throws=builder.use("my_error_type")),
             builder.sequence(
-                builder.call(lo("throw"), typed(builder.record(entry("code", builder.use("n"))), builder.use("err_t")))
+                builder.call(
+                    java_lowered("throw"),
+                    typed(builder.record(entry("code", builder.use("code"))), builder.use("my_error_type")),
+                )
             ),
         ),
     ]
-    o = builder.use("o")
+    output = builder.use("output")
 
-    def println(v):
-        return builder.call_method(o, "println", v)
+    def println(value):
+        return builder.call_method(output, "println", value)
 
     def print_(text):
-        return builder.call_method(o, "print", builder.module_builder.as_(builder.string(text), lo("string")))
+        return builder.call_method(
+            output, "print", builder.module_builder.as_(builder.string(text), java_lowered("string"))
+        )
 
-    def flag(b):
-        return println(builder.if_else(b, i(1), i(0)))
+    def flag(condition):
+        return println(builder.if_else(condition, int_of(1), int_of(0)))
 
     nan = builder.use("nan")
     body = [
-        builder.let("o", builder.lower(builder.use("out"))),
-        println(builder.module_builder.operator_add(i(40), i(2))),
-        println(builder.call(builder.lower(builder.use("fact")), i(5))),
+        builder.let("output", builder.lower(builder.use("out"))),
+        println(builder.module_builder.operator_add(int_of(40), int_of(2))),
+        println(builder.call(builder.lower(builder.use("factorial")), int_of(5))),
         println(
-            builder.call(builder.lower(builder.use("apply")), builder.tuple(builder.lower(builder.use("fact")), i(4)))
+            builder.call(
+                builder.lower(builder.use("apply")), builder.tuple(builder.lower(builder.use("factorial")), int_of(4))
+            )
         ),
-        builder.let("f", builder.lower(builder.use("fact"))),
-        println(builder.call(builder.use("f"), i(3))),
+        builder.let("lowered_factorial", builder.lower(builder.use("factorial"))),
+        println(builder.call(builder.use("lowered_factorial"), int_of(3))),
         builder.module_builder.try_catch_finally(
             println(
                 builder.call(
                     builder.lower(builder.use("parse_or")),
-                    builder.module_builder.as_(builder.string("12"), lo("string")),
+                    builder.module_builder.as_(builder.string("12"), java_lowered("string")),
                 )
             ),
-            ("ex", builder.lower(builder.use("nfe_t")), print_("nfe\n")),
+            ("exception", builder.lower(builder.use("number_format_exception_type")), print_("nfe\n")),
             None,
         ),
         builder.module_builder.try_catch_finally(
             println(
                 builder.call(
                     builder.lower(builder.use("parse_or")),
-                    builder.module_builder.as_(builder.string("zz"), lo("string")),
+                    builder.module_builder.as_(builder.string("zz"), java_lowered("string")),
                 )
             ),
-            ("ex", builder.lower(builder.use("nfe_t")), print_("caught\n")),
+            ("exception", builder.lower(builder.use("number_format_exception_type")), print_("caught\n")),
             None,
         ),
         builder.let(
             "nan",
             builder.module_builder.operator_div(
-                builder.module_builder.as_(builder.number(0.0), lo("double")),
-                builder.module_builder.as_(builder.number(0.0), lo("double")),
+                builder.module_builder.as_(builder.number(0.0), java_lowered("double")),
+                builder.module_builder.as_(builder.number(0.0), java_lowered("double")),
             ),
         ),
         flag(builder.module_builder.operator_lt(nan, nan)),
@@ -313,115 +367,149 @@ def module(builder):
         flag(builder.module_builder.operator_eq(nan, nan)),
         flag(builder.module_builder.operator_ne(nan, nan)),
         println(builder.field(builder.use("args"), "length")),
-        builder.let("a", builder.call(builder.lower(builder.use("arr_new")), i(3))),
-        builder.module_builder.set(builder.call_method(builder.use("a"), "at", i(0)), i(1)),
-        builder.module_builder.set(builder.call_method(builder.use("a"), "at", i(1)), i(2)),
-        builder.module_builder.set(builder.call_method(builder.use("a"), "at", i(2)), i(3)),
+        builder.let("array", builder.call(builder.lower(builder.use("int_array_new")), int_of(3))),
+        builder.module_builder.set(builder.call_method(builder.use("array"), "at", int_of(0)), int_of(1)),
+        builder.module_builder.set(builder.call_method(builder.use("array"), "at", int_of(1)), int_of(2)),
+        builder.module_builder.set(builder.call_method(builder.use("array"), "at", int_of(2)), int_of(3)),
         println(
             builder.module_builder.operator_add(
                 builder.module_builder.operator_add(
-                    builder.call_method(builder.use("a"), "at", i(0)), builder.call_method(builder.use("a"), "at", i(1))
+                    builder.call_method(builder.use("array"), "at", int_of(0)),
+                    builder.call_method(builder.use("array"), "at", int_of(1)),
                 ),
-                builder.call_method(builder.use("a"), "at", i(2)),
+                builder.call_method(builder.use("array"), "at", int_of(2)),
             )
         ),
-        println(builder.field(builder.use("a"), "length")),
-        builder.let("c", builder.module_builder.as_(builder.number(65), lo("char"))),
+        println(builder.field(builder.use("array"), "length")),
+        builder.let("character", builder.module_builder.as_(builder.number(65), java_lowered("char"))),
         builder.let(
-            "d",
+            "next_character",
             builder.module_builder.operator_add(
-                builder.use("c"), builder.module_builder.as_(builder.number(1), lo("char"))
+                builder.use("character"), builder.module_builder.as_(builder.number(1), java_lowered("char"))
             ),
         ),
-        println(builder.use("d")),
-        builder.let("s", builder.module_builder.as_(builder.string("hi"), lo("string"))),
-        builder.let("ob", builder.call(builder.lower(builder.use("to_obj")), builder.use("s"))),
-        flag(builder.call(builder.lower(builder.use("is_str")), builder.use("ob"))),
+        println(builder.use("next_character")),
+        builder.let("text", builder.module_builder.as_(builder.string("hi"), java_lowered("string"))),
+        builder.let("object_value", builder.call(builder.lower(builder.use("to_object")), builder.use("text"))),
+        flag(builder.call(builder.lower(builder.use("is_string")), builder.use("object_value"))),
         flag(
             builder.call(
-                builder.lower(builder.use("is_str")),
-                builder.call(lo("null_of"), builder.record(entry("ty", builder.lower(builder.use("obj_t"))))),
+                builder.lower(builder.use("is_string")),
+                builder.call(
+                    java_lowered("null_of"), builder.record(entry("ty", builder.lower(builder.use("object_type"))))
+                ),
             )
         ),
         builder.call_method(
-            o,
+            output,
             "print",
             builder.module_builder.operator_add(
-                builder.call(builder.lower(builder.use("to_str")), builder.use("ob")),
-                builder.module_builder.as_(builder.string("\n"), lo("string")),
+                builder.call(builder.lower(builder.use("to_string")), builder.use("object_value")),
+                builder.module_builder.as_(builder.string("\n"), java_lowered("string")),
             ),
         ),
-        builder.let("r", typed(builder.record(entry("x", i(1)), entry("y", i(2))), builder.use("point_type"))),
-        builder.let("r2", typed(builder.record(entry("x", i(1)), entry("y", i(2))), builder.use("point_type"))),
-        flag(builder.module_builder.operator_eq(builder.use("r"), builder.use("r2"))),
         builder.let(
-            "rs",
+            "record_point",
+            typed(builder.record(entry("x", int_of(1)), entry("y", int_of(2))), builder.use("record_point_type")),
+        ),
+        builder.let(
+            "same_record_point",
+            typed(builder.record(entry("x", int_of(1)), entry("y", int_of(2))), builder.use("record_point_type")),
+        ),
+        flag(builder.module_builder.operator_eq(builder.use("record_point"), builder.use("same_record_point"))),
+        builder.let(
+            "record_string",
             builder.call_method(
-                builder.call(builder.lower(builder.use("to_obj")), builder.use("r")), "toString", builder.tuple()
+                builder.call(builder.lower(builder.use("to_object")), builder.use("record_point")),
+                "toString",
+                builder.tuple(),
             ),
         ),
         flag(
             builder.call_method(
                 builder.call(
                     builder.lower(builder.use("to_jstr")),
-                    builder.call(builder.lower(builder.use("to_obj")), builder.use("rs")),
+                    builder.call(builder.lower(builder.use("to_object")), builder.use("record_string")),
                 ),
                 "endsWith",
-                builder.module_builder.as_(builder.string("[x=1, y=2]"), lo("string")),
+                builder.module_builder.as_(builder.string("[x=1, y=2]"), java_lowered("string")),
             )
         ),
-        builder.module_builder.set(builder.field(builder.use("r"), "x"), i(10)),
-        flag(builder.module_builder.operator_ne(builder.use("r"), builder.use("r2"))),
+        builder.module_builder.set(builder.field(builder.use("record_point"), "x"), int_of(10)),
+        flag(builder.module_builder.operator_ne(builder.use("record_point"), builder.use("same_record_point"))),
         println(
             builder.module_builder.operator_add(
-                builder.field(builder.use("r"), "x"), builder.field(builder.use("r"), "y")
+                builder.field(builder.use("record_point"), "x"), builder.field(builder.use("record_point"), "y")
             )
         ),
         builder.module_builder.try_catch_finally(
-            builder.call(builder.lower(builder.use("boom")), i(7)),
-            ("ex", builder.lower(builder.use("err_t")), println(builder.field(builder.use("ex"), "code"))),
+            builder.call(builder.lower(builder.use("boom")), int_of(7)),
+            (
+                "exception",
+                builder.lower(builder.use("my_error_type")),
+                println(builder.field(builder.use("exception"), "code")),
+            ),
             None,
         ),
         builder.let(
-            "l",
+            "list",
             builder.call(
                 builder.lower(builder.use("to_list")),
-                builder.call(builder.lower(builder.use("new_alist")), builder.tuple()),
+                builder.call(builder.lower(builder.use("new_array_list")), builder.tuple()),
             ),
         ),
         flag(
             builder.call_method(
-                builder.use("l"), "add", builder.call(builder.lower(builder.use("to_obj")), builder.use("s"))
+                builder.use("list"), "add", builder.call(builder.lower(builder.use("to_object")), builder.use("text"))
             )
         ),
         flag(
             builder.call_method(
-                builder.use("l"), "add", builder.call(builder.lower(builder.use("to_obj")), builder.use("r"))
+                builder.use("list"),
+                "add",
+                builder.call(builder.lower(builder.use("to_object")), builder.use("record_point")),
             )
         ),
-        println(builder.call_method(builder.use("l"), "size", builder.tuple())),
-        builder.let("pt", builder.call(builder.lower(builder.use("new_point")), builder.tuple(i(3), i(4)))),
-        builder.module_builder.set(builder.field(builder.use("pt"), "x"), i(5)),
+        println(builder.call_method(builder.use("list"), "size", builder.tuple())),
+        builder.let(
+            "point", builder.call(builder.lower(builder.use("new_point")), builder.tuple(int_of(3), int_of(4)))
+        ),
+        builder.module_builder.set(builder.field(builder.use("point"), "x"), int_of(5)),
         println(
             builder.module_builder.operator_add(
-                builder.field(builder.use("pt"), "x"), builder.field(builder.use("pt"), "y")
+                builder.field(builder.use("point"), "x"), builder.field(builder.use("point"), "y")
             )
         ),
-        builder.let("sh", builder.call(builder.lower(builder.use("circle")), i(9))),
+        builder.let("shape", builder.call(builder.lower(builder.use("circle")), int_of(9))),
         builder.match_of(
-            builder.use("sh"), "c", None, entry("circle", println(builder.use("c"))), entry("empty", println(i(0)))
+            builder.use("shape"),
+            "radius",
+            None,
+            entry("circle", println(builder.use("radius"))),
+            entry("empty", println(int_of(0))),
         ),
-        builder.let("sh2", builder.call(builder.lower(builder.use("empty")), builder.tuple())),
+        builder.let("empty_shape", builder.call(builder.lower(builder.use("empty")), builder.tuple())),
         builder.match_of(
-            builder.use("sh2"), "c", None, entry("circle", println(builder.use("c"))), entry("empty", println(i(0)))
+            builder.use("empty_shape"),
+            "radius",
+            None,
+            entry("circle", println(builder.use("radius"))),
+            entry("empty", println(int_of(0))),
         ),
         builder.let(
-            "cnt", typed(builder.call(builder.lower(builder.use("new_counter")), i(10)), builder.use("counter_t"))
+            "counter",
+            typed(builder.call(builder.lower(builder.use("new_counter")), int_of(10)), builder.use("counter_type")),
         ),
-        println(builder.call_method(builder.use("cnt"), "add", i(5))),
+        println(builder.call_method(builder.use("counter"), "add", int_of(5))),
     ]
     top.append(
-        tm.module_must(builder, builder.call_method(builder.use("m"), "run", builder.stage(builder.sequence(*body))))
+        target_builder.module_must(
+            builder, builder.call_method(builder.use("java_module"), "run", builder.stage(builder.sequence(*body)))
+        )
     )
-    top.append(builder.return_(tm.module_must(builder, builder.call_method(builder.use("m"), "app", builder.tuple()))))
+    top.append(
+        builder.return_(
+            target_builder.module_must(builder, builder.call_method(builder.use("java_module"), "app", builder.tuple()))
+        )
+    )
     return top

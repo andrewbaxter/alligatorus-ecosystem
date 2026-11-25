@@ -1,4 +1,4 @@
-"""java.atz, part two: the value types. Every java type answers `vtype_m` (its descriptor, its sort, itself as
+"""java.atz, part two: the value types. Every java type answers `aspect_java_type` (its descriptor, its sort, itself as
 base), `bind` (a value already in a fresh local of its own is the binding; anything else is stored into one),
 `initial_bind` (a parameter's or a catch's slot is a local), `set` (a store into a local, a static or an instance
 field, an array element) and the reference aspect of the value model (primitives and strings sit in their slot;
@@ -16,7 +16,7 @@ whose source is a function symbol or a JDK static method is `invokestatic`, of a
 `array{elem}` is a JVM array (`a.length`, `a.at(i)` a place, a tuple literal converts), `array_new{elem}(len)` makes
 one; `is{ty}(v)` is `instanceof`, `cast{ty}(v)` `checkcast`."""
 
-from .. import target_builder as tm
+from .. import target_builder
 from ..source_builder import entry
 from ..target_builder import (
     argument,
@@ -59,121 +59,129 @@ from ..target_builder import (
 )
 from .asm_tables import OP
 from .java_core import (
-    HANDLE_DESC,
+    HANDLE_DESCRIPTOR,
     METHOD_HANDLE,
     SORT_DOUBLE,
     SORT_FLOAT,
     SORT_INT,
     SORT_LONG,
-    SORT_REF,
+    SORT_REFERENCE,
     SORT_VOID,
     append_code,
     class_of,
     code_of,
-    cv_of_val,
+    java_code_value,
     ensure_local,
     fresh_local,
-    hf,
-    hf_rec,
-    insts_new,
+    host_call,
+    host_call_record,
+    instructions_new,
     load,
-    mdesc_of,
+    method_descriptor_of,
     sort_of,
     store_into,
-    use_unit_opt,
-    vv,
-    vval,
-    xmod,
-    xmod_ret,
+    use_unit_option,
+    java_value_of,
+    java_value,
+    current_module,
+    current_module_in,
 )
 
 # (object, description, marker, sort, descriptor, category)
 NUMERIC = [
-    ("vt_int", "int", "vint_m", SORT_INT, "I", "int"),
-    ("vt_long", "long", "vlong_m", SORT_LONG, "J", "int"),
-    ("vt_float", "float", "vfloat_m", SORT_FLOAT, "F", "float"),
-    ("vt_double", "double", "vdouble_m", SORT_DOUBLE, "D", "float"),
-    ("vt_byte", "byte", "vbyte_m", SORT_INT, "B", "int"),
-    ("vt_short", "short", "vshort_m", SORT_INT, "S", "int"),
-    ("vt_char", "char", "vchar_m", SORT_INT, "C", "int"),
+    ("type_int", "int", "aspect_int", SORT_INT, "I", "int"),
+    ("type_long", "long", "aspect_long", SORT_LONG, "J", "int"),
+    ("type_float", "float", "aspect_float", SORT_FLOAT, "F", "float"),
+    ("type_double", "double", "aspect_double", SORT_DOUBLE, "D", "float"),
+    ("type_byte", "byte", "aspect_byte", SORT_INT, "B", "int"),
+    ("type_short", "short", "aspect_short", SORT_INT, "S", "int"),
+    ("type_char", "char", "aspect_char", SORT_INT, "C", "int"),
 ]
 # the types each numeric type converts from losslessly (markers), and the conversion instruction
 WIDEN = {
-    "vt_short": {"vbyte_m": None},
-    "vt_int": {"vbyte_m": None, "vshort_m": None, "vchar_m": None},
-    "vt_long": {"vbyte_m": "i2l", "vshort_m": "i2l", "vchar_m": "i2l", "vint_m": "i2l"},
-    "vt_float": {"vbyte_m": "i2f", "vshort_m": "i2f", "vchar_m": "i2f"},
-    "vt_double": {"vbyte_m": "i2d", "vshort_m": "i2d", "vchar_m": "i2d", "vint_m": "i2d", "vfloat_m": "f2d"},
-    "vt_byte": {},
-    "vt_char": {},
+    "type_short": {"aspect_byte": None},
+    "type_int": {"aspect_byte": None, "aspect_short": None, "aspect_char": None},
+    "type_long": {"aspect_byte": "i2l", "aspect_short": "i2l", "aspect_char": "i2l", "aspect_int": "i2l"},
+    "type_float": {"aspect_byte": "i2f", "aspect_short": "i2f", "aspect_char": "i2f"},
+    "type_double": {
+        "aspect_byte": "i2d",
+        "aspect_short": "i2d",
+        "aspect_char": "i2d",
+        "aspect_int": "i2d",
+        "aspect_float": "f2d",
+    },
+    "type_byte": {},
+    "type_char": {},
 }
 # integer ranges
 RANGES = {
-    "vt_int": (-(2**31), 2**31 - 1),
-    "vt_byte": (-128, 127),
-    "vt_short": (-32768, 32767),
-    "vt_char": (0, 65535),
+    "type_int": (-(2**31), 2**31 - 1),
+    "type_byte": (-128, 127),
+    "type_short": (-32768, 32767),
+    "type_char": (0, 65535),
 }
-NARROW = {"vt_byte": "i2b", "vt_short": "i2s", "vt_char": "i2c"}
+NARROW = {"type_byte": "i2b", "type_short": "i2s", "type_char": "i2c"}
 PREFIX = {SORT_INT: "i", SORT_LONG: "l", SORT_FLOAT: "f", SORT_DOUBLE: "d"}
-BIN_OPS = ["add", "sub", "mul", "div", "mod"]
-BIT_OPS = ["and", "or", "xor", "shl", "shr", "ushr"]
-JVM_OP = {"mod": "rem"}
-CMP_OPS = {"eq": "eq", "ne": "ne", "lt": "lt", "le": "le", "gt": "gt", "ge": "ge"}
+BINARY_OPERATORS = ["add", "sub", "mul", "div", "mod"]
+BIT_OPERATORS = ["and", "or", "xor", "shl", "shr", "ushr"]
+JVM_OPCODE_NAMES = {"mod": "rem"}
+COMPARE_OPERATORS = {"eq": "eq", "ne": "ne", "lt": "lt", "le": "le", "gt": "gt", "ge": "ge"}
 # the comparison instruction of a sort: `lt`/`le` on floats take the NaN-is-greater form
-CMP_INSN = {SORT_LONG: ("lcmp", "lcmp"), SORT_FLOAT: ("fcmpl", "fcmpg"), SORT_DOUBLE: ("dcmpl", "dcmpg")}
+COMPARE_INSTRUCTIONS = {SORT_LONG: ("lcmp", "lcmp"), SORT_FLOAT: ("fcmpl", "fcmpg"), SORT_DOUBLE: ("dcmpl", "dcmpg")}
 # the java types whose values sit in their slot by value (a mutable reference to such a place cannot be kept)
-SLOT_TYPES = frozenset([obj for obj, *_ in NUMERIC] + ["vt_bool", "vt_string", "vt_unit"])
+SLOT_TYPES = frozenset([object_name for object_name, *_ in NUMERIC] + ["type_bool", "type_string", "type_unit"])
 # the identity markers: a stand-in answers every aspect of the type it names except these
-VT_IDENT = [
-    "vunitt_m",
-    "vint_m",
-    "vlong_m",
-    "vfloat_m",
-    "vdouble_m",
-    "vbyte_m",
-    "vshort_m",
-    "vchar_m",
-    "vbool_m",
-    "vstring_m",
-    "vvoid_m",
-    "vfn_m",
-    "varray_m",
-    "vfdep_m",
-    "vstatic_m",
-    "vrec_m",
-    "vtagged_m",
-    "vobj_m",
-    "vimpl_m",
+IDENTITY_MARKERS = [
+    "aspect_unit",
+    "aspect_int",
+    "aspect_long",
+    "aspect_float",
+    "aspect_double",
+    "aspect_byte",
+    "aspect_short",
+    "aspect_char",
+    "aspect_bool",
+    "aspect_string",
+    "aspect_void",
+    "aspect_function",
+    "aspect_array",
+    "java_function_dependency_interface",
+    "aspect_static",
+    "aspect_record",
+    "aspect_tagged",
+    "aspect_object",
+    "aspect_implementation",
 ]
 
 
-def bool_t(builder):
-    return tm.construct_with(builder, "vt_bool", builder.tuple())
+def java_bool_type(builder):
+    return target_builder.construct_with(builder, "type_bool", builder.tuple())
 
 
-def int_jt(builder):
-    return tm.construct_with(builder, "vt_int", builder.tuple())
+def java_int_type(builder):
+    return target_builder.construct_with(builder, "type_int", builder.tuple())
 
 
-def string_t(builder):
-    return tm.construct_with(builder, "vt_string", builder.tuple())
+def java_string_type(builder):
+    return target_builder.construct_with(builder, "type_string", builder.tuple())
 
 
-def array_t(builder, elem, desc):
+def java_array_type(builder, element, descriptor):
     """The `array{elem}` type (`desc`: the element's descriptor)."""
-    return tm.construct_with(builder, "vt_array", builder.record(entry("element", elem), entry("desc", desc)))
+    return target_builder.construct_with(
+        builder, "type_array", builder.record(entry("element", element), entry("desc", descriptor))
+    )
 
 
 def _java_type(
     builder,
-    x,
-    j,
-    obj,
-    desc,
+    statements,
+    shorthands,
+    object_name,
+    descriptor,
     marker,
     sort,
-    jdesc,
+    descriptor_character,
     aspect_ids,
     can_cast_from,
     cast_from,
@@ -184,13 +192,13 @@ def _java_type(
 ):
     """A java value type (`tm.target_value_type`): `jdesc` its descriptor, `sort` its sort; its storage class is
     `SLOT_TYPES`."""
-    tm.target_value_type(
+    target_builder.target_value_type(
         builder,
-        x,
-        obj,
-        desc,
-        "vtype_m",
-        [entry("desc", jdesc), entry("sort", j.n(sort)), entry("base", outer(builder))],
+        statements,
+        object_name,
+        descriptor,
+        "aspect_java_type",
+        [entry("desc", descriptor_character), entry("sort", shorthands.n(sort)), entry("base", outer(builder))],
         marker,
         aspect_ids,
         can_cast_from,
@@ -199,25 +207,25 @@ def _java_type(
         marker_fields,
         exporter,
         cast_to,
-        "vbinding",
+        "java_binding",
         [
-            lambda builder, x, obj: _bind_impl(builder, x, j, obj),
-            lambda builder, x, obj: _set_impl(builder, x, j, obj),
-            # the reference aspect (the value model): a place is a `vval` that can be stored to; a kept reference is
-            # the same value no longer marked a place; a mutable reference to a `SLOT_TYPES` place cannot be kept
-            lambda builder, x, obj: tm.reference_impl_kept(
+            lambda builder, statements, object_name: _bind_implementation(builder, statements, shorthands, object_name),
+            lambda builder, statements, object_name: _set_implementation(builder, statements, shorthands, object_name),
+            # the reference aspect (the value model): a place is a `java_value` that can be stored to; a kept reference
+            # is the same value no longer marked a place; a mutable reference to a `SLOT_TYPES` place cannot be kept
+            lambda builder, statements, object_name: target_builder.reference_impl_kept(
                 builder,
-                x,
-                obj,
-                obj in SLOT_TYPES,
+                statements,
+                object_name,
+                object_name in SLOT_TYPES,
                 "java",
                 "local or field",
-                lambda cv: vv(builder, cv),
-                lambda vo: vval(
+                lambda code_value: java_value_of(builder, code_value),
+                lambda value_object: java_value(
                     builder,
                     outer(builder),
-                    builder.call_method(vo, "src", builder.tuple()),
-                    builder.call_method(vo, "temp", builder.tuple()),
+                    builder.call_method(value_object, "src", builder.tuple()),
+                    builder.call_method(value_object, "temp", builder.tuple()),
                     False,
                 ),
             ),
@@ -225,58 +233,60 @@ def _java_type(
     )
 
 
-def _bind_impl(builder, x, j, obj):
+def _bind_implementation(builder, statements, shorthands, object_name):
     """`let` of an `obj` value: a temp (a fresh local of its own) is the binding; anything else is stored into one."""
-    br_t = builder.module_builder.types_bind_result()
-    x.append(
+    bind_result_type = builder.module_builder.types_bind_result()
+    statements.append(
         builder.implement_interface(
-            builder.use(obj),
+            builder.use(object_name),
             builder.module_builder.eval_aspect_bind(),
             entry(
                 "bind",
                 body(
                     builder,
                     builder.let(
-                        "v",
-                        tm.unwrap_method(
+                        "code_value",
+                        target_builder.unwrap_method(
                             builder,
                             cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "cv")),
-                            br_t,
+                            bind_result_type,
                         ),
                     ),
-                    builder.let("out", insts_new(builder)),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("v"))),
-                    builder.let("vo", vv(builder, builder.use("v"))),
+                    builder.let("out", instructions_new(builder)),
+                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("code_value"))),
+                    builder.let("value_object", java_value_of(builder, builder.use("code_value"))),
                     builder.let(
-                        "r",
+                        "local_index",
                         builder.if_else(
-                            builder.call_method(builder.use("vo"), "temp", builder.tuple()),
-                            hf(
-                                builder, "h_local_index", builder.call_method(builder.use("vo"), "src", builder.tuple())
+                            builder.call_method(builder.use("value_object"), "temp", builder.tuple()),
+                            host_call(
+                                builder,
+                                "host_local_index",
+                                builder.call_method(builder.use("value_object"), "src", builder.tuple()),
                             ),
-                            fresh_local(builder, xmod_ret(builder, br_t), outer(builder)),
+                            fresh_local(builder, current_module_in(builder, bind_result_type), outer(builder)),
                         ),
                     ),
                     builder.if_only(
-                        builder.not_(builder.call_method(builder.use("vo"), "temp", builder.tuple())),
+                        builder.not_(builder.call_method(builder.use("value_object"), "temp", builder.tuple())),
                         builder.sequence(
-                            load(builder, builder.use("out"), builder.use("v")),
-                            store_into(builder, builder.use("out"), builder.use("r"), outer(builder)),
+                            load(builder, builder.use("out"), builder.use("code_value")),
+                            store_into(builder, builder.use("out"), builder.use("local_index"), outer(builder)),
                         ),
                     ),
                     builder.return_(
                         builder.eresult_ok(
-                            br_t,
+                            bind_result_type,
                             builder.call(
                                 builder.module_builder.eval_bind_result(),
                                 builder.record(
                                     entry("code", code_of(builder, builder.use("out"))),
                                     entry(
                                         "binding",
-                                        tm.construct(
+                                        target_builder.construct(
                                             builder,
-                                            "vbinding",
-                                            entry("index", builder.use("r")),
+                                            "java_binding",
+                                            entry("index", builder.use("local_index")),
                                             entry("ty", outer(builder)),
                                         ),
                                     ),
@@ -290,29 +300,29 @@ def _bind_impl(builder, x, j, obj):
     )
 
 
-def _set_impl(builder, x, j, obj):
-    """Assignment to an `obj` place (a local, a static field, an instance field)."""
-    x.append(
+def _set_implementation(builder, statements, shorthands, object_name):
+    """Assignment to an `object_name` place (a local, a static field, an instance field)."""
+    statements.append(
         builder.implement_interface(
-            builder.use(obj),
+            builder.use(object_name),
             builder.module_builder.eval_aspect_set(),
             entry(
                 "set",
                 body(
                     builder,
-                    *tm.deferred_method(
+                    *target_builder.deferred_method(
                         builder,
                         code_value_type(builder),
                         (
-                            "tg",
-                            tm.as_eresult(
+                            "destination",
+                            target_builder.as_eresult(
                                 builder,
                                 builder.module_builder.labeled(
-                                    "__tpl",
+                                    "__set_type",
                                     builder.sequence(
                                         builder.let(
-                                            "__t0",
-                                            tm.must_ok(
+                                            "__first_type",
+                                            target_builder.must_ok(
                                                 builder,
                                                 cast_value(
                                                     builder,
@@ -326,40 +336,44 @@ def _set_impl(builder, x, j, obj):
                                         builder.if_only(
                                             builder.not_(
                                                 builder.call_method(
-                                                    vv(builder, builder.use("__t0")), "place", builder.tuple()
+                                                    java_value_of(builder, builder.use("__first_type")),
+                                                    "place",
+                                                    builder.tuple(),
                                                 )
                                             ),
-                                            tm.fail_error(
+                                            target_builder.fail_error(
                                                 builder, loc(builder), "java: this value is not a variable or field"
                                             ),
                                         ),
-                                        builder.module_builder.return_to("__tpl", builder.use("__t0")),
+                                        builder.module_builder.return_to("__set_type", builder.use("__first_type")),
                                     ),
                                 ),
                                 code_value_type(builder),
                             ),
                         ),
                         (
-                            "v",
+                            "code_value",
                             cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "value")),
                         ),
                     ),
-                    builder.let("out", insts_new(builder)),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("tg"))),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("v"))),
+                    builder.let("out", instructions_new(builder)),
+                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("destination"))),
+                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("code_value"))),
                     builder.foreach(
-                        hf_rec(
+                        host_call_record(
                             builder,
-                            "h_store_to",
+                            "host_store_to",
                             entry("xx", xx(builder)),
-                            entry("place", vv(builder, builder.use("tg"))),
-                            entry("value", vv(builder, builder.use("v"))),
+                            entry("place", java_value_of(builder, builder.use("destination"))),
+                            entry("value", java_value_of(builder, builder.use("code_value"))),
                         ),
-                        "__si",
-                        tm.push(builder, builder.use("out"), builder.use("__si")),
+                        "__set_instruction",
+                        target_builder.push(builder, builder.use("out"), builder.use("__set_instruction")),
                     ),
                     builder.return_(
-                        ok_code_value(builder, tm.code_value_no_value(builder, code_of(builder, builder.use("out"))))
+                        ok_code_value(
+                            builder, target_builder.code_value_no_value(builder, code_of(builder, builder.use("out")))
+                        )
                     ),
                 ),
             ),
@@ -370,45 +384,53 @@ def _set_impl(builder, x, j, obj):
 def stand_in_dispatch(builder, own_marker, held):
     """The aspects of a type standing in for the type `held` (a dependency, a static): `tm.stand_in_dispatch` over
     VT_IDENT."""
-    return tm.stand_in_dispatch(builder, own_marker, held, VT_IDENT)
+    return target_builder.stand_in_dispatch(builder, own_marker, held, IDENTITY_MARKERS)
 
 
 # --- operations ---
 
 
-def _binop(builder, x, j, obj, op_, rty, emit, numeric=False):
+def _binary_operator(builder, statements, shorthands, object_name, operator_name, result_type, emit, numeric=False):
     """`op_` on `obj` values: both operands converted to this type, their loads then `emit(out)` (statements appending
     the operation), the result stored into a fresh local of type `rty`. `numeric`: an operand of a wider java
     numeric type (one this type widens into losslessly) makes it the wider type's operation."""
     widen = []
     if numeric:
-        rt = code_value_value_type(builder, argument(builder, "reference"))
+        reference_type = code_value_value_type(builder, argument(builder, "reference"))
         widen = [
             builder.if_only(
-                tm.and_bool(
+                target_builder.and_bool(
                     builder,
-                    tm.and_bool(
+                    target_builder.and_bool(
                         builder,
-                        builder.not_(is_equal(builder, xx(builder), outer(builder), rt)),
-                        builder.not_(is_const(builder, xx(builder), rt)),
+                        builder.not_(is_equal(builder, xx(builder), outer(builder), reference_type)),
+                        builder.not_(is_const(builder, xx(builder), reference_type)),
                     ),
-                    tm.and_bool(
+                    target_builder.and_bool(
                         builder,
-                        builder.not_(tm.type_can_cast_from(builder, xx(builder), loc(builder), outer(builder), rt)),
-                        tm.and_bool(
+                        builder.not_(
+                            target_builder.type_can_cast_from(
+                                builder, xx(builder), loc(builder), outer(builder), reference_type
+                            )
+                        ),
+                        target_builder.and_bool(
                             builder,
-                            has_aspect(builder, xx(builder), rt, "vtype_m"),
-                            tm.type_can_cast_from(builder, xx(builder), loc(builder), rt, outer(builder)),
+                            has_aspect(builder, xx(builder), reference_type, "aspect_java_type"),
+                            target_builder.type_can_cast_from(
+                                builder, xx(builder), loc(builder), reference_type, outer(builder)
+                            ),
                         ),
                     ),
                 ),
                 return_method(
                     builder,
-                    tm.interface_call(
+                    target_builder.interface_call(
                         builder,
-                        operator_interface(builder, op_),
-                        op_,
-                        aspect_of_type(builder, xx(builder), rt, operator_interface(builder, op_)),
+                        operator_interface(builder, operator_name),
+                        operator_name,
+                        aspect_of_type(
+                            builder, xx(builder), reference_type, operator_interface(builder, operator_name)
+                        ),
                         builder.record(
                             entry("xx", xx(builder)),
                             entry("loc", loc(builder)),
@@ -419,46 +441,46 @@ def _binop(builder, x, j, obj, op_, rty, emit, numeric=False):
                 ),
             )
         ]
-    x.append(
+    statements.append(
         builder.implement_interface(
-            builder.use(obj),
-            operator_interface(builder, op_),
+            builder.use(object_name),
+            operator_interface(builder, operator_name),
             entry(
-                op_,
+                operator_name,
                 body(
                     builder,
                     *widen,
-                    *tm.deferred_method(
+                    *target_builder.deferred_method(
                         builder,
                         code_value_type(builder),
                         (
-                            "o1",
+                            "first_operand",
                             cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "base")),
                         ),
                         (
-                            "o2",
+                            "second_operand",
                             cast_value(
                                 builder, xx(builder), loc(builder), outer(builder), argument(builder, "reference")
                             ),
                         ),
                     ),
-                    builder.let("mod", xmod(builder)),
-                    builder.let("out", insts_new(builder)),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("o1"))),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("o2"))),
-                    builder.let("__rl", fresh_local(builder, builder.use("mod"), rty)),
-                    load(builder, builder.use("out"), builder.use("o1")),
-                    load(builder, builder.use("out"), builder.use("o2")),
+                    builder.let("module", current_module(builder)),
+                    builder.let("out", instructions_new(builder)),
+                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("first_operand"))),
+                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("second_operand"))),
+                    builder.let("__result_local", fresh_local(builder, builder.use("module"), result_type)),
+                    load(builder, builder.use("out"), builder.use("first_operand")),
+                    load(builder, builder.use("out"), builder.use("second_operand")),
                     *emit(builder.use("out")),
-                    store_into(builder, builder.use("out"), builder.use("__rl"), rty),
+                    store_into(builder, builder.use("out"), builder.use("__result_local"), result_type),
                     builder.return_(
                         ok_code_value(
                             builder,
-                            cv_of_val(
+                            java_code_value(
                                 builder,
                                 code_of(builder, builder.use("out")),
-                                rty,
-                                j.src("local", index=builder.use("__rl")),
+                                result_type,
+                                shorthands.operand("local", index=builder.use("__result_local")),
                                 True,
                             ),
                         )
@@ -469,38 +491,38 @@ def _binop(builder, x, j, obj, op_, rty, emit, numeric=False):
     )
 
 
-def _unop(builder, x, j, obj, op_, rty, emit):
-    x.append(
+def _unary_operator(builder, statements, shorthands, object_name, operator_name, result_type, emit):
+    statements.append(
         builder.implement_interface(
-            builder.use(obj),
-            operator_interface(builder, op_),
+            builder.use(object_name),
+            operator_interface(builder, operator_name),
             entry(
-                op_,
+                operator_name,
                 body(
                     builder,
-                    *tm.deferred_method(
+                    *target_builder.deferred_method(
                         builder,
                         code_value_type(builder),
                         (
-                            "o1",
+                            "first_operand",
                             cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "base")),
                         ),
                     ),
-                    builder.let("mod", xmod(builder)),
-                    builder.let("out", insts_new(builder)),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("o1"))),
-                    builder.let("__rl", fresh_local(builder, builder.use("mod"), rty)),
-                    load(builder, builder.use("out"), builder.use("o1")),
+                    builder.let("module", current_module(builder)),
+                    builder.let("out", instructions_new(builder)),
+                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("first_operand"))),
+                    builder.let("__result_local", fresh_local(builder, builder.use("module"), result_type)),
+                    load(builder, builder.use("out"), builder.use("first_operand")),
                     *emit(builder.use("out")),
-                    store_into(builder, builder.use("out"), builder.use("__rl"), rty),
+                    store_into(builder, builder.use("out"), builder.use("__result_local"), result_type),
                     builder.return_(
                         ok_code_value(
                             builder,
-                            cv_of_val(
+                            java_code_value(
                                 builder,
                                 code_of(builder, builder.use("out")),
-                                rty,
-                                j.src("local", index=builder.use("__rl")),
+                                result_type,
+                                shorthands.operand("local", index=builder.use("__result_local")),
                                 True,
                             ),
                         )
@@ -511,32 +533,34 @@ def _unop(builder, x, j, obj, op_, rty, emit):
     )
 
 
-def _bool_of_jump(builder, j, out, jump_name):
+def _bool_of_jump(builder, shorthands, out, jump_name):
     """Instructions turning a comparison into a bool on the stack: `jump_name` (taken: true) over the operands on
     the stack."""
     return [
-        builder.let("__lt", builder.call_method(builder.use("mod"), "label_fresh", builder.tuple())),
-        builder.let("__le", builder.call_method(builder.use("mod"), "label_fresh", builder.tuple())),
-        tm.push(builder, out, j.jump(jump_name, builder.use("__lt"))),
-        tm.push(builder, out, j.op("iconst_0")),
-        tm.push(builder, out, j.jump("goto", builder.use("__le"))),
-        tm.push(builder, out, j.mark(builder.use("__lt"))),
-        tm.push(builder, out, j.op("iconst_1")),
-        tm.push(builder, out, j.mark(builder.use("__le"))),
+        builder.let("__label_true", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
+        builder.let("__label_end", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
+        target_builder.push(builder, out, shorthands.jump(jump_name, builder.use("__label_true"))),
+        target_builder.push(builder, out, shorthands.opcode("iconst_0")),
+        target_builder.push(builder, out, shorthands.jump("goto", builder.use("__label_end"))),
+        target_builder.push(builder, out, shorthands.mark(builder.use("__label_true"))),
+        target_builder.push(builder, out, shorthands.opcode("iconst_1")),
+        target_builder.push(builder, out, shorthands.mark(builder.use("__label_end"))),
     ]
 
 
-def _num_literal(builder, j, obj, sort):
+def _number_literal(builder, shorthands, object_name, sort):
     """A constant converted to the numeric type `obj`: its literal source, range-checked."""
-    d = builder.use("d")
+    double_value = builder.use("double_value")
     if sort == SORT_INT:
-        lo, hi = RANGES[obj]
+        low, high = RANGES[object_name]
         return builder.sequence(
-            builder.let("d", _const_double(builder, argument(builder, "cv"))),
-            builder.let("l", builder.call_method(d, "trunc", builder.module_builder.types_long())),
+            builder.let("double_value", _constant_double(builder, argument(builder, "cv"))),
+            builder.let("truncated", builder.call_method(double_value, "trunc", builder.module_builder.types_long())),
             builder.if_only(
                 builder.not_(
-                    builder.equal(builder.call_method(builder.use("l"), "to_float", builder.types_double()), d)
+                    builder.equal(
+                        builder.call_method(builder.use("truncated"), "to_float", builder.types_double()), double_value
+                    )
                 ),
                 return_method(
                     builder, error_code_value(builder, loc(builder), "java: an integer constant must be integral")
@@ -546,28 +570,32 @@ def _num_literal(builder, j, obj, sort):
                 or_bool(
                     builder,
                     builder.module_builder.operator_lt(
-                        builder.use("l"),
-                        builder.module_builder.as_(builder.number(lo), builder.module_builder.types_long()),
+                        builder.use("truncated"),
+                        builder.module_builder.as_(builder.number(low), builder.module_builder.types_long()),
                     ),
                     builder.module_builder.operator_gt(
-                        builder.use("l"),
-                        builder.module_builder.as_(builder.number(hi), builder.module_builder.types_long()),
+                        builder.use("truncated"),
+                        builder.module_builder.as_(builder.number(high), builder.module_builder.types_long()),
                     ),
                 ),
                 return_method(
-                    builder, error_code_value(builder, loc(builder), "java: the constant does not fit in " + obj[3:])
+                    builder,
+                    error_code_value(builder, loc(builder), "java: the constant does not fit in " + object_name[3:]),
                 ),
             ),
             return_method(
                 builder,
                 ok_code_value(
                     builder,
-                    cv_of_val(
+                    java_code_value(
                         builder,
                         code_value_code(builder, argument(builder, "cv")),
                         outer(builder),
-                        j.src(
-                            "cint", v=builder.call_method(builder.use("l"), "wrap", builder.module_builder.types_int())
+                        shorthands.operand(
+                            "constant_int",
+                            value=builder.call_method(
+                                builder.use("truncated"), "wrap", builder.module_builder.types_int()
+                            ),
                         ),
                     ),
                 ),
@@ -576,8 +604,8 @@ def _num_literal(builder, j, obj, sort):
     if sort == SORT_LONG:
         # an integer constant's own text (exact: a double holds integers only to 2^53); any other an integral double
         return builder.sequence(
-            builder.let("d", _const_double(builder, argument(builder, "cv"))),
-            builder.let("l", builder.call_method(d, "trunc", builder.module_builder.types_long())),
+            builder.let("double_value", _constant_double(builder, argument(builder, "cv"))),
+            builder.let("truncated", builder.call_method(double_value, "trunc", builder.module_builder.types_long())),
             builder.let(
                 "exact",
                 builder.module_builder.as_(
@@ -595,11 +623,14 @@ def _num_literal(builder, j, obj, sort):
                 ),
             ),
             builder.if_only(
-                tm.and_bool(
+                target_builder.and_bool(
                     builder,
                     builder.not_(builder.field(builder.use("exact"), "is_some")),
                     builder.not_(
-                        builder.equal(builder.call_method(builder.use("l"), "to_float", builder.types_double()), d)
+                        builder.equal(
+                            builder.call_method(builder.use("truncated"), "to_float", builder.types_double()),
+                            double_value,
+                        )
                     ),
                 ),
                 return_method(
@@ -613,18 +644,18 @@ def _num_literal(builder, j, obj, sort):
                 builder,
                 ok_code_value(
                     builder,
-                    cv_of_val(
+                    java_code_value(
                         builder,
                         code_value_code(builder, argument(builder, "cv")),
                         outer(builder),
-                        j.src(
-                            "clong",
-                            v=builder.match_of(
+                        shorthands.operand(
+                            "constant_long",
+                            value=builder.match_of(
                                 builder.use("exact"),
-                                "__x",
+                                "__exact",
                                 None,
-                                entry("some", builder.use("__x")),
-                                entry("none", builder.use("l")),
+                                entry("some", builder.use("__exact")),
+                                entry("none", builder.use("truncated")),
                             ),
                         ),
                     ),
@@ -633,24 +664,24 @@ def _num_literal(builder, j, obj, sort):
         )
     if sort == SORT_FLOAT:
         return builder.sequence(
-            builder.let("d", _const_double(builder, argument(builder, "cv"))),
+            builder.let("double_value", _constant_double(builder, argument(builder, "cv"))),
             return_method(
                 builder,
                 ok_code_value(
                     builder,
-                    cv_of_val(
+                    java_code_value(
                         builder,
                         code_value_code(builder, argument(builder, "cv")),
                         outer(builder),
-                        j.src(
-                            "cfloat",
+                        shorthands.operand(
+                            "constant_float",
                             bits=builder.call_method(
                                 builder.call(
                                     builder.eval_builtin("float_to_bits"),
-                                    builder.call_method(d, "to_float", builder.types_float()),
+                                    builder.call_method(double_value, "to_float", builder.types_float()),
                                 ),
                                 "wrap",
-                                j.ui,
+                                shorthands.ui,
                             ),
                         ),
                     ),
@@ -658,18 +689,20 @@ def _num_literal(builder, j, obj, sort):
             ),
         )
     return builder.sequence(
-        builder.let("d", _const_double(builder, argument(builder, "cv"))),
+        builder.let("double_value", _constant_double(builder, argument(builder, "cv"))),
         return_method(
             builder,
             ok_code_value(
                 builder,
-                cv_of_val(
+                java_code_value(
                     builder,
                     code_value_code(builder, argument(builder, "cv")),
                     outer(builder),
-                    j.src(
-                        "cdouble",
-                        bits=builder.call_method(builder.call(builder.eval_builtin("double_to_bits"), d), "wrap", j.ul),
+                    shorthands.operand(
+                        "constant_double",
+                        bits=builder.call_method(
+                            builder.call(builder.eval_builtin("double_to_bits"), double_value), "wrap", shorthands.ul
+                        ),
                     ),
                 ),
             ),
@@ -677,50 +710,52 @@ def _num_literal(builder, j, obj, sort):
     )
 
 
-def _const_double(builder, cv):
+def _constant_double(builder, code_value):
     return builder.call(
         builder.eval_builtin("const_numeric_to_double"),
-        builder.record(entry("xx", xx(builder)), entry("value", code_value_value(builder, cv))),
+        builder.record(entry("xx", xx(builder)), entry("value", code_value_value(builder, code_value))),
     )
 
 
-def numeric_types(builder, x, j):
+def numeric_types(builder, statements, shorthands):
     """The six numeric types with their operators, casts and conversion methods."""
-    conv_methods(builder, x, j)
-    for obj, desc, marker, sort, jdesc, cat in NUMERIC:
-        widen = WIDEN[obj]
-        bins = BIN_OPS + (BIT_OPS if cat == "int" else [])
-        unaries = ["neg"] + (["bit_not"] if cat == "int" else [])
-        can_from = or_bool(
+    conversion_methods(builder, statements, shorthands)
+    for object_name, descriptor, marker, sort, descriptor_character, category in NUMERIC:
+        widen = WIDEN[object_name]
+        binary_operators = BINARY_OPERATORS + (BIT_OPERATORS if category == "int" else [])
+        unary_operators = ["neg"] + (["bit_not"] if category == "int" else [])
+        can_cast = or_bool(
             builder,
             is_equal(builder, xx(builder), outer(builder), source_type(builder)),
             is_const(builder, xx(builder), source_type(builder)),
         )
-        for m in widen:
-            can_from = or_bool(builder, can_from, has_aspect(builder, xx(builder), source_type(builder), m))
+        for wider_marker in widen:
+            can_cast = or_bool(builder, can_cast, has_aspect(builder, xx(builder), source_type(builder), wider_marker))
         # the cast: itself, a constant's literal, or a narrower java value widened
         widen_arms = []
-        for m, conv in widen.items():
-            stmts = [
-                builder.let("mod", xmod(builder)),
-                builder.let("out", insts_new(builder)),
+        for wider_marker, conversion in widen.items():
+            method_statements = [
+                builder.let("module", current_module(builder)),
+                builder.let("out", instructions_new(builder)),
                 append_code(builder, builder.use("out"), code_value_code(builder, argument(builder, "cv"))),
-                builder.let("__rl", fresh_local(builder, builder.use("mod"), outer(builder))),
+                builder.let("__result_local", fresh_local(builder, builder.use("module"), outer(builder))),
                 load(builder, builder.use("out"), argument(builder, "cv")),
             ]
-            if conv is not None:
-                stmts.append(tm.push(builder, builder.use("out"), j.op(conv)))
-            stmts += [
-                store_into(builder, builder.use("out"), builder.use("__rl"), outer(builder)),
+            if conversion is not None:
+                method_statements.append(
+                    target_builder.push(builder, builder.use("out"), shorthands.opcode(conversion))
+                )
+            method_statements += [
+                store_into(builder, builder.use("out"), builder.use("__result_local"), outer(builder)),
                 return_method(
                     builder,
                     ok_code_value(
                         builder,
-                        cv_of_val(
+                        java_code_value(
                             builder,
                             code_of(builder, builder.use("out")),
                             outer(builder),
-                            j.src("local", index=builder.use("__rl")),
+                            shorthands.operand("local", index=builder.use("__result_local")),
                             True,
                         ),
                     ),
@@ -728,21 +763,27 @@ def numeric_types(builder, x, j):
             ]
             widen_arms.append(
                 builder.if_only(
-                    has_aspect(builder, xx(builder), code_value_value_type(builder, argument(builder, "cv")), m),
-                    builder.sequence(*stmts),
+                    has_aspect(
+                        builder, xx(builder), code_value_value_type(builder, argument(builder, "cv")), wider_marker
+                    ),
+                    builder.sequence(*method_statements),
                 )
             )
         _java_type(
             builder,
-            x,
-            j,
-            obj,
-            builder.string(desc),
+            statements,
+            shorthands,
+            object_name,
+            builder.string(descriptor),
             marker,
             sort,
-            builder.string(jdesc),
-            [aspect_id(builder, "field")] + [operator_id(builder, o) for o in bins + list(CMP_OPS) + unaries],
-            body(builder, builder.return_(can_from)),
+            builder.string(descriptor_character),
+            [aspect_id(builder, "field")]
+            + [
+                operator_id(builder, operator_name)
+                for operator_name in binary_operators + list(COMPARE_OPERATORS) + unary_operators
+            ],
+            body(builder, builder.return_(can_cast)),
             body(
                 builder,
                 builder.if_only(
@@ -752,91 +793,123 @@ def numeric_types(builder, x, j):
                     return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
                 ),
                 *widen_arms,
-                _num_literal(builder, j, obj, sort),
+                _number_literal(builder, shorthands, object_name, sort),
             ),
             body(builder, builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), marker))),
         )
         prefix = PREFIX[sort]
-        narrow = [j.op(NARROW[obj])] if obj in NARROW else []
+        narrow = [shorthands.opcode(NARROW[object_name])] if object_name in NARROW else []
 
-        def arith(jop, long_shift):
+        def arith(jvm_opcode, long_shift):
             """The operation's instructions: a long shift takes an int count; a byte or short narrows its result."""
 
             def emit(out):
-                pre = [tm.push(builder, out, j.op("l2i"))] if long_shift else []
-                return pre + [tm.push(builder, out, j.op(jop))] + [tm.push(builder, out, n_) for n_ in narrow]
+                prefix = [target_builder.push(builder, out, shorthands.opcode("l2i"))] if long_shift else []
+                return (
+                    prefix
+                    + [target_builder.push(builder, out, shorthands.opcode(jvm_opcode))]
+                    + [target_builder.push(builder, out, narrowing) for narrowing in narrow]
+                )
 
             return emit
 
-        def compare(cond, cmp):
+        def compare(condition, compare_instruction):
             def emit(out):
-                pre = [] if cmp is None else [tm.push(builder, out, j.op(cmp))]
-                return pre + _bool_of_jump(builder, j, out, ("if_icmp" if cmp is None else "if") + cond)
+                prefix = (
+                    []
+                    if compare_instruction is None
+                    else [target_builder.push(builder, out, shorthands.opcode(compare_instruction))]
+                )
+                return prefix + _bool_of_jump(
+                    builder, shorthands, out, ("if_icmp" if compare_instruction is None else "if") + condition
+                )
 
             return emit
 
-        for o in bins:
-            jop = prefix + JVM_OP.get(o, o)
-            _binop(
+        for operator_name in binary_operators:
+            jvm_opcode = prefix + JVM_OPCODE_NAMES.get(operator_name, operator_name)
+            _binary_operator(
                 builder,
-                x,
-                j,
-                obj,
-                o,
+                statements,
+                shorthands,
+                object_name,
+                operator_name,
                 outer(builder),
-                arith(jop, sort == SORT_LONG and o in ("shl", "shr", "ushr")),
+                arith(jvm_opcode, sort == SORT_LONG and operator_name in ("shl", "shr", "ushr")),
                 numeric=True,
             )
-        _unop(
+        _unary_operator(
             builder,
-            x,
-            j,
-            obj,
+            statements,
+            shorthands,
+            object_name,
             "neg",
             outer(builder),
-            lambda out: [tm.push(builder, out, j.op(prefix + "neg"))] + [tm.push(builder, out, n_) for n_ in narrow],
+            lambda out: [target_builder.push(builder, out, shorthands.opcode(prefix + "neg"))]
+            + [target_builder.push(builder, out, narrowing) for narrowing in narrow],
         )
-        if cat == "int":
+        if category == "int":
             if sort == SORT_LONG:
-                _unop(
+                _unary_operator(
                     builder,
-                    x,
-                    j,
-                    obj,
+                    statements,
+                    shorthands,
+                    object_name,
                     "bit_not",
                     outer(builder),
                     lambda out: [
-                        tm.push(
+                        target_builder.push(
                             builder,
                             out,
-                            j.insn(
+                            shorthands.symbolic_instruction(
                                 "push_long",
-                                v=builder.module_builder.as_(builder.number(-1), builder.module_builder.types_long()),
+                                value=builder.module_builder.as_(
+                                    builder.number(-1), builder.module_builder.types_long()
+                                ),
                             ),
                         ),
-                        tm.push(builder, out, j.op("lxor")),
+                        target_builder.push(builder, out, shorthands.opcode("lxor")),
                     ],
                 )
             else:
-                _unop(
+                _unary_operator(
                     builder,
-                    x,
-                    j,
-                    obj,
+                    statements,
+                    shorthands,
+                    object_name,
                     "bit_not",
                     outer(builder),
-                    lambda out: [tm.push(builder, out, j.op("iconst_m1")), tm.push(builder, out, j.op("ixor"))]
-                    + [tm.push(builder, out, n_) for n_ in narrow],
+                    lambda out: [
+                        target_builder.push(builder, out, shorthands.opcode("iconst_m1")),
+                        target_builder.push(builder, out, shorthands.opcode("ixor")),
+                    ]
+                    + [target_builder.push(builder, out, narrowing) for narrowing in narrow],
                 )
-        for o, cond in CMP_OPS.items():
-            cmp = None if sort == SORT_INT else CMP_INSN[sort][1 if o in ("lt", "le") else 0]
-            _binop(builder, x, j, obj, o, bool_t(builder), compare(cond, cmp), numeric=True)
-        convs = ["wrap", "to_float"] if cat == "int" else ["to_float", "trunc"]
-        tm.method_fields(builder, x, obj, [(m, "vconv_" + m) for m in convs])
+        for operator_name, condition in COMPARE_OPERATORS.items():
+            compare_instruction = (
+                None if sort == SORT_INT else COMPARE_INSTRUCTIONS[sort][1 if operator_name in ("lt", "le") else 0]
+            )
+            _binary_operator(
+                builder,
+                statements,
+                shorthands,
+                object_name,
+                operator_name,
+                java_bool_type(builder),
+                compare(condition, compare_instruction),
+                numeric=True,
+            )
+        conversions = ["wrap", "to_float"] if category == "int" else ["to_float", "trunc"]
+        target_builder.method_fields(
+            builder,
+            statements,
+            object_name,
+            [(method_name, "conversion_" + method_name) for method_name in conversions],
+        )
 
 
 # conversion instructions between sorts: (from sort, to sort) -> opcode (None: nothing)
-CONV = {
+CONVERSIONS = {
     (SORT_INT, SORT_INT): None,
     (SORT_INT, SORT_LONG): "i2l",
     (SORT_INT, SORT_FLOAT): "i2f",
@@ -856,112 +929,135 @@ CONV = {
 }
 
 
-def conv_methods(builder, x, j):
+def conversion_methods(builder, statements, shorthands):
     """`wrap(T)` (integer to integer), `to_float(T)` (to a float type), `trunc(T)` (a float to an integer) as bound
     methods; the conversion instruction follows the sorts, a narrowing to byte or short adds `i2b`/`i2s`."""
-    rc = builder.use("rc")
+    result_code_value = builder.use("result_code_value")
 
     def converted():
         narrow_to = builder.module_builder.as_(
             builder.call_method(
-                builder.lower(builder.use("vconv_table")),
+                builder.lower(builder.use("conversion_table")),
                 "get",
                 builder.concatenate(
-                    builder.string("n:"), aspect_call(builder, xx(builder), builder.use("to"), "vtype_m", "desc")
+                    builder.string("n:"),
+                    aspect_call(builder, xx(builder), builder.use("to"), "aspect_java_type", "desc"),
                 ),
             ),
             builder.module_builder.types_int(),
         )
         return [
-            builder.let("mod", xmod(builder)),
-            builder.let("out", insts_new(builder)),
-            append_code(builder, builder.use("out"), code_value_code(builder, rc)),
-            builder.let("__rl", fresh_local(builder, builder.use("mod"), builder.use("to"))),
-            load(builder, builder.use("out"), rc),
+            builder.let("module", current_module(builder)),
+            builder.let("out", instructions_new(builder)),
+            append_code(builder, builder.use("out"), code_value_code(builder, result_code_value)),
+            builder.let("__result_local", fresh_local(builder, builder.use("module"), builder.use("to"))),
+            load(builder, builder.use("out"), result_code_value),
             builder.let(
-                "__conv",
+                "__converted",
                 builder.module_builder.as_(
                     builder.call_method(
-                        builder.lower(builder.use("vconv_table")),
+                        builder.lower(builder.use("conversion_table")),
                         "get",
                         builder.concatenate(
                             builder.to_string(
-                                aspect_call(builder, xx(builder), code_value_value_type(builder, rc), "vtype_m", "sort")
+                                aspect_call(
+                                    builder,
+                                    xx(builder),
+                                    code_value_value_type(builder, result_code_value),
+                                    "aspect_java_type",
+                                    "sort",
+                                )
                             ),
                             builder.string(":"),
-                            builder.to_string(aspect_call(builder, xx(builder), builder.use("to"), "vtype_m", "sort")),
+                            builder.to_string(
+                                aspect_call(builder, xx(builder), builder.use("to"), "aspect_java_type", "sort")
+                            ),
                         ),
                     ),
                     builder.module_builder.types_int(),
                 ),
             ),
             builder.if_only(
-                builder.module_builder.operator_ge(builder.use("__conv"), builder.int_of(0)),
-                tm.push(builder, builder.use("out"), j.insn("op", opcode=builder.use("__conv"))),
+                builder.module_builder.operator_ge(builder.use("__converted"), builder.int_of(0)),
+                target_builder.push(
+                    builder,
+                    builder.use("out"),
+                    shorthands.symbolic_instruction("op", opcode=builder.use("__converted")),
+                ),
             ),
             builder.if_only(
                 builder.module_builder.operator_ge(narrow_to, builder.int_of(0)),
-                tm.push(builder, builder.use("out"), j.insn("op", opcode=narrow_to)),
+                target_builder.push(
+                    builder, builder.use("out"), shorthands.symbolic_instruction("op", opcode=narrow_to)
+                ),
             ),
-            store_into(builder, builder.use("out"), builder.use("__rl"), builder.use("to")),
+            store_into(builder, builder.use("out"), builder.use("__result_local"), builder.use("to")),
             builder.return_(
                 ok_code_value(
                     builder,
-                    cv_of_val(
+                    java_code_value(
                         builder,
                         code_of(builder, builder.use("out")),
                         builder.use("to"),
-                        j.src("local", index=builder.use("__rl")),
+                        shorthands.operand("local", index=builder.use("__result_local")),
                         True,
                     ),
                 )
             ),
         ]
 
-    def conversion(op_, from_cat, to_cat):
-        obj = "vconv_" + op_
-        tm.method_type(builder, x, obj, "java conversion " + op_)
-        x.append(
+    def conversion(operator_name, from_category, to_category):
+        object_name = "conversion_" + operator_name
+        target_builder.method_type(builder, statements, object_name, "java conversion " + operator_name)
+        statements.append(
             builder.implement_interface(
-                builder.use(obj),
+                builder.use(object_name),
                 aspect_interface(builder, "function"),
                 entry(
                     "call",
                     body(
                         builder,
-                        *tm.const_type_argument(builder, "java conversion", argument(builder, "argument"), "to"),
+                        *target_builder.const_type_argument(
+                            builder, "java conversion", argument(builder, "argument"), "to"
+                        ),
                         builder.if_only(
-                            builder.not_(_is_cat(builder, builder.use("to"), to_cat)),
+                            builder.not_(_is_category(builder, builder.use("to"), to_category)),
                             return_method(
                                 builder,
                                 error_code_value(
                                     builder,
                                     loc(builder),
                                     builder.concatenate(
-                                        builder.string("java: " + op_ + " converts to " + to_cat + " types, not "),
+                                        builder.string(
+                                            "java: " + operator_name + " converts to " + to_category + " types, not "
+                                        ),
                                         type_description(builder, builder.use("to")),
                                     ),
                                 ),
                             ),
                         ),
                         builder.let(
-                            "rc",
-                            tm.code_value_of(
+                            "result_code_value",
+                            target_builder.code_value_of(
                                 builder,
                                 code_value_code(builder, argument(builder, "function")),
-                                code_value_value(builder, tm.receiver_of(builder)),
+                                code_value_value(builder, target_builder.receiver_of(builder)),
                             ),
                         ),
                         builder.if_only(
-                            builder.not_(_is_cat(builder, code_value_value_type(builder, rc), from_cat)),
+                            builder.not_(
+                                _is_category(builder, code_value_value_type(builder, result_code_value), from_category)
+                            ),
                             return_method(
                                 builder,
                                 error_code_value(
                                     builder,
                                     loc(builder),
                                     builder.concatenate(
-                                        builder.string("java: " + op_ + " converts " + from_cat + " values, not "),
-                                        type_description(builder, code_value_value_type(builder, rc)),
+                                        builder.string(
+                                            "java: " + operator_name + " converts " + from_category + " values, not "
+                                        ),
+                                        type_description(builder, code_value_value_type(builder, result_code_value)),
                                     ),
                                 ),
                             ),
@@ -978,44 +1074,51 @@ def conv_methods(builder, x, j):
     conversion("trunc", "float", "int")
 
 
-def _is_cat(builder, typ, cat):
-    """Whether the java type `typ` is of the numeric category `cat` ("int", "float", "any")."""
-    markers = [m for _, _, m, _, _, c in NUMERIC if cat == "any" or c == cat]
-    out = has_aspect(builder, xx(builder), typ, markers[0])
-    for m in markers[1:]:
-        out = or_bool(builder, out, has_aspect(builder, xx(builder), typ, m))
+def _is_category(builder, type_, category):
+    """Whether the java type `type_` is of the numeric category `category` ("int", "float", "any")."""
+    markers = [
+        marker for _, _, marker, _, _, marker_category in NUMERIC if category == "any" or marker_category == category
+    ]
+    out = has_aspect(builder, xx(builder), type_, markers[0])
+    for marker in markers[1:]:
+        out = or_bool(builder, out, has_aspect(builder, xx(builder), type_, marker))
     return out
 
 
-def conv_table(builder, x):
-    """`vconv_table`: a map of the conversion opcodes by "<from sort>:<to sort>" (-1: none) and of the narrowing
+def conversion_table(builder, statements):
+    """`conversion_table`: a map of the conversion opcodes by "<from sort>:<to sort>" (-1: none) and of the narrowing
     opcodes by "n:<descriptor>" (-1: none)."""
     box = builder.module_builder.types_int_box()
     entries = []
-    for (fs, ts), name in CONV.items():
+    for (from_sort, to_sort), name in CONVERSIONS.items():
         entries.append(
-            entry(f"{fs}:{ts}", builder.module_builder.as_(builder.int_of(-1 if name is None else OP[name]), box))
+            entry(
+                f"{from_sort}:{to_sort}",
+                builder.module_builder.as_(builder.int_of(-1 if name is None else OP[name]), box),
+            )
         )
-    for d in ["I", "J", "F", "D", "Z"]:
-        entries.append(entry("n:" + d, builder.module_builder.as_(builder.int_of(-1), box)))
+    for descriptor in ["I", "J", "F", "D", "Z"]:
+        entries.append(entry("n:" + descriptor, builder.module_builder.as_(builder.int_of(-1), box)))
     entries.append(entry("n:B", builder.module_builder.as_(builder.int_of(OP["i2b"]), box)))
     entries.append(entry("n:S", builder.module_builder.as_(builder.int_of(OP["i2s"]), box)))
     entries.append(entry("n:C", builder.module_builder.as_(builder.int_of(OP["i2c"]), box)))
-    x.append(builder.let("vconv_table", builder.map_new(builder.module_builder.types_string(), box, *entries)))
+    statements.append(
+        builder.let("conversion_table", builder.map_new(builder.module_builder.types_string(), box, *entries))
+    )
 
 
-def scalar_types(builder, x, j):
+def scalar_types(builder, statements, shorthands):
     """`bool`, `string`, `void`."""
     _java_type(
         builder,
-        x,
-        j,
-        "vt_bool",
+        statements,
+        shorthands,
+        "type_bool",
         builder.string("bool"),
-        "vbool_m",
+        "aspect_bool",
         SORT_INT,
         builder.string("Z"),
-        [operator_id(builder, o) for o in ["and", "or", "xor", "eq", "ne", "bit_not"]],
+        [operator_id(builder, operator_name) for operator_name in ["and", "or", "xor", "eq", "ne", "bit_not"]],
         body(
             builder,
             builder.return_(
@@ -1030,29 +1133,29 @@ def scalar_types(builder, x, j):
         ),
         body(
             builder,
-            builder.let("st", code_value_value_type(builder, argument(builder, "cv"))),
+            builder.let("source_type", code_value_value_type(builder, argument(builder, "cv"))),
             builder.if_only(
-                is_equal(builder, xx(builder), outer(builder), builder.use("st")),
+                is_equal(builder, xx(builder), outer(builder), builder.use("source_type")),
                 return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
             ),
             builder.return_(
                 ok_code_value(
                     builder,
-                    cv_of_val(
+                    java_code_value(
                         builder,
                         code_value_code(builder, argument(builder, "cv")),
                         outer(builder),
-                        j.src(
-                            "cint",
-                            v=builder.if_else(
-                                tm.interface_call(
+                        shorthands.operand(
+                            "constant_int",
+                            value=builder.if_else(
+                                target_builder.interface_call(
                                     builder,
                                     builder.eval_builtin("aspect_bool_const"),
                                     "get",
                                     aspect_of_type(
                                         builder,
                                         xx(builder),
-                                        builder.use("st"),
+                                        builder.use("source_type"),
                                         builder.eval_builtin("aspect_bool_const"),
                                     ),
                                     code_value_value(builder, argument(builder, "cv")),
@@ -1065,33 +1168,61 @@ def scalar_types(builder, x, j):
                 )
             ),
         ),
-        body(builder, builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), "vbool_m"))),
+        body(builder, builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), "aspect_bool"))),
     )
-    _short_impl(builder, x, j, "and", "ifeq")
-    _short_impl(builder, x, j, "or", "ifne")
-    _binop(builder, x, j, "vt_bool", "xor", outer(builder), lambda out: [tm.push(builder, out, j.op("ixor"))])
-    _binop(builder, x, j, "vt_bool", "eq", outer(builder), lambda out: _bool_of_jump(builder, j, out, "if_icmpeq"))
-    _binop(builder, x, j, "vt_bool", "ne", outer(builder), lambda out: _bool_of_jump(builder, j, out, "if_icmpne"))
-    _unop(
+    _short_circuit_implementation(builder, statements, shorthands, "and", "ifeq")
+    _short_circuit_implementation(builder, statements, shorthands, "or", "ifne")
+    _binary_operator(
         builder,
-        x,
-        j,
-        "vt_bool",
+        statements,
+        shorthands,
+        "type_bool",
+        "xor",
+        outer(builder),
+        lambda out: [target_builder.push(builder, out, shorthands.opcode("ixor"))],
+    )
+    _binary_operator(
+        builder,
+        statements,
+        shorthands,
+        "type_bool",
+        "eq",
+        outer(builder),
+        lambda out: _bool_of_jump(builder, shorthands, out, "if_icmpeq"),
+    )
+    _binary_operator(
+        builder,
+        statements,
+        shorthands,
+        "type_bool",
+        "ne",
+        outer(builder),
+        lambda out: _bool_of_jump(builder, shorthands, out, "if_icmpne"),
+    )
+    _unary_operator(
+        builder,
+        statements,
+        shorthands,
+        "type_bool",
         "bit_not",
         outer(builder),
-        lambda out: [tm.push(builder, out, j.op("iconst_1")), tm.push(builder, out, j.op("ixor"))],
+        lambda out: [
+            target_builder.push(builder, out, shorthands.opcode("iconst_1")),
+            target_builder.push(builder, out, shorthands.opcode("ixor")),
+        ],
     )
 
     _java_type(
         builder,
-        x,
-        j,
-        "vt_string",
+        statements,
+        shorthands,
+        "type_string",
         builder.string("string"),
-        "vstring_m",
-        SORT_REF,
+        "aspect_string",
+        SORT_REFERENCE,
         builder.string("Ljava/lang/String;"),
-        [operator_id(builder, "add"), aspect_id(builder, "field")] + [operator_id(builder, o) for o in CMP_OPS],
+        [operator_id(builder, "add"), aspect_id(builder, "field")]
+        + [operator_id(builder, operator_name) for operator_name in COMPARE_OPERATORS],
         body(
             builder,
             builder.return_(
@@ -1106,21 +1237,21 @@ def scalar_types(builder, x, j):
         ),
         body(
             builder,
-            builder.let("st", code_value_value_type(builder, argument(builder, "cv"))),
+            builder.let("source_type", code_value_value_type(builder, argument(builder, "cv"))),
             builder.if_only(
-                is_equal(builder, xx(builder), outer(builder), builder.use("st")),
+                is_equal(builder, xx(builder), outer(builder), builder.use("source_type")),
                 return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
             ),
             builder.return_(
                 ok_code_value(
                     builder,
-                    cv_of_val(
+                    java_code_value(
                         builder,
                         code_value_code(builder, argument(builder, "cv")),
                         outer(builder),
-                        j.src(
-                            "c_string",
-                            v=hf_rec(
+                        shorthands.operand(
+                            "constant_string",
+                            value=host_call_record(
                                 builder,
                                 "host_constant_string",
                                 entry("xx", xx(builder)),
@@ -1131,21 +1262,21 @@ def scalar_types(builder, x, j):
                 )
             ),
         ),
-        body(builder, builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), "vstring_m"))),
+        body(builder, builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), "aspect_string"))),
     )
     STRING = builder.string("java/lang/String")
-    _binop(
+    _binary_operator(
         builder,
-        x,
-        j,
-        "vt_string",
+        statements,
+        shorthands,
+        "type_string",
         "add",
         outer(builder),
         lambda out: [
-            tm.push(
+            target_builder.push(
                 builder,
                 out,
-                j.invoke(
+                shorthands.invoke(
                     "invokevirtual",
                     STRING,
                     builder.string("concat"),
@@ -1154,96 +1285,103 @@ def scalar_types(builder, x, j):
             )
         ],
     )
-    _binop(
+    _binary_operator(
         builder,
-        x,
-        j,
-        "vt_string",
+        statements,
+        shorthands,
+        "type_string",
         "eq",
-        bool_t(builder),
+        java_bool_type(builder),
         lambda out: [
-            tm.push(
+            target_builder.push(
                 builder,
                 out,
-                j.invoke("invokevirtual", STRING, builder.string("equals"), builder.string("(Ljava/lang/Object;)Z")),
+                shorthands.invoke(
+                    "invokevirtual", STRING, builder.string("equals"), builder.string("(Ljava/lang/Object;)Z")
+                ),
             )
         ],
     )
-    _binop(
+    _binary_operator(
         builder,
-        x,
-        j,
-        "vt_string",
+        statements,
+        shorthands,
+        "type_string",
         "ne",
-        bool_t(builder),
+        java_bool_type(builder),
         lambda out: [
-            tm.push(
+            target_builder.push(
                 builder,
                 out,
-                j.invoke("invokevirtual", STRING, builder.string("equals"), builder.string("(Ljava/lang/Object;)Z")),
+                shorthands.invoke(
+                    "invokevirtual", STRING, builder.string("equals"), builder.string("(Ljava/lang/Object;)Z")
+                ),
             ),
-            tm.push(builder, out, j.op("iconst_1")),
-            tm.push(builder, out, j.op("ixor")),
+            target_builder.push(builder, out, shorthands.opcode("iconst_1")),
+            target_builder.push(builder, out, shorthands.opcode("ixor")),
         ],
     )
-    for o in ["lt", "le", "gt", "ge"]:
-        _binop(
+    for operator_name in ["lt", "le", "gt", "ge"]:
+        _binary_operator(
             builder,
-            x,
-            j,
-            "vt_string",
-            o,
-            bool_t(builder),
-            lambda out, o=o: [
-                tm.push(
+            statements,
+            shorthands,
+            "type_string",
+            operator_name,
+            java_bool_type(builder),
+            lambda out, operator_name=operator_name: [
+                target_builder.push(
                     builder,
                     out,
-                    j.invoke(
+                    shorthands.invoke(
                         "invokevirtual", STRING, builder.string("compareTo"), builder.string("(Ljava/lang/String;)I")
                     ),
                 )
             ]
-            + _bool_of_jump(builder, j, out, "if" + o),
+            + _bool_of_jump(builder, shorthands, out, "if" + operator_name),
         )
-    x.append(
+    statements.append(
         builder.implement_interface(
-            builder.use("vt_string"),
+            builder.use("type_string"),
             aspect_interface(builder, "field"),
             entry(
                 "field",
                 body(
                     builder,
                     builder.let(
-                        "v__r",
+                        "code_value__result",
                         cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "value")),
                     ),
                     builder.if_only(
-                        builder.not_(tm.key_equals(builder, argument(builder, "key"), "length")),
+                        builder.not_(target_builder.key_equals(builder, argument(builder, "key"), "length")),
                         return_method(
                             builder, error_code_value(builder, loc(builder), "java: a string's only field is length")
                         ),
                     ),
-                    builder.let("v", tm.unwrap_code_value_method(builder, builder.use("v__r"))),
-                    builder.let("mod", xmod(builder)),
-                    builder.let("out", insts_new(builder)),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("v"))),
-                    builder.let("it", tm.construct_with(builder, "vt_int", builder.tuple())),
-                    builder.let("__rl", fresh_local(builder, builder.use("mod"), builder.use("it"))),
-                    load(builder, builder.use("out"), builder.use("v")),
-                    tm.push(
+                    builder.let(
+                        "code_value",
+                        target_builder.unwrap_code_value_method(builder, builder.use("code_value__result")),
+                    ),
+                    builder.let("module", current_module(builder)),
+                    builder.let("out", instructions_new(builder)),
+                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("code_value"))),
+                    builder.let("int_type", target_builder.construct_with(builder, "type_int", builder.tuple())),
+                    builder.let("__result_local", fresh_local(builder, builder.use("module"), builder.use("int_type"))),
+                    load(builder, builder.use("out"), builder.use("code_value")),
+                    target_builder.push(
                         builder,
                         builder.use("out"),
-                        j.invoke("invokevirtual", STRING, builder.string("length"), builder.string("()I")),
+                        shorthands.invoke("invokevirtual", STRING, builder.string("length"), builder.string("()I")),
                     ),
-                    store_into(builder, builder.use("out"), builder.use("__rl"), builder.use("it")),
+                    store_into(builder, builder.use("out"), builder.use("__result_local"), builder.use("int_type")),
                     builder.return_(
                         ok_code_value(
                             builder,
-                            cv_of_val(
+                            java_code_value(
                                 builder,
                                 code_of(builder, builder.use("out")),
-                                builder.use("it"),
-                                j.src("local", index=builder.use("__rl")),
+                                builder.use("int_type"),
+                                shorthands.operand("local", index=builder.use("__result_local")),
                                 True,
                             ),
                         )
@@ -1255,21 +1393,24 @@ def scalar_types(builder, x, j):
     # `unit`: the one value `()`, an int 0 (a tagged union's variant without a payload takes it)
     empty_tuple = body(
         builder,
-        builder.let("__tt", tm.tuple_types(builder, xx(builder), source_type(builder))),
+        builder.let("__tuple_element_types", target_builder.tuple_types(builder, xx(builder), source_type(builder))),
         builder.if_only(
-            builder.not_(builder.field(builder.use("__tt"), "is_some")), return_method(builder, bool_false(builder))
+            builder.not_(builder.field(builder.use("__tuple_element_types"), "is_some")),
+            return_method(builder, bool_false(builder)),
         ),
         builder.return_(
-            builder.equal(builder.field(builder.field(builder.use("__tt"), "value"), "len"), builder.int_of(0))
+            builder.equal(
+                builder.field(builder.field(builder.use("__tuple_element_types"), "value"), "len"), builder.int_of(0)
+            )
         ),
     )
     _java_type(
         builder,
-        x,
-        j,
-        "vt_unit",
+        statements,
+        shorthands,
+        "type_unit",
         builder.string("unit"),
-        "vunitt_m",
+        "aspect_unit",
         SORT_INT,
         builder.string("I"),
         [operator_id(builder, "eq"), operator_id(builder, "ne")],
@@ -1288,89 +1429,111 @@ def scalar_types(builder, x, j):
             builder.return_(
                 ok_code_value(
                     builder,
-                    cv_of_val(
+                    java_code_value(
                         builder,
                         code_value_code(builder, argument(builder, "cv")),
                         outer(builder),
-                        j.src("cint", v=builder.int_of(0)),
+                        shorthands.operand("constant_int", value=builder.int_of(0)),
                     ),
                 )
             ),
         ),
-        body(builder, builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), "vunitt_m"))),
+        body(builder, builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), "aspect_unit"))),
     )
-    _binop(builder, x, j, "vt_unit", "eq", bool_t(builder), lambda out: _bool_of_jump(builder, j, out, "if_icmpeq"))
-    _binop(builder, x, j, "vt_unit", "ne", bool_t(builder), lambda out: _bool_of_jump(builder, j, out, "if_icmpne"))
+    _binary_operator(
+        builder,
+        statements,
+        shorthands,
+        "type_unit",
+        "eq",
+        java_bool_type(builder),
+        lambda out: _bool_of_jump(builder, shorthands, out, "if_icmpeq"),
+    )
+    _binary_operator(
+        builder,
+        statements,
+        shorthands,
+        "type_unit",
+        "ne",
+        java_bool_type(builder),
+        lambda out: _bool_of_jump(builder, shorthands, out, "if_icmpne"),
+    )
     self_type(
         builder,
-        x,
-        "vt_void",
+        statements,
+        "type_void",
         builder.string("void"),
-        builder.aspect_dispatch(lower_use(builder, "vvoid_m_id"), lower_use(builder, "vtype_m_id")),
-        builder.module_builder.as_(builder.boolean(False), tm.bool_type(builder)),
+        builder.aspect_dispatch(lower_use(builder, "aspect_void_id"), lower_use(builder, "aspect_java_type_id")),
+        builder.module_builder.as_(builder.boolean(False), target_builder.bool_type(builder)),
         cast_to_panic(builder),
         no_cast_to(builder),
         cast_to_panic(builder),
-        body(builder, builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), "vvoid_m"))),
+        body(builder, builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), "aspect_void"))),
     )
-    x.append(builder.implement_interface(builder.use("vt_void"), object_type(builder, "vvoid_m")))
-    x.append(
+    statements.append(builder.implement_interface(builder.use("type_void"), object_type(builder, "aspect_void")))
+    statements.append(
         builder.implement_interface(
-            builder.use("vt_void"),
-            object_type(builder, "vtype_m"),
+            builder.use("type_void"),
+            object_type(builder, "aspect_java_type"),
             entry("desc", builder.string("V")),
-            entry("sort", j.n(SORT_VOID)),
+            entry("sort", shorthands.n(SORT_VOID)),
             entry("base", outer(builder)),
         )
     )
 
 
-def _short_impl(builder, x, j, op_, skip_jump):
+def _short_circuit_implementation(builder, statements, shorthands, operator_name, skip_jump):
     """Short-circuiting `and`/`or`: the left operand decides (`skip_jump` taken: the result is the left operand's
     value), else the right operand's code runs and its value is the result."""
-    x.append(
+    statements.append(
         builder.implement_interface(
-            builder.use("vt_bool"),
-            operator_interface(builder, op_),
+            builder.use("type_bool"),
+            operator_interface(builder, operator_name),
             entry(
-                op_,
+                operator_name,
                 body(
                     builder,
-                    *tm.deferred_method(
+                    *target_builder.deferred_method(
                         builder,
                         code_value_type(builder),
                         (
-                            "o1",
+                            "first_operand",
                             cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "base")),
                         ),
                         (
-                            "o2",
+                            "second_operand",
                             cast_value(
                                 builder, xx(builder), loc(builder), outer(builder), argument(builder, "reference")
                             ),
                         ),
                     ),
-                    builder.let("mod", xmod(builder)),
-                    builder.let("out", insts_new(builder)),
-                    builder.let("__rl", fresh_local(builder, builder.use("mod"), outer(builder))),
-                    builder.let("__ls", builder.call_method(builder.use("mod"), "label_fresh", builder.tuple())),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("o1"))),
-                    load(builder, builder.use("out"), builder.use("o1")),
-                    store_into(builder, builder.use("out"), builder.use("__rl"), outer(builder)),
-                    tm.push(builder, builder.use("out"), j.local("iload", builder.use("__rl"))),
-                    tm.push(builder, builder.use("out"), j.jump(skip_jump, builder.use("__ls"))),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("o2"))),
-                    load(builder, builder.use("out"), builder.use("o2")),
-                    store_into(builder, builder.use("out"), builder.use("__rl"), outer(builder)),
-                    tm.push(builder, builder.use("out"), j.mark(builder.use("__ls"))),
+                    builder.let("module", current_module(builder)),
+                    builder.let("out", instructions_new(builder)),
+                    builder.let("__result_local", fresh_local(builder, builder.use("module"), outer(builder))),
+                    builder.let(
+                        "__label_short", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())
+                    ),
+                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("first_operand"))),
+                    load(builder, builder.use("out"), builder.use("first_operand")),
+                    store_into(builder, builder.use("out"), builder.use("__result_local"), outer(builder)),
+                    target_builder.push(
+                        builder, builder.use("out"), shorthands.local("iload", builder.use("__result_local"))
+                    ),
+                    target_builder.push(
+                        builder, builder.use("out"), shorthands.jump(skip_jump, builder.use("__label_short"))
+                    ),
+                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("second_operand"))),
+                    load(builder, builder.use("out"), builder.use("second_operand")),
+                    store_into(builder, builder.use("out"), builder.use("__result_local"), outer(builder)),
+                    target_builder.push(builder, builder.use("out"), shorthands.mark(builder.use("__label_short"))),
                     builder.return_(
                         ok_code_value(
                             builder,
-                            cv_of_val(
+                            java_code_value(
                                 builder,
                                 code_of(builder, builder.use("out")),
                                 outer(builder),
-                                j.src("local", index=builder.use("__rl")),
+                                shorthands.operand("local", index=builder.use("__result_local")),
                                 True,
                             ),
                         )
@@ -1384,35 +1547,37 @@ def _short_impl(builder, x, j, op_, skip_jump):
 # --- the function type ---
 
 
-def fn_type(builder, x, j):
-    """`fn{params, ret[, throws]}`: a function type; its values are `MethodHandle`s (`mdesc`: the method
+def function_type(builder, statements, shorthands):
+    """`fn{params, ret[, throws]}`: a function type; its values are `MethodHandle`s (`method_descriptor`: the method
     descriptor). A call of a value whose source is a function symbol is `invokestatic` of its holder's method, of a
     JDK static method `invokestatic` of it, of any other value `MethodHandle.invokeExact`."""
-    marker = "vfn_m"
+    marker = "aspect_function"
     _java_type(
         builder,
-        x,
-        j,
-        "vt_fn",
+        statements,
+        shorthands,
+        "type_function",
         builder.sequence(
-            builder.let("__ds", builder.list_new(builder.module_builder.types_string())),
+            builder.let("__descriptions", builder.list_new(builder.module_builder.types_string())),
             builder.foreach(
                 inner_field(builder, "parameters"),
-                "__p",
-                tm.push(builder, builder.use("__ds"), type_description(builder, builder.use("__p"))),
+                "__parameter",
+                target_builder.push(
+                    builder, builder.use("__descriptions"), type_description(builder, builder.use("__parameter"))
+                ),
             ),
             builder.return_(
                 builder.concatenate(
                     builder.string("fn("),
-                    builder.join(builder.use("__ds"), ", "),
+                    builder.join(builder.use("__descriptions"), ", "),
                     builder.string(") -> "),
                     type_description(builder, inner_field(builder, "ret")),
                 )
             ),
         ),
         marker,
-        SORT_REF,
-        builder.string(HANDLE_DESC),
+        SORT_REFERENCE,
+        builder.string(HANDLE_DESCRIPTOR),
         [aspect_id(builder, "function")],
         body(builder, builder.return_(is_equal(builder, xx(builder), outer(builder), source_type(builder)))),
         body(builder, builder.return_(ok_code_value(builder, argument(builder, "cv")))),
@@ -1435,7 +1600,7 @@ def fn_type(builder, x, j):
             ),
             builder.if_only(
                 builder.not_(
-                    _same_opt_type(
+                    _same_option_type(
                         builder,
                         inner_field(builder, "throws"),
                         aspect_call(builder, xx(builder), argument(builder, "other"), marker, "throws"),
@@ -1452,30 +1617,30 @@ def fn_type(builder, x, j):
             ),
         ),
         [
-            ("params", inner_field(builder, "parameters")),
+            ("parameters", inner_field(builder, "parameters")),
             ("ret", inner_field(builder, "ret")),
             ("throws", inner_field(builder, "throws")),
-            ("mdesc", inner_field(builder, "mdesc")),
+            ("method_descriptor", inner_field(builder, "method_descriptor")),
         ],
     )
     # the call: the callee converted to this type, its handle loaded unless it is a symbol, the arguments loaded in
     # order, then the invocation
-    tm.function_call_implementation(
+    target_builder.function_call_implementation(
         builder,
-        x,
-        "vt_fn",
+        statements,
+        "type_function",
         inner_field(builder, "parameters"),
         inner_field(builder, "ret"),
         [
-            tm.part_option(
+            target_builder.part_option(
                 builder,
-                "__aec",
-                "f",
+                "__argument_errors",
+                "callee",
                 code_value_type(builder),
                 lambda fail: [
                     builder.let(
-                        "f",
-                        tm.unwrap_or(
+                        "callee",
+                        target_builder.unwrap_or(
                             builder,
                             cast_value(
                                 builder, xx(builder), loc(builder), outer(builder), argument(builder, "function")
@@ -1483,159 +1648,192 @@ def fn_type(builder, x, j):
                             fail,
                         ),
                     ),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("f"))),
+                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("callee"))),
                 ],
             )
         ],
         False,
-        instructions_new=lambda: insts_new(builder),
+        instructions_new=lambda: instructions_new(builder),
         append_code=lambda out, code: append_code(builder, out, code),
-        code_of=lambda insts: code_of(builder, insts),
-        current_module=lambda: xmod(builder),
+        code_of=lambda instructions: code_of(builder, instructions),
+        current_module=lambda: current_module(builder),
         operand_value_type=code_value_type(builder),
-        operand_value_of=lambda cv: cv,
-        operand=lambda xx_, loc_, mod_, ty_, cv: tm.must_ok(builder, cast_value(builder, xx_, loc_, ty_, cv)),
+        operand_value_of=lambda code_value: code_value,
+        operand=lambda xx_, loc_, module, type_, code_value: target_builder.must_ok(
+            builder, cast_value(builder, xx_, loc_, type_, code_value)
+        ),
         variadic=None,
-        is_void=lambda ty_: has_aspect(builder, xx(builder), ty_, "vvoid_m"),
-        call_void=lambda: [_call_insns(builder, j, inner_field(builder, "ret"))],
+        is_void=lambda type_: has_aspect(builder, xx(builder), type_, "aspect_void"),
+        call_void=lambda: [_call_instructions(builder, shorthands, inner_field(builder, "ret"))],
         call_valued=lambda: (
             [
-                builder.let("__rl", fresh_local(builder, xmod(builder), inner_field(builder, "ret"))),
-                _call_insns(builder, j, inner_field(builder, "ret")),
-                store_into(builder, builder.use("out"), builder.use("__rl"), inner_field(builder, "ret")),
+                builder.let(
+                    "__result_local", fresh_local(builder, current_module(builder), inner_field(builder, "ret"))
+                ),
+                _call_instructions(builder, shorthands, inner_field(builder, "ret")),
+                store_into(builder, builder.use("out"), builder.use("__result_local"), inner_field(builder, "ret")),
             ],
-            vval(builder, inner_field(builder, "ret"), j.src("local", index=builder.use("__rl")), True),
+            java_value(
+                builder,
+                inner_field(builder, "ret"),
+                shorthands.operand("local", index=builder.use("__result_local")),
+                True,
+            ),
         ),
         exception_type=inner_field(builder, "throws"),
-        callee_bind=[tm.part_value(builder, "f")],
+        callee_bind=[target_builder.part_value(builder, "callee")],
     )
 
 
-def _call_insns(builder, j, ret):
-    """The callee `f`'s handle loaded first unless its source is a symbol or a JDK static method, the loads of the
+def _call_instructions(builder, shorthands, return_type):
+    """The callee `callee`'s handle loaded first unless its source is a symbol or a JDK static method, the loads of the
     arguments (`args`, code values), then `call_fn` (a symbol), `invokestatic` (a static method) or
     `MethodHandle.invokeExact` with the method descriptor."""
-    sy = builder.use("__sy")
+    callee_variant = builder.use("__callee_variant")
     return builder.sequence(
-        builder.let("__fs", builder.call_method(vv(builder, builder.use("f")), "src", builder.tuple())),
-        builder.let("__md", mdesc_of(builder, xx(builder), code_value_value_type(builder, builder.use("f")))),
+        builder.let(
+            "__function_operand",
+            builder.call_method(java_value_of(builder, builder.use("callee")), "src", builder.tuple()),
+        ),
+        builder.let(
+            "__method_descriptor",
+            method_descriptor_of(builder, xx(builder), code_value_value_type(builder, builder.use("callee"))),
+        ),
         builder.let(
             "__direct",
-            j.match(builder.use("__fs"), "__sy", [("sym", j.L.true()), ("smethod", j.L.true())], j.L.false()),
+            shorthands.match(
+                builder.use("__function_operand"),
+                "__callee_variant",
+                [("sym", shorthands.L.true()), ("static_method", shorthands.L.true())],
+                shorthands.L.false(),
+            ),
         ),
-        builder.if_only(builder.not_(builder.use("__direct")), load(builder, builder.use("out"), builder.use("f"))),
-        builder.foreach(builder.use("args"), "__ac", load(builder, builder.use("out"), builder.use("__ac"))),
-        j.match(
-            builder.use("__fs"),
-            "__sy",
+        builder.if_only(
+            builder.not_(builder.use("__direct")), load(builder, builder.use("out"), builder.use("callee"))
+        ),
+        builder.foreach(
+            builder.use("args"), "__argument", load(builder, builder.use("out"), builder.use("__argument"))
+        ),
+        shorthands.match(
+            builder.use("__function_operand"),
+            "__callee_variant",
             [
                 (
                     "sym",
-                    tm.push(
+                    target_builder.push(
                         builder,
                         builder.use("out"),
-                        j.insn("call_fn", sym=builder.field(sy, "name"), desc=builder.use("__md")),
+                        shorthands.symbolic_instruction(
+                            "call_fn",
+                            sym=builder.field(callee_variant, "name"),
+                            desc=builder.use("__method_descriptor"),
+                        ),
                     ),
                 ),
                 (
-                    "smethod",
-                    tm.push(
+                    "static_method",
+                    target_builder.push(
                         builder,
                         builder.use("out"),
-                        j.invoke(
+                        shorthands.invoke(
                             "invokestatic",
-                            builder.field(sy, "owner"),
-                            builder.field(sy, "name"),
-                            builder.use("__md"),
-                            builder.field(sy, "itf"),
+                            builder.field(callee_variant, "owner"),
+                            builder.field(callee_variant, "name"),
+                            builder.use("__method_descriptor"),
+                            builder.field(callee_variant, "itf"),
                         ),
                     ),
                 ),
             ],
-            tm.push(
+            target_builder.push(
                 builder,
                 builder.use("out"),
-                j.invoke(
-                    "invokevirtual", builder.string(METHOD_HANDLE), builder.string("invokeExact"), builder.use("__md")
+                shorthands.invoke(
+                    "invokevirtual",
+                    builder.string(METHOD_HANDLE),
+                    builder.string("invokeExact"),
+                    builder.use("__method_descriptor"),
                 ),
             ),
         ),
     )
 
 
-def _same_types(builder, xs, ys):
+def _same_types(builder, left_types, right_types):
     return builder.module_builder.labeled(
-        "__st",
+        "__same_types",
         builder.sequence(
             builder.if_only(
-                builder.not_(builder.equal(builder.field(xs, "len"), builder.field(ys, "len"))),
-                builder.module_builder.return_to("__st", bool_false(builder)),
+                builder.not_(builder.equal(builder.field(left_types, "len"), builder.field(right_types, "len"))),
+                builder.module_builder.return_to("__same_types", bool_false(builder)),
             ),
-            tm.zip_lists(
+            target_builder.zip_lists(
                 builder,
-                xs,
-                ys,
-                "__sa",
-                "__sb",
+                left_types,
+                right_types,
+                "__source_a",
+                "__source_b",
                 eval_type(builder),
                 builder.if_only(
-                    builder.not_(is_equal(builder, xx(builder), builder.use("__sa"), builder.use("__sb"))),
-                    builder.module_builder.return_to("__st", bool_false(builder)),
+                    builder.not_(is_equal(builder, xx(builder), builder.use("__source_a"), builder.use("__source_b"))),
+                    builder.module_builder.return_to("__same_types", bool_false(builder)),
                 ),
             ),
-            builder.module_builder.return_to("__st", builder.not_(bool_false(builder))),
+            builder.module_builder.return_to("__same_types", builder.not_(bool_false(builder))),
         ),
     )
 
 
-def _same_opt_type(builder, xo, yo):
+def _same_option_type(builder, left_option, right_option):
     return builder.match_of(
-        xo,
-        "__xa",
+        left_option,
+        "__left",
         None,
-        entry("none", builder.not_(builder.field(yo, "is_some"))),
+        entry("none", builder.not_(builder.field(right_option, "is_some"))),
         entry(
             "some",
             builder.match_of(
-                yo,
-                "__ya",
+                right_option,
+                "__right",
                 None,
                 entry("none", bool_false(builder)),
-                entry("some", is_equal(builder, xx(builder), builder.use("__xa"), builder.use("__ya"))),
+                entry("some", is_equal(builder, xx(builder), builder.use("__left"), builder.use("__right"))),
             ),
         ),
     )
 
 
-def empty_callable(builder, x, obj, marker, desc, is_equal_, fields, call):
+def empty_callable(builder, statements, object_name, marker, descriptor, is_equal_, fields, call):
     """A callable type whose value is empty (a const function yields its lowering wrapper)."""
     self_type(
         builder,
-        x,
-        obj,
-        desc,
+        statements,
+        object_name,
+        descriptor,
         builder.aspect_dispatch(
             lower_use(builder, marker + "_id"), aspect_id(builder, "function"), aspect_id(builder, "bind")
         ),
-        tm.no_cast_from(builder),
-        tm.cast_from_panic(builder),
+        target_builder.no_cast_from(builder),
+        target_builder.cast_from_panic(builder),
         no_cast_to(builder),
         cast_to_panic(builder),
         is_equal_,
     )
-    x.append(
-        builder.implement_interface(builder.use(obj), object_type(builder, marker), *[entry(k, v) for k, v in fields])
-    )
-    x.append(
+    statements.append(
         builder.implement_interface(
-            builder.use(obj),
-            builder.module_builder.eval_aspect_bind(),
-            entry("bind", tm.bind_empty(builder, "vebinding")),
+            builder.use(object_name), object_type(builder, marker), *[entry(key, value) for key, value in fields]
         )
     )
-    x.append(
+    statements.append(
         builder.implement_interface(
-            builder.use(obj),
+            builder.use(object_name),
+            builder.module_builder.eval_aspect_bind(),
+            entry("bind", target_builder.bind_empty(builder, "java_empty_binding")),
+        )
+    )
+    statements.append(
+        builder.implement_interface(
+            builder.use(object_name),
             aspect_interface(builder, "function"),
             entry("call", call),
             entry("exception_type", builder.option_type_lowered_none()),
@@ -1643,18 +1841,24 @@ def empty_callable(builder, x, obj, marker, desc, is_equal_, fields, call):
     )
 
 
-def _ref_value(builder, label, cv):
-    """Statements binding `v` to the code value `cv`, a java value of a reference type (the error otherwise)."""
+def _reference_value(builder, label, code_value):
+    """Statements binding `code_value` to the given code value, a java value of a reference type (the error
+    otherwise)."""
     return [
-        builder.let("v", cv),
+        builder.let("code_value", code_value),
         builder.if_only(
             builder.not_(
-                tm.and_bool(
+                target_builder.and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), code_value_value_type(builder, builder.use("v")), "vtype_m"),
+                    has_aspect(
+                        builder,
+                        xx(builder),
+                        code_value_value_type(builder, builder.use("code_value")),
+                        "aspect_java_type",
+                    ),
                     builder.equal(
-                        sort_of(builder, xx(builder), code_value_value_type(builder, builder.use("v"))),
-                        builder.int_of(SORT_REF),
+                        sort_of(builder, xx(builder), code_value_value_type(builder, builder.use("code_value"))),
+                        builder.int_of(SORT_REFERENCE),
                     ),
                 )
             ),
@@ -1665,7 +1869,7 @@ def _ref_value(builder, label, cv):
                     loc(builder),
                     builder.concatenate(
                         builder.string(label + " takes a java reference value, not "),
-                        type_description(builder, code_value_value_type(builder, builder.use("v"))),
+                        type_description(builder, code_value_value_type(builder, builder.use("code_value"))),
                     ),
                 ),
             ),
@@ -1673,68 +1877,78 @@ def _ref_value(builder, label, cv):
     ]
 
 
-def _array_at_type(builder, x, j):
+def _array_at_type(builder, statements, shorthands):
     """`a.at(i)` on a java array: the bound method, its call the element (a place over the array's and the index's
     locals)."""
-    tm.method_type(
+    target_builder.method_type(
         builder,
-        x,
-        "vt_array_at",
+        statements,
+        "type_array_at",
         "java array at",
-        fields=(entry("element", eval_type(builder)), entry("desc", str_t(builder))),
+        fields=(entry("element", eval_type(builder)), entry("desc", builtin_string_type(builder))),
     )
-    x.append(
+    statements.append(
         builder.implement_interface(
-            builder.use("vt_array_at"),
+            builder.use("type_array_at"),
             aspect_interface(builder, "function"),
             entry(
                 "call",
                 body(
                     builder,
                     builder.let(
-                        "v",
-                        tm.code_value_of(
+                        "code_value",
+                        target_builder.code_value_of(
                             builder,
                             code_value_code(builder, argument(builder, "function")),
-                            code_value_value(builder, tm.receiver_of(builder)),
+                            code_value_value(builder, target_builder.receiver_of(builder)),
                         ),
                     ),
                     builder.let(
-                        "i",
-                        tm.unwrap_code_value_method(
+                        "index",
+                        target_builder.unwrap_code_value_method(
                             builder,
                             cast_value(
-                                builder, xx(builder), loc(builder), int_jt(builder), argument(builder, "argument")
+                                builder,
+                                xx(builder),
+                                loc(builder),
+                                java_int_type(builder),
+                                argument(builder, "argument"),
                             ),
                         ),
                     ),
-                    builder.let("mod", xmod(builder)),
-                    builder.let("out", insts_new(builder)),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("v"))),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("i"))),
+                    builder.let("module", current_module(builder)),
+                    builder.let("out", instructions_new(builder)),
+                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("code_value"))),
+                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("index"))),
                     *ensure_local(
                         builder,
-                        j,
+                        shorthands,
                         builder.use("out"),
-                        builder.use("mod"),
-                        builder.use("v"),
-                        code_value_value_type(builder, builder.use("v")),
-                        "__al",
+                        builder.use("module"),
+                        builder.use("code_value"),
+                        code_value_value_type(builder, builder.use("code_value")),
+                        "__array_local",
                     ),
                     *ensure_local(
-                        builder, j, builder.use("out"), builder.use("mod"), builder.use("i"), int_jt(builder), "__il"
+                        builder,
+                        shorthands,
+                        builder.use("out"),
+                        builder.use("module"),
+                        builder.use("index"),
+                        java_int_type(builder),
+                        "__index_local",
                     ),
                     builder.return_(
                         ok_code_value(
                             builder,
-                            cv_of_val(
+                            java_code_value(
                                 builder,
                                 code_of(builder, builder.use("out")),
                                 inner_field(builder, "element"),
-                                j.src(
+                                shorthands.operand(
                                     "element",
-                                    arr=builder.use("__al"),
-                                    index=builder.use("__il"),
+                                    array_local=builder.use("__array_local"),
+                                    index=builder.use("__index_local"),
                                     desc=inner_field(builder, "desc"),
                                 ),
                                 False,
@@ -1749,24 +1963,24 @@ def _array_at_type(builder, x, j):
     )
 
 
-def str_t(builder):
+def builtin_string_type(builder):
     return builder.module_builder.types_string()
 
 
-def array_type(builder, x, j):
+def array_type(builder, statements, shorthands):
     """`array{elem}`: a JVM array of `elem` (`desc` the element's descriptor): `a.length`, `a.at(i)` (a place); a
     tuple whose elements convert to `elem` converts to an array literal. `array_new{elem}(len)` makes one; `is{ty}(v)`
     tests a reference's class, `cast{ty}(v)` casts it."""
-    elem = inner_field(builder, "element")
-    _array_at_type(builder, x, j)
+    element = inner_field(builder, "element")
+    _array_at_type(builder, statements, shorthands)
     _java_type(
         builder,
-        x,
-        j,
-        "vt_array",
-        builder.concatenate(builder.string("java.array("), type_description(builder, elem), builder.string(")")),
-        "varray_m",
-        SORT_REF,
+        statements,
+        shorthands,
+        "type_array",
+        builder.concatenate(builder.string("java.array("), type_description(builder, element), builder.string(")")),
+        "aspect_array",
+        SORT_REFERENCE,
         builder.concatenate(builder.string("["), inner_field(builder, "desc")),
         [aspect_id(builder, "field")],
         body(
@@ -1775,15 +1989,18 @@ def array_type(builder, x, j):
                 is_equal(builder, xx(builder), outer(builder), source_type(builder)),
                 return_method(builder, builder.not_(bool_false(builder))),
             ),
-            builder.let("tk", tm.tuple_types(builder, xx(builder), source_type(builder))),
+            builder.let("tuple_types", target_builder.tuple_types(builder, xx(builder), source_type(builder))),
             builder.if_only(
-                builder.not_(builder.field(builder.use("tk"), "is_some")), return_method(builder, bool_false(builder))
+                builder.not_(builder.field(builder.use("tuple_types"), "is_some")),
+                return_method(builder, bool_false(builder)),
             ),
             builder.foreach(
-                builder.field(builder.use("tk"), "value"),
-                "et",
+                builder.field(builder.use("tuple_types"), "value"),
+                "element_type",
                 builder.if_only(
-                    builder.not_(type_can_cast_from(builder, xx(builder), loc(builder), elem, builder.use("et"))),
+                    builder.not_(
+                        type_can_cast_from(builder, xx(builder), loc(builder), element, builder.use("element_type"))
+                    ),
                     return_method(builder, bool_false(builder)),
                 ),
             ),
@@ -1795,39 +2012,44 @@ def array_type(builder, x, j):
                 is_equal(builder, xx(builder), outer(builder), code_value_value_type(builder, argument(builder, "cv"))),
                 return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
             ),
-            builder.let("mod", xmod(builder)),
-            builder.let("tp", tm.composite_parts(builder, argument(builder, "cv"), "record")),
+            builder.let("module", current_module(builder)),
+            builder.let("tuple_parts", target_builder.composite_parts(builder, argument(builder, "cv"), "record")),
             builder.let(
-                "tk", tm.tuple_types(builder, xx(builder), code_value_value_type(builder, argument(builder, "cv")))
+                "tuple_types",
+                target_builder.tuple_types(
+                    builder, xx(builder), code_value_value_type(builder, argument(builder, "cv"))
+                ),
             ),
-            count_let(builder, "tn"),
-            tm.count_loop(builder, "tn", builder.field(builder.use("tk"), "value")),
-            builder.let("out", insts_new(builder)),
+            count_let(builder, "tuple_counter"),
+            target_builder.count_loop(builder, "tuple_counter", builder.field(builder.use("tuple_types"), "value")),
+            builder.let("out", instructions_new(builder)),
             append_code(builder, builder.use("out"), code_value_code(builder, argument(builder, "cv"))),
-            builder.let("evs", builder.list_new(code_value_type(builder))),
+            builder.let("element_values", builder.list_new(code_value_type(builder))),
             # every element is converted before any failure leaves: the errors of all of them together
-            *tm.parts_each(
+            *target_builder.parts_each(
                 builder,
-                tm.fail_return(builder),
-                "acf",
-                lambda part: j.L.for_range(
-                    "__ae",
-                    "__ai",
-                    builder.field(builder.use("tn"), "v"),
+                target_builder.fail_return(builder),
+                "array_fail",
+                lambda part: shorthands.L.for_range(
+                    "__element_loop",
+                    "__element_index",
+                    builder.field(builder.use("tuple_counter"), "value"),
                     part.block(
                         builder.let(
-                            "ev",
-                            tm.unwrap_or(
+                            "element_value",
+                            target_builder.unwrap_or(
                                 builder,
                                 cast_value(
                                     builder,
                                     xx(builder),
                                     loc(builder),
-                                    elem,
-                                    tm.unwrap_or(
+                                    element,
+                                    target_builder.unwrap_or(
                                         builder,
                                         builder.call_method(
-                                            builder.use("tp"), "get", tm.index_key(builder, builder.use("__ai"))
+                                            builder.use("tuple_parts"),
+                                            "get",
+                                            target_builder.index_key(builder, builder.use("__element_index")),
                                         ),
                                         part.fail,
                                     ),
@@ -1835,39 +2057,57 @@ def array_type(builder, x, j):
                                 part.fail,
                             ),
                         ),
-                        append_code(builder, builder.use("out"), code_value_code(builder, builder.use("ev"))),
-                        tm.push(builder, builder.use("evs"), builder.use("ev")),
+                        append_code(
+                            builder, builder.use("out"), code_value_code(builder, builder.use("element_value"))
+                        ),
+                        target_builder.push(builder, builder.use("element_values"), builder.use("element_value")),
                     ),
                 ),
             ),
-            builder.let("__rl", fresh_local(builder, builder.use("mod"), outer(builder))),
-            tm.push(builder, builder.use("out"), j.insn("push_int", v=builder.field(builder.use("tn"), "v"))),
-            tm.push(builder, builder.use("out"), hf(builder, "h_array_new", inner_field(builder, "desc"))),
-            tm.push(builder, builder.use("out"), j.local("astore", builder.use("__rl"))),
-            count_let(builder, "ei"),
+            builder.let("__result_local", fresh_local(builder, builder.use("module"), outer(builder))),
+            target_builder.push(
+                builder,
+                builder.use("out"),
+                shorthands.symbolic_instruction("push_int", value=builder.field(builder.use("tuple_counter"), "value")),
+            ),
+            target_builder.push(
+                builder, builder.use("out"), host_call(builder, "host_array_new", inner_field(builder, "desc"))
+            ),
+            target_builder.push(builder, builder.use("out"), shorthands.local("astore", builder.use("__result_local"))),
+            count_let(builder, "element_index"),
             builder.foreach(
-                builder.use("evs"),
-                "ev",
+                builder.use("element_values"),
+                "element_value",
                 builder.sequence(
-                    tm.push(builder, builder.use("out"), j.local("aload", builder.use("__rl"))),
-                    tm.push(builder, builder.use("out"), j.insn("push_int", v=builder.field(builder.use("ei"), "v"))),
-                    load(builder, builder.use("out"), builder.use("ev")),
-                    tm.push(
+                    target_builder.push(
+                        builder, builder.use("out"), shorthands.local("aload", builder.use("__result_local"))
+                    ),
+                    target_builder.push(
                         builder,
                         builder.use("out"),
-                        j.insn("op", opcode=hf(builder, "h_astore_op", inner_field(builder, "desc"))),
+                        shorthands.symbolic_instruction(
+                            "push_int", value=builder.field(builder.use("element_index"), "value")
+                        ),
                     ),
-                    builder.increment(builder.field(builder.use("ei"), "v")),
+                    load(builder, builder.use("out"), builder.use("element_value")),
+                    target_builder.push(
+                        builder,
+                        builder.use("out"),
+                        shorthands.symbolic_instruction(
+                            "op", opcode=host_call(builder, "host_array_store_opcode", inner_field(builder, "desc"))
+                        ),
+                    ),
+                    builder.increment(builder.field(builder.use("element_index"), "value")),
                 ),
             ),
             builder.return_(
                 ok_code_value(
                     builder,
-                    cv_of_val(
+                    java_code_value(
                         builder,
                         code_of(builder, builder.use("out")),
                         outer(builder),
-                        j.src("local", index=builder.use("__rl")),
+                        shorthands.operand("local", index=builder.use("__result_local")),
                         True,
                     ),
                 )
@@ -1876,57 +2116,57 @@ def array_type(builder, x, j):
         body(
             builder,
             builder.return_(
-                tm.and_bool(
+                target_builder.and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), argument(builder, "other"), "varray_m"),
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "aspect_array"),
                     is_equal(
                         builder,
                         xx(builder),
-                        elem,
-                        aspect_call(builder, xx(builder), argument(builder, "other"), "varray_m", "element"),
+                        element,
+                        aspect_call(builder, xx(builder), argument(builder, "other"), "aspect_array", "element"),
                     ),
                 )
             ),
         ),
-        [("elem", elem)],
+        [("element", element)],
     )
-    x.append(
+    statements.append(
         builder.implement_interface(
-            builder.use("vt_array"),
+            builder.use("type_array"),
             aspect_interface(builder, "field"),
             entry(
                 "field",
                 body(
                     builder,
                     builder.let(
-                        "v",
-                        tm.unwrap_code_value_method(
+                        "code_value",
+                        target_builder.unwrap_code_value_method(
                             builder,
                             cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "value")),
                         ),
                     ),
                     builder.if_only(
-                        tm.key_equals(builder, argument(builder, "key"), "at"),
+                        target_builder.key_equals(builder, argument(builder, "key"), "at"),
                         return_method(
                             builder,
                             ok_code_value(
                                 builder,
-                                tm.code_value_of(
+                                target_builder.code_value_of(
                                     builder,
-                                    code_value_code(builder, builder.use("v")),
+                                    code_value_code(builder, builder.use("code_value")),
                                     builder.call(
                                         builder.eval_builtin("value_empty"),
-                                        tm.construct(
+                                        target_builder.construct(
                                             builder,
-                                            "vt_array_at",
-                                            entry("element", elem),
+                                            "type_array_at",
+                                            entry("element", element),
                                             entry("desc", inner_field(builder, "desc")),
                                             entry(
-                                                "recv",
-                                                tm.code_value_of(
+                                                "receiver",
+                                                target_builder.code_value_of(
                                                     builder,
-                                                    tm.code_none(builder, loc(builder)),
-                                                    code_value_value(builder, builder.use("v")),
+                                                    target_builder.code_none(builder, loc(builder)),
+                                                    code_value_value(builder, builder.use("code_value")),
                                                 ),
                                             ),
                                         ),
@@ -1936,28 +2176,28 @@ def array_type(builder, x, j):
                         ),
                     ),
                     builder.if_only(
-                        builder.not_(tm.key_equals(builder, argument(builder, "key"), "length")),
+                        builder.not_(target_builder.key_equals(builder, argument(builder, "key"), "length")),
                         return_method(
                             builder,
                             error_code_value(builder, loc(builder), "java: an array's fields are at and length"),
                         ),
                     ),
-                    builder.let("mod", xmod(builder)),
-                    builder.let("out", insts_new(builder)),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("v"))),
-                    builder.let("it", int_jt(builder)),
-                    builder.let("__rl", fresh_local(builder, builder.use("mod"), builder.use("it"))),
-                    load(builder, builder.use("out"), builder.use("v")),
-                    tm.push(builder, builder.use("out"), j.op("arraylength")),
-                    store_into(builder, builder.use("out"), builder.use("__rl"), builder.use("it")),
+                    builder.let("module", current_module(builder)),
+                    builder.let("out", instructions_new(builder)),
+                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("code_value"))),
+                    builder.let("int_type", java_int_type(builder)),
+                    builder.let("__result_local", fresh_local(builder, builder.use("module"), builder.use("int_type"))),
+                    load(builder, builder.use("out"), builder.use("code_value")),
+                    target_builder.push(builder, builder.use("out"), shorthands.opcode("arraylength")),
+                    store_into(builder, builder.use("out"), builder.use("__result_local"), builder.use("int_type")),
                     builder.return_(
                         ok_code_value(
                             builder,
-                            cv_of_val(
+                            java_code_value(
                                 builder,
                                 code_of(builder, builder.use("out")),
-                                builder.use("it"),
-                                j.src("local", index=builder.use("__rl")),
+                                builder.use("int_type"),
+                                shorthands.operand("local", index=builder.use("__result_local")),
                                 True,
                             ),
                         )
@@ -1968,65 +2208,69 @@ def array_type(builder, x, j):
     )
     empty_callable(
         builder,
-        x,
-        "vt_array_new",
-        "varraynew_m",
-        builder.concatenate(builder.string("java.array_new("), type_description(builder, elem), builder.string(")")),
+        statements,
+        "type_array_new",
+        "aspect_array_new",
+        builder.concatenate(builder.string("java.array_new("), type_description(builder, element), builder.string(")")),
         body(
             builder,
             builder.return_(
-                tm.and_bool(
+                target_builder.and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), argument(builder, "other"), "varraynew_m"),
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "aspect_array_new"),
                     is_equal(
                         builder,
                         xx(builder),
-                        elem,
-                        aspect_call(builder, xx(builder), argument(builder, "other"), "varraynew_m", "element"),
+                        element,
+                        aspect_call(builder, xx(builder), argument(builder, "other"), "aspect_array_new", "element"),
                     ),
                 )
             ),
         ),
-        [("elem", elem)],
+        [("element", element)],
         body(
             builder,
             builder.let(
-                "n",
-                tm.unwrap_code_value_method(
+                "length",
+                target_builder.unwrap_code_value_method(
                     builder,
-                    cast_value(builder, xx(builder), loc(builder), int_jt(builder), argument(builder, "argument")),
+                    cast_value(
+                        builder, xx(builder), loc(builder), java_int_type(builder), argument(builder, "argument")
+                    ),
                 ),
             ),
-            builder.let("mod", xmod(builder)),
-            builder.let("at", array_t(builder, elem, inner_field(builder, "desc"))),
-            builder.let("out", insts_new(builder)),
-            append_code(builder, builder.use("out"), code_value_code(builder, builder.use("n"))),
-            builder.let("__rl", fresh_local(builder, builder.use("mod"), builder.use("at"))),
-            load(builder, builder.use("out"), builder.use("n")),
-            tm.push(builder, builder.use("out"), hf(builder, "h_array_new", inner_field(builder, "desc"))),
-            tm.push(builder, builder.use("out"), j.local("astore", builder.use("__rl"))),
+            builder.let("module", current_module(builder)),
+            builder.let("array_type", java_array_type(builder, element, inner_field(builder, "desc"))),
+            builder.let("out", instructions_new(builder)),
+            append_code(builder, builder.use("out"), code_value_code(builder, builder.use("length"))),
+            builder.let("__result_local", fresh_local(builder, builder.use("module"), builder.use("array_type"))),
+            load(builder, builder.use("out"), builder.use("length")),
+            target_builder.push(
+                builder, builder.use("out"), host_call(builder, "host_array_new", inner_field(builder, "desc"))
+            ),
+            target_builder.push(builder, builder.use("out"), shorthands.local("astore", builder.use("__result_local"))),
             builder.return_(
                 ok_code_value(
                     builder,
-                    cv_of_val(
+                    java_code_value(
                         builder,
                         code_of(builder, builder.use("out")),
-                        builder.use("at"),
-                        j.src("local", index=builder.use("__rl")),
+                        builder.use("array_type"),
+                        shorthands.operand("local", index=builder.use("__result_local")),
                         True,
                     ),
                 )
             ),
         ),
     )
-    for obj, marker, label, op_, rty in [
-        ("vt_is", "vis_m", "java.is", "instanceof", bool_t(builder)),
-        ("vt_cast", "vcast_m", "java.cast", "checkcast", inner_field(builder, "ty")),
+    for object_name, marker, label, operator_name, result_type in [
+        ("type_is", "aspect_is", "java.is", "instanceof", java_bool_type(builder)),
+        ("type_cast", "aspect_cast", "java.cast", "checkcast", inner_field(builder, "ty")),
     ]:
         empty_callable(
             builder,
-            x,
-            obj,
+            statements,
+            object_name,
             marker,
             builder.concatenate(
                 builder.string(label + "("), type_description(builder, inner_field(builder, "ty")), builder.string(")")
@@ -2034,7 +2278,7 @@ def array_type(builder, x, j):
             body(
                 builder,
                 builder.return_(
-                    tm.and_bool(
+                    target_builder.and_bool(
                         builder,
                         has_aspect(builder, xx(builder), argument(builder, "other"), marker),
                         is_equal(
@@ -2049,37 +2293,39 @@ def array_type(builder, x, j):
             [("ty", inner_field(builder, "ty"))],
             body(
                 builder,
-                *_ref_value(builder, label, argument(builder, "argument")),
-                builder.let("mod", xmod(builder)),
+                *_reference_value(builder, label, argument(builder, "argument")),
+                builder.let("module", current_module(builder)),
                 builder.if_only(
-                    has_aspect(builder, xx(builder), inner_field(builder, "ty"), "vobj_m"),
-                    use_unit_opt(
+                    has_aspect(builder, xx(builder), inner_field(builder, "ty"), "aspect_object"),
+                    use_unit_option(
                         builder,
-                        builder.use("mod"),
+                        builder.use("module"),
                         builder.call_method(
-                            reinterpret(builder, inner_field(builder, "ty"), "vt_obj"), "unit", builder.tuple()
+                            reinterpret(builder, inner_field(builder, "ty"), "type_object"), "unit", builder.tuple()
                         ),
                     ),
                 ),
-                builder.let("rt", rty),
-                builder.let("out", insts_new(builder)),
-                append_code(builder, builder.use("out"), code_value_code(builder, builder.use("v"))),
-                builder.let("__rl", fresh_local(builder, builder.use("mod"), builder.use("rt"))),
-                load(builder, builder.use("out"), builder.use("v")),
-                tm.push(
+                builder.let("result_type", result_type),
+                builder.let("out", instructions_new(builder)),
+                append_code(builder, builder.use("out"), code_value_code(builder, builder.use("code_value"))),
+                builder.let("__result_local", fresh_local(builder, builder.use("module"), builder.use("result_type"))),
+                load(builder, builder.use("out"), builder.use("code_value")),
+                target_builder.push(
                     builder,
                     builder.use("out"),
-                    j.type_op(op_, class_of(builder, xx(builder), inner_field(builder, "ty"))),
+                    shorthands.type_instruction(
+                        operator_name, class_of(builder, xx(builder), inner_field(builder, "ty"))
+                    ),
                 ),
-                store_into(builder, builder.use("out"), builder.use("__rl"), builder.use("rt")),
+                store_into(builder, builder.use("out"), builder.use("__result_local"), builder.use("result_type")),
                 builder.return_(
                     ok_code_value(
                         builder,
-                        cv_of_val(
+                        java_code_value(
                             builder,
                             code_of(builder, builder.use("out")),
-                            builder.use("rt"),
-                            j.src("local", index=builder.use("__rl")),
+                            builder.use("result_type"),
+                            shorthands.operand("local", index=builder.use("__result_local")),
                             True,
                         ),
                     )
@@ -2088,10 +2334,10 @@ def array_type(builder, x, j):
         )
 
 
-def types_x(builder, x, j):
+def define_types(builder, statements, shorthands):
     """All the value types, in the `x` stage."""
-    conv_table(builder, x)
-    numeric_types(builder, x, j)
-    scalar_types(builder, x, j)
-    fn_type(builder, x, j)
-    array_type(builder, x, j)
+    conversion_table(builder, statements)
+    numeric_types(builder, statements, shorthands)
+    scalar_types(builder, statements, shorthands)
+    function_type(builder, statements, shorthands)
+    array_type(builder, statements, shorthands)

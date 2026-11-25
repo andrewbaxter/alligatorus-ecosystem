@@ -1,19 +1,19 @@
 """java.atz, part one: the representation the java target compiles to, shared by its types (java_types.py), its
-declarations (java_decls.py), its hooks (java_hooks.py) and its module (java.py). See java.py.
+declarations (java_declarations.py), its hooks (java_hooks.py) and its module (java.py). See java.py.
 
-Code is a list of symbolic JVM instructions (`vinsn`: opcodes with their operands, labels as ints, members by
+Code is a list of symbolic JVM instructions (`java_instruction`: opcodes with their operands, labels as ints, members by
 name and descriptor, function symbols by name), replayed into a jvm_asm.atz method builder when the application
-assembles its classes (`h_class_bytes`). Every value lives in a local: an operation loads its operands, runs, and
-stores its result into a fresh local, so the operand stack is empty between statements and control flow never
-crosses a non-empty stack; a `vval` names a value's type and where it is (`vsrc`: a local, a constant, a static
-field, an instance field of an object in a local, an element of an array in a local, a function symbol or a JDK
-static method: a `MethodHandle` constant when loaded). A function compiles in a `vmod`, a builder of its own
-(locals, labels, the landings' locals and classes, the units and dependency cells it uses); a compiled function is
-a `vunit` whose spec is a method (`fn`), a declared type's class a `vunit` whose spec is a class (`cls`); every
-unit carries the builder's items as its needs (`vneeds`, gathered transitively when the application assembles) and
-the location its assembly errors are reported at."""
+assembles its classes (`host_class_bytes`). Every value lives in a local: an operation loads its operands, runs, and
+stores its result into a fresh local, so the operand stack is empty between statements and control flow never crosses a
+non-empty stack; a `java_value` names a value's type and where it is (`java_operand`: a local, a constant, a static
+field, an instance field of an object in a local, an element of an array in a local, a function symbol or a JDK static
+method: a `MethodHandle` constant when loaded). A function compiles in a `java_module`, a builder of its own (locals,
+labels, the landings' locals and classes, the units and dependency cells it uses); a compiled function is a `java_unit`
+whose spec is a method (`function`), a declared type's class a `java_unit` whose spec is a class (`class`); every unit
+carries the builder's items as its needs (`java_needs`, gathered transitively when the application assembles) and the
+location its assembly errors are reported at."""
 
-from .. import target_builder as tm
+from .. import target_builder
 from ..source_builder import entry
 from ..target_builder import (
     argument,
@@ -43,8 +43,8 @@ from ..target_builder import (
     xx,
     xx_type,
 )
-from . import asm as asm_mod
-from . import jar as jar_mod
+from . import asm as assembler
+from . import jar as jar_module
 from .asm import A
 from .asm_tables import ARRAY_TYPES, HANDLE_KINDS, OP
 
@@ -52,31 +52,31 @@ TARGET = "java"
 MAJOR = 65  # Java 21
 
 # the JVM sorts of a type's values: how they load, store, return and how many local slots they take
-SORT_INT, SORT_LONG, SORT_FLOAT, SORT_DOUBLE, SORT_REF, SORT_VOID = range(6)
-LOAD_OPS = {
+SORT_INT, SORT_LONG, SORT_FLOAT, SORT_DOUBLE, SORT_REFERENCE, SORT_VOID = range(6)
+LOAD_OPCODES = {
     SORT_INT: OP["iload"],
     SORT_LONG: OP["lload"],
     SORT_FLOAT: OP["fload"],
     SORT_DOUBLE: OP["dload"],
-    SORT_REF: OP["aload"],
+    SORT_REFERENCE: OP["aload"],
 }
-STORE_OPS = {
+STORE_OPCODES = {
     SORT_INT: OP["istore"],
     SORT_LONG: OP["lstore"],
     SORT_FLOAT: OP["fstore"],
     SORT_DOUBLE: OP["dstore"],
-    SORT_REF: OP["astore"],
+    SORT_REFERENCE: OP["astore"],
 }
-RETURN_OPS = {
+RETURN_OPCODES = {
     SORT_INT: OP["ireturn"],
     SORT_LONG: OP["lreturn"],
     SORT_FLOAT: OP["freturn"],
     SORT_DOUBLE: OP["dreturn"],
-    SORT_REF: OP["areturn"],
+    SORT_REFERENCE: OP["areturn"],
     SORT_VOID: OP["return"],
 }
 # array element access by the element's descriptor: (load, store, newarray code)
-ARRAY_OPS = {
+ARRAY_OPCODES = {
     "I": ("iaload", "iastore", ARRAY_TYPES["int"]),
     "J": ("laload", "lastore", ARRAY_TYPES["long"]),
     "F": ("faload", "fastore", ARRAY_TYPES["float"]),
@@ -88,12 +88,12 @@ ARRAY_OPS = {
 }
 OBJECT = "java/lang/Object"
 METHOD_HANDLE = "java/lang/invoke/MethodHandle"
-HANDLE_DESC = "L" + METHOD_HANDLE + ";"
+HANDLE_DESCRIPTOR = "L" + METHOD_HANDLE + ";"
 ERROR = "java/lang/Error"
 EXCEPTION = "java/lang/Exception"
 THROWABLE = "java/lang/Throwable"
 OBJECT_METHODS = "java/lang/runtime/ObjectMethods"
-OBJECT_METHODS_DESC = (
+OBJECT_METHODS_DESCRIPTOR = (
     "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/TypeDescriptor;Ljava/lang/Class;"
     "Ljava/lang/String;[Ljava/lang/invoke/MethodHandle;)Ljava/lang/Object;"
 )
@@ -103,21 +103,21 @@ FIELD_NAME_FORBIDDEN = [ord(c) for c in ".;[/"]
 POOL_PACK = 60000
 
 # pool constants of an invokedynamic site
-VCONST_KINDS = {
-    "cls": [("name", "str")],
-    "str": [("v", "str")],
+POOL_CONSTANT_KINDS = {
+    "class": [("name", "str")],
+    "str": [("value", "str")],
     "handle": [("kind", "int"), ("owner", "str"), ("name", "str"), ("desc", "str"), ("itf", "bool")],
 }
 # the symbolic instructions
-VINSN_KINDS = {
+INSTRUCTION_KINDS = {
     "op": [("opcode", "int")],
     "local": [("opcode", "int"), ("index", "int")],
     "iinc": [("index", "int"), ("delta", "int")],
-    "push_int": [("v", "int")],
-    "push_long": [("v", "long")],
+    "push_int": [("value", "int")],
+    "push_long": [("value", "long")],
     "push_float": [("bits", "uint")],
     "push_double": [("bits", "ulong")],
-    "push_str": [("v", "str")],
+    "push_str": [("value", "str")],
     "field": [("opcode", "int"), ("owner", "str"), ("name", "str"), ("desc", "str")],
     "invoke": [("opcode", "int"), ("owner", "str"), ("name", "str"), ("desc", "str"), ("itf", "bool")],
     # a function symbol's static method (relocated into its holder class at assembly): the call, the handle
@@ -125,256 +125,274 @@ VINSN_KINDS = {
     "push_fn": [("sym", "str"), ("desc", "str")],
     # a method handle constant of a JDK member
     "push_handle": [("kind", "int"), ("owner", "str"), ("name", "str"), ("desc", "str"), ("itf", "bool")],
-    "indy": [("name", "str"), ("desc", "str"), ("handle", "vconst"), ("args", "list_vconst")],
+    "indy": [("name", "str"), ("desc", "str"), ("handle", "java_pool_constant"), ("args", "list_java_pool_constant")],
     "type_op": [("opcode", "int"), ("name", "str")],
     "newarray": [("atype", "int")],
     "jump": [("opcode", "int"), ("label", "int")],
     "mark": [("label", "int")],
     # a guarded region whose catch class is the class of the landing `dest`, resolved at the end of the function
     "guard": [("start", "int"), ("end", "int"), ("handler", "int"), ("dest", "jump_key")],
-    "try_catch": [("start", "int"), ("end", "int"), ("handler", "int"), ("catch", "opt_str")],
-    "line": [("n", "int")],
+    "try_catch": [("start", "int"), ("end", "int"), ("handler", "int"), ("catch", "option_string")],
+    "line": [("line_number", "int")],
 }
 # where a value is
-VSRC_KINDS = {
+OPERAND_KINDS = {
     "local": [("index", "int")],
-    "cint": [("v", "int")],
-    "clong": [("v", "long")],
-    "cfloat": [("bits", "uint")],
-    "cdouble": [("bits", "ulong")],
-    "cstr": [("v", "str")],
-    "cnull": [],
-    "sfield": [("owner", "str"), ("name", "str"), ("desc", "str")],
+    "constant_int": [("value", "int")],
+    "constant_long": [("value", "long")],
+    "constant_float": [("bits", "uint")],
+    "constant_double": [("bits", "ulong")],
+    "constant_string": [("value", "str")],
+    "constant_null": [],
+    "static_field": [("owner", "str"), ("name", "str"), ("desc", "str")],
     "field": [("obj", "int"), ("owner", "str"), ("name", "str"), ("desc", "str")],
-    # an element of the array in local `arr` at the index in local `index` (`desc`: the element's)
-    "elem": [("arr", "int"), ("index", "int"), ("desc", "str")],
+    # an element of the array in local `array_local` at the index in local `index` (`desc`: the element's)
+    "element": [("array_local", "int"), ("index", "int"), ("desc", "str")],
     # a function value: a function's symbol, or a JDK static method (`itf`: declared on an interface)
     "sym": [("name", "str")],
-    "smethod": [("owner", "str"), ("name", "str"), ("itf", "bool")],
+    "static_method": [("owner", "str"), ("name", "str"), ("itf", "bool")],
 }
 
 
-class J(A):
+class JavaShorthands(A):
     """Shorthands for the java target's builders: the assembler builder's (`A`: types, lists, arithmetic) plus the
     symbolic instructions and value sources."""
 
-    def __init__(self, builder, L):
-        super().__init__(builder, L)
+    def __init__(self, builder, library):
+        super().__init__(builder, library)
         # map values are boxed
         self.int_box = builder.module_builder.types_int_box()
 
     def ty(self, name):
         builder = self.builder
-        if name == "opt_str":
+        if name == "option_string":
             return self.L.option_type(self.str)
         if name == "jump_key":
             return builder.types_jump_key()
-        if name == "vconst":
-            return self.L.union_type("vconst")
-        if name == "list_vconst":
-            return builder.list_type(self.L.union_type("vconst"))
+        if name == "java_pool_constant":
+            return self.L.union_type("java_pool_constant")
+        if name == "list_java_pool_constant":
+            return builder.list_type(self.L.union_type("java_pool_constant"))
         return super().ty(name)
 
-    def insn(self, tag, **fields):
+    def symbolic_instruction(self, tag, **fields):
         """A symbolic instruction value (in a body)."""
-        L = self.L
-        return L.union_value("vinsn", tag, L.make("vi_" + tag, *[entry(k, v) for k, v in fields.items()]))
+        library = self.L
+        return library.union_value(
+            "java_instruction",
+            tag,
+            library.make("instruction_" + tag, *[entry(key, value) for key, value in fields.items()]),
+        )
 
-    def src(self, tag, **fields):
-        L = self.L
-        return L.union_value("vsrc", tag, L.make("vs_" + tag, *[entry(k, v) for k, v in fields.items()]))
+    def operand(self, tag, **fields):
+        library = self.L
+        return library.union_value(
+            "java_operand", tag, library.make("operand_" + tag, *[entry(key, value) for key, value in fields.items()])
+        )
 
-    def op(self, name):
-        return self.insn("op", opcode=self.n(OP[name]))
+    def opcode(self, name):
+        return self.symbolic_instruction("op", opcode=self.n(OP[name]))
 
     def local(self, name, index):
-        return self.insn("local", opcode=self.n(OP[name]), index=index)
+        return self.symbolic_instruction("local", opcode=self.n(OP[name]), index=index)
 
     def jump(self, name, label):
-        return self.insn("jump", opcode=self.n(OP[name]), label=label)
+        return self.symbolic_instruction("jump", opcode=self.n(OP[name]), label=label)
 
     def mark(self, label):
-        return self.insn("mark", label=label)
+        return self.symbolic_instruction("mark", label=label)
 
-    def field(self, name, owner, fname, desc):
-        return self.insn("field", opcode=self.n(OP[name]), owner=owner, name=fname, desc=desc)
+    def field(self, name, owner, field_name, descriptor):
+        return self.symbolic_instruction(
+            "field", opcode=self.n(OP[name]), owner=owner, name=field_name, desc=descriptor
+        )
 
-    def invoke(self, name, owner, mname, desc, itf=None):
-        itf_ = self.L.false() if itf is None else itf
-        return self.insn("invoke", opcode=self.n(OP[name]), owner=owner, name=mname, desc=desc, itf=itf_)
+    def invoke(self, name, owner, method_name, descriptor, is_interface=None):
+        interface_flag = self.L.false() if is_interface is None else is_interface
+        return self.symbolic_instruction(
+            "invoke", opcode=self.n(OP[name]), owner=owner, name=method_name, desc=descriptor, itf=interface_flag
+        )
 
-    def type_op(self, name, cls):
-        return self.insn("type_op", opcode=self.n(OP[name]), name=cls)
+    def type_instruction(self, name, class_name):
+        return self.symbolic_instruction("type_op", opcode=self.n(OP[name]), name=class_name)
 
-    def s(self, text):
+    def string(self, text):
         return self.builder.string(text)
 
 
-def insts_new(builder):
-    return builder.list_new(builder.lower(builder.use("vinsn_t")))
+def instructions_new(builder):
+    return builder.list_new(builder.lower(builder.use("java_instruction_type")))
 
 
-def vval(builder, ty_, src, temp=False, place=False):
+def java_value(builder, type_, operand, temporary=False, place=False):
     """A java value: its type and where it is (`src`). `temp`: a fresh local of its own (a binding reuses it);
     `place`: it can be assigned to (a local binding, a field, an array element)."""
-    return tm.temp_place_value(builder, "vval", ty_, "src", src, temp, place)
+    return target_builder.temp_place_value(builder, "java_value", type_, "src", operand, temporary, place)
 
 
-def vv(builder, cve_tp):
-    return reinterpret(builder, code_value_value(builder, cve_tp), "vval")
+def java_value_of(builder, code_value):
+    return reinterpret(builder, code_value_value(builder, code_value), "java_value")
 
 
-def cv_of_val(builder, code, ty_, src, temp=False, place=False):
+def java_code_value(builder, code, type_, operand, temporary=False, place=False):
     """A code value of the java value of type `ty_` at `src`."""
-    return tm.code_value_of(builder, code, vval(builder, ty_, src, temp, place))
+    return target_builder.code_value_of(builder, code, java_value(builder, type_, operand, temporary, place))
 
 
-def vv_src(builder, cve_tp):
-    return builder.call_method(vv(builder, cve_tp), "src", builder.tuple())
+def java_value_operand(builder, code_value):
+    return builder.call_method(java_value_of(builder, code_value), "src", builder.tuple())
 
 
-def append_code(builder, out, code_tp):
-    return hf_rec(builder, "h_append", entry("out", out), entry("code", code_tp))
+def append_code(builder, out, code):
+    return host_call_record(builder, "host_append", entry("out", out), entry("code", code))
 
 
-def hf(builder, name, arg):
-    return tm.host_call(builder, name, arg)
+def host_call(builder, name, argument_value):
+    return target_builder.host_call(builder, name, argument_value)
 
 
-def hf_rec(builder, name, *fields):
-    return tm.host_call_record(builder, name, *fields)
+def host_call_record(builder, name, *fields):
+    return target_builder.host_call_record(builder, name, *fields)
 
 
-def code_of(builder, insts):
-    return hf(builder, "host_code", insts)
+def code_of(builder, instructions):
+    return host_call(builder, "host_code", instructions)
 
 
-def load(builder, out, cv):
+def load(builder, out, code_value):
     """Appends the loads of the value `cv` to `out` (its code is appended by the caller)."""
     return builder.foreach(
-        hf_rec(builder, "h_load", entry("xx", xx(builder)), entry("v", vv(builder, cv))),
-        "__li",
-        tm.push(builder, out, builder.use("__li")),
+        host_call_record(
+            builder, "host_load", entry("xx", xx(builder)), entry("value", java_value_of(builder, code_value))
+        ),
+        "__instruction",
+        target_builder.push(builder, out, builder.use("__instruction")),
     )
 
 
-def xmod(builder):
-    return xmod_ret(builder, builder.module_builder.types_code_value())
+def current_module(builder):
+    return current_module_in(builder, builder.module_builder.types_code_value())
 
 
-def xmod_ret(builder, ret_inner):
+def current_module_in(builder, result_inner):
     return builder.call_method(
-        tm.unwrap_method(
+        target_builder.unwrap_method(
             builder,
             builder.call(
                 builder.module_builder.reinterpret(),
                 builder.tuple(
-                    loc(builder), builder.field(xx(builder), "target"), lowered_object_type(builder, "vtarget")
+                    loc(builder), builder.field(xx(builder), "target"), lowered_object_type(builder, "java_target")
                 ),
             ),
-            ret_inner,
+            result_inner,
         ),
-        "mod",
+        "module",
         builder.tuple(),
     )
 
 
-def xmod_must(builder, xx_):
+def current_module_must(builder, xx_):
     return builder.call_method(
         builder.call(
             builder.module_builder.must_reinterpret(),
-            builder.tuple(builder.field(xx_, "target"), lowered_object_type(builder, "vtarget")),
+            builder.tuple(builder.field(xx_, "target"), lowered_object_type(builder, "java_target")),
         ),
-        "mod",
+        "module",
         builder.tuple(),
     )
 
 
-def sort_of(builder, xx_, typ):
-    return aspect_call(builder, xx_, typ, "vtype_m", "sort")
+def sort_of(builder, xx_, type_):
+    return aspect_call(builder, xx_, type_, "aspect_java_type", "sort")
 
 
-def desc_of(builder, xx_, typ):
-    return aspect_call(builder, xx_, typ, "vtype_m", "desc")
+def descriptor_of(builder, xx_, type_):
+    return aspect_call(builder, xx_, type_, "aspect_java_type", "desc")
 
 
-def mdesc_of(builder, xx_, typ):
+def method_descriptor_of(builder, xx_, type_):
     """The method descriptor of the function type `typ` (its values are method handles: `desc_of` is the handle's)."""
-    return aspect_call(builder, xx_, typ, "vfn_m", "mdesc")
+    return aspect_call(builder, xx_, type_, "aspect_function", "method_descriptor")
 
 
-def class_of(builder, xx_, typ):
+def class_of(builder, xx_, type_):
     """The internal class name of the reference type `typ`."""
-    return hf(builder, "h_class_of_desc", desc_of(builder, xx_, typ))
+    return host_call(builder, "host_class_of_descriptor", descriptor_of(builder, xx_, type_))
 
 
-def width_of(builder, xx_, typ):
-    return hf(builder, "h_width", sort_of(builder, xx_, typ))
+def width_of(builder, xx_, type_):
+    return host_call(builder, "host_width", sort_of(builder, xx_, type_))
 
 
-def fresh_local(builder, mod, typ):
+def fresh_local(builder, module, type_):
     """A fresh local of the module `mod` for a value of type `typ`."""
-    return builder.call_method(mod, "fresh_local", width_of(builder, xx(builder), typ))
+    return builder.call_method(module, "fresh_local", width_of(builder, xx(builder), type_))
 
 
-def store_into(builder, out, index, typ):
+def store_into(builder, out, index, type_):
     """Appends the store of the stack top into local `index` (a value of type `typ`)."""
-    return tm.push(
+    return target_builder.push(
         builder,
         out,
-        hf_rec(builder, "h_store", entry("index", index), entry("sort", sort_of(builder, xx(builder), typ))),
-    )
-
-
-def is_java(builder, xx_, cv):
-    return hf_rec(builder, "h_is_java", entry("xx", xx_), entry("cv", cv))
-
-
-def to(builder, ty_, cv):
-    """`cv` converted to the java type `ty_` (in a body returning eresult(cve))."""
-    return tm.unwrap_code_value_method(builder, tm.cast_value(builder, xx(builder), loc(builder), ty_, cv))
-
-
-def result_local(builder, out, mod, typ, loads):
-    """Appends `loads` (statements appending the operation's instructions to `out`), then stores the stack top into a
-    fresh local of `mod`, bound as `__rl`; yields the value in it (a temp)."""
-    return builder.sequence(
-        builder.let("__rl", fresh_local(builder, mod, typ)),
-        *loads,
-        store_into(builder, out, builder.use("__rl"), typ),
-    )
-
-
-def value_ty(builder, xx_, typ):
-    """The java type holding the values of `typ`: a declaration's stand-in (a dependency, a static) is the type it
-    names; any other type is itself."""
-    return builder.if_else(
-        has_aspect(builder, xx_, typ, "vfdep_m"),
-        aspect_call(builder, xx_, typ, "vfdep_m", "ty"),
-        builder.if_else(
-            has_aspect(builder, xx_, typ, "vstatic_m"), aspect_call(builder, xx_, typ, "vstatic_m", "ty"), typ
+        host_call_record(
+            builder, "host_store", entry("index", index), entry("sort", sort_of(builder, xx(builder), type_))
         ),
     )
 
 
-def ensure_local(builder, j, out, mod, cv, typ, bind="__ol"):
+def is_java(builder, xx_, code_value):
+    return host_call_record(builder, "host_is_java", entry("xx", xx_), entry("cv", code_value))
+
+
+def converted_to(builder, type_, code_value):
+    """`cv` converted to the java type `ty_` (in a body returning eresult(cve))."""
+    return target_builder.unwrap_code_value_method(
+        builder, target_builder.cast_value(builder, xx(builder), loc(builder), type_, code_value)
+    )
+
+
+def result_local(builder, out, module, type_, loads):
+    """Appends `loads` (statements appending the operation's instructions to `out`), then stores the stack top into a
+    fresh local of `mod`, bound as `__rl`; yields the value in it (a temp)."""
+    return builder.sequence(
+        builder.let("__result_local", fresh_local(builder, module, type_)),
+        *loads,
+        store_into(builder, out, builder.use("__result_local"), type_),
+    )
+
+
+def value_type(builder, xx_, type_):
+    """The java type holding the values of `typ`: a declaration's stand-in (a dependency, a static) is the type it
+    names; any other type is itself."""
+    return builder.if_else(
+        has_aspect(builder, xx_, type_, "java_function_dependency_interface"),
+        aspect_call(builder, xx_, type_, "java_function_dependency_interface", "type"),
+        builder.if_else(
+            has_aspect(builder, xx_, type_, "aspect_static"),
+            aspect_call(builder, xx_, type_, "aspect_static", "ty"),
+            type_,
+        ),
+    )
+
+
+def ensure_local(builder, shorthands, out, module, code_value, type_, bind="__local"):
     """Statements binding `bind` to a local holding the value `cv` (its own local, or a fresh one it is stored into);
     the value's code is appended by the caller."""
     return [
-        builder.let(bind + "v", vv(builder, cv)),
+        builder.let(bind + "_value", java_value_of(builder, code_value)),
         builder.let(
             bind,
-            j.match(
-                builder.call_method(builder.use(bind + "v"), "src", builder.tuple()),
-                bind + "s",
-                [("local", builder.field(builder.use(bind + "s"), "index"))],
+            shorthands.match(
+                builder.call_method(builder.use(bind + "_value"), "src", builder.tuple()),
+                bind + "_operand",
+                [("local", builder.field(builder.use(bind + "_operand"), "index"))],
                 builder.module_builder.labeled(
-                    bind + "l",
+                    bind + "_block",
                     builder.sequence(
-                        builder.let(bind + "n", fresh_local(builder, mod, typ)),
-                        load(builder, out, cv),
-                        store_into(builder, out, builder.use(bind + "n"), typ),
-                        builder.module_builder.return_to(bind + "l", builder.use(bind + "n")),
+                        builder.let(bind + "_new", fresh_local(builder, module, type_)),
+                        load(builder, out, code_value),
+                        store_into(builder, out, builder.use(bind + "_new"), type_),
+                        builder.module_builder.return_to(bind + "_block", builder.use(bind + "_new")),
                     ),
                 ),
             ),
@@ -382,33 +400,33 @@ def ensure_local(builder, j, out, mod, cv, typ, bind="__ol"):
     ]
 
 
-def exc_classes(builder, xx_, throws_opt):
+def exception_classes(builder, xx_, throws_option):
     """The `Exceptions` entries of a function type's `throws` (an option of a class type): its class, or none."""
     return builder.match_of(
-        throws_opt,
-        "__ex",
+        throws_option,
+        "__exception_types",
         None,
-        entry("some", builder.list_new(string_type(builder), class_of(builder, xx_, builder.use("__ex")))),
+        entry("some", builder.list_new(string_type(builder), class_of(builder, xx_, builder.use("__exception_types")))),
         entry("none", builder.list_new(string_type(builder))),
     )
 
 
-def vmethod_rec(builder, name, desc, flags, insns, throws=None):
-    """A `vmethod` value (in a body)."""
+def java_method_record(builder, name, descriptor, flags, instructions, throws=None):
+    """A `java_method` value (in a body)."""
     return builder.module_builder.as_(
         builder.record(
             entry("name", name),
-            entry("desc", desc),
+            entry("desc", descriptor),
             entry("flags", flags),
-            entry("insns", insns),
+            entry("instructions", instructions),
             entry("throws", builder.list_new(string_type(builder)) if throws is None else throws),
         ),
-        builder.lower(builder.use("vmethod_r_t")),
+        builder.lower(builder.use("java_method_record_type")),
     )
 
 
-def vclass_rec(builder, name, super_name, interfaces, flags, fields, methods, permitted=None):
-    """A `vclass` value (in a body)."""
+def java_class_record(builder, name, super_name, interfaces, flags, fields, methods, permitted=None):
+    """A `java_class` value (in a body)."""
     return builder.module_builder.as_(
         builder.record(
             entry("name", name),
@@ -419,165 +437,186 @@ def vclass_rec(builder, name, super_name, interfaces, flags, fields, methods, pe
             entry("methods", methods),
             entry("permitted", builder.list_new(string_type(builder)) if permitted is None else permitted),
         ),
-        builder.lower(builder.use("vclass_r_t")),
+        builder.lower(builder.use("java_class_record_type")),
     )
 
 
 # --- records, unions and objects ---
 
 
-def records(builder, L, j, x):
+def records(builder, library, shorthands, statements):
     """The constant, instruction and source unions, the class specification records, the unit spec union, the
     builder's bookkeeping records."""
-    for kind, fields in VCONST_KINDS.items():
-        L.record(x, "vc_" + kind)
-        L.implement(x, "vc_" + kind, *[entry(n, j.ty(t_)) for n, t_ in fields])
-    L.union(x, "vconst")
-    for kind in VCONST_KINDS:
-        L.variant(x, "vconst", kind, "vc_" + kind)
-    x.append(builder.let("vconst_t", L.union_type("vconst")))
-    for kind, fields in VINSN_KINDS.items():
-        L.record(x, "vi_" + kind)
-        L.implement(x, "vi_" + kind, *[entry(n, j.ty(t_)) for n, t_ in fields])
-    L.union(x, "vinsn")
-    for kind in VINSN_KINDS:
-        L.variant(x, "vinsn", kind, "vi_" + kind)
-    x.append(builder.let("vinsn_t", L.union_type("vinsn")))
-    for kind, fields in VSRC_KINDS.items():
-        L.record(x, "vs_" + kind)
-        L.implement(x, "vs_" + kind, *[entry(n, j.ty(t_)) for n, t_ in fields])
-    L.union(x, "vsrc")
-    for kind in VSRC_KINDS:
-        L.variant(x, "vsrc", kind, "vs_" + kind)
-    x.append(builder.let("vsrc_t", L.union_type("vsrc")))
-    L.record(x, "vfield")
-    L.implement(x, "vfield", entry("name", j.str), entry("desc", j.str), entry("flags", j.int))
-    L.record(x, "vmethod")
-    L.implement(
-        x,
-        "vmethod",
-        entry("name", j.str),
-        entry("desc", j.str),
-        entry("flags", j.int),
-        entry("insns", builder.list_type(L.union_type("vinsn"))),
-        entry("throws", builder.list_type(j.str)),
+    for kind, fields in POOL_CONSTANT_KINDS.items():
+        library.record(statements, "pool_constant_" + kind)
+        library.implement(
+            statements, "pool_constant_" + kind, *[entry(name, shorthands.ty(type_name)) for name, type_name in fields]
+        )
+    library.union(statements, "java_pool_constant")
+    for kind in POOL_CONSTANT_KINDS:
+        library.variant(statements, "java_pool_constant", kind, "pool_constant_" + kind)
+    statements.append(builder.let("java_pool_constant_type", library.union_type("java_pool_constant")))
+    for kind, fields in INSTRUCTION_KINDS.items():
+        library.record(statements, "instruction_" + kind)
+        library.implement(
+            statements, "instruction_" + kind, *[entry(name, shorthands.ty(type_name)) for name, type_name in fields]
+        )
+    library.union(statements, "java_instruction")
+    for kind in INSTRUCTION_KINDS:
+        library.variant(statements, "java_instruction", kind, "instruction_" + kind)
+    statements.append(builder.let("java_instruction_type", library.union_type("java_instruction")))
+    for kind, fields in OPERAND_KINDS.items():
+        library.record(statements, "operand_" + kind)
+        library.implement(
+            statements, "operand_" + kind, *[entry(name, shorthands.ty(type_name)) for name, type_name in fields]
+        )
+    library.union(statements, "java_operand")
+    for kind in OPERAND_KINDS:
+        library.variant(statements, "java_operand", kind, "operand_" + kind)
+    statements.append(builder.let("java_operand_type", library.union_type("java_operand")))
+    library.record(statements, "java_field")
+    library.implement(
+        statements,
+        "java_field",
+        entry("name", shorthands.str),
+        entry("desc", shorthands.str),
+        entry("flags", shorthands.int),
     )
-    L.record(x, "vclass")
-    L.implement(
-        x,
-        "vclass",
-        entry("name", j.str),
-        entry("super_name", j.str),
-        entry("interfaces", builder.list_type(j.str)),
-        entry("flags", j.int),
-        entry("fields", builder.list_type(L.record_type("vfield"))),
-        entry("methods", builder.list_type(L.record_type("vmethod"))),
-        entry("permitted", builder.list_type(j.str)),
+    library.record(statements, "java_method")
+    library.implement(
+        statements,
+        "java_method",
+        entry("name", shorthands.str),
+        entry("desc", shorthands.str),
+        entry("flags", shorthands.int),
+        entry("instructions", builder.list_type(library.union_type("java_instruction"))),
+        entry("throws", builder.list_type(shorthands.str)),
+    )
+    library.record(statements, "java_class")
+    library.implement(
+        statements,
+        "java_class",
+        entry("name", shorthands.str),
+        entry("super_name", shorthands.str),
+        entry("interfaces", builder.list_type(shorthands.str)),
+        entry("flags", shorthands.int),
+        entry("fields", builder.list_type(library.record_type("java_field"))),
+        entry("methods", builder.list_type(library.record_type("java_method"))),
+        entry("permitted", builder.list_type(shorthands.str)),
     )
     # a unit's spec: a class, or a function's static method (packed into a holder class by the application)
-    L.record(x, "vus_cls")
-    L.implement(x, "vus_cls", entry("cls", L.record_type("vclass")))
-    L.record(x, "vus_fn")
-    L.implement(x, "vus_fn", entry("method", L.record_type("vmethod")))
-    # a jar dependency: the `vt_jar` object (java_jar.py) as an `eval.value` (the object type is defined after
+    library.record(statements, "unit_spec_class")
+    library.implement(statements, "unit_spec_class", entry("class", library.record_type("java_class")))
+    library.record(statements, "unit_spec_function")
+    library.implement(statements, "unit_spec_function", entry("method", library.record_type("java_method")))
+    # a jar dependency: the `type_jar` object (java_jar.py) as an `eval.value` (the object type is defined after
     # the records)
-    L.record(x, "vus_jar")
-    L.implement(x, "vus_jar", entry("jar", builder.module_builder.eval_value()))
-    L.union(x, "vunitspec")
-    L.variant(x, "vunitspec", "cls", "vus_cls")
-    L.variant(x, "vunitspec", "fn", "vus_fn")
-    L.variant(x, "vunitspec", "jar", "vus_jar")
-    L.record(x, "vslot")
-    L.implement(x, "vslot", entry("key", builder.types_jump_key()), entry("index", j.int))
-    L.record(x, "vlabel")
-    L.implement(x, "vlabel", entry("key", builder.types_jump_key()), entry("label", j.int))
-    L.record(x, "vparam")
-    L.implement(x, "vparam", entry("name", j.str), entry("ty", eval_type(builder)))
+    library.record(statements, "unit_spec_jar")
+    library.implement(statements, "unit_spec_jar", entry("jar", builder.module_builder.eval_value()))
+    library.union(statements, "java_unit_spec")
+    library.variant(statements, "java_unit_spec", "class", "unit_spec_class")
+    library.variant(statements, "java_unit_spec", "function", "unit_spec_function")
+    library.variant(statements, "java_unit_spec", "jar", "unit_spec_jar")
+    library.record(statements, "java_slot")
+    library.implement(statements, "java_slot", entry("key", builder.types_jump_key()), entry("index", shorthands.int))
+    library.record(statements, "java_label")
+    library.implement(statements, "java_label", entry("key", builder.types_jump_key()), entry("label", shorthands.int))
+    library.record(statements, "java_parameter")
+    library.implement(statements, "java_parameter", entry("name", shorthands.str), entry("ty", eval_type(builder)))
     # the landings' classes: a landing catching a class, a landing passing on to its parent (or out of the function)
-    L.record(x, "vland_cls")
-    L.implement(x, "vland_cls", entry("key", builder.types_jump_key()), entry("cls", j.str))
-    L.record(x, "vland_parent")
-    L.implement(
-        x,
-        "vland_parent",
+    library.record(statements, "java_landing_class")
+    library.implement(
+        statements, "java_landing_class", entry("key", builder.types_jump_key()), entry("class", shorthands.str)
+    )
+    library.record(statements, "java_landing_parent")
+    library.implement(
+        statements,
+        "java_landing_parent",
         entry("key", builder.types_jump_key()),
-        entry("parent", L.option_type(builder.types_jump_key())),
+        entry("parent", library.option_type(builder.types_jump_key())),
     )
 
 
-def objects(builder, L, j, x):
-    """`vcode`, `vval`, `vbinding`, `vcell`, `vdepuse`, `vunit`, `vneeds`, `vmod`, `vtarget`, the type objects."""
-    tm.define_interface(
+def objects(builder, library, shorthands, statements):
+    """`java_code`, `java_value`, `java_binding`, `java_dependency_cell`, `java_dependency_use`, `java_unit`,
+    `java_needs`, `java_module`, `java_target`, the type objects."""
+    target_builder.define_interface(
         builder,
-        x,
-        "vtype_m",
+        statements,
+        "aspect_java_type",
         entry("desc", string_type(builder)),
         entry("sort", int_type(builder)),
         entry("base", eval_type(builder)),
     )
-    for m in [
-        "vint_m",
-        "vlong_m",
-        "vfloat_m",
-        "vdouble_m",
-        "vbool_m",
-        "vbyte_m",
-        "vshort_m",
-        "vchar_m",
-        "vstring_m",
-        "vvoid_m",
-        "vunitt_m",
+    for marker in [
+        "aspect_int",
+        "aspect_long",
+        "aspect_float",
+        "aspect_double",
+        "aspect_bool",
+        "aspect_byte",
+        "aspect_short",
+        "aspect_char",
+        "aspect_string",
+        "aspect_void",
+        "aspect_unit",
     ]:
-        tm.define_interface(builder, x, m)
-    tm.define_interface(
+        target_builder.define_interface(builder, statements, marker)
+    target_builder.define_interface(
         builder,
-        x,
-        "vfn_m",
+        statements,
+        "aspect_function",
         entry("parameters", builder.list_type(eval_type(builder))),
         entry("ret", eval_type(builder)),
         entry("throws", builder.call(builder.module_builder.types_option(), eval_type(builder))),
-        entry("mdesc", string_type(builder)),
+        entry("method_descriptor", string_type(builder)),
     )
-    tm.define_interface(builder, x, "varray_m", entry("element", eval_type(builder)))
-    tm.define_interface(builder, x, "varraynew_m", entry("element", eval_type(builder)))
-    tm.define_interface(builder, x, "vis_m", entry("ty", eval_type(builder)))
-    tm.define_interface(builder, x, "vcast_m", entry("ty", eval_type(builder)))
-    tm.define_interface(builder, x, "vmod_m")
-    tm.define_interface(builder, x, "vbinding_m")
-    tm.define_interface(builder, x, "vthrow_m")
-    tm.define_interface(builder, x, "vpanic_m")
+    target_builder.define_interface(builder, statements, "aspect_array", entry("element", eval_type(builder)))
+    target_builder.define_interface(builder, statements, "aspect_array_new", entry("element", eval_type(builder)))
+    target_builder.define_interface(builder, statements, "aspect_is", entry("ty", eval_type(builder)))
+    target_builder.define_interface(builder, statements, "aspect_cast", entry("ty", eval_type(builder)))
+    target_builder.define_interface(builder, statements, "java_module_interface")
+    target_builder.define_interface(builder, statements, "aspect_binding")
+    target_builder.define_interface(builder, statements, "java_throw_interface")
+    target_builder.define_interface(builder, statements, "java_panic_interface")
     define_object(
-        builder, x, "vcode", "java code", builder.record(entry("insns", builder.list_type(builder.use("vinsn_t"))))
+        builder,
+        statements,
+        "java_code",
+        "java code",
+        builder.record(entry("instructions", builder.list_type(builder.use("java_instruction_type")))),
     )
-    x.append(builder.implement_interface(builder.use("vcode"), builder.module_builder.builtin("eval", "code_dyn")))
+    statements.append(
+        builder.implement_interface(builder.use("java_code"), builder.module_builder.builtin("eval", "code_dyn"))
+    )
     method(
         builder,
-        x,
-        "vcode",
-        "insns",
+        statements,
+        "java_code",
+        "instructions",
         builder.tuple(),
-        builder.list_type(builder.use("vinsn_t")),
-        inner_field(builder, "insns"),
+        builder.list_type(builder.use("java_instruction_type")),
+        inner_field(builder, "instructions"),
     )
     define_object(
         builder,
-        x,
-        "vval",
+        statements,
+        "java_value",
         "java value",
         builder.record(
-            entry("ty", eval_type(builder)),
-            entry("src", builder.use("vsrc_t")),
-            entry("temp", j.bool),
-            entry("place", j.bool),
+            entry("type", eval_type(builder)),
+            entry("src", builder.use("java_operand_type")),
+            entry("temp", shorthands.bool),
+            entry("place", shorthands.bool),
         ),
     )
-    x.append(
+    statements.append(
         builder.implement_interface(
-            builder.use("vval"),
+            builder.use("java_value"),
             builder.field(builder.use("values"), "retag"),
             entry(
                 "retag",
-                vval(
+                java_value(
                     builder,
                     builder.use("arg"),
                     inner_field(builder, "src"),
@@ -587,287 +626,311 @@ def objects(builder, L, j, x):
             ),
         )
     )
-    accessor(builder, x, "vval", "ty", eval_type(builder))
-    accessor(builder, x, "vval", "src", builder.use("vsrc_t"))
-    accessor(builder, x, "vval", "temp", j.bool)
-    accessor(builder, x, "vval", "place", j.bool)
-    x.append(
+    accessor(builder, statements, "java_value", "type", eval_type(builder))
+    accessor(builder, statements, "java_value", "src", builder.use("java_operand_type"))
+    accessor(builder, statements, "java_value", "temp", shorthands.bool)
+    accessor(builder, statements, "java_value", "place", shorthands.bool)
+    statements.append(
         builder.implement_interface(
-            builder.use("vval"),
+            builder.use("java_value"),
             builder.module_builder.eval_value(),
-            entry("type", inner_field(builder, "ty")),
-            entry("artifact_exporter", tm.artifact_exporter_implementation(builder, "vval")),
+            entry("type", inner_field(builder, "type")),
+            entry("artifact_exporter", target_builder.artifact_exporter_implementation(builder, "java_value")),
         )
     )
     # a binding: a local of the type
     define_object(
-        builder, x, "vbinding", "java binding", builder.record(entry("index", j.int), entry("ty", eval_type(builder)))
+        builder,
+        statements,
+        "java_binding",
+        "java binding",
+        builder.record(entry("index", shorthands.int), entry("ty", eval_type(builder))),
     )
-    accessor(builder, x, "vbinding", "index", j.int)
-    accessor(builder, x, "vbinding", "ty", eval_type(builder))
-    x.append(builder.implement_interface(builder.use("vbinding"), builder.module_builder.eval_binding_slot()))
-    x.append(
+    accessor(builder, statements, "java_binding", "index", shorthands.int)
+    accessor(builder, statements, "java_binding", "ty", eval_type(builder))
+    statements.append(
+        builder.implement_interface(builder.use("java_binding"), builder.module_builder.eval_binding_slot())
+    )
+    statements.append(
         builder.implement_interface(
-            builder.use("vbinding"),
+            builder.use("java_binding"),
             builder.field(builder.use("values"), "retag_slot"),
             entry(
                 "retag_slot",
                 construct(
-                    builder, "vbinding", entry("index", inner_field(builder, "index")), entry("ty", builder.use("arg"))
+                    builder,
+                    "java_binding",
+                    entry("index", inner_field(builder, "index")),
+                    entry("ty", builder.use("arg")),
                 ),
             ),
         )
     )
-    x.append(
+    statements.append(
         builder.implement_interface(
-            builder.use("vbinding"),
+            builder.use("java_binding"),
             builder.module_builder.eval_binding(),
             entry(
                 "use",
-                tm.ok_code_value(
+                target_builder.ok_code_value(
                     builder,
-                    tm.code_value_of(
+                    target_builder.code_value_of(
                         builder,
                         argument(builder, "code"),
-                        vval(
+                        java_value(
                             builder,
                             inner_field(builder, "ty"),
-                            j.src("local", index=inner_field(builder, "index")),
+                            shorthands.operand("local", index=inner_field(builder, "index")),
                             place=True,
                         ),
                     ),
                 ),
             ),
-            entry("drop", tm.binding_drop_body(builder)),
+            entry("drop", target_builder.binding_drop_body(builder)),
             entry("fork", outer(builder)),
             entry("merge", builder.eresult_ok(builder.module_builder.eval_binding(), outer(builder))),
         )
     )
-    tm.define_empty_binding(builder, x, "vebinding", "java empty value binding")
-    tm.dependency_cell(builder, x, "vcell", "java dependency cell")
-    tm.define_record(
+    target_builder.define_empty_binding(builder, statements, "java_empty_binding", "java empty value binding")
+    target_builder.dependency_cell(builder, statements, "java_dependency_cell", "java dependency cell")
+    target_builder.define_record(
         builder,
-        x,
-        "vdepuse",
+        statements,
+        "java_dependency_use",
         "java dependency use",
-        [("cell", object_type(builder, "vcell")), ("loc", loc_type(builder))],
+        [("cell", object_type(builder, "java_dependency_cell")), ("loc", loc_type(builder))],
     )
-    tm.define_interface(
+    target_builder.define_interface(
         builder,
-        x,
-        "vfdep_m",
-        entry("id", tm.unique_type(builder)),
+        statements,
+        "java_function_dependency_interface",
+        entry("id", target_builder.unique_type(builder)),
         entry("name", string_type(builder)),
         entry("parameters", builder.list_type(string_type(builder))),
-        entry("ty", eval_type(builder)),
-        entry("cell", object_type(builder, "vcell")),
+        entry("type", eval_type(builder)),
+        entry("cell", object_type(builder, "java_dependency_cell")),
     )
-    tm.define_interface(
+    target_builder.define_interface(
         builder,
-        x,
-        "vstatic_m",
+        statements,
+        "aspect_static",
         entry("owner", string_type(builder)),
         entry("name", string_type(builder)),
         entry("ty", eval_type(builder)),
-        entry("is_field", j.bool),
-        entry("is_iface", j.bool),
+        entry("is_field", shorthands.bool),
+        entry("is_interface", shorthands.bool),
     )
-    # a unit: its symbol (a class name, or a function's symbol), its spec, what it needs (a `vneeds`, as an
+    # a unit: its symbol (a class name, or a function's symbol), its spec, what it needs (a `java_needs`, as an
     # `eval.value`) and where its assembly errors are reported
-    tm.define_record(
+    target_builder.define_record(
         builder,
-        x,
-        "vunit",
+        statements,
+        "java_unit",
         "java unit",
         [
             ("sym", string_type(builder)),
-            ("spec", L.union_type("vunitspec")),
+            ("spec", library.union_type("java_unit_spec")),
             ("needs", builder.module_builder.eval_value()),
             ("loc", loc_type(builder)),
         ],
     )
     define_object(
         builder,
-        x,
-        "vneeds",
+        statements,
+        "java_needs",
         "java needs",
         builder.record(
-            entry("id", tm.unique_type(builder)),
-            entry("funcs", builder.list_type(object_type(builder, "vunit"))),
-            entry("tunits", builder.list_type(object_type(builder, "vunit"))),
-            entry("uses", builder.list_type(object_type(builder, "vdepuse"))),
+            entry("id", target_builder.unique_type(builder)),
+            entry("funcs", builder.list_type(object_type(builder, "java_unit"))),
+            entry("type_units", builder.list_type(object_type(builder, "java_unit"))),
+            entry("uses", builder.list_type(object_type(builder, "java_dependency_use"))),
         ),
     )
-    for fld, fty in [
-        ("id", tm.unique_type(builder)),
-        ("funcs", builder.list_type(object_type(builder, "vunit"))),
-        ("tunits", builder.list_type(object_type(builder, "vunit"))),
-        ("uses", builder.list_type(object_type(builder, "vdepuse"))),
+    for field, field_type in [
+        ("id", target_builder.unique_type(builder)),
+        ("funcs", builder.list_type(object_type(builder, "java_unit"))),
+        ("type_units", builder.list_type(object_type(builder, "java_unit"))),
+        ("uses", builder.list_type(object_type(builder, "java_dependency_use"))),
     ]:
-        accessor(builder, x, "vneeds", fld, fty)
-    _needs_gather(builder, L, j, x)
+        accessor(builder, statements, "java_needs", field, field_type)
+    _needs_gather(builder, library, shorthands, statements)
     # the function builder: counters, locals, labels, the landings' slots and classes, the exception destinations
     # transferred to, the function's exception class, the units and cells it uses
     define_object(
         builder,
-        x,
-        "vmod",
+        statements,
+        "java_module",
         "java module",
         builder.record(
-            entry("id", tm.unique_type(builder)),
-            entry("n", j.int),
+            entry("id", target_builder.unique_type(builder)),
+            entry("fresh_count", shorthands.int),
             entry("xx", builder.call(builder.module_builder.types_option(), builder.types_expr_context())),
-            entry("locals", j.int),
-            entry("funcs", builder.list_type(object_type(builder, "vunit"))),
-            entry("tunits", builder.list_type(object_type(builder, "vunit"))),
-            entry("uses", builder.list_type(object_type(builder, "vdepuse"))),
-            entry("labels", builder.list_type(L.record_type("vlabel"))),
-            entry("exits", builder.list_type(L.record_type("vslot"))),
-            entry("excs", builder.list_type(L.record_type("vslot"))),
-            entry("land_cls", builder.list_type(L.record_type("vland_cls"))),
-            entry("land_parent", builder.list_type(L.record_type("vland_parent"))),
+            entry("locals", shorthands.int),
+            entry("funcs", builder.list_type(object_type(builder, "java_unit"))),
+            entry("type_units", builder.list_type(object_type(builder, "java_unit"))),
+            entry("uses", builder.list_type(object_type(builder, "java_dependency_use"))),
+            entry("labels", builder.list_type(library.record_type("java_label"))),
+            entry("exits", builder.list_type(library.record_type("java_slot"))),
+            entry("exception_slots", builder.list_type(library.record_type("java_slot"))),
+            entry("land_cls", builder.list_type(library.record_type("java_landing_class"))),
+            entry("land_parent", builder.list_type(library.record_type("java_landing_parent"))),
             entry("dests", builder.list_type(builder.types_jump_key())),
-            entry("exc_cls", builder.call(builder.module_builder.types_option(), string_type(builder))),
+            entry("exception_class", builder.call(builder.module_builder.types_option(), string_type(builder))),
         ),
     )
-    define_object(builder, x, "vtarget", "java target", builder.record(entry("mod", object_type(builder, "vmod"))))
-    accessor(builder, x, "vtarget", "mod", object_type(builder, "vmod"))
-    accessor(builder, x, "vmod", "id", tm.unique_type(builder))
-    accessor(builder, x, "vmod", "funcs", builder.list_type(object_type(builder, "vunit")))
-    accessor(builder, x, "vmod", "uses", builder.list_type(object_type(builder, "vdepuse")))
-    for vo in ["vmod"]:
-        tm.marker_type(builder, x, vo, vo, vo + "_m", builder.aspect_dispatch(tm.lower_use(builder, vo + "_m_id")))
-        x.append(builder.implement_interface(builder.use(vo), object_type(builder, vo + "_m")))
-    # the type objects (implemented by java_types.py and java_decls.py) and their identity markers
-    for obj, desc in [
-        ("vt_int", "java int type"),
-        ("vt_long", "java long type"),
-        ("vt_float", "java float type"),
-        ("vt_double", "java double type"),
-        ("vt_byte", "java byte type"),
-        ("vt_short", "java short type"),
-        ("vt_char", "java char type"),
-        ("vt_bool", "java bool type"),
-        ("vt_string", "java string type"),
-        ("vt_void", "java void type"),
-        ("vt_unit", "java unit type"),
-        ("vthrow", "java throw"),
-        ("vpanic", "java panic"),
-    ]:
-        define_object(builder, x, obj, desc, builder.tuple())
     define_object(
         builder,
-        x,
-        "vt_fn",
+        statements,
+        "java_target",
+        "java target",
+        builder.record(entry("module", object_type(builder, "java_module"))),
+    )
+    accessor(builder, statements, "java_target", "module", object_type(builder, "java_module"))
+    accessor(builder, statements, "java_module", "id", target_builder.unique_type(builder))
+    accessor(builder, statements, "java_module", "funcs", builder.list_type(object_type(builder, "java_unit")))
+    accessor(builder, statements, "java_module", "uses", builder.list_type(object_type(builder, "java_dependency_use")))
+    for marker_object in ["java_module"]:
+        target_builder.marker_type(
+            builder,
+            statements,
+            marker_object,
+            marker_object,
+            marker_object + "_interface",
+            builder.aspect_dispatch(target_builder.lower_use(builder, marker_object + "_interface_id")),
+        )
+        statements.append(
+            builder.implement_interface(builder.use(marker_object), object_type(builder, marker_object + "_interface"))
+        )
+    # the type objects (implemented by java_types.py and java_declarations.py) and their identity markers
+    for object_name, descriptor in [
+        ("type_int", "java int type"),
+        ("type_long", "java long type"),
+        ("type_float", "java float type"),
+        ("type_double", "java double type"),
+        ("type_byte", "java byte type"),
+        ("type_short", "java short type"),
+        ("type_char", "java char type"),
+        ("type_bool", "java bool type"),
+        ("type_string", "java string type"),
+        ("type_void", "java void type"),
+        ("type_unit", "java unit type"),
+        ("java_throw", "java throw"),
+        ("java_panic", "java panic"),
+    ]:
+        define_object(builder, statements, object_name, descriptor, builder.tuple())
+    define_object(
+        builder,
+        statements,
+        "type_function",
         "java function type",
         builder.record(
             entry("parameters", builder.list_type(eval_type(builder))),
             entry("ret", eval_type(builder)),
             entry("throws", builder.call(builder.module_builder.types_option(), eval_type(builder))),
-            entry("mdesc", string_type(builder)),
+            entry("method_descriptor", string_type(builder)),
         ),
     )
     # an array type and its constructor carry the element's descriptor (a type answers its descriptor without a
     # context)
     define_object(
         builder,
-        x,
-        "vt_array",
+        statements,
+        "type_array",
         "java array type",
         builder.record(entry("element", eval_type(builder)), entry("desc", string_type(builder))),
     )
     define_object(
         builder,
-        x,
-        "vt_array_new",
+        statements,
+        "type_array_new",
         "java array constructor",
         builder.record(entry("element", eval_type(builder)), entry("desc", string_type(builder))),
     )
-    define_object(builder, x, "vt_is", "java instanceof", builder.record(entry("ty", eval_type(builder))))
-    define_object(builder, x, "vt_cast", "java checkcast", builder.record(entry("ty", eval_type(builder))))
-    keys_t = builder.list_type(builder.module_builder.types_constkey())
-    unit_opt_t = builder.call(builder.module_builder.types_option(), object_type(builder, "vunit"))
-    members_t = builder.list_type(
+    define_object(builder, statements, "type_is", "java instanceof", builder.record(entry("ty", eval_type(builder))))
+    define_object(builder, statements, "type_cast", "java checkcast", builder.record(entry("ty", eval_type(builder))))
+    keys_type = builder.list_type(builder.module_builder.types_constkey())
+    unit_option_type = builder.call(builder.module_builder.types_option(), object_type(builder, "java_unit"))
+    members_type = builder.list_type(
         builder.record(
             entry("key", builder.module_builder.types_constkey()),
             entry("name", string_type(builder)),
             entry("ty", eval_type(builder)),
         )
     )
-    variants_t = builder.list_type(
+    variants_type = builder.list_type(
         builder.record(entry("key", builder.module_builder.types_constkey()), entry("ty", eval_type(builder)))
     )
     define_object(
         builder,
-        x,
-        "vt_rec",
+        statements,
+        "type_record",
         "java record type",
         builder.record(
-            entry("id", tm.unique_type(builder)),
+            entry("id", target_builder.unique_type(builder)),
             entry("sym", string_type(builder)),
             entry("named", builder.call(builder.module_builder.types_option(), string_type(builder))),
-            entry("impl", j.bool),
-            entry("keys", keys_t),
-            entry("elems", builder.list_type(eval_type(builder))),
+            entry("impl", shorthands.bool),
+            entry("keys", keys_type),
+            entry("elements", builder.list_type(eval_type(builder))),
             entry("names", builder.list_type(string_type(builder))),
             entry("super_name", string_type(builder)),
-            entry("ctor", string_type(builder)),
-            entry("unit", unit_opt_t),
+            entry("constructor_descriptor", string_type(builder)),
+            entry("unit", unit_option_type),
         ),
     )
     define_object(
         builder,
-        x,
-        "vt_tagged",
+        statements,
+        "type_tagged",
         "java tagged union type",
         builder.record(
-            entry("id", tm.unique_type(builder)),
+            entry("id", target_builder.unique_type(builder)),
             entry("sym", string_type(builder)),
             entry("named", builder.call(builder.module_builder.types_option(), string_type(builder))),
-            entry("impl", j.bool),
-            entry("variants", variants_t),
-            entry("unit", unit_opt_t),
-            entry("vunits", builder.list_type(object_type(builder, "vunit"))),
+            entry("impl", shorthands.bool),
+            entry("variants", variants_type),
+            entry("unit", unit_option_type),
+            entry("java_units", builder.list_type(object_type(builder, "java_unit"))),
         ),
     )
     define_object(
         builder,
-        x,
-        "vt_variant",
+        statements,
+        "type_variant",
         "java variant constructor",
         builder.record(
             entry("ty", eval_type(builder)),
             entry("key", builder.module_builder.types_constkey()),
-            entry("index", j.int),
+            entry("index", shorthands.int),
             entry("payload", eval_type(builder)),
         ),
     )
     define_object(
         builder,
-        x,
-        "vt_obj",
+        statements,
+        "type_object",
         "java object type",
         builder.record(
-            entry("id", tm.unique_type(builder)),
+            entry("id", target_builder.unique_type(builder)),
             entry("name", string_type(builder)),
-            entry("host", j.bool),
-            entry("itf", j.bool),
-            entry("methods", members_t),
-            entry("fields", members_t),
-            entry("unit", unit_opt_t),
+            entry("host", shorthands.bool),
+            entry("itf", shorthands.bool),
+            entry("methods", members_type),
+            entry("fields", members_type),
+            entry("unit", unit_option_type),
         ),
     )
     define_object(
         builder,
-        x,
-        "vt_hnew",
+        statements,
+        "type_host_new",
         "java host constructor",
-        builder.record(entry("cls", eval_type(builder)), entry("parameters", builder.list_type(eval_type(builder)))),
+        builder.record(entry("class", eval_type(builder)), entry("parameters", builder.list_type(eval_type(builder)))),
     )
     define_object(
         builder,
-        x,
-        "vt_mref",
+        statements,
+        "type_method_reference",
         "java method reference",
         builder.record(
             entry("object", eval_type(builder)), entry("name", string_type(builder)), entry("sig", eval_type(builder))
@@ -875,100 +938,114 @@ def objects(builder, L, j, x):
     )
     define_object(
         builder,
-        x,
-        "vt_impl",
+        statements,
+        "type_implementation",
         "java implementation type",
         builder.record(
-            entry("id", tm.unique_type(builder)),
+            entry("id", target_builder.unique_type(builder)),
             entry("sym", string_type(builder)),
             entry("name", string_type(builder)),
             entry("object", eval_type(builder)),
             entry("inner", eval_type(builder)),
-            entry("methods", members_t),
-            entry("unit", object_type(builder, "vunit")),
+            entry("methods", members_type),
+            entry("unit", object_type(builder, "java_unit")),
         ),
     )
     define_object(
-        builder, x, "vt_inew", "java implementation constructor", builder.record(entry("ty", eval_type(builder)))
-    )
-    tm.define_interface(
         builder,
-        x,
-        "vrec_m",
-        entry("keys", keys_t),
-        entry("elems", builder.list_type(eval_type(builder))),
-        entry("id", tm.unique_type(builder)),
+        statements,
+        "type_implementation_new",
+        "java implementation constructor",
+        builder.record(entry("ty", eval_type(builder))),
+    )
+    target_builder.define_interface(
+        builder,
+        statements,
+        "aspect_record",
+        entry("keys", keys_type),
+        entry("elements", builder.list_type(eval_type(builder))),
+        entry("id", target_builder.unique_type(builder)),
         entry("sym", string_type(builder)),
         entry("super_name", string_type(builder)),
     )
-    tm.define_interface(
+    target_builder.define_interface(
         builder,
-        x,
-        "vtagged_m",
-        entry("variants", variants_t),
-        entry("id", tm.unique_type(builder)),
+        statements,
+        "aspect_tagged",
+        entry("variants", variants_type),
+        entry("id", target_builder.unique_type(builder)),
         entry("sym", string_type(builder)),
     )
-    tm.define_interface(
-        builder, x, "vvariant_m", entry("ty", eval_type(builder)), entry("key", builder.module_builder.types_constkey())
-    )
-    tm.define_interface(
+    target_builder.define_interface(
         builder,
-        x,
-        "vobj_m",
-        entry("id", tm.unique_type(builder)),
+        statements,
+        "aspect_variant",
+        entry("ty", eval_type(builder)),
+        entry("key", builder.module_builder.types_constkey()),
+    )
+    target_builder.define_interface(
+        builder,
+        statements,
+        "aspect_object",
+        entry("id", target_builder.unique_type(builder)),
         entry("name", string_type(builder)),
-        entry("host", j.bool),
-        entry("itf", j.bool),
+        entry("host", shorthands.bool),
+        entry("itf", shorthands.bool),
     )
-    tm.define_interface(builder, x, "vmref_m", entry("object", eval_type(builder)), entry("name", string_type(builder)))
-    tm.define_interface(
+    target_builder.define_interface(
         builder,
-        x,
-        "vimpl_m",
-        entry("id", tm.unique_type(builder)),
+        statements,
+        "aspect_method_reference",
+        entry("object", eval_type(builder)),
+        entry("name", string_type(builder)),
+    )
+    target_builder.define_interface(
+        builder,
+        statements,
+        "aspect_implementation",
+        entry("id", target_builder.unique_type(builder)),
         entry("object", eval_type(builder)),
         entry("inner", eval_type(builder)),
-        entry("methods", members_t),
+        entry("methods", members_type),
     )
-    tm.define_interface(builder, x, "vinew_m", entry("ty", eval_type(builder)))
-    tm.define_interface(
+    target_builder.define_interface(builder, statements, "aspect_implementation_new", entry("ty", eval_type(builder)))
+    target_builder.define_interface(
         builder,
-        x,
-        "vhnew_m",
-        entry("cls", eval_type(builder)),
+        statements,
+        "aspect_host_new",
+        entry("class", eval_type(builder)),
         entry("parameters", builder.list_type(eval_type(builder))),
     )
 
 
-def mod_new_stmts(builder, id_expr):
+def module_new_statements(builder, id_expr):
     """Statements binding `m` to a fresh builder of identity `id_expr` with its own context."""
     return [
         builder.let(
             "m",
             construct(
                 builder,
-                "vmod",
+                "java_module",
                 entry("id", id_expr),
-                entry("n", builder.int_of(0)),
+                entry("fresh_count", builder.int_of(0)),
                 entry("xx", builder.option_none(builder.types_expr_context())),
                 entry("locals", builder.int_of(0)),
-                entry("funcs", builder.list_new(lowered_object_type(builder, "vunit"))),
-                entry("tunits", builder.list_new(lowered_object_type(builder, "vunit"))),
-                entry("uses", builder.list_new(lowered_object_type(builder, "vdepuse"))),
-                entry("labels", builder.list_new(builder.lower(builder.use("vlabel_r_t")))),
-                entry("exits", builder.list_new(builder.lower(builder.use("vslot_r_t")))),
-                entry("excs", builder.list_new(builder.lower(builder.use("vslot_r_t")))),
-                entry("land_cls", builder.list_new(builder.lower(builder.use("vland_cls_r_t")))),
-                entry("land_parent", builder.list_new(builder.lower(builder.use("vland_parent_r_t")))),
+                entry("funcs", builder.list_new(lowered_object_type(builder, "java_unit"))),
+                entry("type_units", builder.list_new(lowered_object_type(builder, "java_unit"))),
+                entry("uses", builder.list_new(lowered_object_type(builder, "java_dependency_use"))),
+                entry("labels", builder.list_new(builder.lower(builder.use("java_label_record_type")))),
+                entry("exits", builder.list_new(builder.lower(builder.use("java_slot_record_type")))),
+                entry("exception_slots", builder.list_new(builder.lower(builder.use("java_slot_record_type")))),
+                entry("land_cls", builder.list_new(builder.lower(builder.use("java_landing_class_record_type")))),
+                entry("land_parent", builder.list_new(builder.lower(builder.use("java_landing_parent_record_type")))),
                 entry("dests", builder.list_new(builder.types_jump_key())),
-                entry("exc_cls", builder.option_none(string_type(builder))),
+                entry("exception_class", builder.option_none(string_type(builder))),
             ),
         ),
-        builder.let("tgt", construct(builder, "vtarget", entry("mod", builder.use("m")))),
+        builder.let("java_target_value", construct(builder, "java_target", entry("module", builder.use("m")))),
         builder.let("vx", builder.call(builder.eval_builtin("eval_context"), builder.tuple())),
         builder.let(
-            "sc",
+            "scope",
             builder.call(
                 builder.eval_builtin("scope"),
                 builder.record(
@@ -981,176 +1058,211 @@ def mod_new_stmts(builder, id_expr):
             ),
         ),
         builder.let(
-            "ctx",
+            "expression_context",
             builder.call(
                 builder.eval_builtin("expr_context"),
                 builder.record(
-                    entry("scope", builder.use("sc")),
+                    entry("scope", builder.use("scope")),
                     entry(
-                        "target", builder.module_builder.as_(builder.use("tgt"), builder.module_builder.eval_target())
+                        "target",
+                        builder.module_builder.as_(
+                            builder.use("java_target_value"), builder.module_builder.eval_target()
+                        ),
                     ),
                     entry("vx", builder.use("vx")),
                     entry("exception_type", builder.module_builder.option_none_type()),
                 ),
             ),
         ),
-        builder.call_method(builder.use("m"), "set_xx", builder.use("ctx")),
+        builder.call_method(builder.use("m"), "set_xx", builder.use("expression_context")),
     ]
 
 
-DEP = tm.DependencyCompile("vunit", "$", lambda builder, f: mod_new_stmts(builder, f("id")), lambda builder, field: ())
+DEPENDENCY = target_builder.DependencyCompile(
+    "java_unit",
+    "$",
+    lambda builder, field_of: module_new_statements(builder, field_of("id")),
+    lambda builder, field: (),
+)
 
 
 # --- host functions ---
 
 
-def host_functions(builder, L, j, x):
-    """`h_insts`, `h_code`, `h_append`, `h_is_java`, `h_width`, `h_load`, `h_store`, `h_store_to`, the array element
-    opcodes, `h_class_of_desc`, `h_const_str`, `h_fn_desc`, `h_pool_bound`, `h_class_bytes`."""
-    tm.function_definition(
-        builder, x, TARGET, "host_instructions", code_type(builder), builder.list_type(builder.use("vinsn_t"))
+def host_functions(builder, library, shorthands, statements):
+    """`host_instructions`, `host_code`, `host_append`, `host_is_java`, `host_width`, `host_load`, `host_store`,
+    `host_store_to`, the array element opcodes, `host_class_of_descriptor`, `host_constant_string`,
+    `host_function_descriptor`, `host_pool_bound`, `host_class_bytes`."""
+    target_builder.function_definition(
+        builder,
+        statements,
+        TARGET,
+        "host_instructions",
+        code_type(builder),
+        builder.list_type(builder.use("java_instruction_type")),
     )
-    tm.function_definition(
-        builder, x, TARGET, "host_code", builder.list_type(builder.use("vinsn_t")), code_type(builder)
+    target_builder.function_definition(
+        builder,
+        statements,
+        TARGET,
+        "host_code",
+        builder.list_type(builder.use("java_instruction_type")),
+        code_type(builder),
     )
-    x.append(builder.let("host_append_definition", builder.define_function(builder.use("d"), TARGET + ".h_append")))
-    x.append(builder.let("h_append", builder.field(builder.use("host_append_definition"), "func")))
-    builder.function_signatures["h_append"] = [
-        builder.record(entry("out", builder.list_type(builder.use("vinsn_t"))), entry("code", code_type(builder))),
+    statements.append(
+        builder.let("host_append_definition", builder.define_function(builder.use("definer"), TARGET + ".host_append"))
+    )
+    statements.append(builder.let("host_append", builder.field(builder.use("host_append_definition"), "func")))
+    builder.function_signatures["host_append"] = [
+        builder.record(
+            entry("out", builder.list_type(builder.use("java_instruction_type"))), entry("code", code_type(builder))
+        ),
         builder.option_type_none(),
         builder.option_type_none(),
     ]
-    tm.function_definition(
+    target_builder.function_definition(
         builder,
-        x,
+        statements,
         TARGET,
-        "h_is_java",
+        "host_is_java",
         builder.record(entry("xx", xx_type(builder)), entry("cv", code_value_type(builder))),
         builder.module_builder.types_bool(),
     )
-    tm.function_definition(builder, x, TARGET, "h_width", j.int, j.int)
-    for name in ["h_load_op", "h_store_op", "h_return_op"]:
-        tm.function_definition(
+    target_builder.function_definition(builder, statements, TARGET, "host_width", shorthands.int, shorthands.int)
+    for name in ["host_load_opcode", "host_store_opcode", "host_return_opcode"]:
+        target_builder.function_definition(
             builder,
-            x,
+            statements,
             TARGET,
             name,
             builder.record(entry("xx", xx_type(builder)), entry("ty", eval_type(builder))),
-            j.int,
+            shorthands.int,
         )
-    tm.function_definition(
+    target_builder.function_definition(
         builder,
-        x,
+        statements,
         TARGET,
-        "h_load",
-        builder.record(entry("xx", xx_type(builder)), entry("v", object_type(builder, "vval"))),
-        builder.list_type(builder.use("vinsn_t")),
+        "host_load",
+        builder.record(entry("xx", xx_type(builder)), entry("value", object_type(builder, "java_value"))),
+        builder.list_type(builder.use("java_instruction_type")),
     )
-    tm.function_definition(
+    target_builder.function_definition(
         builder,
-        x,
+        statements,
         TARGET,
-        "h_store",
-        builder.record(entry("index", j.int), entry("sort", j.int)),
-        builder.use("vinsn_t"),
+        "host_store",
+        builder.record(entry("index", shorthands.int), entry("sort", shorthands.int)),
+        builder.use("java_instruction_type"),
     )
-    for name in ["h_aload_op", "h_astore_op"]:
-        tm.function_definition(builder, x, TARGET, name, j.str, j.int)
-    tm.function_definition(builder, x, TARGET, "h_array_new", j.str, builder.use("vinsn_t"))
-    tm.function_definition(builder, x, TARGET, "h_class_of_desc", j.str, j.str)
-    tm.function_definition(builder, x, TARGET, "h_field_name", builder.module_builder.types_constkey(), j.str)
-    tm.function_definition(builder, x, TARGET, "h_local_index", builder.use("vsrc_t"), j.int)
-    tm.function_definition(
+    for name in ["host_array_load_opcode", "host_array_store_opcode"]:
+        target_builder.function_definition(builder, statements, TARGET, name, shorthands.str, shorthands.int)
+    target_builder.function_definition(
+        builder, statements, TARGET, "host_array_new", shorthands.str, builder.use("java_instruction_type")
+    )
+    target_builder.function_definition(
+        builder, statements, TARGET, "host_class_of_descriptor", shorthands.str, shorthands.str
+    )
+    target_builder.function_definition(
+        builder, statements, TARGET, "host_field_name", builder.module_builder.types_constkey(), shorthands.str
+    )
+    target_builder.function_definition(
+        builder, statements, TARGET, "host_local_index", builder.use("java_operand_type"), shorthands.int
+    )
+    target_builder.function_definition(
         builder,
-        x,
+        statements,
         TARGET,
-        "h_store_to",
+        "host_store_to",
         builder.record(
             entry("xx", xx_type(builder)),
-            entry("place", object_type(builder, "vval")),
-            entry("value", object_type(builder, "vval")),
+            entry("place", object_type(builder, "java_value")),
+            entry("value", object_type(builder, "java_value")),
         ),
-        builder.list_type(builder.use("vinsn_t")),
+        builder.list_type(builder.use("java_instruction_type")),
     )
-    tm.function_definition(
+    target_builder.function_definition(
         builder,
-        x,
+        statements,
         TARGET,
         "host_constant_string",
         builder.record(entry("xx", xx_type(builder)), entry("cv", code_value_type(builder))),
-        j.str,
+        shorthands.str,
     )
-    tm.function_definition(builder, x, TARGET, "h_pool_bound", L.record_type("vmethod"), j.int)
-    tm.function_definition(
+    target_builder.function_definition(
+        builder, statements, TARGET, "host_pool_bound", library.record_type("java_method"), shorthands.int
+    )
+    target_builder.function_definition(
         builder,
-        x,
+        statements,
         TARGET,
-        "h_class_bytes",
+        "host_class_bytes",
         builder.record(
-            entry("spec", L.record_type("vclass")),
-            entry("holders", builder.map_type(j.str, j.str)),
-            entry("supers", builder.map_type(j.str, j.str)),
+            entry("spec", library.record_type("java_class")),
+            entry("holders", builder.map_type(shorthands.str, shorthands.str)),
+            entry("supers", builder.map_type(shorthands.str, shorthands.str)),
             entry("loc", loc_type(builder)),
         ),
-        builder.call(builder.module_builder.types_eresult(), j.bytes),
+        builder.call(builder.module_builder.types_eresult(), shorthands.bytes),
     )
     # the JVM descriptor of a function type
-    tm.function_definition(
+    target_builder.function_definition(
         builder,
-        x,
+        statements,
         TARGET,
-        "h_fn_desc",
+        "host_function_descriptor",
         builder.record(
             entry("xx", xx_type(builder)),
             entry("parameters", builder.list_type(eval_type(builder))),
             entry("ret", eval_type(builder)),
         ),
-        j.str,
+        shorthands.str,
     )
-    tm.function_implementation(
+    target_builder.function_implementation(
         builder,
-        x,
-        "h_fn_desc",
+        statements,
+        "host_function_descriptor",
         body(
             builder,
-            builder.let("__ds", builder.list_new(j.str)),
+            builder.let("__descriptors", builder.list_new(shorthands.str)),
             builder.foreach(
                 argument(builder, "parameters"),
-                "__p",
-                tm.push(
+                "__parameter",
+                target_builder.push(
                     builder,
-                    builder.use("__ds"),
-                    aspect_call(builder, argument(builder, "xx"), builder.use("__p"), "vtype_m", "desc"),
+                    builder.use("__descriptors"),
+                    aspect_call(
+                        builder, argument(builder, "xx"), builder.use("__parameter"), "aspect_java_type", "desc"
+                    ),
                 ),
             ),
             builder.return_(
                 builder.concatenate(
                     builder.string("("),
-                    builder.join(builder.use("__ds"), ""),
+                    builder.join(builder.use("__descriptors"), ""),
                     builder.string(")"),
-                    aspect_call(builder, argument(builder, "xx"), argument(builder, "ret"), "vtype_m", "desc"),
+                    aspect_call(builder, argument(builder, "xx"), argument(builder, "ret"), "aspect_java_type", "desc"),
                 )
             ),
         ),
     )
-    tm.function_implementation(
+    target_builder.function_implementation(
         builder,
-        x,
+        statements,
         "host_instructions",
         body(
             builder,
             builder.return_(
                 builder.match_of(
                     builder.use("arg"),
-                    "c",
+                    "code",
                     None,
-                    entry("none", insts_new(builder)),
+                    entry("none", instructions_new(builder)),
                     entry(
                         "target",
                         builder.match_eresult(
-                            builder.call_method(builder.use("c"), "cast", lowered_object_type(builder, "vcode")),
-                            "r",
-                            builder.call_method(builder.use("r"), "insns", builder.tuple()),
+                            builder.call_method(builder.use("code"), "cast", lowered_object_type(builder, "java_code")),
+                            "code_object",
+                            builder.call_method(builder.use("code_object"), "instructions", builder.tuple()),
                             builder.module_builder.panic(builder.string("java: code belongs to another target")),
                         ),
                     ),
@@ -1158,165 +1270,217 @@ def host_functions(builder, L, j, x):
             ),
         ),
     )
-    tm.function_implementation(
+    target_builder.function_implementation(
         builder,
-        x,
+        statements,
         "host_code",
         body(
             builder,
             builder.return_(
                 builder.module_builder.as_(
-                    tm.construct_with(builder, "vcode", builder.record(entry("insns", builder.use("arg")))),
+                    target_builder.construct_with(
+                        builder, "java_code", builder.record(entry("instructions", builder.use("arg")))
+                    ),
                     code_type(builder),
                 )
             ),
         ),
     )
-    tm.function_implementation(
+    target_builder.function_implementation(
         builder,
-        x,
-        "h_append",
+        statements,
+        "host_append",
         body(
             builder,
             builder.foreach(
-                hf(builder, "host_instructions", argument(builder, "code")),
-                "i",
-                tm.push(builder, argument(builder, "out"), builder.use("i")),
+                host_call(builder, "host_instructions", argument(builder, "code")),
+                "instruction",
+                target_builder.push(builder, argument(builder, "out"), builder.use("instruction")),
             ),
         ),
     )
-    tm.function_implementation(
+    target_builder.function_implementation(
         builder,
-        x,
-        "h_is_java",
+        statements,
+        "host_is_java",
         body(
             builder,
             builder.return_(
                 builder.if_else(
                     code_value_has_value(builder, argument(builder, "cv")),
                     has_aspect(
-                        builder, xx(builder), code_value_value_type(builder, argument(builder, "cv")), "vtype_m"
+                        builder,
+                        xx(builder),
+                        code_value_value_type(builder, argument(builder, "cv")),
+                        "aspect_java_type",
                     ),
                     builder.boolean(False),
                 )
             ),
         ),
     )
-    tm.function_implementation(
+    target_builder.function_implementation(
         builder,
-        x,
-        "h_width",
+        statements,
+        "host_width",
         body(
             builder,
             builder.return_(
                 builder.if_else(
                     builder.if_else(
-                        builder.equal(builder.use("arg"), j.n(SORT_LONG)),
-                        L.true(),
-                        builder.equal(builder.use("arg"), j.n(SORT_DOUBLE)),
+                        builder.equal(builder.use("arg"), shorthands.n(SORT_LONG)),
+                        library.true(),
+                        builder.equal(builder.use("arg"), shorthands.n(SORT_DOUBLE)),
                     ),
-                    j.n(2),
-                    j.n(1),
+                    shorthands.n(2),
+                    shorthands.n(1),
                 )
             ),
         ),
     )
 
-    def op_by_sort(sort_expr, table):
-        out = L.panic(builder.string("java: a void value is loaded"))
+    def op_by_sort(sort_expression, table):
+        out = library.panic(builder.string("java: a void value is loaded"))
         for sort, opcode in reversed(sorted(table.items())):
-            out = builder.if_else(builder.equal(sort_expr, j.n(sort)), j.n(opcode), out)
+            out = builder.if_else(builder.equal(sort_expression, shorthands.n(sort)), shorthands.n(opcode), out)
         return out
 
-    def by_desc(desc_expr, pick, fallback):
+    def by_desc(descriptor_expression, pick, fallback):
         out = fallback
-        for d, ops in reversed(list(ARRAY_OPS.items())):
-            out = builder.if_else(builder.equal(desc_expr, builder.string(d)), pick(ops), out)
+        for descriptor, opcodes in reversed(list(ARRAY_OPCODES.items())):
+            out = builder.if_else(builder.equal(descriptor_expression, builder.string(descriptor)), pick(opcodes), out)
         return out
 
-    tm.function_implementation(
+    target_builder.function_implementation(
         builder,
-        x,
-        "h_aload_op",
-        body(builder, builder.return_(by_desc(builder.use("arg"), lambda ops: j.n(OP[ops[0]]), j.n(OP["aaload"])))),
+        statements,
+        "host_array_load_opcode",
+        body(
+            builder,
+            builder.return_(
+                by_desc(builder.use("arg"), lambda opcodes: shorthands.n(OP[opcodes[0]]), shorthands.n(OP["aaload"]))
+            ),
+        ),
     )
-    tm.function_implementation(
+    target_builder.function_implementation(
         builder,
-        x,
-        "h_astore_op",
-        body(builder, builder.return_(by_desc(builder.use("arg"), lambda ops: j.n(OP[ops[1]]), j.n(OP["aastore"])))),
+        statements,
+        "host_array_store_opcode",
+        body(
+            builder,
+            builder.return_(
+                by_desc(builder.use("arg"), lambda opcodes: shorthands.n(OP[opcodes[1]]), shorthands.n(OP["aastore"]))
+            ),
+        ),
     )
     # a new array of the element descriptor `arg` (its length on the stack): a primitive's `newarray`, else
     # `anewarray` of the element's class
-    tm.function_implementation(
+    target_builder.function_implementation(
         builder,
-        x,
-        "h_array_new",
+        statements,
+        "host_array_new",
         body(
             builder,
             builder.return_(
                 by_desc(
                     builder.use("arg"),
-                    lambda ops: j.insn("newarray", atype=j.n(ops[2])),
-                    j.type_op("anewarray", hf(builder, "h_class_of_desc", builder.use("arg"))),
+                    lambda opcodes: shorthands.symbolic_instruction("newarray", atype=shorthands.n(opcodes[2])),
+                    shorthands.type_instruction(
+                        "anewarray", host_call(builder, "host_class_of_descriptor", builder.use("arg"))
+                    ),
                 )
             ),
         ),
     )
 
-    src = builder.use("__s")
+    operand = builder.use("__operand")
 
-    def ret_out(*stmts):
-        return builder.sequence(*stmts, builder.return_(builder.use("__out")))
+    def ret_out(*body_statements):
+        return builder.sequence(*body_statements, builder.return_(builder.use("__out")))
 
-    def out_push(insn):
-        return tm.push(builder, builder.use("__out"), insn)
+    def out_push(instruction):
+        return target_builder.push(builder, builder.use("__out"), instruction)
 
-    tm.function_implementation(
+    target_builder.function_implementation(
         builder,
-        x,
-        "h_load",
+        statements,
+        "host_load",
         body(
             builder,
-            builder.let("__out", insts_new(builder)),
-            builder.let("__t", builder.call_method(argument(builder, "v"), "ty", builder.tuple())),
+            builder.let("__out", instructions_new(builder)),
+            builder.let("__value_type", builder.call_method(argument(builder, "value"), "type", builder.tuple())),
             builder.return_(
-                j.match(
-                    builder.call_method(argument(builder, "v"), "src", builder.tuple()),
-                    "__s",
+                shorthands.match(
+                    builder.call_method(argument(builder, "value"), "src", builder.tuple()),
+                    "__operand",
                     [
                         (
                             "local",
                             ret_out(
                                 out_push(
-                                    j.insn(
+                                    shorthands.symbolic_instruction(
                                         "local",
-                                        opcode=hf_rec(
+                                        opcode=host_call_record(
                                             builder,
-                                            "h_load_op",
+                                            "host_load_opcode",
                                             entry("xx", argument(builder, "xx")),
-                                            entry("ty", builder.use("__t")),
+                                            entry("ty", builder.use("__value_type")),
                                         ),
-                                        index=builder.field(src, "index"),
+                                        index=builder.field(operand, "index"),
                                     )
                                 )
                             ),
                         ),
-                        ("cint", ret_out(out_push(j.insn("push_int", v=builder.field(src, "v"))))),
-                        ("clong", ret_out(out_push(j.insn("push_long", v=builder.field(src, "v"))))),
-                        ("cfloat", ret_out(out_push(j.insn("push_float", bits=builder.field(src, "bits"))))),
-                        ("cdouble", ret_out(out_push(j.insn("push_double", bits=builder.field(src, "bits"))))),
-                        ("cstr", ret_out(out_push(j.insn("push_str", v=builder.field(src, "v"))))),
-                        ("cnull", ret_out(out_push(j.op("aconst_null")))),
                         (
-                            "sfield",
+                            "constant_int",
                             ret_out(
                                 out_push(
-                                    j.field(
+                                    shorthands.symbolic_instruction("push_int", value=builder.field(operand, "value"))
+                                )
+                            ),
+                        ),
+                        (
+                            "constant_long",
+                            ret_out(
+                                out_push(
+                                    shorthands.symbolic_instruction("push_long", value=builder.field(operand, "value"))
+                                )
+                            ),
+                        ),
+                        (
+                            "constant_float",
+                            ret_out(
+                                out_push(
+                                    shorthands.symbolic_instruction("push_float", bits=builder.field(operand, "bits"))
+                                )
+                            ),
+                        ),
+                        (
+                            "constant_double",
+                            ret_out(
+                                out_push(
+                                    shorthands.symbolic_instruction("push_double", bits=builder.field(operand, "bits"))
+                                )
+                            ),
+                        ),
+                        (
+                            "constant_string",
+                            ret_out(
+                                out_push(
+                                    shorthands.symbolic_instruction("push_str", value=builder.field(operand, "value"))
+                                )
+                            ),
+                        ),
+                        ("constant_null", ret_out(out_push(shorthands.opcode("aconst_null")))),
+                        (
+                            "static_field",
+                            ret_out(
+                                out_push(
+                                    shorthands.field(
                                         "getstatic",
-                                        builder.field(src, "owner"),
-                                        builder.field(src, "name"),
-                                        builder.field(src, "desc"),
+                                        builder.field(operand, "owner"),
+                                        builder.field(operand, "name"),
+                                        builder.field(operand, "desc"),
                                     )
                                 )
                             ),
@@ -1324,23 +1488,30 @@ def host_functions(builder, L, j, x):
                         (
                             "field",
                             ret_out(
-                                out_push(j.local("aload", builder.field(src, "obj"))),
+                                out_push(shorthands.local("aload", builder.field(operand, "obj"))),
                                 out_push(
-                                    j.field(
+                                    shorthands.field(
                                         "getfield",
-                                        builder.field(src, "owner"),
-                                        builder.field(src, "name"),
-                                        builder.field(src, "desc"),
+                                        builder.field(operand, "owner"),
+                                        builder.field(operand, "name"),
+                                        builder.field(operand, "desc"),
                                     )
                                 ),
                             ),
                         ),
                         (
-                            "elem",
+                            "element",
                             ret_out(
-                                out_push(j.local("aload", builder.field(src, "arr"))),
-                                out_push(j.local("iload", builder.field(src, "index"))),
-                                out_push(j.insn("op", opcode=hf(builder, "h_aload_op", builder.field(src, "desc")))),
+                                out_push(shorthands.local("aload", builder.field(operand, "array_local"))),
+                                out_push(shorthands.local("iload", builder.field(operand, "index"))),
+                                out_push(
+                                    shorthands.symbolic_instruction(
+                                        "op",
+                                        opcode=host_call(
+                                            builder, "host_array_load_opcode", builder.field(operand, "desc")
+                                        ),
+                                    )
+                                ),
                             ),
                         ),
                         # a function value loads as a method handle constant
@@ -1348,25 +1519,29 @@ def host_functions(builder, L, j, x):
                             "sym",
                             ret_out(
                                 out_push(
-                                    j.insn(
+                                    shorthands.symbolic_instruction(
                                         "push_fn",
-                                        sym=builder.field(src, "name"),
-                                        desc=mdesc_of(builder, argument(builder, "xx"), builder.use("__t")),
+                                        sym=builder.field(operand, "name"),
+                                        desc=method_descriptor_of(
+                                            builder, argument(builder, "xx"), builder.use("__value_type")
+                                        ),
                                     )
                                 )
                             ),
                         ),
                         (
-                            "smethod",
+                            "static_method",
                             ret_out(
                                 out_push(
-                                    j.insn(
+                                    shorthands.symbolic_instruction(
                                         "push_handle",
-                                        kind=j.n(HANDLE_KINDS["invoke_static"]),
-                                        owner=builder.field(src, "owner"),
-                                        name=builder.field(src, "name"),
-                                        desc=mdesc_of(builder, argument(builder, "xx"), builder.use("__t")),
-                                        itf=builder.field(src, "itf"),
+                                        kind=shorthands.n(HANDLE_KINDS["invoke_static"]),
+                                        owner=builder.field(operand, "owner"),
+                                        name=builder.field(operand, "name"),
+                                        desc=method_descriptor_of(
+                                            builder, argument(builder, "xx"), builder.use("__value_type")
+                                        ),
+                                        itf=builder.field(operand, "itf"),
                                     )
                                 )
                             ),
@@ -1377,200 +1552,253 @@ def host_functions(builder, L, j, x):
             ),
         ),
     )
-    # the load/store/return opcodes of a type, by its sort (read off the type's `vtype_m` in the caller's context)
-    for name, table in [("h_load_op", LOAD_OPS), ("h_store_op", STORE_OPS), ("h_return_op", RETURN_OPS)]:
-        tm.function_implementation(
+    # the load/store/return opcodes of a type, by its sort (read off the type's `aspect_java_type` in the caller's
+    # context)
+    for name, table in [
+        ("host_load_opcode", LOAD_OPCODES),
+        ("host_store_opcode", STORE_OPCODES),
+        ("host_return_opcode", RETURN_OPCODES),
+    ]:
+        target_builder.function_implementation(
             builder,
-            x,
+            statements,
             name,
             body(
                 builder,
-                builder.let("__srt", sort_of(builder, argument(builder, "xx"), argument(builder, "ty"))),
-                builder.return_(op_by_sort(builder.use("__srt"), table)),
+                builder.let("__sort", sort_of(builder, argument(builder, "xx"), argument(builder, "ty"))),
+                builder.return_(op_by_sort(builder.use("__sort"), table)),
             ),
         )
-    tm.function_implementation(
+    target_builder.function_implementation(
         builder,
-        x,
-        "h_store",
+        statements,
+        "host_store",
         body(
             builder,
             builder.return_(
-                j.insn(
-                    "local", opcode=op_by_sort(argument(builder, "sort"), STORE_OPS), index=argument(builder, "index")
+                shorthands.symbolic_instruction(
+                    "local",
+                    opcode=op_by_sort(argument(builder, "sort"), STORE_OPCODES),
+                    index=argument(builder, "index"),
                 )
             ),
         ),
     )
     # the class an `L...;` descriptor names (an array descriptor is its own class name)
-    tm.function_implementation(
+    target_builder.function_implementation(
         builder,
-        x,
-        "h_class_of_desc",
+        statements,
+        "host_class_of_descriptor",
         body(
             builder,
             builder.let(
-                "__b", builder.call(builder.lower(builder.field(builder.use("cf"), "mutf8_encode")), builder.use("arg"))
+                "__encoded",
+                builder.call(
+                    builder.lower(builder.field(builder.use("class_file"), "mutf8_encode")), builder.use("arg")
+                ),
             ),
             builder.if_only(
                 builder.not_(
                     builder.equal(
-                        builder.call_method(builder.call_method(builder.use("__b"), "get", j.n(0)), "wrap", j.int),
-                        j.n(76),
+                        builder.call_method(
+                            builder.call_method(builder.use("__encoded"), "get", shorthands.n(0)),
+                            "wrap",
+                            shorthands.int,
+                        ),
+                        shorthands.n(76),
                     )
                 ),
                 return_method(builder, builder.use("arg")),
             ),
-            builder.let("__sub", builder.list_new(j.ub)),
-            builder.let("__k", j.n(1)),
-            L.while_(
-                "__cd",
-                j.lt(builder.use("__k"), j.sub(j.length(builder.use("__b")), j.n(1))),
-                tm.push(
-                    builder, builder.use("__sub"), builder.call_method(builder.use("__b"), "get", builder.use("__k"))
+            builder.let("__substring", builder.list_new(shorthands.ub)),
+            builder.let("__byte_index", shorthands.n(1)),
+            library.while_(
+                "__encode_loop",
+                shorthands.lt(
+                    builder.use("__byte_index"),
+                    shorthands.sub(shorthands.length(builder.use("__encoded")), shorthands.n(1)),
                 ),
-                builder.increment(builder.use("__k")),
+                target_builder.push(
+                    builder,
+                    builder.use("__substring"),
+                    builder.call_method(builder.use("__encoded"), "get", builder.use("__byte_index")),
+                ),
+                builder.increment(builder.use("__byte_index")),
             ),
             builder.return_(
-                builder.call(builder.lower(builder.field(builder.use("cf"), "mutf8_decode")), builder.use("__sub"))
+                builder.call(
+                    builder.lower(builder.field(builder.use("class_file"), "mutf8_decode")), builder.use("__substring")
+                )
             ),
         ),
     )
     # the field name of a member key: a str key's text when it has none of `. ; [ /` and is not empty, else `k_` and
     # the identifier of the key's canonical text (a str key's canonical text is quoted, `\` and `"` escaped)
-    cb = builder.use("__cb")
-    cn = builder.module_builder.as_(cb, int_type(builder))
+    character_byte = builder.use("__character_byte")
+    character_number = builder.module_builder.as_(character_byte, int_type(builder))
     forbidden = FIELD_NAME_FORBIDDEN[0:1]
-    bad = builder.equal(cn, tm.number(builder, forbidden[0]))
-    for c in FIELD_NAME_FORBIDDEN[1:]:
-        bad = tm.or_bool(builder, bad, builder.equal(cn, tm.number(builder, c)))
-    tm.function_implementation(
+    forbidden_character = builder.equal(character_number, target_builder.number(builder, forbidden[0]))
+    for character in FIELD_NAME_FORBIDDEN[1:]:
+        forbidden_character = target_builder.or_bool(
+            builder, forbidden_character, builder.equal(character_number, target_builder.number(builder, character))
+        )
+    target_builder.function_implementation(
         builder,
-        x,
-        "h_field_name",
+        statements,
+        "host_field_name",
         body(
             builder,
-            builder.let("__can", builder.call(builder.eval_builtin("constkey_canonical"), builder.use("arg"))),
-            builder.let("__cs", builder.call(builder.module_builder.eval_str_utf8(), builder.use("__can"))),
-            builder.let("__ok", builder.record(entry("v", j.gt(j.length(builder.use("__cs")), j.n(2))))),
+            builder.let("__canonical", builder.call(builder.eval_builtin("constkey_canonical"), builder.use("arg"))),
+            builder.let(
+                "__canonical_string", builder.call(builder.module_builder.eval_str_utf8(), builder.use("__canonical"))
+            ),
+            builder.let(
+                "__is_quoted",
+                builder.record(
+                    entry("value", shorthands.gt(shorthands.length(builder.use("__canonical_string")), shorthands.n(2)))
+                ),
+            ),
             builder.if_only(
-                builder.field(builder.use("__ok"), "v"),
+                builder.field(builder.use("__is_quoted"), "value"),
                 builder.if_only(
                     builder.not_(
                         builder.equal(
                             builder.module_builder.as_(
-                                builder.call_method(builder.use("__cs"), "get", j.n(0)), int_type(builder)
+                                builder.call_method(builder.use("__canonical_string"), "get", shorthands.n(0)),
+                                int_type(builder),
                             ),
-                            tm.number(builder, ord('"')),
+                            target_builder.number(builder, ord('"')),
                         )
                     ),
-                    builder.module_builder.set(builder.field(builder.use("__ok"), "v"), tm.bool_false(builder)),
+                    builder.module_builder.set(
+                        builder.field(builder.use("__is_quoted"), "value"), target_builder.bool_false(builder)
+                    ),
                 ),
             ),
-            builder.let("__txt", builder.list_new(builder.module_builder.types_byte())),
+            builder.let("__text", builder.list_new(builder.module_builder.types_byte())),
             builder.if_only(
-                builder.field(builder.use("__ok"), "v"),
+                builder.field(builder.use("__is_quoted"), "value"),
                 builder.sequence(
-                    builder.let("__k", j.n(1)),
-                    L.while_(
-                        "__fn",
-                        j.lt(builder.use("__k"), j.sub(j.length(builder.use("__cs")), j.n(1))),
-                        builder.let("__cb", builder.call_method(builder.use("__cs"), "get", builder.use("__k"))),
+                    builder.let("__byte_index", shorthands.n(1)),
+                    library.while_(
+                        "__canonical_loop",
+                        shorthands.lt(
+                            builder.use("__byte_index"),
+                            shorthands.sub(shorthands.length(builder.use("__canonical_string")), shorthands.n(1)),
+                        ),
+                        builder.let(
+                            "__character_byte",
+                            builder.call_method(builder.use("__canonical_string"), "get", builder.use("__byte_index")),
+                        ),
                         builder.if_only(
-                            builder.equal(cn, tm.number(builder, ord("\\"))),
+                            builder.equal(character_number, target_builder.number(builder, ord("\\"))),
                             builder.sequence(
-                                builder.increment(builder.use("__k")),
+                                builder.increment(builder.use("__byte_index")),
                                 builder.module_builder.set(
-                                    builder.use("__cb"),
-                                    builder.call_method(builder.use("__cs"), "get", builder.use("__k")),
+                                    builder.use("__character_byte"),
+                                    builder.call_method(
+                                        builder.use("__canonical_string"), "get", builder.use("__byte_index")
+                                    ),
                                 ),
                             ),
                         ),
                         builder.if_only(
-                            bad,
-                            builder.module_builder.set(builder.field(builder.use("__ok"), "v"), tm.bool_false(builder)),
+                            forbidden_character,
+                            builder.module_builder.set(
+                                builder.field(builder.use("__is_quoted"), "value"), target_builder.bool_false(builder)
+                            ),
                         ),
-                        tm.push(builder, builder.use("__txt"), cb),
-                        builder.increment(builder.use("__k")),
+                        target_builder.push(builder, builder.use("__text"), character_byte),
+                        builder.increment(builder.use("__byte_index")),
                     ),
                 ),
             ),
             builder.if_only(
-                builder.not_(builder.field(builder.use("__ok"), "v")),
+                builder.not_(builder.field(builder.use("__is_quoted"), "value")),
                 return_method(
-                    builder, builder.concatenate(builder.string("k_"), tm.identifier_of(builder, builder.use("__can")))
+                    builder,
+                    builder.concatenate(
+                        builder.string("k_"), target_builder.identifier_of(builder, builder.use("__canonical"))
+                    ),
                 ),
             ),
             builder.return_(
                 builder.match_of(
-                    builder.call(builder.eval_builtin("str_from_utf8"), builder.use("__txt")),
-                    "__s",
+                    builder.call(builder.eval_builtin("str_from_utf8"), builder.use("__text")),
+                    "__operand",
                     None,
-                    entry("some", builder.use("__s")),
-                    entry("none", L.panic(builder.string("java: a key's text is not valid UTF-8"))),
+                    entry("some", builder.use("__operand")),
+                    entry("none", library.panic(builder.string("java: a key's text is not valid UTF-8"))),
                 )
             ),
         ),
     )
-    tm.function_implementation(
+    target_builder.function_implementation(
         builder,
-        x,
-        "h_local_index",
+        statements,
+        "host_local_index",
         body(
             builder,
             builder.return_(
-                j.match(
+                shorthands.match(
                     builder.use("arg"),
-                    "__s",
-                    [("local", builder.field(builder.use("__s"), "index"))],
-                    L.panic(builder.string("java: a temp is not a local")),
+                    "__operand",
+                    [("local", builder.field(builder.use("__operand"), "index"))],
+                    library.panic(builder.string("java: a temp is not a local")),
                 )
             ),
         ),
     )
     # a store to a place: the value's loads then the store by the place's kind
-    loads = builder.foreach(builder.use("__loads"), "__l", tm.push(builder, builder.use("__out"), builder.use("__l")))
-    tm.function_implementation(
+    loads = builder.foreach(
+        builder.use("__loads"), "__load", target_builder.push(builder, builder.use("__out"), builder.use("__load"))
+    )
+    target_builder.function_implementation(
         builder,
-        x,
-        "h_store_to",
+        statements,
+        "host_store_to",
         body(
             builder,
-            builder.let("__out", insts_new(builder)),
-            builder.let("__ty", builder.call_method(argument(builder, "place"), "ty", builder.tuple())),
-            builder.let("__srt", sort_of(builder, argument(builder, "xx"), builder.use("__ty"))),
+            builder.let("__out", instructions_new(builder)),
+            builder.let("__type", builder.call_method(argument(builder, "place"), "type", builder.tuple())),
+            builder.let("__sort", sort_of(builder, argument(builder, "xx"), builder.use("__type"))),
             builder.let(
                 "__loads",
-                hf_rec(builder, "h_load", entry("xx", argument(builder, "xx")), entry("v", argument(builder, "value"))),
+                host_call_record(
+                    builder,
+                    "host_load",
+                    entry("xx", argument(builder, "xx")),
+                    entry("value", argument(builder, "value")),
+                ),
             ),
-            j.match(
+            shorthands.match(
                 builder.call_method(argument(builder, "place"), "src", builder.tuple()),
-                "__s",
+                "__operand",
                 [
                     (
                         "local",
                         builder.sequence(
                             loads,
                             out_push(
-                                hf_rec(
+                                host_call_record(
                                     builder,
-                                    "h_store",
-                                    entry("index", builder.field(src, "index")),
-                                    entry("sort", builder.use("__srt")),
+                                    "host_store",
+                                    entry("index", builder.field(operand, "index")),
+                                    entry("sort", builder.use("__sort")),
                                 )
                             ),
                         ),
                     ),
                     (
-                        "sfield",
+                        "static_field",
                         builder.sequence(
                             loads,
                             out_push(
-                                j.field(
+                                shorthands.field(
                                     "putstatic",
-                                    builder.field(src, "owner"),
-                                    builder.field(src, "name"),
-                                    builder.field(src, "desc"),
+                                    builder.field(operand, "owner"),
+                                    builder.field(operand, "name"),
+                                    builder.field(operand, "desc"),
                                 )
                             ),
                         ),
@@ -1578,42 +1806,49 @@ def host_functions(builder, L, j, x):
                     (
                         "field",
                         builder.sequence(
-                            out_push(j.local("aload", builder.field(src, "obj"))),
+                            out_push(shorthands.local("aload", builder.field(operand, "obj"))),
                             loads,
                             out_push(
-                                j.field(
+                                shorthands.field(
                                     "putfield",
-                                    builder.field(src, "owner"),
-                                    builder.field(src, "name"),
-                                    builder.field(src, "desc"),
+                                    builder.field(operand, "owner"),
+                                    builder.field(operand, "name"),
+                                    builder.field(operand, "desc"),
                                 )
                             ),
                         ),
                     ),
                     (
-                        "elem",
+                        "element",
                         builder.sequence(
-                            out_push(j.local("aload", builder.field(src, "arr"))),
-                            out_push(j.local("iload", builder.field(src, "index"))),
+                            out_push(shorthands.local("aload", builder.field(operand, "array_local"))),
+                            out_push(shorthands.local("iload", builder.field(operand, "index"))),
                             loads,
-                            out_push(j.insn("op", opcode=hf(builder, "h_astore_op", builder.field(src, "desc")))),
+                            out_push(
+                                shorthands.symbolic_instruction(
+                                    "op",
+                                    opcode=host_call(
+                                        builder, "host_array_store_opcode", builder.field(operand, "desc")
+                                    ),
+                                )
+                            ),
                         ),
                     ),
                 ],
-                L.panic(builder.string("java: this value is not a place")),
+                library.panic(builder.string("java: this value is not a place")),
             ),
             builder.return_(builder.use("__out")),
         ),
     )
-    tm.function_implementation(
+    target_builder.function_implementation(
         builder,
-        x,
+        statements,
         "host_constant_string",
         body(
             builder,
             builder.let(
-                "sk",
-                tm.aspect_lookup(
+                "string_aspect",
+                target_builder.aspect_lookup(
                     builder,
                     argument(builder, "xx"),
                     code_value_value_type(builder, argument(builder, "cv")),
@@ -1621,89 +1856,96 @@ def host_functions(builder, L, j, x):
                 ),
             ),
             builder.if_only(
-                builder.not_(builder.field(builder.use("sk"), "is_some")),
+                builder.not_(builder.field(builder.use("string_aspect"), "is_some")),
                 builder.module_builder.panic(builder.string("java: expected a constant string")),
             ),
             builder.return_(
-                tm.interface_call(
+                target_builder.interface_call(
                     builder,
                     builder.module_builder.eval_aspect_string_const(),
                     "get",
-                    builder.field(builder.use("sk"), "value"),
+                    builder.field(builder.use("string_aspect"), "value"),
                     code_value_value(builder, argument(builder, "cv")),
                 )
             ),
         ),
     )
-    _pool_bound(builder, L, j, x)
-    _class_bytes(builder, L, j, x)
+    _pool_bound(builder, library, shorthands, statements)
+    _class_bytes(builder, library, shorthands, statements)
 
 
-def _pool_bound(builder, L, j, x):
-    """`h_pool_bound(vmethod)`: an upper bound of the constant pool slots the method's instructions intern: 6 per
+def _pool_bound(builder, library, shorthands, statements):
+    """`host_pool_bound(java_method)`: an upper bound of the constant pool slots the method's instructions intern: 6 per
     instruction naming a member, class, string, function or handle, 2 per long or double constant, 1 per int constant
     outside the `sipush` range, 2 for the method's name and descriptor."""
-    six = ["field", "invoke", "call_fn", "push_fn", "push_handle", "type_op", "push_str"]
-    ix = builder.use("__x")
-    tm.function_implementation(
+    pool_kinds = ["field", "invoke", "call_fn", "push_fn", "push_handle", "type_op", "push_str"]
+    instruction_index = builder.use("__instruction_index")
+    target_builder.function_implementation(
         builder,
-        x,
-        "h_pool_bound",
+        statements,
+        "host_pool_bound",
         body(
             builder,
-            builder.let("__n", builder.record(entry("v", j.n(2)))),
+            builder.let("__pool_count", builder.record(entry("value", shorthands.n(2)))),
             builder.foreach(
-                builder.field(builder.use("arg"), "insns"),
-                "__in",
-                j.match(
-                    builder.use("__in"),
-                    "__x",
+                builder.field(builder.use("arg"), "instructions"),
+                "__instruction",
+                shorthands.match(
+                    builder.use("__instruction"),
+                    "__instruction_index",
                     [
                         (
-                            k,
+                            kind,
                             builder.module_builder.set(
-                                builder.field(builder.use("__n"), "v"),
-                                j.add(builder.field(builder.use("__n"), "v"), j.n(6)),
+                                builder.field(builder.use("__pool_count"), "value"),
+                                shorthands.add(builder.field(builder.use("__pool_count"), "value"), shorthands.n(6)),
                             ),
                         )
-                        for k in six
+                        for kind in pool_kinds
                     ]
                     + [
                         (
                             "indy",
                             builder.module_builder.set(
-                                builder.field(builder.use("__n"), "v"),
-                                j.add(
-                                    builder.field(builder.use("__n"), "v"),
-                                    j.add(j.n(6), j.mul(j.n(6), j.length(builder.field(ix, "args")))),
+                                builder.field(builder.use("__pool_count"), "value"),
+                                shorthands.add(
+                                    builder.field(builder.use("__pool_count"), "value"),
+                                    shorthands.add(
+                                        shorthands.n(6),
+                                        shorthands.mul(
+                                            shorthands.n(6), shorthands.length(builder.field(instruction_index, "args"))
+                                        ),
+                                    ),
                                 ),
                             ),
                         ),
                         (
                             "push_long",
                             builder.module_builder.set(
-                                builder.field(builder.use("__n"), "v"),
-                                j.add(builder.field(builder.use("__n"), "v"), j.n(2)),
+                                builder.field(builder.use("__pool_count"), "value"),
+                                shorthands.add(builder.field(builder.use("__pool_count"), "value"), shorthands.n(2)),
                             ),
                         ),
                         (
                             "push_double",
                             builder.module_builder.set(
-                                builder.field(builder.use("__n"), "v"),
-                                j.add(builder.field(builder.use("__n"), "v"), j.n(2)),
+                                builder.field(builder.use("__pool_count"), "value"),
+                                shorthands.add(builder.field(builder.use("__pool_count"), "value"), shorthands.n(2)),
                             ),
                         ),
                         (
                             "push_int",
                             builder.if_only(
                                 builder.if_else(
-                                    j.lt(builder.field(ix, "v"), j.n(-32768)),
-                                    L.true(),
-                                    j.gt(builder.field(ix, "v"), j.n(32767)),
+                                    shorthands.lt(builder.field(instruction_index, "value"), shorthands.n(-32768)),
+                                    library.true(),
+                                    shorthands.gt(builder.field(instruction_index, "value"), shorthands.n(32767)),
                                 ),
                                 builder.module_builder.set(
-                                    builder.field(builder.use("__n"), "v"),
-                                    j.add(builder.field(builder.use("__n"), "v"), j.n(1)),
+                                    builder.field(builder.use("__pool_count"), "value"),
+                                    shorthands.add(
+                                        builder.field(builder.use("__pool_count"), "value"), shorthands.n(1)
+                                    ),
                                 ),
                             ),
                         ),
@@ -1711,249 +1953,335 @@ def _pool_bound(builder, L, j, x):
                     builder.sequence(),
                 ),
             ),
-            builder.return_(builder.field(builder.use("__n"), "v")),
+            builder.return_(builder.field(builder.use("__pool_count"), "value")),
         ),
     )
 
 
-def _class_bytes(builder, L, j, x):
-    """`h_class_bytes({spec, holders, supers, loc})`: the class assembled by jvm_asm with the hierarchy `supers`:
+def _class_bytes(builder, library, shorthands, statements):
+    """`host_class_bytes({spec, holders, supers, loc})`: the class assembled by jvm_asm with the hierarchy `supers`:
     each method's instructions replayed into a method builder, labels mapped as they are met, function symbols
     relocated into their holder classes (`holders`: symbol to class); a class file limit exceeded is a compile error
     at `loc`."""
-    asm_ = lambda *fs: builder.lower(builder.field(builder.use("asm"), *fs))  # noqa: E731
-    mi = builder.use("__mi")
-    insn = builder.use("__in")
-    bytes_t = j.bytes
 
-    def ix(*fs):
-        return builder.field(builder.use("__x"), *fs)
+    def assembler_field(*fields):
+        return builder.lower(builder.field(builder.use("assembler"), *fields))
+
+    method_instructions = builder.use("__method_instructions")
+    instruction = builder.use("__instruction")
+    bytes_type = shorthands.bytes
+
+    def instruction_field(*fields):
+        return builder.field(builder.use("__instruction_payload"), *fields)
 
     def lbl(label):
         """The asm label of the symbolic label `label` (allocated when first met)."""
-        return L.block(
-            "__lb",
-            L.while_(
-                "__lbg",
-                j.le(j.length(builder.use("__labels")), label),
-                tm.push(builder, builder.use("__labels"), j.n(-1)),
+        return library.block(
+            "__label_block",
+            library.while_(
+                "__label_grow",
+                shorthands.le(shorthands.length(builder.use("__labels")), label),
+                target_builder.push(builder, builder.use("__labels"), shorthands.n(-1)),
             ),
             builder.if_only(
-                j.lt(j.get(builder.use("__labels"), label), j.n(0)),
-                j.set_at(builder.use("__labels"), label, builder.call_method(mi, "label", builder.tuple())),
+                shorthands.lt(shorthands.get(builder.use("__labels"), label), shorthands.n(0)),
+                shorthands.set_at(
+                    builder.use("__labels"), label, builder.call_method(method_instructions, "label", builder.tuple())
+                ),
             ),
-            j.get(builder.use("__labels"), label),
+            shorthands.get(builder.use("__labels"), label),
         )
 
-    def handle(kind, owner, name, desc, itf):
+    def handle(kind, owner, name, descriptor, is_interface):
         return builder.call(
-            asm_("c_handle"),
+            assembler_field("c_handle"),
             builder.module_builder.as_(
                 builder.record(
                     entry("kind", kind),
                     entry("owner", owner),
                     entry("name", name),
-                    entry("desc", desc),
-                    entry("itf", itf),
+                    entry("desc", descriptor),
+                    entry("itf", is_interface),
                 ),
-                asm_("handle_args_type"),
+                assembler_field("handle_args_type"),
             ),
         )
 
-    def const_of(c):
-        """The asm constant of the `vconst` `c`."""
-        cc = builder.use("__cc")
-        return j.match(
-            c,
-            "__cc",
+    def const_of(constant):
+        """The asm constant of the `java_pool_constant` `constant`."""
+        constant_case = builder.use("__constant_case")
+        return shorthands.match(
+            constant,
+            "__constant_case",
             [
-                ("cls", builder.call(asm_("c_class"), builder.field(cc, "name"))),
-                ("str", builder.call(asm_("c_string"), builder.field(cc, "v"))),
+                ("class", builder.call(assembler_field("c_class"), builder.field(constant_case, "name"))),
+                ("str", builder.call(assembler_field("c_string"), builder.field(constant_case, "value"))),
                 (
                     "handle",
                     handle(
-                        builder.field(cc, "kind"),
-                        builder.field(cc, "owner"),
-                        builder.field(cc, "name"),
-                        builder.field(cc, "desc"),
-                        builder.field(cc, "itf"),
+                        builder.field(constant_case, "kind"),
+                        builder.field(constant_case, "owner"),
+                        builder.field(constant_case, "name"),
+                        builder.field(constant_case, "desc"),
+                        builder.field(constant_case, "itf"),
                     ),
                 ),
             ],
             None,
         )
 
-    holder = builder.call_method(builder.field(builder.use("arg"), "holders"), "get", ix("sym"))
-    tm.function_implementation(
+    holder = builder.call_method(builder.field(builder.use("arg"), "holders"), "get", instruction_field("sym"))
+    target_builder.function_implementation(
         builder,
-        x,
-        "h_class_bytes",
+        statements,
+        "host_class_bytes",
         body(
             builder,
             builder.let("__spec", builder.field(builder.use("arg"), "spec")),
             builder.let(
-                "__c",
+                "__class",
                 builder.call(
-                    asm_("class_new"),
+                    assembler_field("class_new"),
                     builder.record(
                         entry("name", builder.field(builder.use("__spec"), "name")),
                         entry("super_name", builder.field(builder.use("__spec"), "super_name")),
                         entry("interfaces", builder.field(builder.use("__spec"), "interfaces")),
                         entry("flags", builder.field(builder.use("__spec"), "flags")),
-                        entry("major", j.n(MAJOR)),
+                        entry("major", shorthands.n(MAJOR)),
                         entry("supers", builder.field(builder.use("arg"), "supers")),
                     ),
                 ),
             ),
             builder.foreach(
                 builder.field(builder.use("__spec"), "permitted"),
-                "__pm",
-                builder.call_method(builder.use("__c"), "permitted", builder.use("__pm")),
+                "__permitted",
+                builder.call_method(builder.use("__class"), "permitted", builder.use("__permitted")),
             ),
             builder.foreach(
                 builder.field(builder.use("__spec"), "fields"),
-                "__f",
+                "__field",
                 builder.call_method(
-                    builder.use("__c"),
+                    builder.use("__class"),
                     "field",
                     builder.record(
-                        entry("name", builder.field(builder.use("__f"), "name")),
-                        entry("desc", builder.field(builder.use("__f"), "desc")),
-                        entry("flags", builder.field(builder.use("__f"), "flags")),
+                        entry("name", builder.field(builder.use("__field"), "name")),
+                        entry("desc", builder.field(builder.use("__field"), "desc")),
+                        entry("flags", builder.field(builder.use("__field"), "flags")),
                     ),
                 ),
             ),
             builder.foreach(
                 builder.field(builder.use("__spec"), "methods"),
-                "__m",
+                "__method",
                 builder.sequence(
                     builder.let(
-                        "__mi",
+                        "__method_instructions",
                         builder.call_method(
-                            builder.use("__c"),
+                            builder.use("__class"),
                             "method",
                             builder.record(
-                                entry("name", builder.field(builder.use("__m"), "name")),
-                                entry("desc", builder.field(builder.use("__m"), "desc")),
-                                entry("flags", builder.field(builder.use("__m"), "flags")),
+                                entry("name", builder.field(builder.use("__method"), "name")),
+                                entry("desc", builder.field(builder.use("__method"), "desc")),
+                                entry("flags", builder.field(builder.use("__method"), "flags")),
                             ),
                         ),
                     ),
                     builder.foreach(
-                        builder.field(builder.use("__m"), "throws"),
-                        "__th",
-                        builder.call_method(mi, "throws", builder.use("__th")),
+                        builder.field(builder.use("__method"), "throws"),
+                        "__thrown",
+                        builder.call_method(method_instructions, "throws", builder.use("__thrown")),
                     ),
-                    builder.let("__labels", builder.list_new(j.int)),
+                    builder.let("__labels", builder.list_new(shorthands.int)),
                     builder.foreach(
-                        builder.field(builder.use("__m"), "insns"),
-                        "__in",
-                        j.match(
-                            insn,
-                            "__x",
+                        builder.field(builder.use("__method"), "instructions"),
+                        "__instruction",
+                        shorthands.match(
+                            instruction,
+                            "__instruction_payload",
                             [
-                                ("op", builder.call_method(mi, "op", ix("opcode"))),
-                                ("local", builder.call_method(mi, "local", builder.tuple(ix("opcode"), ix("index")))),
-                                ("iinc", builder.call_method(mi, "iinc", builder.tuple(ix("index"), ix("delta")))),
-                                ("push_int", builder.call_method(mi, "push_int", ix("v"))),
-                                ("push_long", builder.call_method(mi, "push_long", ix("v"))),
-                                ("push_float", builder.call_method(mi, "push_float", ix("bits"))),
-                                ("push_double", builder.call_method(mi, "push_double", ix("bits"))),
-                                ("push_str", builder.call_method(mi, "push_string", ix("v"))),
+                                ("op", builder.call_method(method_instructions, "op", instruction_field("opcode"))),
+                                (
+                                    "local",
+                                    builder.call_method(
+                                        method_instructions,
+                                        "local",
+                                        builder.tuple(instruction_field("opcode"), instruction_field("index")),
+                                    ),
+                                ),
+                                (
+                                    "iinc",
+                                    builder.call_method(
+                                        method_instructions,
+                                        "iinc",
+                                        builder.tuple(instruction_field("index"), instruction_field("delta")),
+                                    ),
+                                ),
+                                (
+                                    "push_int",
+                                    builder.call_method(method_instructions, "push_int", instruction_field("value")),
+                                ),
+                                (
+                                    "push_long",
+                                    builder.call_method(method_instructions, "push_long", instruction_field("value")),
+                                ),
+                                (
+                                    "push_float",
+                                    builder.call_method(method_instructions, "push_float", instruction_field("bits")),
+                                ),
+                                (
+                                    "push_double",
+                                    builder.call_method(method_instructions, "push_double", instruction_field("bits")),
+                                ),
+                                (
+                                    "push_str",
+                                    builder.call_method(method_instructions, "push_string", instruction_field("value")),
+                                ),
                                 (
                                     "field",
                                     builder.call_method(
-                                        mi, "field", builder.tuple(ix("opcode"), ix("owner"), ix("name"), ix("desc"))
+                                        method_instructions,
+                                        "field",
+                                        builder.tuple(
+                                            instruction_field("opcode"),
+                                            instruction_field("owner"),
+                                            instruction_field("name"),
+                                            instruction_field("desc"),
+                                        ),
                                     ),
                                 ),
                                 (
                                     "invoke",
                                     builder.call_method(
-                                        mi,
+                                        method_instructions,
                                         "invoke",
-                                        builder.tuple(ix("opcode"), ix("owner"), ix("name"), ix("desc"), ix("itf")),
+                                        builder.tuple(
+                                            instruction_field("opcode"),
+                                            instruction_field("owner"),
+                                            instruction_field("name"),
+                                            instruction_field("desc"),
+                                            instruction_field("itf"),
+                                        ),
                                     ),
                                 ),
                                 (
                                     "call_fn",
                                     builder.call_method(
-                                        mi,
+                                        method_instructions,
                                         "invoke",
                                         builder.tuple(
-                                            j.n(OP["invokestatic"]), holder, ix("sym"), ix("desc"), L.false()
+                                            shorthands.n(OP["invokestatic"]),
+                                            holder,
+                                            instruction_field("sym"),
+                                            instruction_field("desc"),
+                                            library.false(),
                                         ),
                                     ),
                                 ),
                                 (
                                     "push_fn",
                                     builder.call_method(
-                                        mi,
+                                        method_instructions,
                                         "ldc",
                                         handle(
-                                            j.n(HANDLE_KINDS["invoke_static"]), holder, ix("sym"), ix("desc"), L.false()
+                                            shorthands.n(HANDLE_KINDS["invoke_static"]),
+                                            holder,
+                                            instruction_field("sym"),
+                                            instruction_field("desc"),
+                                            library.false(),
                                         ),
                                     ),
                                 ),
                                 (
                                     "push_handle",
                                     builder.call_method(
-                                        mi, "ldc", handle(ix("kind"), ix("owner"), ix("name"), ix("desc"), ix("itf"))
+                                        method_instructions,
+                                        "ldc",
+                                        handle(
+                                            instruction_field("kind"),
+                                            instruction_field("owner"),
+                                            instruction_field("name"),
+                                            instruction_field("desc"),
+                                            instruction_field("itf"),
+                                        ),
                                     ),
                                 ),
                                 (
                                     "indy",
                                     builder.sequence(
-                                        builder.let("__ia", builder.list_new(asm_("const_type"))),
+                                        builder.let(
+                                            "__instruction_arguments", builder.list_new(assembler_field("const_type"))
+                                        ),
                                         builder.foreach(
-                                            ix("args"),
-                                            "__ic",
-                                            tm.push(builder, builder.use("__ia"), const_of(builder.use("__ic"))),
+                                            instruction_field("args"),
+                                            "__instruction_constant",
+                                            target_builder.push(
+                                                builder,
+                                                builder.use("__instruction_arguments"),
+                                                const_of(builder.use("__instruction_constant")),
+                                            ),
                                         ),
                                         builder.call_method(
-                                            mi,
+                                            method_instructions,
                                             "indy",
                                             builder.module_builder.as_(
                                                 builder.record(
-                                                    entry("name", ix("name")),
-                                                    entry("desc", ix("desc")),
-                                                    entry("handle", const_of(ix("handle"))),
-                                                    entry("args", builder.use("__ia")),
+                                                    entry("name", instruction_field("name")),
+                                                    entry("desc", instruction_field("desc")),
+                                                    entry("handle", const_of(instruction_field("handle"))),
+                                                    entry("args", builder.use("__instruction_arguments")),
                                                 ),
-                                                asm_("indy_args_type"),
+                                                assembler_field("indy_args_type"),
                                             ),
                                         ),
                                     ),
                                 ),
                                 (
                                     "type_op",
-                                    builder.call_method(mi, "type_op", builder.tuple(ix("opcode"), ix("name"))),
+                                    builder.call_method(
+                                        method_instructions,
+                                        "type_op",
+                                        builder.tuple(instruction_field("opcode"), instruction_field("name")),
+                                    ),
                                 ),
-                                ("newarray", builder.call_method(mi, "newarray", ix("atype"))),
+                                (
+                                    "newarray",
+                                    builder.call_method(method_instructions, "newarray", instruction_field("atype")),
+                                ),
                                 (
                                     "jump",
-                                    builder.call_method(mi, "jump", builder.tuple(ix("opcode"), lbl(ix("label")))),
+                                    builder.call_method(
+                                        method_instructions,
+                                        "jump",
+                                        builder.tuple(instruction_field("opcode"), lbl(instruction_field("label"))),
+                                    ),
                                 ),
-                                ("mark", builder.call_method(mi, "mark", lbl(ix("label")))),
+                                (
+                                    "mark",
+                                    builder.call_method(method_instructions, "mark", lbl(instruction_field("label"))),
+                                ),
                                 (
                                     "guard",
-                                    L.panic(
+                                    library.panic(
                                         builder.string("java: a guard was not resolved at the end of its function")
                                     ),
                                 ),
                                 (
                                     "try_catch",
                                     builder.call_method(
-                                        mi,
+                                        method_instructions,
                                         "try_catch",
                                         builder.record(
-                                            entry("start", lbl(ix("start"))),
-                                            entry("end", lbl(ix("end"))),
-                                            entry("handler", lbl(ix("handler"))),
-                                            entry("catch", ix("catch")),
+                                            entry("start", lbl(instruction_field("start"))),
+                                            entry("end", lbl(instruction_field("end"))),
+                                            entry("handler", lbl(instruction_field("handler"))),
+                                            entry("catch", instruction_field("catch")),
                                         ),
                                     ),
                                 ),
-                                ("line", builder.call_method(mi, "line", ix("n"))),
+                                (
+                                    "line",
+                                    builder.call_method(method_instructions, "line", instruction_field("line_number")),
+                                ),
                             ],
                             None,
                         ),
@@ -1962,12 +2290,14 @@ def _class_bytes(builder, L, j, x):
             ),
             builder.return_(
                 builder.module_builder.try_catch_finally(
-                    builder.eresult_ok(bytes_t, builder.call_method(builder.use("__c"), "bytes", builder.tuple())),
+                    builder.eresult_ok(
+                        bytes_type, builder.call_method(builder.use("__class"), "bytes", builder.tuple())
+                    ),
                     (
-                        "__err",
-                        asm_("error_type"),
+                        "__error",
+                        assembler_field("error_type"),
                         builder.eresult_error(
-                            bytes_t,
+                            bytes_type,
                             builder.field(builder.use("arg"), "loc"),
                             builder.concatenate(
                                 builder.string("java: "), builder.field(builder.use("__error"), "message")
@@ -1981,177 +2311,217 @@ def _class_bytes(builder, L, j, x):
     )
 
 
-def default_init(builder, j, super_name):
+def default_constructor(builder, shorthands, super_name):
     """The instructions of a class's `<init>()V` calling its superclass's."""
     return builder.list_new(
-        builder.lower(builder.use("vinsn_t")),
-        j.local("aload", j.n(0)),
-        j.invoke("invokespecial", super_name, builder.string("<init>"), builder.string("()V")),
-        j.op("return"),
+        builder.lower(builder.use("java_instruction_type")),
+        shorthands.local("aload", shorthands.n(0)),
+        shorthands.invoke("invokespecial", super_name, builder.string("<init>"), builder.string("()V")),
+        shorthands.opcode("return"),
     )
 
 
-def ctor_insns(builder, j, xx_, sym, super_name, names, tys):
+def constructor_instructions(builder, shorthands, xx_, symbol, super_name, names, types):
     """The instructions of a class's canonical constructor `<init>(tys...)V`: the superclass's `<init>()V`, then each
     parameter (the locals from 1, by width) stored into the field of its name."""
     return builder.module_builder.labeled(
-        "__ci",
+        "__constructor_instructions",
         builder.sequence(
             builder.let(
-                "__cis",
+                "__instructions",
                 builder.list_new(
-                    builder.lower(builder.use("vinsn_t")),
-                    j.local("aload", j.n(0)),
-                    j.invoke("invokespecial", super_name, builder.string("<init>"), builder.string("()V")),
+                    builder.lower(builder.use("java_instruction_type")),
+                    shorthands.local("aload", shorthands.n(0)),
+                    shorthands.invoke("invokespecial", super_name, builder.string("<init>"), builder.string("()V")),
                 ),
             ),
-            builder.let("__cslot", builder.record(entry("v", j.n(1)))),
-            tm.zip_lists(
+            builder.let("__slot", builder.record(entry("value", shorthands.n(1)))),
+            target_builder.zip_lists(
                 builder,
                 names,
-                tys,
-                "__cn",
-                "__ct",
+                types,
+                "__class_name",
+                "__constructor_type",
                 eval_type(builder),
                 builder.sequence(
-                    tm.push(builder, builder.use("__cis"), j.local("aload", j.n(0))),
-                    tm.push(
+                    target_builder.push(
+                        builder, builder.use("__instructions"), shorthands.local("aload", shorthands.n(0))
+                    ),
+                    target_builder.push(
                         builder,
-                        builder.use("__cis"),
-                        j.insn(
+                        builder.use("__instructions"),
+                        shorthands.symbolic_instruction(
                             "local",
-                            opcode=hf_rec(builder, "h_load_op", entry("xx", xx_), entry("ty", builder.use("__ct"))),
-                            index=builder.field(builder.use("__cslot"), "v"),
+                            opcode=host_call_record(
+                                builder,
+                                "host_load_opcode",
+                                entry("xx", xx_),
+                                entry("ty", builder.use("__constructor_type")),
+                            ),
+                            index=builder.field(builder.use("__slot"), "value"),
                         ),
                     ),
-                    tm.push(
+                    target_builder.push(
                         builder,
-                        builder.use("__cis"),
-                        j.field("putfield", sym, builder.use("__cn"), desc_of(builder, xx_, builder.use("__ct"))),
+                        builder.use("__instructions"),
+                        shorthands.field(
+                            "putfield",
+                            symbol,
+                            builder.use("__class_name"),
+                            descriptor_of(builder, xx_, builder.use("__constructor_type")),
+                        ),
                     ),
                     builder.module_builder.set(
-                        builder.field(builder.use("__cslot"), "v"),
-                        j.add(builder.field(builder.use("__cslot"), "v"), width_of(builder, xx_, builder.use("__ct"))),
+                        builder.field(builder.use("__slot"), "value"),
+                        shorthands.add(
+                            builder.field(builder.use("__slot"), "value"),
+                            width_of(builder, xx_, builder.use("__constructor_type")),
+                        ),
                     ),
                 ),
             ),
-            tm.push(builder, builder.use("__cis"), j.op("return")),
-            builder.module_builder.return_to("__ci", builder.use("__cis")),
+            target_builder.push(builder, builder.use("__instructions"), shorthands.opcode("return")),
+            builder.module_builder.return_to("__constructor_instructions", builder.use("__instructions")),
         ),
     )
 
 
-def ctor_desc(builder, descs):
-    """`(descs...)V`."""
+def constructor_descriptor(builder, descriptors):
+    """`(descriptors...)V`."""
     return builder.module_builder.labeled(
-        "__cd",
+        "__constructor_descriptor",
         builder.sequence(
             builder.let(
-                "__cds",
-                builder.record(entry("v", builder.module_builder.as_(builder.string("("), string_type(builder)))),
+                "__descriptor_text",
+                builder.record(entry("value", builder.module_builder.as_(builder.string("("), string_type(builder)))),
             ),
             builder.foreach(
-                descs,
-                "__d",
+                descriptors,
+                "__descriptor",
                 builder.module_builder.set(
-                    builder.field(builder.use("__cds"), "v"),
-                    builder.concatenate(builder.field(builder.use("__cds"), "v"), builder.use("__d")),
+                    builder.field(builder.use("__descriptor_text"), "value"),
+                    builder.concatenate(
+                        builder.field(builder.use("__descriptor_text"), "value"), builder.use("__descriptor")
+                    ),
                 ),
             ),
             builder.module_builder.return_to(
-                "__cd", builder.concatenate(builder.field(builder.use("__cds"), "v"), builder.string(")V"))
+                "__constructor_descriptor",
+                builder.concatenate(builder.field(builder.use("__descriptor_text"), "value"), builder.string(")V")),
             ),
         ),
     )
 
 
-def vconst(j, tag, **fields):
-    """A `vconst` value (in a body): a pool constant of an `indy` site."""
-    return j.L.union_value("vconst", tag, j.L.make("vc_" + tag, *[entry(k, v) for k, v in fields.items()]))
+def pool_constant(shorthands, tag, **fields):
+    """A `java_pool_constant` value (in a body): a pool constant of an `indy` site."""
+    return shorthands.L.union_value(
+        "java_pool_constant",
+        tag,
+        shorthands.L.make("pool_constant_" + tag, *[entry(key, value) for key, value in fields.items()]),
+    )
 
 
-def is_throwable(builder, xx_, typ):
+def is_throwable(builder, xx_, type_):
     """Whether `typ` may be an exception type: a class type (`host_class`: the verifier checks it is a Throwable) or
     a declared exception (a record class extending `java/lang/Exception`)."""
-    return tm.or_bool(
+    return target_builder.or_bool(
         builder,
-        has_aspect(builder, xx_, typ, "vobj_m"),
-        tm.and_bool(
+        has_aspect(builder, xx_, type_, "aspect_object"),
+        target_builder.and_bool(
             builder,
-            has_aspect(builder, xx_, typ, "vrec_m"),
-            builder.equal(aspect_call(builder, xx_, typ, "vrec_m", "super_name"), builder.string(EXCEPTION)),
+            has_aspect(builder, xx_, type_, "aspect_record"),
+            builder.equal(aspect_call(builder, xx_, type_, "aspect_record", "super_name"), builder.string(EXCEPTION)),
         ),
     )
 
 
-def unit_of(builder, j, sym, kind, spec, needs, loc_):
-    """A `vunit` named `sym` (a class name, a function's symbol, or a jar's symbol) whose spec is `spec`: a `vclass`
-    value for the kind `cls`, a `vmethod` value (the function's static method) for the kind `fn`, a `vt_jar` object as
-    an `eval.value` for the kind `jar`; `needs` its vneeds, its assembly errors reported at `loc_`."""
-    field = {"cls": "cls", "fn": "method", "jar": "jar"}[kind]
+def unit_of(builder, shorthands, symbol, kind, specification, needs, loc_):
+    """A `java_unit` named `sym` (a class name, a function's symbol, or a jar's symbol) whose spec is `spec`: a
+    `java_class` value for the kind `class`, a `java_method` value (the function's static method) for the kind
+    `function`, a `type_jar` object as an `eval.value` for the kind `jar`; `needs` its java_needs, its assembly errors
+    reported at `loc_`."""
+    field = {"class": "class", "function": "method", "jar": "jar"}[kind]
     return construct(
         builder,
-        "vunit",
-        entry("sym", sym),
-        entry("spec", j.L.union_value("vunitspec", kind, j.L.make("vus_" + kind, entry(field, spec)))),
-        entry("needs", tm.object_value(builder, "vneeds", needs)),
+        "java_unit",
+        entry("sym", symbol),
+        entry(
+            "spec",
+            shorthands.L.union_value(
+                "java_unit_spec", kind, shorthands.L.make("unit_spec_" + kind, entry(field, specification))
+            ),
+        ),
+        entry("needs", target_builder.object_value(builder, "java_needs", needs)),
         entry("loc", loc_),
     )
 
 
-def use_unit_opt(builder, mod, unit_opt):
+def use_unit_option(builder, module, unit_option):
     """The statement recording the unit `unit_opt` (an option: a host type declared by hand has none, one imported
     from a jar carries the jar's) on the builder `mod`."""
     return builder.match_of(
-        unit_opt,
-        "__uo",
+        unit_option,
+        "__unit",
         None,
         entry(
-            "some", builder.sequence(builder.let("__uou", builder.call_method(mod, "use_unit", builder.use("__uo"))))
+            "some",
+            builder.sequence(builder.let("__used", builder.call_method(module, "use_unit", builder.use("__unit")))),
         ),
         entry("none", builder.sequence()),
     )
 
 
-def staged_const(builder, staged, fail=None):
+def staged_constant(builder, staged, fail=None):
     """The value of `staged` evaluated as a constant in the body's context; its errors leave by `fail` (the error
     result by default)."""
-    return tm.unwrap_or(
+    return target_builder.unwrap_or(
         builder,
-        tm.const_eval_in(builder, xx(builder), loc(builder), builder.stage(staged)),
-        fail or tm.fail_return(builder),
+        target_builder.const_eval_in(builder, xx(builder), loc(builder), builder.stage(staged)),
+        fail or target_builder.fail_return(builder),
     )
 
 
-def ret_type(builder, type_obj):
+def return_type_object(builder, type_object):
     """The statement returning the type object `type_obj` as the body's constant result."""
     return return_method(
         builder,
-        tm.ok_code_value(
-            builder, staged_const(builder, builder.lower(builder.module_builder.as_(type_obj, eval_type(builder))))
+        target_builder.ok_code_value(
+            builder,
+            staged_constant(builder, builder.lower(builder.module_builder.as_(type_object, eval_type(builder)))),
         ),
     )
 
 
-def ret_wrapper(builder, callable_):
+def return_wrapper(builder, callable_):
     """The statement returning the lowering wrapper of the callable type object `callable_` as the body's constant
     result."""
     return return_method(
-        builder, tm.ok_code_value(builder, staged_const(builder, builder.lower(tm.lower_wrapper(builder, callable_))))
+        builder,
+        target_builder.ok_code_value(
+            builder, staged_constant(builder, builder.lower(target_builder.lower_wrapper(builder, callable_)))
+        ),
     )
 
 
-def fn_type_of(builder, xx_, params, ret, throws):
+def function_type_of(builder, xx_, parameters, return_type, throws):
     """A function type value (in a body: its descriptor is computed from the types' in the context `xx_`)."""
     return builder.module_builder.as_(
         construct(
             builder,
-            "vt_fn",
-            entry("parameters", params),
-            entry("ret", ret),
+            "type_function",
+            entry("parameters", parameters),
+            entry("ret", return_type),
             entry("throws", throws),
             entry(
-                "mdesc", hf_rec(builder, "h_fn_desc", entry("xx", xx_), entry("parameters", params), entry("ret", ret))
+                "method_descriptor",
+                host_call_record(
+                    builder,
+                    "host_function_descriptor",
+                    entry("xx", xx_),
+                    entry("parameters", parameters),
+                    entry("ret", return_type),
+                ),
             ),
         ),
         eval_type(builder),
@@ -2159,128 +2529,135 @@ def fn_type_of(builder, xx_, params, ret, throws):
 
 
 def empty_needs(builder):
-    return needs_of(builder, builder.list_new(lowered_object_type(builder, "vdepuse")))
+    return needs_of(builder, builder.list_new(lowered_object_type(builder, "java_dependency_use")))
 
 
 def needs_of(builder, uses):
-    """A `vneeds` with no units and the dependency uses `uses` (an implementation class: its methods)."""
+    """A `java_needs` with no units and the dependency uses `uses` (an implementation class: its methods)."""
     return construct(
         builder,
-        "vneeds",
-        entry("id", tm.fresh_unique(builder)),
-        entry("funcs", builder.list_new(lowered_object_type(builder, "vunit"))),
-        entry("tunits", builder.list_new(lowered_object_type(builder, "vunit"))),
+        "java_needs",
+        entry("id", target_builder.fresh_unique(builder)),
+        entry("funcs", builder.list_new(lowered_object_type(builder, "java_unit"))),
+        entry("type_units", builder.list_new(lowered_object_type(builder, "java_unit"))),
         entry("uses", uses),
     )
 
 
-def _needs_gather(builder, L, j, x):
-    """`gather{seen, ns, units}` on `vneeds`: these needs and, transitively, every needs reachable through the units'
-    needs and the used cells' units, once each (`seen` by id); the units met in `units`, each once (by symbol): the
-    builder's own function units, the type classes it uses (with their needs: an implementation's methods), and the
-    units of the dependencies it uses. Fails with every dependency used but never implemented, or with the errors of
-    a body that failed to compile (kept on its cell)."""
+def _needs_gather(builder, library, shorthands, statements):
+    """`gather{seen, ns, units}` on `java_needs`: these needs and, transitively, every needs reachable through the
+    units' needs and the used cells' units, once each (`seen` by id); the units met in `units`, each once (by symbol):
+    the builder's own function units, the type classes it uses (with their needs: an implementation's methods), and the
+    units of the dependencies it uses. Fails with every dependency used but never implemented, or with the errors of a
+    body that failed to compile (kept on its cell)."""
 
-    def push_errs(errs):
-        return builder.foreach(errs, "__error", builder.push(builder.use("__gc"), builder.use("__error")))
+    def push_errors(errors):
+        return builder.foreach(errors, "__error", builder.push(builder.use("__gather_errors"), builder.use("__error")))
 
     def gather_into(needs):
         return builder.match_eresult(
             builder.call_method(needs, "gather", builder.use("arg")),
-            "__g",
+            "__gathered",
             builder.sequence(),
-            push_errs(builder.use("__g")),
+            push_errors(builder.use("__gathered")),
         )
 
-    def take_unit(u):
+    def take_unit(unit):
         """The unit `u` into `units` unless one of its symbol is there."""
         return builder.sequence(
-            builder.let("__duplicate", builder.record(entry("v", tm.bool_false(builder)))),
+            builder.let("__duplicate", builder.record(entry("value", target_builder.bool_false(builder)))),
             builder.foreach(
                 argument(builder, "units"),
-                "__u1",
+                "__unit",
                 builder.if_only(
                     builder.equal(
-                        builder.call_method(builder.use("__u1"), "sym", builder.tuple()),
-                        builder.call_method(u, "sym", builder.tuple()),
+                        builder.call_method(builder.use("__unit"), "sym", builder.tuple()),
+                        builder.call_method(unit, "sym", builder.tuple()),
                     ),
-                    builder.module_builder.set(builder.field(builder.use("__duplicate"), "v"), builder.boolean(True)),
+                    builder.module_builder.set(
+                        builder.field(builder.use("__duplicate"), "value"), builder.boolean(True)
+                    ),
                 ),
             ),
             builder.if_only(
-                builder.not_(builder.field(builder.use("__duplicate"), "v")),
-                tm.push(builder, argument(builder, "units"), u),
+                builder.not_(builder.field(builder.use("__duplicate"), "value")),
+                target_builder.push(builder, argument(builder, "units"), unit),
             ),
         )
 
     method(
         builder,
-        x,
-        "vneeds",
+        statements,
+        "java_needs",
         "gather",
         builder.record(
-            entry("seen", builder.list_type(tm.unique_type(builder))),
-            entry("ns", builder.list_type(object_type(builder, "vneeds"))),
-            entry("units", builder.list_type(object_type(builder, "vunit"))),
+            entry("seen", builder.list_type(target_builder.unique_type(builder))),
+            entry("needs_met", builder.list_type(object_type(builder, "java_needs"))),
+            entry("units", builder.list_type(object_type(builder, "java_unit"))),
         ),
-        tm.empty_eresult_type(builder),
+        target_builder.empty_eresult_type(builder),
         body(
             builder,
-            builder.let("hit", builder.record(entry("v", tm.bool_false(builder)))),
+            builder.let("hit", builder.record(entry("value", target_builder.bool_false(builder)))),
             builder.foreach(
                 argument(builder, "seen"),
-                "s0",
+                "seen_id",
                 builder.if_only(
-                    builder.equal(builder.use("s0"), inner_field(builder, "id")),
-                    builder.module_builder.set(builder.field(builder.use("hit"), "v"), builder.boolean(True)),
+                    builder.equal(builder.use("seen_id"), inner_field(builder, "id")),
+                    builder.module_builder.set(builder.field(builder.use("hit"), "value"), builder.boolean(True)),
                 ),
             ),
             builder.if_only(
-                builder.field(builder.use("hit"), "v"),
+                builder.field(builder.use("hit"), "value"),
                 return_method(builder, builder.eresult_ok(builder.tuple(), builder.tuple())),
             ),
-            tm.push(builder, argument(builder, "seen"), inner_field(builder, "id")),
-            tm.push(builder, argument(builder, "ns"), outer(builder)),
-            tm.gather_let(builder, "__gc"),
+            target_builder.push(builder, argument(builder, "seen"), inner_field(builder, "id")),
+            target_builder.push(builder, argument(builder, "needs_met"), outer(builder)),
+            target_builder.gather_let(builder, "__gather_errors"),
             builder.foreach(
                 inner_field(builder, "funcs"),
-                "u0",
+                "needed_function_unit",
                 builder.sequence(
                     builder.let(
-                        "un",
-                        tm.value_object(
-                            builder, "vneeds", builder.call_method(builder.use("u0"), "needs", builder.tuple())
+                        "unit_needs",
+                        target_builder.value_object(
+                            builder,
+                            "java_needs",
+                            builder.call_method(builder.use("needed_function_unit"), "needs", builder.tuple()),
                         ),
                     ),
                     builder.if_only(
                         builder.equal(
-                            builder.call_method(builder.use("un"), "id", builder.tuple()), inner_field(builder, "id")
+                            builder.call_method(builder.use("unit_needs"), "id", builder.tuple()),
+                            inner_field(builder, "id"),
                         ),
-                        take_unit(builder.use("u0")),
+                        take_unit(builder.use("needed_function_unit")),
                     ),
-                    gather_into(builder.use("un")),
+                    gather_into(builder.use("unit_needs")),
                 ),
             ),
             builder.foreach(
-                inner_field(builder, "tunits"),
-                "t0",
+                inner_field(builder, "type_units"),
+                "needed_type_unit",
                 builder.sequence(
-                    take_unit(builder.use("t0")),
+                    take_unit(builder.use("needed_type_unit")),
                     gather_into(
-                        tm.value_object(
-                            builder, "vneeds", builder.call_method(builder.use("t0"), "needs", builder.tuple())
+                        target_builder.value_object(
+                            builder,
+                            "java_needs",
+                            builder.call_method(builder.use("needed_type_unit"), "needs", builder.tuple()),
                         )
                     ),
                 ),
             ),
             builder.foreach(
                 inner_field(builder, "uses"),
-                "c0",
+                "dependency_use",
                 builder.sequence(
-                    builder.let("cell", builder.call_method(builder.use("c0"), "cell", builder.tuple())),
+                    builder.let("cell", builder.call_method(builder.use("dependency_use"), "cell", builder.tuple())),
                     builder.match_of(
                         builder.call_method(builder.use("cell"), "unit", builder.tuple()),
-                        "uv",
+                        "unit_value",
                         None,
                         entry(
                             "none",
@@ -2291,27 +2668,29 @@ def _needs_gather(builder, L, j, x):
                                     ),
                                     builder.int_of(0),
                                 ),
-                                tm._error_out(
+                                target_builder._error_out(
                                     builder,
-                                    builder.call_method(builder.use("c0"), "loc", builder.tuple()),
+                                    builder.call_method(builder.use("dependency_use"), "loc", builder.tuple()),
                                     builder.concatenate(
                                         builder.string("java: function dependency "),
                                         builder.call_method(builder.use("cell"), "name", builder.tuple()),
                                         builder.string(" is used but never implemented"),
                                     ),
-                                    push_errs,
+                                    push_errors,
                                 ),
-                                push_errs(builder.call_method(builder.use("cell"), "errs", builder.tuple())),
+                                push_errors(builder.call_method(builder.use("cell"), "errs", builder.tuple())),
                             ),
                         ),
                         entry(
                             "some",
                             gather_into(
-                                tm.value_object(
+                                target_builder.value_object(
                                     builder,
-                                    "vneeds",
+                                    "java_needs",
                                     builder.call_method(
-                                        tm.value_object(builder, "vunit", builder.use("uv")), "needs", builder.tuple()
+                                        target_builder.value_object(builder, "java_unit", builder.use("unit_value")),
+                                        "needs",
+                                        builder.tuple(),
                                     ),
                                 )
                             ),
@@ -2319,10 +2698,12 @@ def _needs_gather(builder, L, j, x):
                     ),
                 ),
             ),
-            tm.fail_gathered(
+            target_builder.fail_gathered(
                 builder,
-                "__gc",
-                tm.Fail(None, lambda errs: return_method(builder, builder.eresult_errors(builder.tuple(), errs)), True),
+                "__gather_errors",
+                target_builder.Fail(
+                    None, lambda errors: return_method(builder, builder.eresult_errors(builder.tuple(), errors)), True
+                ),
             ),
             builder.return_(builder.eresult_ok(builder.tuple(), builder.tuple())),
         ),
@@ -2330,62 +2711,62 @@ def _needs_gather(builder, L, j, x):
 
 
 __all__ = [
-    "J",
+    "JavaShorthands",
     "TARGET",
     "MAJOR",
     "SORT_INT",
     "SORT_LONG",
     "SORT_FLOAT",
     "SORT_DOUBLE",
-    "SORT_REF",
+    "SORT_REFERENCE",
     "SORT_VOID",
     "OBJECT",
     "METHOD_HANDLE",
-    "HANDLE_DESC",
+    "HANDLE_DESCRIPTOR",
     "ERROR",
     "POOL_PACK",
-    "DEP",
+    "DEPENDENCY",
     "records",
     "objects",
     "host_functions",
-    "mod_new_stmts",
-    "insts_new",
-    "vval",
-    "vv",
-    "cv_of_val",
-    "vv_src",
+    "module_new_statements",
+    "instructions_new",
+    "java_value",
+    "java_value_of",
+    "java_code_value",
+    "java_value_operand",
     "append_code",
-    "hf",
-    "hf_rec",
+    "host_call",
+    "host_call_record",
     "code_of",
     "load",
-    "xmod",
-    "xmod_ret",
-    "xmod_must",
+    "current_module",
+    "current_module_in",
+    "current_module_must",
     "sort_of",
-    "desc_of",
-    "mdesc_of",
+    "descriptor_of",
+    "method_descriptor_of",
     "class_of",
     "width_of",
     "fresh_local",
     "store_into",
     "is_java",
-    "to",
+    "converted_to",
     "result_local",
-    "value_ty",
+    "value_type",
     "ensure_local",
-    "exc_classes",
-    "vmethod_rec",
-    "vclass_rec",
-    "default_init",
+    "exception_classes",
+    "java_method_record",
+    "java_class_record",
+    "default_constructor",
     "unit_of",
-    "use_unit_opt",
-    "staged_const",
-    "ret_type",
-    "ret_wrapper",
-    "fn_type_of",
+    "use_unit_option",
+    "staged_constant",
+    "return_type_object",
+    "return_wrapper",
+    "function_type_of",
     "empty_needs",
     "needs_of",
-    "asm_mod",
-    "jar_mod",
+    "assembler",
+    "jar_module",
 ]
