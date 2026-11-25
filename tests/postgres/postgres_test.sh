@@ -8,15 +8,15 @@
 # psql) on PATH.
 set -eu
 NAME="${1:-postgres-test}"
-D="$(mktemp -d)"
-trap 'pg_ctl -D "$D/data" stop -m immediate >/dev/null 2>&1 || true; rm -rf "$D"' EXIT
-initdb -D "$D/data" -U at --auth=trust >"$D/initdb.log" 2>&1
-{ echo "local all pwuser password"; cat "$D/data/pg_hba.conf"; } >"$D/hba" && mv "$D/hba" "$D/data/pg_hba.conf"
-mkdir "$D/sock"
-pg_ctl -D "$D/data" -l "$D/server.log" -o "-k $D/sock -c listen_addresses=''" -w start >/dev/null
-psql -h "$D/sock" -U at -d postgres -qc "create user pwuser password 'secret'" >/dev/null
+DIRECTORY="$(mktemp -d)"
+trap 'pg_ctl -D "$DIRECTORY/data" stop -m immediate >/dev/null 2>&1 || true; rm -rf "$DIRECTORY"' EXIT
+initdb -D "$DIRECTORY/data" -U at --auth=trust >"$DIRECTORY/initdb.log" 2>&1
+{ echo "local all pwuser password"; cat "$DIRECTORY/data/pg_hba.conf"; } >"$DIRECTORY/hba" && mv "$DIRECTORY/hba" "$DIRECTORY/data/pg_hba.conf"
+mkdir "$DIRECTORY/sock"
+pg_ctl -D "$DIRECTORY/data" -l "$DIRECTORY/server.log" -o "-k $DIRECTORY/sock -c listen_addresses=''" -w start >/dev/null
+psql -h "$DIRECTORY/sock" -U at -d postgres -qc "create user pwuser password 'secret'" >/dev/null
 chmod +x "$OUT/app"
-if ! got="$(cd "$D" && "$OUT/app")"; then
+if ! got="$(cd "$DIRECTORY" && "$OUT/app")"; then
     echo "$got"; echo "FAIL $NAME: a check failed"; exit 1
 fi
 echo "ok: $NAME"
