@@ -23,56 +23,74 @@ CLASSES = ["Base", "Pt2", "Pt3", "Main"]
 
 
 def module(builder):
-    int_t = builder.module_builder.types_int()
-    str_t = builder.module_builder.types_string()
-    asm_ = lambda *fs: builder.field(builder.use("asm"), *fs)  # noqa: E731
-    op = lambda name: builder.field(builder.use("ops"), name)  # noqa: E731
-    acc = lambda *names: _sum(builder, [builder.field(builder.use("access"), n) for n in names])  # noqa: E731
-    bool_ = lambda v: builder.module_builder.as_(builder.boolean(v), builder.module_builder.types_bool())  # noqa: E731
+    int_type = builder.module_builder.types_int()
+    string_type = builder.module_builder.types_string()
+    assembler = lambda *fs: builder.field(builder.use("asm"), *fs)  # noqa: E731
+    opcode = lambda name: builder.field(builder.use("ops"), name)  # noqa: E731
 
-    def m(name, arg):
-        return builder.call_method(builder.use("m"), name, arg)
+    def access(*names):
+        return _flags_union(builder, [builder.field(builder.use("access"), name) for name in names])
 
-    def opc(name):
-        return m("op", op(name))
+    def boolean_constant(value):
+        return builder.module_builder.as_(builder.boolean(value), builder.module_builder.types_bool())
+
+    def method_call(name, argument):
+        return builder.call_method(builder.use("m"), name, argument)
+
+    def opcode_instruction(name):
+        return method_call("op", opcode(name))
 
     def local(name, index):
-        return m("local", builder.tuple(op(name), builder.int_of(index)))
+        return method_call("local", builder.tuple(opcode(name), builder.int_of(index)))
 
     def jump(name, label):
-        return m("jump", builder.tuple(op(name), builder.use(label)))
+        return method_call("jump", builder.tuple(opcode(name), builder.use(label)))
 
     def label(name):
-        return builder.let(name, m("label", builder.tuple()))
+        return builder.let(name, method_call("label", builder.tuple()))
 
     def labels(*names):
         """Statements (to splice: a binding is local to its sequence) binding every label name."""
         return [label(n) for n in names]
 
     def mark(name):
-        return m("mark", builder.use(name))
+        return method_call("mark", builder.use(name))
 
     def push(n):
-        return m("push_int", builder.int_of(n))
+        return method_call("push_int", builder.int_of(n))
 
-    def invoke(name, owner, mname, desc, itf=False):
-        return m(
+    def invoke(name, owner, method_name, descriptor, interface=False):
+        return method_call(
             "invoke",
-            builder.tuple(op(name), builder.string(owner), builder.string(mname), builder.string(desc), bool_(itf)),
+            builder.tuple(
+                opcode(name),
+                builder.string(owner),
+                builder.string(method_name),
+                builder.string(descriptor),
+                boolean_constant(interface),
+            ),
         )
 
-    def field(name, owner, fname, desc):
-        return m("field", builder.tuple(op(name), builder.string(owner), builder.string(fname), builder.string(desc)))
+    def field(name, owner, field_name, descriptor):
+        return method_call(
+            "field",
+            builder.tuple(opcode(name), builder.string(owner), builder.string(field_name), builder.string(descriptor)),
+        )
 
-    def type_op(name, cls):
-        return m("type_op", builder.tuple(op(name), builder.string(cls)))
+    def type_op(name, class_name):
+        return method_call("type_op", builder.tuple(opcode(name), builder.string(class_name)))
 
-    def new(cls, desc, *args):
+    def new(class_name, descriptor, *arguments):
         """`new cls; dup; args; invokespecial <init>`."""
-        return builder.sequence(type_op("new", cls), opc("dup"), *args, invoke("invokespecial", cls, "<init>", desc))
+        return builder.sequence(
+            type_op("new", class_name),
+            opcode_instruction("dup"),
+            *arguments,
+            invoke("invokespecial", class_name, "<init>", descriptor),
+        )
 
     def try_catch(start, end, handler, catch):
-        return m(
+        return method_call(
             "try_catch",
             builder.record(
                 entry("start", builder.use(start)),
@@ -80,12 +98,16 @@ def module(builder):
                 entry("handler", builder.use(handler)),
                 entry(
                     "catch",
-                    builder.option_none(str_t) if catch is None else builder.option_some(str_t, builder.string(catch)),
+                    (
+                        builder.option_none(string_type)
+                        if catch is None
+                        else builder.option_some(string_type, builder.string(catch))
+                    ),
                 ),
             ),
         )
 
-    def method(name, desc, flags, *stmts):
+    def method(name, descriptor, flags, *statements):
         return builder.sequence(
             builder.let(
                 "m",
@@ -93,32 +115,34 @@ def module(builder):
                     builder.use("c"),
                     "method",
                     builder.record(
-                        entry("name", builder.string(name)), entry("desc", builder.string(desc)), entry("flags", flags)
+                        entry("name", builder.string(name)),
+                        entry("desc", builder.string(descriptor)),
+                        entry("flags", flags),
                     ),
                 ),
             ),
-            *stmts,
+            *statements,
         )
 
-    def println(desc, *push_):
+    def println(descriptor, *push_):
         return builder.sequence(
             field("getstatic", "java/lang/System", "out", "Ljava/io/PrintStream;"),
             *push_,
-            invoke("invokevirtual", "java/io/PrintStream", "println", desc),
+            invoke("invokevirtual", "java/io/PrintStream", "println", descriptor),
         )
 
-    def call_main(name, desc, *args):
-        return builder.sequence(*args, invoke("invokestatic", "Main", name, desc))
+    def call_main(name, descriptor, *arguments):
+        return builder.sequence(*arguments, invoke("invokestatic", "Main", name, descriptor))
 
-    def handle(kind, owner, name, desc):
+    def handle(kind, owner, name, descriptor):
         return builder.call(
-            asm_("c_handle"),
+            assembler("c_handle"),
             builder.record(
                 entry("kind", builder.field(builder.use("handle_kinds"), kind)),
                 entry("owner", builder.string(owner)),
                 entry("name", builder.string(name)),
-                entry("desc", builder.string(desc)),
-                entry("itf", bool_(False)),
+                entry("desc", builder.string(descriptor)),
+                entry("itf", boolean_constant(False)),
             ),
         )
 
@@ -128,72 +152,142 @@ def module(builder):
             method(
                 "<init>",
                 "(I)V",
-                acc("public"),
+                access("public"),
                 local("aload", 0),
                 local("iload", 1),
                 invoke("invokespecial", "Base", "<init>", "(I)V"),
-                opc("return"),
+                opcode_instruction("return"),
             ),
             method(
                 "get",
                 "()I",
-                acc("public"),
+                access("public"),
                 local("aload", 0),
                 field("getfield", "Base", "x", "I"),
                 push(factor),
-                opc("imul"),
-                opc("ireturn"),
+                opcode_instruction("imul"),
+                opcode_instruction("ireturn"),
             ),
         ]
 
     # every dup form, swap and pop2, each leaving one int (the comment: the stack after the form), summed
     dups = [
         # dup: [2 2]
-        [opc("iconst_2"), opc("dup"), opc("imul")],  # 4
+        [opcode_instruction("iconst_2"), opcode_instruction("dup"), opcode_instruction("imul")],  # 4
         # dup_x1: [2 1 2]
-        [opc("iconst_1"), opc("iconst_2"), opc("dup_x1"), opc("iadd"), opc("imul")],  # 6
+        [
+            opcode_instruction("iconst_1"),
+            opcode_instruction("iconst_2"),
+            opcode_instruction("dup_x1"),
+            opcode_instruction("iadd"),
+            opcode_instruction("imul"),
+        ],  # 6
         # dup_x2 over three ints: [3 1 2 3]
-        [opc("iconst_1"), opc("iconst_2"), opc("iconst_3"), opc("dup_x2"), opc("iadd"), opc("iadd"), opc("imul")],  # 18
+        [
+            opcode_instruction("iconst_1"),
+            opcode_instruction("iconst_2"),
+            opcode_instruction("iconst_3"),
+            opcode_instruction("dup_x2"),
+            opcode_instruction("iadd"),
+            opcode_instruction("iadd"),
+            opcode_instruction("imul"),
+        ],  # 18
         # dup_x2 over a long: [3 1L 3]
-        [opc("lconst_1"), opc("iconst_3"), opc("dup_x2"), opc("i2l"), opc("ladd"), opc("l2i"), opc("iadd")],  # 7
+        [
+            opcode_instruction("lconst_1"),
+            opcode_instruction("iconst_3"),
+            opcode_instruction("dup_x2"),
+            opcode_instruction("i2l"),
+            opcode_instruction("ladd"),
+            opcode_instruction("l2i"),
+            opcode_instruction("iadd"),
+        ],  # 7
         # dup2 over two ints: [1 2 1 2]
-        [opc("iconst_1"), opc("iconst_2"), opc("dup2"), opc("iadd"), opc("iadd"), opc("iadd")],  # 6
+        [
+            opcode_instruction("iconst_1"),
+            opcode_instruction("iconst_2"),
+            opcode_instruction("dup2"),
+            opcode_instruction("iadd"),
+            opcode_instruction("iadd"),
+            opcode_instruction("iadd"),
+        ],  # 6
         # dup2 over a long: [1L 1L]
-        [opc("lconst_1"), opc("dup2"), opc("ladd"), opc("l2i")],  # 2
+        [
+            opcode_instruction("lconst_1"),
+            opcode_instruction("dup2"),
+            opcode_instruction("ladd"),
+            opcode_instruction("l2i"),
+        ],  # 2
         # dup2_x1 over three ints: [2 3 1 2 3]
-        [opc("iconst_1"), opc("iconst_2"), opc("iconst_3"), opc("dup2_x1")] + [opc("iadd")] * 4,  # 11
+        [
+            opcode_instruction("iconst_1"),
+            opcode_instruction("iconst_2"),
+            opcode_instruction("iconst_3"),
+            opcode_instruction("dup2_x1"),
+        ]
+        + [opcode_instruction("iadd")] * 4,  # 11
         # dup2_x1 over an int and a long: [1L 3 1L]
         [
-            opc("iconst_3"),
-            opc("lconst_1"),
-            opc("dup2_x1"),
-            opc("l2i"),
-            opc("iadd"),
-            opc("i2l"),
-            opc("ladd"),
-            opc("l2i"),
+            opcode_instruction("iconst_3"),
+            opcode_instruction("lconst_1"),
+            opcode_instruction("dup2_x1"),
+            opcode_instruction("l2i"),
+            opcode_instruction("iadd"),
+            opcode_instruction("i2l"),
+            opcode_instruction("ladd"),
+            opcode_instruction("l2i"),
         ],
         # dup2_x2 over four ints: [3 4 1 2 3 4]
-        [opc("iconst_1"), opc("iconst_2"), opc("iconst_3"), opc("iconst_4"), opc("dup2_x2")] + [opc("iadd")] * 5,  # 17
+        [
+            opcode_instruction("iconst_1"),
+            opcode_instruction("iconst_2"),
+            opcode_instruction("iconst_3"),
+            opcode_instruction("iconst_4"),
+            opcode_instruction("dup2_x2"),
+        ]
+        + [opcode_instruction("iadd")] * 5,  # 17
         # dup2_x2, a long over two ints: [1L 1 2 1L]
-        [opc("iconst_1"), opc("iconst_2"), opc("lconst_1"), opc("dup2_x2"), opc("l2i"), opc("iadd"), opc("iadd")]
-        + [opc("i2l"), opc("ladd"), opc("l2i")],  # 5
+        [
+            opcode_instruction("iconst_1"),
+            opcode_instruction("iconst_2"),
+            opcode_instruction("lconst_1"),
+            opcode_instruction("dup2_x2"),
+            opcode_instruction("l2i"),
+            opcode_instruction("iadd"),
+            opcode_instruction("iadd"),
+        ]
+        + [opcode_instruction("i2l"), opcode_instruction("ladd"), opcode_instruction("l2i")],  # 5
         # dup2_x2, two ints over a long: [2 3 1L 2 3]
-        [opc("lconst_1"), opc("iconst_2"), opc("iconst_3"), opc("dup2_x2"), opc("iadd"), opc("i2l"), opc("ladd")]
-        + [opc("l2i"), opc("iadd"), opc("iadd")],  # 11
+        [
+            opcode_instruction("lconst_1"),
+            opcode_instruction("iconst_2"),
+            opcode_instruction("iconst_3"),
+            opcode_instruction("dup2_x2"),
+            opcode_instruction("iadd"),
+            opcode_instruction("i2l"),
+            opcode_instruction("ladd"),
+        ]
+        + [opcode_instruction("l2i"), opcode_instruction("iadd"), opcode_instruction("iadd")],  # 11
         # dup2_x2 over two longs: [2L 1L 2L]
         [
-            opc("lconst_1"),
-            m("push_long", builder.module_builder.as_(builder.number(2), builder.module_builder.types_long())),
-            opc("dup2_x2"),
-            opc("ladd"),
+            opcode_instruction("lconst_1"),
+            method_call(
+                "push_long", builder.module_builder.as_(builder.number(2), builder.module_builder.types_long())
+            ),
+            opcode_instruction("dup2_x2"),
+            opcode_instruction("ladd"),
         ]
-        + [opc("ladd"), opc("l2i")],  # 5
+        + [opcode_instruction("ladd"), opcode_instruction("l2i")],  # 5
         # swap: [2 1]
-        [opc("iconst_1"), opc("iconst_2"), opc("swap"), opc("isub")],  # 1
+        [
+            opcode_instruction("iconst_1"),
+            opcode_instruction("iconst_2"),
+            opcode_instruction("swap"),
+            opcode_instruction("isub"),
+        ],  # 1
         # pop2 over two ints, over a long
-        [push(7), opc("iconst_1"), opc("iconst_2"), opc("pop2")],  # 7
-        [push(8), opc("lconst_1"), opc("pop2")],  # 8
+        [push(7), opcode_instruction("iconst_1"), opcode_instruction("iconst_2"), opcode_instruction("pop2")],  # 7
+        [push(8), opcode_instruction("lconst_1"), opcode_instruction("pop2")],  # 8
     ]
 
     main_methods = [
@@ -201,7 +295,7 @@ def module(builder):
         method(
             "sum",
             "(I)I",
-            acc("public", "static"),
+            access("public", "static"),
             push(0),
             local("istore", 1),
             push(0),
@@ -213,32 +307,34 @@ def module(builder):
             jump("if_icmpge", "end"),
             local("iload", 1),
             local("iload", 2),
-            opc("iadd"),
+            opcode_instruction("iadd"),
             local("istore", 1),
-            m("iinc", builder.tuple(builder.int_of(2), builder.int_of(1))),
+            method_call("iinc", builder.tuple(builder.int_of(2), builder.int_of(1))),
             jump("goto", "loop"),
             mark("end"),
             local("iload", 1),
-            opc("ireturn"),
+            opcode_instruction("ireturn"),
         ),
         # sw(x): 1 -> 10, 2 -> 20, 3 -> 30, else -1 (tableswitch)
         method(
             "sw",
             "(I)I",
-            acc("public", "static"),
+            access("public", "static"),
             *labels("d", "c1", "c2", "c3"),
             local("iload", 0),
-            m(
+            method_call(
                 "tableswitch",
                 builder.record(
                     entry("default", builder.use("d")),
                     entry("low", builder.int_of(1)),
                     entry("high", builder.int_of(3)),
-                    entry("targets", builder.list_new(int_t, builder.use("c1"), builder.use("c2"), builder.use("c3"))),
+                    entry(
+                        "targets", builder.list_new(int_type, builder.use("c1"), builder.use("c2"), builder.use("c3"))
+                    ),
                 ),
             ),
             *[
-                builder.sequence(mark(n), push(v), opc("ireturn"))
+                builder.sequence(mark(n), push(v), opcode_instruction("ireturn"))
                 for n, v in [("c1", 10), ("c2", 20), ("c3", 30), ("d", -1)]
             ],
         ),
@@ -246,22 +342,24 @@ def module(builder):
         method(
             "sw2",
             "(I)I",
-            acc("public", "static"),
+            access("public", "static"),
             *labels("d", "c1", "c2", "c3"),
             local("iload", 0),
-            m(
+            method_call(
                 "lookupswitch",
                 builder.record(
                     entry("default", builder.use("d")),
                     entry(
                         "matches",
-                        builder.list_new(int_t, builder.int_of(1), builder.int_of(1000), builder.int_of(1000000)),
+                        builder.list_new(int_type, builder.int_of(1), builder.int_of(1000), builder.int_of(1000000)),
                     ),
-                    entry("targets", builder.list_new(int_t, builder.use("c1"), builder.use("c2"), builder.use("c3"))),
+                    entry(
+                        "targets", builder.list_new(int_type, builder.use("c1"), builder.use("c2"), builder.use("c3"))
+                    ),
                 ),
             ),
             *[
-                builder.sequence(mark(n), push(v), opc("ireturn"))
+                builder.sequence(mark(n), push(v), opcode_instruction("ireturn"))
                 for n, v in [("c1", 1), ("c2", 2), ("c3", 3), ("d", 0)]
             ],
         ),
@@ -269,26 +367,26 @@ def module(builder):
         method(
             "safe",
             "(II)I",
-            acc("public", "static"),
+            access("public", "static"),
             *labels("start", "end", "handler"),
             try_catch("start", "end", "handler", "java/lang/ArithmeticException"),
             mark("start"),
             local("iload", 0),
             local("iload", 1),
-            opc("idiv"),
+            opcode_instruction("idiv"),
             mark("end"),
-            opc("ireturn"),
+            opcode_instruction("ireturn"),
             mark("handler"),
             local("astore", 2),
             push(-1),
-            opc("ireturn"),
+            opcode_instruction("ireturn"),
         ),
         # nested(a, b): a / b; an ArithmeticException's handler throws null, which the outer handler (covering the
         # inner one, catching everything) turns into -2
         method(
             "nested",
             "(II)I",
-            acc("public", "static"),
+            access("public", "static"),
             *labels("s1", "e1", "h1", "s2", "e2", "h2"),
             try_catch("s1", "e1", "h1", "java/lang/ArithmeticException"),
             try_catch("s2", "e2", "h2", None),
@@ -296,67 +394,67 @@ def module(builder):
             mark("s1"),
             local("iload", 0),
             local("iload", 1),
-            opc("idiv"),
+            opcode_instruction("idiv"),
             mark("e1"),
-            opc("ireturn"),
+            opcode_instruction("ireturn"),
             mark("h1"),
             local("astore", 2),
-            opc("aconst_null"),
-            opc("athrow"),
+            opcode_instruction("aconst_null"),
+            opcode_instruction("athrow"),
             mark("e2"),
             mark("h2"),
             local("astore", 2),
             push(-2),
-            opc("ireturn"),
+            opcode_instruction("ireturn"),
         ),
         # far(x): if x == 0 jump past 34000 bytes of code to return x * 2, else fall through them
         method(
             "far",
             "(I)I",
-            acc("public", "static"),
+            access("public", "static"),
             label("far"),
             local("iload", 0),
             jump("ifeq", "far"),
-            *[builder.sequence(opc("iconst_0"), opc("pop")) for _ in range(FAR)],
+            *[builder.sequence(opcode_instruction("iconst_0"), opcode_instruction("pop")) for _ in range(FAR)],
             mark("far"),
             local("iload", 0),
             push(2),
-            opc("imul"),
-            opc("ireturn"),
+            opcode_instruction("imul"),
+            opcode_instruction("ireturn"),
         ),
         # longs(): 1234567890123 + 1
         method(
             "longs",
             "()J",
-            acc("public", "static"),
-            m(
+            access("public", "static"),
+            method_call(
                 "push_long",
                 builder.module_builder.as_(builder.number(1234567890123), builder.module_builder.types_long()),
             ),
-            opc("lconst_1"),
-            opc("ladd"),
-            opc("lreturn"),
+            opcode_instruction("lconst_1"),
+            opcode_instruction("ladd"),
+            opcode_instruction("lreturn"),
         ),
         # doubles(): 1.5 + 1.0
         method(
             "doubles",
             "()D",
-            acc("public", "static"),
-            m(
+            access("public", "static"),
+            method_call(
                 "push_double",
                 builder.module_builder.as_(
                     builder.number(0x3FF8000000000000), builder.module_builder.builtin("types", "ulong")
                 ),
             ),
-            opc("dconst_1"),
-            opc("dadd"),
-            opc("dreturn"),
+            opcode_instruction("dconst_1"),
+            opcode_instruction("dadd"),
+            opcode_instruction("dreturn"),
         ),
         # slots(x): a long copied to locals 2-3 beside an int in local 4, both live across a branch: 2 * x
         method(
             "slots",
             "(J)J",
-            acc("public", "static"),
+            access("public", "static"),
             label("skip"),
             local("lload", 0),
             local("lstore", 2),
@@ -366,19 +464,19 @@ def module(builder):
             jump("ifeq", "skip"),
             local("lload", 2),
             local("lload", 0),
-            opc("ladd"),
-            opc("lreturn"),
+            opcode_instruction("ladd"),
+            opcode_instruction("lreturn"),
             mark("skip"),
             local("lload", 2),
-            opc("lreturn"),
+            opcode_instruction("lreturn"),
         ),
         # concat(x): "x=" + x + "!" through StringConcatFactory
         method(
             "concat",
             "(I)Ljava/lang/String;",
-            acc("public", "static"),
+            access("public", "static"),
             local("iload", 0),
-            m(
+            method_call(
                 "indy",
                 builder.record(
                     entry("name", builder.string("makeConcatWithConstants")),
@@ -396,18 +494,18 @@ def module(builder):
                     entry(
                         "args",
                         builder.list_new(
-                            asm_("const_type"), builder.call(asm_("c_string"), builder.string("x=\u0001!"))
+                            assembler("const_type"), builder.call(assembler("c_string"), builder.string("x=\u0001!"))
                         ),
                     ),
                 ),
             ),
-            opc("areturn"),
+            opcode_instruction("areturn"),
         ),
         # pick(x, which): new Pt2(x) or new Pt3(x) into one local, then Base.get() on it (the join is Base)
         method(
             "pick",
             "(II)I",
-            acc("public", "static"),
+            access("public", "static"),
             *labels("three", "join"),
             local("iload", 1),
             jump("ifeq", "three"),
@@ -420,13 +518,13 @@ def module(builder):
             mark("join"),
             local("aload", 2),
             invoke("invokevirtual", "Base", "get", "()I"),
-            opc("ireturn"),
+            opcode_instruction("ireturn"),
         ),
         # marks(x): labels a and b at one offset, reached with local 1 set on one path only
         method(
             "marks",
             "(I)I",
-            acc("public", "static"),
+            access("public", "static"),
             *labels("x", "a", "b"),
             local("iload", 0),
             jump("ifeq", "x"),
@@ -438,81 +536,81 @@ def module(builder):
             mark("a"),
             mark("b"),
             local("iload", 0),
-            opc("ireturn"),
+            opcode_instruction("ireturn"),
         ),
         # wide(x): x + 1 through local 300
         method(
             "wide",
             "(I)I",
-            acc("public", "static"),
+            access("public", "static"),
             local("iload", 0),
             local("istore", 300),
             local("iload", 300),
             push(1),
-            opc("iadd"),
-            opc("ireturn"),
+            opcode_instruction("iadd"),
+            opcode_instruction("ireturn"),
         ),
         # iface(): an ArrayList with one element through List's interface methods
         method(
             "iface",
             "()I",
-            acc("public", "static"),
+            access("public", "static"),
             new("java/util/ArrayList", "()V"),
             local("astore", 0),
             local("aload", 0),
-            m("push_string", builder.string("a")),
+            method_call("push_string", builder.string("a")),
             invoke("invokeinterface", "java/util/List", "add", "(Ljava/lang/Object;)Z"),
-            opc("pop"),
+            opcode_instruction("pop"),
             local("aload", 0),
             invoke("invokeinterface", "java/util/List", "size", "()I", True),
-            opc("ireturn"),
+            opcode_instruction("ireturn"),
         ),
         # dups(): the sum of every form's result
         method(
             "dups",
             "()I",
-            acc("public", "static"),
+            access("public", "static"),
             *dups[0],
-            *[builder.sequence(*form, opc("iadd")) for form in dups[1:]],
-            opc("ireturn"),
+            *[builder.sequence(*form, opcode_instruction("iadd")) for form in dups[1:]],
+            opcode_instruction("ireturn"),
         ),
         # arrays(): int[3] with 7 at 1 -> 7 + 3; String[2] with "hey" at 0 -> + 3
         method(
             "arrays",
             "()I",
-            acc("public", "static"),
+            access("public", "static"),
             push(3),
-            m("newarray", builder.field(builder.use("array_types"), "int")),
+            method_call("newarray", builder.field(builder.use("array_types"), "int")),
             local("astore", 0),
             local("aload", 0),
             push(1),
             push(7),
-            opc("iastore"),
+            opcode_instruction("iastore"),
             local("aload", 0),
             push(1),
-            opc("iaload"),
+            opcode_instruction("iaload"),
             local("aload", 0),
-            opc("arraylength"),
-            opc("iadd"),
+            opcode_instruction("arraylength"),
+            opcode_instruction("iadd"),
             push(2),
             type_op("anewarray", STRING),
             local("astore", 1),
             local("aload", 1),
             push(0),
-            m("push_string", builder.string("hey")),
-            opc("aastore"),
+            method_call("push_string", builder.string("hey")),
+            opcode_instruction("aastore"),
             local("aload", 1),
             push(0),
-            opc("aaload"),
+            opcode_instruction("aaload"),
             invoke("invokevirtual", STRING, "length", "()I"),
-            opc("iadd"),
-            opc("ireturn"),
+            opcode_instruction("iadd"),
+            opcode_instruction("ireturn"),
         ),
         # casts(o): o's length when it is a String, else -1
         method(
             "casts",
             "(Ljava/lang/Object;)I",
-            acc("public", "static"),
+            access("public", "static"),
             label("other"),
             local("aload", 0),
             type_op("instanceof", STRING),
@@ -520,30 +618,34 @@ def module(builder):
             local("aload", 0),
             type_op("checkcast", STRING),
             invoke("invokevirtual", STRING, "length", "()I"),
-            opc("ireturn"),
+            opcode_instruction("ireturn"),
             mark("other"),
             push(-1),
-            opc("ireturn"),
+            opcode_instruction("ireturn"),
         ),
         # handle(x): sum(x) through a MethodHandle constant
         method(
             "handle",
             "(I)I",
-            acc("public", "static"),
-            m("ldc", handle("invoke_static", "Main", "sum", "(I)I")),
+            access("public", "static"),
+            method_call("ldc", handle("invoke_static", "Main", "sum", "(I)I")),
             local("iload", 0),
             invoke("invokevirtual", "java/lang/invoke/MethodHandle", "invokeExact", "(I)I"),
-            opc("ireturn"),
+            opcode_instruction("ireturn"),
         ),
         # thrower(): declares IOException
         method(
-            "thrower", "()V", acc("public", "static"), m("throws", builder.string("java/io/IOException")), opc("return")
+            "thrower",
+            "()V",
+            access("public", "static"),
+            method_call("throws", builder.string("java/io/IOException")),
+            opcode_instruction("return"),
         ),
         # main: prints every result; counter counts the prints
         method(
             "main",
             "([Ljava/lang/String;)V",
-            acc("public", "static"),
+            access("public", "static"),
             println("(I)V", call_main("sum", "(I)I", push(10))),
             println("(I)V", call_main("sw", "(I)I", push(2))),
             println("(I)V", call_main("sw", "(I)I", push(9))),
@@ -562,7 +664,9 @@ def module(builder):
                 call_main(
                     "slots",
                     "(J)J",
-                    m("push_long", builder.module_builder.as_(builder.number(21), builder.module_builder.types_long())),
+                    method_call(
+                        "push_long", builder.module_builder.as_(builder.number(21), builder.module_builder.types_long())
+                    ),
                 ),
             ),
             println("(Ljava/lang/String;)V", call_main("concat", "(I)Ljava/lang/String;", push(7))),
@@ -574,7 +678,9 @@ def module(builder):
             println("(I)V", call_main("iface", "()I")),
             println("(I)V", call_main("dups", "()I")),
             println("(I)V", call_main("arrays", "()I")),
-            println("(I)V", call_main("casts", "(Ljava/lang/Object;)I", m("push_string", builder.string("abc")))),
+            println(
+                "(I)V", call_main("casts", "(Ljava/lang/Object;)I", method_call("push_string", builder.string("abc")))
+            ),
             println("(I)V", call_main("casts", "(Ljava/lang/Object;)I", new(OBJECT, "()V"))),
             println("(I)V", call_main("handle", "(I)I", push(4))),
             call_main("thrower", "()V"),
@@ -582,21 +688,21 @@ def module(builder):
             push(26),
             field("putstatic", "Main", "counter", "I"),
             println("(I)V", field("getstatic", "Main", "counter", "I")),
-            opc("return"),
+            opcode_instruction("return"),
         ),
     ]
 
-    def class_(name, super_name, flags, *stmts):
+    def class_(name, super_name, flags, *statements):
         """Statements assembling the class `name` and binding its bytes as `<name>_bytes`."""
         return [
             builder.let(
                 "c",
                 builder.call(
-                    asm_("class_new"),
+                    assembler("class_new"),
                     builder.record(
                         entry("name", builder.string(name)),
                         entry("super_name", builder.string(super_name)),
-                        entry("interfaces", builder.list_new(str_t)),
+                        entry("interfaces", builder.list_new(string_type)),
                         entry("flags", flags),
                         entry("major", builder.int_of(MAJOR)),
                         entry("supers", builder.use("supers")),
@@ -604,7 +710,7 @@ def module(builder):
                 ),
             ),
             builder.call_method(builder.use("c"), "source", builder.string(name + ".at")),
-            *stmts,
+            *statements,
             builder.let(name + "_bytes", builder.call_method(builder.use("c"), "bytes", builder.tuple())),
         ]
 
@@ -629,8 +735,8 @@ def module(builder):
         builder.let(
             "supers",
             builder.map_new(
-                str_t,
-                str_t,
+                string_type,
+                string_type,
                 entry("Base", builder.string(OBJECT)),
                 entry("Pt2", builder.string("Base")),
                 entry("Pt3", builder.string("Base")),
@@ -639,7 +745,7 @@ def module(builder):
         *class_(
             "Base",
             OBJECT,
-            acc("public", "super", "abstract"),
+            access("public", "super", "abstract"),
             builder.call_method(builder.use("c"), "permitted", builder.string("Pt2")),
             builder.call_method(builder.use("c"), "permitted", builder.string("Pt3")),
             builder.call_method(
@@ -648,40 +754,40 @@ def module(builder):
                 builder.record(
                     entry("name", builder.string("x")),
                     entry("desc", builder.string("I")),
-                    entry("flags", acc("public")),
+                    entry("flags", access("public")),
                 ),
             ),
             method(
                 "<init>",
                 "(I)V",
-                acc("public"),
+                access("public"),
                 local("aload", 0),
                 invoke("invokespecial", OBJECT, "<init>", "()V"),
                 local("aload", 0),
                 local("iload", 1),
                 field("putfield", "Base", "x", "I"),
-                opc("return"),
+                opcode_instruction("return"),
             ),
-            method("get", "()I", acc("public", "abstract")),
+            method("get", "()I", access("public", "abstract")),
         ),
-        *class_("Pt2", "Base", acc("public", "super", "final"), *subclass("Pt2", 2)),
-        *class_("Pt3", "Base", acc("public", "super", "final"), *subclass("Pt3", 3)),
+        *class_("Pt2", "Base", access("public", "super", "final"), *subclass("Pt2", 2)),
+        *class_("Pt3", "Base", access("public", "super", "final"), *subclass("Pt3", 3)),
         *class_(
             "Main",
             OBJECT,
-            acc("public", "super"),
+            access("public", "super"),
             builder.call_method(
                 builder.use("c"),
                 "field",
                 builder.record(
                     entry("name", builder.string("counter")),
                     entry("desc", builder.string("I")),
-                    entry("flags", acc("public", "static")),
+                    entry("flags", access("public", "static")),
                 ),
             ),
             *main_methods,
         ),
-        *[stmt for name in CLASSES for stmt in bytes_array(name)],
+        *[statement for name in CLASSES for statement in bytes_array(name)],
         builder.let(
             "run",
             exec_(
@@ -742,7 +848,7 @@ def module(builder):
                 builder.sequence(*body),
                 (
                     "err",
-                    asm_("error_type"),
+                    assembler("error_type"),
                     builder.module_builder.panic(
                         builder.concatenate(
                             builder.string("assembler error: "), builder.field(builder.use("err"), "message")
@@ -772,7 +878,7 @@ def module(builder):
     return [builder.let("k", builder.lower(builder.sequence(*block))), builder.return_(builder.use("k"))]
 
 
-def _sum(builder, parts):
+def _flags_union(builder, parts):
     out = parts[0]
     for part in parts[1:]:
         out = builder.module_builder.operator_or(out, part)

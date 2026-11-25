@@ -14,15 +14,15 @@ NOPS = 70000
 
 
 def module(builder, kind):
-    str_t = builder.module_builder.types_string()
-    asm_ = lambda *fs: builder.field(builder.use("asm"), *fs)  # noqa: E731
-    op = lambda name: builder.field(builder.use("ops"), name)  # noqa: E731
+    string_type = builder.module_builder.types_string()
+    assembler = lambda *fs: builder.field(builder.use("asm"), *fs)  # noqa: E731
+    opcode = lambda name: builder.field(builder.use("ops"), name)  # noqa: E731
 
-    def m(name, arg):
-        return builder.call_method(builder.use("m"), name, arg)
+    def method_call(name, argument):
+        return builder.call_method(builder.use("m"), name, argument)
 
-    def opc(name):
-        return m("op", op(name))
+    def opcode_instruction(name):
+        return method_call("op", opcode(name))
 
     if kind == LIMIT:
         insns = [
@@ -35,32 +35,37 @@ def module(builder, kind):
                             builder.not_(builder.module_builder.operator_lt(builder.use("i"), builder.int_of(NOPS))),
                             builder.module_builder.return_label("nops"),
                         ),
-                        opc("nop"),
+                        opcode_instruction("nop"),
                         builder.increment(builder.use("i")),
                     )
                 ),
             ),
-            opc("return"),
+            opcode_instruction("return"),
         ]
     elif kind == UNMARKED:
         insns = [
-            builder.let("l", m("label", builder.tuple())),
-            m("jump", builder.tuple(op("goto"), builder.use("l"))),
-            opc("return"),
+            builder.let("l", method_call("label", builder.tuple())),
+            method_call("jump", builder.tuple(opcode("goto"), builder.use("l"))),
+            opcode_instruction("return"),
         ]
     elif kind == DEAD:
-        insns = [opc("return"), opc("iconst_0"), opc("pop"), opc("return")]
+        insns = [
+            opcode_instruction("return"),
+            opcode_instruction("iconst_0"),
+            opcode_instruction("pop"),
+            opcode_instruction("return"),
+        ]
     else:
         raise ValueError(kind)
     body = [
         builder.let(
             "c",
             builder.call(
-                asm_("class_new"),
+                assembler("class_new"),
                 builder.record(
                     entry("name", builder.string("Main")),
                     entry("super_name", builder.string("java/lang/Object")),
-                    entry("interfaces", builder.list_new(str_t)),
+                    entry("interfaces", builder.list_new(string_type)),
                     entry(
                         "flags",
                         builder.module_builder.operator_or(
@@ -69,7 +74,7 @@ def module(builder, kind):
                         ),
                     ),
                     entry("major", builder.int_of(MAJOR)),
-                    entry("supers", builder.map_new(str_t, str_t)),
+                    entry("supers", builder.map_new(string_type, string_type)),
                 ),
             ),
         ),
@@ -103,7 +108,7 @@ def module(builder, kind):
                 builder.sequence(*body),
                 (
                     "err",
-                    asm_("error_type"),
+                    assembler("error_type"),
                     builder.module_builder.panic(
                         builder.concatenate(
                             builder.string("assembler error: "), builder.field(builder.use("err"), "message")
