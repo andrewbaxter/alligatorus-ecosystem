@@ -26,7 +26,9 @@ def _function_type(builder, parameters, return_type):
 
 
 def _finish(builder, statements):
-    from .. import target_builder  # the registry imports the kits: target_builder (through source_builder) imports the registry
+    from .. import (
+        target_builder,
+    )  # the registry imports the kits: target_builder (through source_builder) imports the registry
 
     return [
         target_builder.module_must(
