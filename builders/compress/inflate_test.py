@@ -18,48 +18,54 @@ WORDS = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel
 def _text(seed, words, run):
     """Deterministic text: `words` words, a run of one byte `run` long (copies overlapping their own output), the
     first third repeated at the end (distances past 1024 use the long distance codes)."""
-    r = random.Random(seed)
-    parts = [r.choice(WORDS) for _ in range(words)]
+    generator = random.Random(seed)
+    parts = [generator.choice(WORDS) for _ in range(words)]
     text = " ".join(parts).encode() + b"a" * run
     return text + text[: len(text) // 3]
 
 
 def _raw(data, level=9, strategy=zlib.Z_DEFAULT_STRATEGY):
-    c = zlib.compressobj(level, zlib.DEFLATED, -15, 8, strategy)
-    return c.compress(data) + c.flush()
+    compressor = zlib.compressobj(level, zlib.DEFLATED, -15, 8, strategy)
+    return compressor.compress(data) + compressor.flush()
 
 
 def _multi():
     """Two blocks with a sync flush between them (an empty stored block), the second copying from the first."""
-    a, b = _text(3, 300, 0), _text(3, 300, 0)
-    c = zlib.compressobj(6, zlib.DEFLATED, -15)
-    return a + b, c.compress(a) + c.flush(zlib.Z_SYNC_FLUSH) + c.compress(b) + c.flush()
+    first, second = _text(3, 300, 0), _text(3, 300, 0)
+    compressor = zlib.compressobj(6, zlib.DEFLATED, -15)
+    return (
+        first + second,
+        compressor.compress(first)
+        + compressor.flush(zlib.Z_SYNC_FLUSH)
+        + compressor.compress(second)
+        + compressor.flush(),
+    )
 
 
 def _distance():
     """A fixed Huffman block: the literal `a`, then a length 3 copy from 2 bytes back with 1 byte written."""
-    w = Bits()
-    w.put(1, 1)
-    w.put(1, 2)
-    w.huff(0x30 + 0x61, 8)
-    w.huff(1, 7)
-    w.huff(1, 5)
-    w.huff(0, 7)
-    return w.bytes()
+    stream = Bits()
+    stream.put(1, 1)
+    stream.put(1, 2)
+    stream.huffman(0x30 + 0x61, 8)
+    stream.huffman(1, 7)
+    stream.huffman(1, 5)
+    stream.huffman(0, 7)
+    return stream.bytes()
 
 
 def _code_length_code(lengths):
     """A dynamic block header declaring 257 + 1 codes whose 19 code length code lengths are `lengths` (in the order
     they are sent)."""
-    w = Bits()
-    w.put(1, 1)
-    w.put(2, 2)
-    w.put(0, 5)
-    w.put(0, 5)
-    w.put(15, 4)
+    stream = Bits()
+    stream.put(1, 1)
+    stream.put(2, 2)
+    stream.put(0, 5)
+    stream.put(0, 5)
+    stream.put(15, 4)
     for length in lengths:
-        w.put(length, 3)
-    return w.bytes()
+        stream.put(length, 3)
+    return stream.bytes()
 
 
 def vectors():
@@ -91,12 +97,12 @@ def malformed():
 
 
 def module(builder):
-    inf = lambda *fs: builder.field(builder.use("inf"), *fs)  # noqa: E731
+    inflate_field = lambda *fields: builder.field(builder.use("inf"), *fields)  # noqa: E731
     checks = []
     for name, stream, expected in vectors():
         checks.append(
             builder.sequence(
-                builder.let("__out", builder.call(inf("inflate"), hex_bytes(builder, stream))),
+                builder.let("__out", builder.call(inflate_field("inflate"), hex_bytes(builder, stream))),
                 log(
                     builder,
                     builder.string(name + ": "),
@@ -112,7 +118,7 @@ def module(builder):
         checks.append(
             builder.module_builder.try_catch_finally(
                 builder.sequence(
-                    builder.let("__out", builder.call(inf("inflate"), hex_bytes(builder, stream))),
+                    builder.let("__out", builder.call(inflate_field("inflate"), hex_bytes(builder, stream))),
                     log(
                         builder,
                         builder.string(name + ": decoded "),
@@ -122,7 +128,7 @@ def module(builder):
                 ),
                 (
                     "__err",
-                    inf("error", "type"),
+                    inflate_field("error", "type"),
                     log(
                         builder,
                         builder.string(name + ": "),
@@ -145,10 +151,11 @@ def module(builder):
             builder.sequence(*checks),
             (
                 "__err",
-                inf("error", "type"),
+                inflate_field("error", "type"),
                 builder.module_builder.panic(
                     builder.concatenate(
-                        builder.string("inflate error: "), builder.call(inf("error", "text"), builder.use("__error"))
+                        builder.string("inflate error: "),
+                        builder.call(inflate_field("error", "text"), builder.use("__error")),
                     )
                 ),
             ),

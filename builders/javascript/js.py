@@ -434,7 +434,7 @@ def _arm_statements(builder, code_value_variable, fail):
         fail,
         lambda code_value: _is_js(builder, xx(builder), code_value),
         lambda type_: _value_type(builder, xx(builder), type_),
-        lambda bv: [
+        lambda arm_value: [
             push(
                 builder,
                 builder.use("arm_out"),
@@ -443,7 +443,7 @@ def _arm_statements(builder, code_value_variable, fail):
                     builder.concatenate(
                         builder.field(builder.use("arms_state"), "result"),
                         builder.string(" = "),
-                        _js_value_expr(builder, bv),
+                        _js_value_expr(builder, arm_value),
                         builder.string(";"),
                     ),
                     loc(builder),
@@ -1236,19 +1236,19 @@ def _js_type(
             # the reference aspect (js's value model): argument place is argument `jval` that can be assigned to;
             # argument kept reference is the same expression no longer marked argument place; argument mutable reference
             # to argument `_SLOT_TYPES` place cannot be kept
-            lambda builder, x, object_name: target_builder.reference_impl_kept(
+            lambda builder, out, object_name: target_builder.reference_impl_kept(
                 builder,
-                x,
+                out,
                 object_name,
                 object_name in _SLOT_TYPES,
                 "js",
                 "variable, field or element",
                 lambda code_value: _js_value_of(builder, code_value),
-                lambda vo: _js_value(
+                lambda value_object: _js_value(
                     builder,
                     outer(builder),
-                    builder.call_method(vo, "expr", builder.tuple()),
-                    builder.call_method(vo, "temp", builder.tuple()),
+                    builder.call_method(value_object, "expr", builder.tuple()),
+                    builder.call_method(value_object, "temp", builder.tuple()),
                     False,
                 ),
             ),
@@ -2470,7 +2470,7 @@ def _function_dependency_type(builder, out):
         _function_dependency_fields(builder),
         _stand_in_dispatch(builder, "function_dependency_interface", inner_field(builder, "type")),
         _DEPENDENCY_COMPILE,
-        lambda type_, sym: _js_value(builder, type_, sym),
+        lambda type_, symbol: _js_value(builder, type_, symbol),
         "$",
     )
 

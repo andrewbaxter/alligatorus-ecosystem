@@ -1831,7 +1831,7 @@ def runtime_xx(builder):
     """Host expression: an expression context for host code running at the module's runtime (module-level code and
     the definition functions it calls, which are given none): the current evaluation context, an empty scope, the
     dynamic target. What such code asks of types (aspect lookups) needs one."""
-    vx = builder.call(builder.eval_builtin("eval_context"), builder.tuple())
+    evaluation_context = builder.call(builder.eval_builtin("eval_context"), builder.tuple())
     return builder.call(
         builder.eval_builtin("expr_context"),
         builder.record(
@@ -1840,7 +1840,7 @@ def runtime_xx(builder):
                 builder.call(
                     builder.eval_builtin("scope"),
                     builder.record(
-                        entry("vx", vx),
+                        entry("vx", evaluation_context),
                         entry(
                             "entries",
                             builder.map_new(
@@ -1851,7 +1851,7 @@ def runtime_xx(builder):
                 ),
             ),
             entry("target", builder.call(builder.eval_builtin("target_dynamic"), builder.tuple())),
-            entry("vx", vx),
+            entry("vx", evaluation_context),
             entry("exception_type", builder.module_builder.option_none_type()),
         ),
     )
@@ -9388,7 +9388,7 @@ def target_value_type(
     exporter,
     cast_to,
     binding_object,
-    impls,
+    implementations,
 ):
     """A target value type: `desc`, its own identity `marker` (implemented with `marker_fields`), the target's type
     marker `type_marker` (implemented with `type_fields`), `bind`, `initial_bind` (a parameter's slot, a
@@ -9434,17 +9434,17 @@ def target_value_type(
             ),
         )
     )
-    for impl in impls:
-        impl(builder, out, object_name)
+    for implementation in implementations:
+        implementation(builder, out, object_name)
 
 
-def stand_in_dispatch(builder, own_marker, held, idents):
+def stand_in_dispatch(builder, own_marker, held, identity_markers):
     """The aspects of a type standing in for the type `held` (a declaration, a dependency): its own marker, none of
     the identity markers `idents`, and every other aspect of `held`."""
-    identifier = builder.equal(argument(builder, "key"), lower_use(builder, idents[0] + "_id"))
-    for m in idents[1:]:
+    identifier = builder.equal(argument(builder, "key"), lower_use(builder, identity_markers[0] + "_id"))
+    for marker in identity_markers[1:]:
         identifier = or_bool(
-            builder, identifier, builder.equal(argument(builder, "key"), lower_use(builder, m + "_id"))
+            builder, identifier, builder.equal(argument(builder, "key"), lower_use(builder, marker + "_id"))
         )
     return builder.module_builder.if_of(
         [
@@ -9458,17 +9458,22 @@ def stand_in_dispatch(builder, own_marker, held, idents):
     )
 
 
-def temp_place_value(builder, object_name, type_, key, main, temp, place):
+def temp_place_value(builder, object_name, type_, key, main, temporary, place):
     """A target value object `obj {ty, <key>, temp, place}`: `main` under `key` (the expression reading the value,
     where it is); `temp`: a fresh variable of its own (a binding reuses it); `place`: assignable."""
-    temp_ = builder.boolean(temp) if isinstance(temp, bool) else temp
-    place_ = builder.boolean(place) if isinstance(place, bool) else place
+    temporary_expression = builder.boolean(temporary) if isinstance(temporary, bool) else temporary
+    place_expression = builder.boolean(place) if isinstance(place, bool) else place
     return construct(
-        builder, object_name, entry("type", type_), entry(key, main), entry("temp", temp_), entry("place", place_)
+        builder,
+        object_name,
+        entry("type", type_),
+        entry(key, main),
+        entry("temp", temporary_expression),
+        entry("place", place_expression),
     )
 
 
-def reference_impl_kept(builder, out, object_name, slot, label, where, val_of, unplace):
+def reference_impl_kept(builder, out, object_name, slot, label, where, value_of, unplaced):
     """The value model's reference aspect for `obj` (`reference_value_impl`): a place is a value whose object
     (`val_of(cv)`) says so; a kept reference is the same value no longer a place (`unplace(vo)`)."""
 
@@ -9476,7 +9481,7 @@ def reference_impl_kept(builder, out, object_name, slot, label, where, val_of, u
         return ok_code_value(
             builder,
             code_value_of(
-                builder, code_value_code(builder, argument(builder, "cv")), unplace(val_of(argument(builder, "cv")))
+                builder, code_value_code(builder, argument(builder, "cv")), unplaced(value_of(argument(builder, "cv")))
             ),
         )
 
@@ -9486,13 +9491,13 @@ def reference_impl_kept(builder, out, object_name, slot, label, where, val_of, u
         object_name,
         slot,
         label,
-        lambda code_value: builder.call_method(val_of(code_value), "place", builder.tuple()),
+        lambda code_value: builder.call_method(value_of(code_value), "place", builder.tuple()),
         kept,
         where,
     )
 
 
-def arm_stmts(builder, code_value_name, fail, is_target, value_ty_of, store):
+def arm_stmts(builder, code_value_name, fail, is_target, value_type_of, store):
     """Appends an arm's code to `bo` and, for a valued arm, its value converted to the arms' type (the first valued
     arm's, `arms_first_valued`; `value_ty_of(ty)` the type a declaration's value has) stored into the result by
     `store(bv)` (statements); tracks the arms' state (`st`)."""
@@ -9507,7 +9512,7 @@ def arm_stmts(builder, code_value_name, fail, is_target, value_ty_of, store):
             builder.sequence(
                 arms_first_valued(
                     builder,
-                    value_ty_of(code_value_value_type(builder, builder.use(code_value_name))),
+                    value_type_of(code_value_value_type(builder, builder.use(code_value_name))),
                     builder.if_only(
                         builder.not_(is_target(builder.use(code_value_name))),
                         fail("the first valued branch must yield a value of the target"),
@@ -9544,7 +9549,9 @@ def arm_stmts(builder, code_value_name, fail, is_target, value_ty_of, store):
     )
 
 
-def fdep_type(builder, out, object_name, target, marker, cell_object, fields, dispatch, dep_kind, value_of, separator):
+def fdep_type(
+    builder, out, object_name, target, marker, cell_object, fields, dispatch, dependency_kind, value_of, separator
+):
     """A function dependency type `obj` (`fields`: its `id`, `name`, `params`, `ty`, `cell`), module-free: its
     values are empties standing in for `ty` (`dispatch`); used in a body, the builder records the cell and it is the
     symbol by identity (`value_of(ty, sym)`: the target's value object); `c_func_declare`/`c_func_impl` through
@@ -9594,7 +9601,7 @@ def fdep_type(builder, out, object_name, target, marker, cell_object, fields, di
                 is_equal(builder, xx(builder), outer(builder), argument(builder, "dest_type")),
                 return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
             ),
-            builder.let("module", target_mod_of(builder)),
+            builder.let("module", target_module_of(builder)),
             builder.if_only(
                 builder.not_(
                     builder.equal(
@@ -9656,7 +9663,7 @@ def fdep_type(builder, out, object_name, target, marker, cell_object, fields, di
         ),
         compile_body=lambda builder, field: dependency_compile(
             builder,
-            dep_kind,
+            dependency_kind,
             field,
             lambda errors: builder.sequence(builder.call_method(field("cell"), "set_errs", errors), builder.sequence()),
         ),
@@ -9702,7 +9709,7 @@ def raise_types(builder, out, target, prefix, binding_object, throw_call, panic_
         )
 
 
-def target_mod_of(builder):
+def target_module_of(builder):
     """The module of the target in the context (its `mod` method), for a type's aspect body: `xx.target` is this
     target's (the type is one of its)."""
     return builder.call_method(
@@ -9746,7 +9753,7 @@ def if_arms(builder, layout):
 def match_arms(builder, layout, label):
     """`match` over a target's `layout` (as `if_arms`): the base's code once (appended to `out`), then the cases'
     tags (each test a bool); the else arm is the fallback or, without one, the last case."""
-    fb = argument(builder, "fallback")
+    fallback = argument(builder, "fallback")
     return layout(
         builder,
         builder.if_only(
@@ -9772,7 +9779,7 @@ def match_arms(builder, layout, label):
                 builder.if_else(
                     and_bool(
                         builder,
-                        builder.not_(builder.field(fb, "is_some")),
+                        builder.not_(builder.field(fallback, "is_some")),
                         builder.equal(
                             builder.field(builder.use("ci0"), "value"), builder.field(builder.use("ncase"), "value")
                         ),
@@ -9796,8 +9803,8 @@ def match_arms(builder, layout, label):
         builder.let(
             "els",
             builder.if_else(
-                builder.field(fb, "is_some"),
-                fb,
+                builder.field(fallback, "is_some"),
+                fallback,
                 builder.option_some(
                     code_value_type(builder), builder.call_method(builder.use("elsm"), "get", builder.string("else"))
                 ),

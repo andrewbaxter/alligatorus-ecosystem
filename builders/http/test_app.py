@@ -1114,7 +1114,7 @@ def module(builder, mode=APP, instrumented=False):
     )
     tasks.coroutine(builder, kit, top, "stopper", ["l", "signal_number"], "stopper_function_type", stopper, local=True)
 
-    def l0():
+    def first_loop():
         return io.executor_call("loop_clone", use("l0"))
 
     body = tasks.main_body(
@@ -1150,7 +1150,7 @@ def module(builder, mode=APP, instrumented=False):
             kit,
             "acceptor",
             use("l0"),
-            l0(),
+            first_loop(),
             builder.call(builder.field(use("listener"), "move"), builder.tuple()),
             use("bound"),
             use("timeout"),
@@ -1160,12 +1160,20 @@ def module(builder, mode=APP, instrumented=False):
             if instrumented
             else [
                 tasks.spawn(
-                    builder, kit, "client", use("l0"), l0(), use("bound"), use("peer"), use("dead"), use("timeout")
+                    builder,
+                    kit,
+                    "client",
+                    use("l0"),
+                    first_loop(),
+                    use("bound"),
+                    use("peer"),
+                    use("dead"),
+                    use("timeout"),
                 )
             ]
         ),
-        tasks.spawn(builder, kit, "stopper", use("l0"), l0(), kit.lower_field("uv", "sig_term")),
-        tasks.spawn(builder, kit, "stopper", use("l0"), l0(), kit.lower_field("uv", "sig_int")),
+        tasks.spawn(builder, kit, "stopper", use("l0"), first_loop(), kit.lower_field("uv", "sig_term")),
+        tasks.spawn(builder, kit, "stopper", use("l0"), first_loop(), kit.lower_field("uv", "sig_int")),
         builder.module_builder.return_to("main", io.executor_call("run", use("g"))),
     )
     top.append(platform_let(builder))

@@ -20,34 +20,34 @@ JAR = pathlib.Path(__file__).resolve().parents[2] / "tests" / "compress" / "zip_
 
 def _zip():
     """A zipfile-made archive with a comment, one stored and one deflated entry."""
-    buf = io.BytesIO()
+    buffer = io.BytesIO()
     text = b"".join(b"line %d of the deflated entry\n" % (i % 7) for i in range(200))
-    with zipfile.ZipFile(buf, "w") as z:
-        z.writestr(zipfile.ZipInfo("a.txt"), b"stored entry", compress_type=zipfile.ZIP_STORED)
-        z.writestr(zipfile.ZipInfo("b.txt"), text, compress_type=zipfile.ZIP_DEFLATED)
-        z.comment = b"the archive comment, which the end record scan passes over"
-    return buf.getvalue()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(zipfile.ZipInfo("a.txt"), b"stored entry", compress_type=zipfile.ZIP_STORED)
+        archive.writestr(zipfile.ZipInfo("b.txt"), text, compress_type=zipfile.ZIP_DEFLATED)
+        archive.comment = b"the archive comment, which the end record scan passes over"
+    return buffer.getvalue()
 
 
 def _central(data, name):
     """The offset of the central directory header of the entry `name`."""
-    pos = 0
+    position = 0
     while True:
-        pos = data.index(b"PK\x01\x02", pos)
-        name_len = struct.unpack_from("<H", data, pos + 28)[0]
-        if data[pos + 46 : pos + 46 + name_len] == name.encode():
-            return pos
-        pos += 4
+        position = data.index(b"PK\x01\x02", position)
+        name_length = struct.unpack_from("<H", data, position + 28)[0]
+        if data[position + 46 : position + 46 + name_length] == name.encode():
+            return position
+        position += 4
 
 
 def _local_data(data, name):
     """The offset of the entry `name`'s stored data."""
-    lo = struct.unpack_from("<I", data, _central(data, name) + 42)[0]
-    name_len, extra_len = struct.unpack_from("<HH", data, lo + 26)
-    return lo + 30 + name_len + extra_len
+    local_offset = struct.unpack_from("<I", data, _central(data, name) + 42)[0]
+    name_length, extra_length = struct.unpack_from("<HH", data, local_offset + 26)
+    return local_offset + 30 + name_length + extra_length
 
 
-def _eocd(data):
+def _end_record(data):
     return data.rindex(b"PK\x05\x06")
 
 
@@ -58,10 +58,12 @@ def _patched(data, offset, replacement):
 def entries_of(data):
     """(name, method, compressed bytes, decoded bytes) of each entry, in directory order."""
     out = []
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
-        for info in z.infolist():
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        for info in archive.infolist():
             start = _local_data(data, info.filename)
-            out.append((info.filename, info.compress_type, data[start : start + info.compress_size], z.read(info)))
+            out.append(
+                (info.filename, info.compress_type, data[start : start + info.compress_size], archive.read(info))
+            )
     return out
 
 
@@ -74,35 +76,35 @@ def damaged():
     """(name, archive bytes, entry read, the error kind expected) of the damaged archives (`entry` None: `entries`
     itself fails)."""
     jar = JAR.read_bytes()
-    cls = "fixture/Hello.class"
-    c = _central(jar, cls)
-    lo = struct.unpack_from("<I", jar, c + 42)[0]
-    eocd = _eocd(jar)
+    class_name = "fixture/Hello.class"
+    central = _central(jar, class_name)
+    local_offset = struct.unpack_from("<I", jar, central + 42)[0]
+    end_record = _end_record(jar)
     zip_ = _zip()
-    b_central = _central(zip_, "b.txt")
+    deflated_central = _central(zip_, "b.txt")
     return [
-        ("crc", _patched(jar, c + 16, b"\x01\x02\x03\x04"), cls, "crc"),
-        ("method", _patched(jar, c + 10, struct.pack("<H", 9)), cls, "method"),
-        ("encrypted", _patched(jar, c + 8, struct.pack("<H", 1)), cls, "encrypted"),
-        ("size", _patched(jar, c + 24, struct.pack("<I", 1000)), cls, "size"),
-        ("truncated", _patched(jar, c + 42, struct.pack("<I", len(jar) - 4)), cls, "truncated"),
-        ("signature", _patched(jar, lo, b"PK\x03\x05"), cls, "signature"),
-        ("inflate", _patched(jar, _local_data(jar, cls), b"\x07"), cls, "inflate"),
-        ("zip64", _patched(jar, eocd + 8, b"\xff\xff\xff\xff"), None, "zip64"),
-        ("split", _patched(jar, eocd + 4, struct.pack("<H", 1)), None, "split"),
+        ("crc", _patched(jar, central + 16, b"\x01\x02\x03\x04"), class_name, "crc"),
+        ("method", _patched(jar, central + 10, struct.pack("<H", 9)), class_name, "method"),
+        ("encrypted", _patched(jar, central + 8, struct.pack("<H", 1)), class_name, "encrypted"),
+        ("size", _patched(jar, central + 24, struct.pack("<I", 1000)), class_name, "size"),
+        ("truncated", _patched(jar, central + 42, struct.pack("<I", len(jar) - 4)), class_name, "truncated"),
+        ("signature", _patched(jar, local_offset, b"PK\x03\x05"), class_name, "signature"),
+        ("inflate", _patched(jar, _local_data(jar, class_name), b"\x07"), class_name, "inflate"),
+        ("zip64", _patched(jar, end_record + 8, b"\xff\xff\xff\xff"), None, "zip64"),
+        ("split", _patched(jar, end_record + 4, struct.pack("<H", 1)), None, "split"),
         ("no_end_record", jar[:-10], None, "no_end_record"),
-        ("name_twice", _patched(zip_, b_central + 46, b"a.txt"), None, "name"),
-        ("name_bytes", _patched(zip_, b_central + 46, b"\xff"), None, "name"),
+        ("name_twice", _patched(zip_, deflated_central + 46, b"a.txt"), None, "name"),
+        ("name_bytes", _patched(zip_, deflated_central + 46, b"\xff"), None, "name"),
     ]
 
 
 def module(builder):
-    zr = lambda *fs: builder.field(builder.use("zr"), *fs)  # noqa: E731
+    zip_reader = lambda *fields: builder.field(builder.use("zr"), *fields)  # noqa: E731
     checks = []
     for name, data in archives():
-        stmts = [
+        statements = [
             builder.let("__z", hex_bytes(builder, data)),
-            builder.let("__entries", builder.call(zr("entries"), builder.use("__z"))),
+            builder.let("__entries", builder.call(zip_reader("entries"), builder.use("__z"))),
             builder.let("__names", builder.list_new(builder.module_builder.types_string())),
             builder.foreach(
                 builder.use("__entries"),
@@ -112,7 +114,7 @@ def module(builder):
             log(builder, builder.string(name + ": "), builder.join(builder.use("__names"), " ")),
         ]
         for entry_name, method, raw, decoded in entries_of(data):
-            stmts.append(
+            statements.append(
                 builder.sequence(
                     builder.let(
                         "__entry", builder.call_method(builder.use("__entries"), "get", builder.string(entry_name))
@@ -128,23 +130,27 @@ def module(builder):
                         builder.string(" bytes, stored "),
                         same_bytes(
                             builder,
-                            builder.call(zr("entry_raw"), builder.tuple(builder.use("__z"), builder.use("__entry"))),
+                            builder.call(
+                                zip_reader("entry_raw"), builder.tuple(builder.use("__z"), builder.use("__entry"))
+                            ),
                             hex_bytes(builder, raw),
                         ),
                         builder.string(", decoded "),
                         same_bytes(
                             builder,
-                            builder.call(zr("entry_bytes"), builder.tuple(builder.use("__z"), builder.use("__entry"))),
+                            builder.call(
+                                zip_reader("entry_bytes"), builder.tuple(builder.use("__z"), builder.use("__entry"))
+                            ),
                             hex_bytes(builder, decoded),
                         ),
                     ),
                 )
             )
-        checks.append(builder.sequence(*stmts))
+        checks.append(builder.sequence(*statements))
     for name, data, entry, kind in damaged():
         read = [
             builder.let("__z", hex_bytes(builder, data)),
-            builder.let("__entries", builder.call(zr("entries"), builder.use("__z"))),
+            builder.let("__entries", builder.call(zip_reader("entries"), builder.use("__z"))),
         ]
         if entry is None:
             read.append(log(builder, builder.string(name + ": read")))
@@ -153,7 +159,7 @@ def module(builder):
                 builder.let(
                     "__data",
                     builder.call(
-                        zr("entry_bytes"),
+                        zip_reader("entry_bytes"),
                         builder.tuple(
                             builder.use("__z"),
                             builder.call_method(builder.use("__entries"), "get", builder.string(entry)),
@@ -174,7 +180,7 @@ def module(builder):
                 builder.sequence(*read),
                 (
                     "__err",
-                    zr("error", "type"),
+                    zip_reader("error", "type"),
                     log(
                         builder,
                         builder.string(name + ": "),
@@ -196,10 +202,10 @@ def module(builder):
             builder.sequence(*checks),
             (
                 "__err",
-                zr("error", "type"),
+                zip_reader("error", "type"),
                 builder.module_builder.panic(
                     builder.concatenate(
-                        builder.string("zip error: "), builder.call(zr("error", "text"), builder.use("__error"))
+                        builder.string("zip error: "), builder.call(zip_reader("error", "text"), builder.use("__error"))
                     )
                 ),
             ),

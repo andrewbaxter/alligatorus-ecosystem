@@ -138,7 +138,7 @@ class Mirror:
         self.statements = []
         self.scopes = []
         # the schema the nodes are made in: `<name>_s`, or `<name>_<suffix>_s` during a suffixed build of `run_multi`
-        self.schema_var = f"{name}_s"
+        self.schema_binding = f"{name}_s"
 
     # --- bindings ---
 
@@ -214,7 +214,9 @@ class Mirror:
         return self
 
     def _bind_schema(self):
-        self.statements.append(self.builder.let(self.schema_var, self.inarybay_call("schema", self.builder.tuple())))
+        self.statements.append(
+            self.builder.let(self.schema_binding, self.inarybay_call("schema", self.builder.tuple()))
+        )
 
     def _emit_model(self):
         builder = self.builder
@@ -290,7 +292,7 @@ class Mirror:
             self.inarybay_call(
                 "scope",
                 builder.record(
-                    entry("schema", builder.use(self.schema_var)),
+                    entry("schema", builder.use(self.schema_binding)),
                     entry("id", builder.string(id_)),
                     entry("prefix", builder.string(prefix)),
                     entry("read", builder.boolean(read)),
@@ -308,7 +310,7 @@ class Mirror:
             "procedure",
             self.inarybay_call(
                 "procedure",
-                builder.record(entry("schema", builder.use(self.schema_var)), entry("id", builder.string(id_))),
+                builder.record(entry("schema", builder.use(self.schema_binding)), entry("id", builder.string(id_))),
             ),
         )
         return Scope(self, binding, procedure=True)
@@ -348,27 +350,29 @@ class Mirror:
 
     # --- fixed-width ints in the schema's byte order ---
 
-    def _int_port(self, scope, id_, byte_count, signed):
+    def _integer_port(self, scope, id_, byte_count, signed):
         if self.big is None:
             raise ValueError(f"{self.name}: no byte order")
-        i = scope.int(id_, "big" if self.big else "little", signed)
-        self.connect(scope.serial().fixed_range(f"{id_}_bytes", byte_count).port(), i.input())
-        return i.output()
+        integer_node = scope.int(id_, "big" if self.big else "little", signed)
+        self.connect(scope.serial().fixed_range(f"{id_}_bytes", byte_count).port(), integer_node.input())
+        return integer_node.output()
 
     def uint(self, scope, id_, byte_count):
         """An unsigned int of the next `nbytes` bytes (the range node `<id_>_bytes`): its output port."""
-        return self._int_port(scope, id_, byte_count, False)
+        return self._integer_port(scope, id_, byte_count, False)
 
     def sint(self, scope, id_, byte_count):
         """A signed int of the next `nbytes` bytes: its output port."""
-        return self._int_port(scope, id_, byte_count, True)
+        return self._integer_port(scope, id_, byte_count, True)
 
-    def int_fields(self, scope, obj, specs, prefix):
+    def int_fields(self, scope, object_node, specs, prefix):
         """Int fields of `obj` read in order: (name, bytes) unsigned or (name, bytes, True) signed; node ids are
         `<prefix>_<name>` (unique among the scopes sharing values: an enum's variants)."""
         for spec in specs:
             name, byte_count = spec[0], spec[1]
-            self.connect(self._int_port(scope, f"{prefix}_{name}", byte_count, len(spec) > 2), obj.field(name))
+            self.connect(
+                self._integer_port(scope, f"{prefix}_{name}", byte_count, len(spec) > 2), object_node.field(name)
+            )
 
 
 def _port_field(mirror, binding, field):
@@ -1196,10 +1200,10 @@ def run_multi(mirror, builds):
     for suffix, build in builds:
         mirror.reset(True)
         if suffix is not None:
-            mirror.schema_var = f"{mirror.name}_{suffix}_s"
+            mirror.schema_binding = f"{mirror.name}_{suffix}_s"
             mirror._bind_schema()
         build(mirror)
-        mirror.schema_var = f"{mirror.name}_s"
+        mirror.schema_binding = f"{mirror.name}_s"
         out[suffix] = mirror.statements
         scopes += mirror.scopes
     mirror.scopes = scopes

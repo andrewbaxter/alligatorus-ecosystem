@@ -11,12 +11,14 @@ op value the `js.impl_new` constructor)."""
 from . import kit_objects
 
 
-def _j(builder, name):
+def _js(builder, name):
     return builder.field(builder.use("js"), name)
 
 
 def _call(builder, function, **fields):
-    return builder.call(_j(builder, function), builder.record(*[builder.entry(k, v) for k, v in fields.items()]))
+    return builder.call(
+        _js(builder, function), builder.record(*[builder.entry(key, value) for key, value in fields.items()])
+    )
 
 
 def _function_type(builder, parameters, return_type):
@@ -61,8 +63,8 @@ def _finish(builder, statements):
 SPEC = kit_objects.Spec(
     module_file="js_es2020.atz",
     binding="js",
-    exit_arg="number",
-    none_payload=lambda builder: _j(builder, "undefined"),
+    exit_argument="number",
+    none_payload=lambda builder: _js(builder, "undefined"),
     exit=lambda builder: [
         builder.let(
             "exit",
@@ -70,19 +72,19 @@ SPEC = kit_objects.Spec(
                 builder,
                 "global_function",
                 name=builder.string("process.exit"),
-                ty=_function_type(builder, [_j(builder, "number")], _j(builder, "void")),
+                ty=_function_type(builder, [_js(builder, "number")], _js(builder, "void")),
             ),
         )
     ],
     struct_declare=lambda builder, key: _call(builder, "record_declare", name=builder.string(key)),
-    struct_impl=lambda builder, key, fields: [
+    struct_implementation=lambda builder, key, fields: [
         _call(builder, "record_implementation", rec=builder.use("declaration_type_" + key), fields=fields)
     ],
     # a js.tagged union, a variant without a payload taking `undefined` (so its constructor takes `()`)
     union=lambda builder, key, variants: [
         builder.let(
             "declaration_type_" + key,
-            builder.call(_j(builder, "tagged"), kit_objects.keys.record_of(builder, variants)),
+            builder.call(_js(builder, "tagged"), kit_objects.keys.record_of(builder, variants)),
         )
     ],
     variant=lambda builder, key, name: _call(
@@ -92,50 +94,54 @@ SPEC = kit_objects.Spec(
         key=kit_objects.keys.key_expression(builder, name),
     ),
     # a js.object with the methods (of no arguments)
-    iface=lambda builder, key, methods: [
+    interface=lambda builder, key, methods: [
         builder.let("declaration_type_" + key, _call(builder, "object", name=builder.string(key))),
         _call(
             builder,
             "members",
             object=builder.use("declaration_type_" + key),
             fields=builder.record(),
-            methods=builder.record(*[builder.entry(variant, t_) for variant, t_ in methods]),
+            methods=builder.record(*[builder.entry(name, type_) for name, type_ in methods]),
         ),
     ],
-    method_ref=lambda builder, key, name: _call(
+    method_reference=lambda builder, key, name: _call(
         builder, "method_reference", object=builder.use("declaration_type_" + key), name=builder.string(name)
     ),
-    impl=lambda builder, key, iface_key, inner, implementations: [
+    implementation=lambda builder, key, interface_key, inner, implementations: [
         builder.let(
             "declaration_type_" + key,
             _call(
                 builder,
                 "implementation",
                 name=builder.string(key),
-                object=builder.use("declaration_type_" + iface_key),
+                object=builder.use("declaration_type_" + interface_key),
                 inner=inner,
                 methods=builder.record(
                     *[
                         builder.entry(
-                            variant,
-                            builder.record(builder.entry("parameters", builder.tuple()), builder.entry("body", b)),
+                            name,
+                            builder.record(builder.entry("parameters", builder.tuple()), builder.entry("body", body_)),
                         )
-                        for variant, b in implementations
+                        for name, body_ in implementations
                     ]
                 ),
             ),
         )
     ],
-    impl_new=lambda builder, key: _call(builder, "implementation_new", ty=builder.use("declaration_type_" + key)),
-    fn_declare=lambda builder, key, names, fn_t: _call(
+    implementation_new=lambda builder, key: _call(
+        builder, "implementation_new", ty=builder.use("declaration_type_" + key)
+    ),
+    function_declare=lambda builder, key, names, function_type: _call(
         builder,
         "function_declare",
         name=builder.string(key),
-        parameters=builder.tuple(*[builder.string(variant) for variant in names]),
-        ty=fn_t,
+        parameters=builder.tuple(*[builder.string(name) for name in names]),
+        ty=function_type,
     ),
-    fn_impl=lambda builder, dep, body: _call(builder, "function_implementation", dep=dep, body=body),
-    fn_t=_function_type,
+    function_implementation=lambda builder, dependency, body: _call(
+        builder, "function_implementation", dep=dependency, body=body
+    ),
+    function_type=_function_type,
     finish=_finish,
 )
 

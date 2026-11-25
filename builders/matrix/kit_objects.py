@@ -22,20 +22,20 @@ Spec = namedtuple(
     [
         "module_file",
         "binding",
-        "exit_arg",
+        "exit_argument",
         "none_payload",
         "exit",
         "struct_declare",
-        "struct_impl",
+        "struct_implementation",
         "union",
         "variant",
-        "iface",
-        "method_ref",
-        "impl",
-        "impl_new",
-        "fn_declare",
-        "fn_impl",
-        "fn_t",
+        "interface",
+        "method_reference",
+        "implementation",
+        "implementation_new",
+        "function_declare",
+        "function_implementation",
+        "function_type",
         "finish",
     ],
 )
@@ -75,7 +75,7 @@ class Body:
     def fail(self, index, message):
         return self.builder.call(
             self._lowered("exit"),
-            self.builder.module_builder.as_(self.builder.number(index), self.type_(self.spec.exit_arg)),
+            self.builder.module_builder.as_(self.builder.number(index), self.type_(self.spec.exit_argument)),
         )
 
 
@@ -96,68 +96,97 @@ class TopBody:
         return self.builder.use("decl_t_" + key)
 
 
-def _decl(builder, out, decl, tb, spec):
+def _declaration(builder, out, declaration, top_body, spec):
     """Binds `decl_t_<key>` to the declaration's type and `decl_<key>` to its op value (a struct's type is bound
     already: declared first)."""
-    key = decl.key
-    if decl.kind == "struct":
+    key = declaration.key
+    if declaration.kind == "struct":
         out.extend(
-            spec.struct_impl(builder, key, keys.record_of(builder, [(name, ty(tb)) for name, ty in decl.members]))
+            spec.struct_implementation(
+                builder,
+                key,
+                keys.record_of(builder, [(name, type_in(top_body)) for name, type_in in declaration.members]),
+            )
         )
         out.append(builder.let("decl_" + key, builder.use("decl_t_" + key)))
-    elif decl.kind in ("union", "option"):
-        members = list(decl.members) + ([("none", None)] if decl.kind == "option" else [])
-        variants = [(name, spec.none_payload(builder) if ty is None else ty(tb)) for name, ty in members]
+    elif declaration.kind in ("union", "option"):
+        members = list(declaration.members) + ([("none", None)] if declaration.kind == "option" else [])
+        variants = [
+            (name, spec.none_payload(builder) if type_in is None else type_in(top_body)) for name, type_in in members
+        ]
         out.extend(spec.union(builder, key, variants))
-        ctors = [(n, spec.variant(builder, key, n)) for n, _ in variants]
+        constructors = [(name, spec.variant(builder, key, name)) for name, _ in variants]
         out.append(
-            builder.let("decl_" + key, keys.record_of(builder, [("type", builder.use("decl_t_" + key)), *ctors]))
+            builder.let("decl_" + key, keys.record_of(builder, [("type", builder.use("decl_t_" + key)), *constructors]))
         )
-    elif decl.kind == "interface":
-        out.extend(spec.iface(builder, key, [(name, spec.fn_t(builder, [], ty(tb))) for name, ty in decl.members]))
+    elif declaration.kind == "interface":
+        out.extend(
+            spec.interface(
+                builder,
+                key,
+                [(name, spec.function_type(builder, [], type_in(top_body))) for name, type_in in declaration.members],
+            )
+        )
         out.append(
             builder.let(
                 "decl_" + key,
-                builder.record(*[builder.entry(name, spec.method_ref(builder, key, name)) for name, _ in decl.members]),
+                builder.record(
+                    *[builder.entry(name, spec.method_reference(builder, key, name)) for name, _ in declaration.members]
+                ),
             )
         )
-    elif decl.kind == "implementation":
-        impls = [
+    elif declaration.kind == "implementation":
+        implementations = [
             (name, builder.stage(builder.sequence(builder.return_(call(Body(builder, spec))))))
-            for name, call in decl.members
+            for name, call in declaration.members
         ]
-        out.extend(spec.impl(builder, key, decl.interface, decl.inner(tb), impls))
-        out.append(builder.let("decl_" + key, builder.record(builder.entry("new", spec.impl_new(builder, key)))))
+        out.extend(
+            spec.implementation(builder, key, declaration.interface, declaration.inner(top_body), implementations)
+        )
+        out.append(
+            builder.let("decl_" + key, builder.record(builder.entry("new", spec.implementation_new(builder, key))))
+        )
     else:
-        raise AssertionError(decl.kind)
+        raise AssertionError(declaration.kind)
 
 
-def program(builder, matrix_file, decls, fns, stmts, spec):
+def program(builder, matrix_file, declarations, functions, statements, spec):
     top = []
     top.append(builder.let("matrix", builder.import_local("matrix", matrix_file)))
     top.append(builder.let(spec.binding, builder.import_local(spec.binding, spec.module_file)))
     top.append(builder.let("m", builder.call(builder.field(builder.use(spec.binding), "new"), builder.tuple())))
     top.extend(spec.exit(builder))
-    tb = TopBody(builder, spec)
+    top_body = TopBody(builder, spec)
     # Every struct is declared before any declaration is made, so any can name it.
-    for decl in decls:
-        if decl.kind == "struct":
-            top.append(builder.let("decl_t_" + decl.key, spec.struct_declare(builder, decl.key)))
-    for decl in decls:
-        _decl(builder, top, decl, tb, spec)
+    for declaration in declarations:
+        if declaration.kind == "struct":
+            top.append(builder.let("decl_t_" + declaration.key, spec.struct_declare(builder, declaration.key)))
+    for declaration in declarations:
+        _declaration(builder, top, declaration, top_body, spec)
     # Every function is declared before any body is given, so bodies can call each other and themselves.
-    for fn in fns:
-        params = [ty(tb) for _, ty in fn.parameters]
-        ret = tb.type_("void") if fn.return_type is None else fn.return_type(tb)
+    for function in functions:
+        parameters = [type_in(top_body) for _, type_in in function.parameters]
+        return_type = top_body.type_("void") if function.return_type is None else function.return_type(top_body)
         top.append(
             builder.let(
-                "fn_" + fn.key,
-                spec.fn_declare(builder, fn.key, [name for name, _ in fn.parameters], spec.fn_t(builder, params, ret)),
+                "fn_" + function.key,
+                spec.function_declare(
+                    builder,
+                    function.key,
+                    [name for name, _ in function.parameters],
+                    spec.function_type(builder, parameters, return_type),
+                ),
             )
         )
-    for fn in fns:
+    for function in functions:
         body = Body(builder, spec)
-        staged = builder.stage(builder.sequence(builder.return_(fn.call(body))) if fn.valued else fn.call(body))
-        top.append(builder.let("fn_" + fn.key, spec.fn_impl(builder, builder.use("fn_" + fn.key), staged)))
-    top.extend(spec.finish(builder, stmts(Body(builder, spec))))
+        staged = builder.stage(
+            builder.sequence(builder.return_(function.call(body))) if function.valued else function.call(body)
+        )
+        top.append(
+            builder.let(
+                "fn_" + function.key, spec.function_implementation(builder, builder.use("fn_" + function.key), staged)
+            )
+        )
+    top.extend(spec.finish(builder, statements(Body(builder, spec))))
     return top

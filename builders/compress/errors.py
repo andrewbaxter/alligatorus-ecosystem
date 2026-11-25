@@ -7,36 +7,38 @@ byte the reader had reached. `declare` makes the types, `throw` an expression th
 from ..source_builder import entry
 
 
-def declare(builder, L, top, kinds):
+def declare(builder, library, top, kinds):
     """`kinds`: kind name -> list of (field name, type expression) of its payload."""
-    L.record(top, "err")
-    L.union(top, "error_kind")
+    library.record(top, "err")
+    library.union(top, "error_kind")
     for kind, fields in kinds.items():
-        L.record(top, "ek_" + kind)
-        L.implement(top, "ek_" + kind, *[entry(name, type_) for name, type_ in fields])
-        L.variant(top, "error_kind", kind, "ek_" + kind)
-    L.implement(top, "err", entry("kind", L.union_type("error_kind")), entry("offset", L.int_type()))
+        library.record(top, "ek_" + kind)
+        library.implement(top, "ek_" + kind, *[entry(name, type_) for name, type_ in fields])
+        library.variant(top, "error_kind", kind, "ek_" + kind)
+    library.implement(top, "err", entry("kind", library.union_type("error_kind")), entry("offset", library.int_type()))
 
 
-def kind(builder, L, name, **fields):
+def kind(builder, library, name, **fields):
     """The kind value `name` with its payload `fields`."""
-    return L.union_value("error_kind", name, L.make("ek_" + name, *[entry(k, v) for k, v in fields.items()]))
-
-
-def throw(builder, L, name, offset, **fields):
-    """Throws the error `name` (with its payload `fields`) at the input offset `offset`."""
-    return builder.module_builder.throw_(
-        L.make("err", entry("kind", kind(builder, L, name, **fields)), entry("offset", offset))
+    return library.union_value(
+        "error_kind", name, library.make("ek_" + name, *[entry(name, value) for name, value in fields.items()])
     )
 
 
-def functions(builder, L, top, texts):
+def throw(builder, library, name, offset, **fields):
+    """Throws the error `name` (with its payload `fields`) at the input offset `offset`."""
+    return builder.module_builder.throw_(
+        library.make("err", entry("kind", kind(builder, library, name, **fields)), entry("offset", offset))
+    )
+
+
+def functions(builder, library, top, texts):
     """`texts`: kind name -> the parts of its description, reading the payload as `__k`."""
-    L.define_function(
+    library.define_function(
         top,
         "kind_name",
-        L.union_type("error_kind"),
-        L.string_type(),
+        library.union_type("error_kind"),
+        library.string_type(),
         builder.sequence(
             builder.return_(
                 builder.match_of(
@@ -45,11 +47,11 @@ def functions(builder, L, top, texts):
             )
         ),
     )
-    L.define_function(
+    library.define_function(
         top,
         "error_text",
-        L.record_type("err"),
-        L.string_type(),
+        library.record_type("err"),
+        library.string_type(),
         builder.sequence(
             builder.let(
                 "__t",
@@ -71,10 +73,10 @@ def functions(builder, L, top, texts):
     )
 
 
-def export(builder, L):
+def export(builder, library):
     return builder.record(
-        entry("type", L.record_type("err")),
-        entry("kind_type", L.union_type("error_kind")),
+        entry("type", library.record_type("err")),
+        entry("kind_type", library.union_type("error_kind")),
         entry("kind_name", builder.use("kind_name")),
         entry("text", builder.use("error_text")),
     )

@@ -7,33 +7,36 @@ from ..model.inarybay_shorthands import Library
 from ..target_builder import integer_constant, set_function
 
 FILE = "crc32.atz"
-QUAL = "crc32"
+QUALIFIER = "crc32"
 
 
 def module(builder):
     top = [builder.let("d", builder.define()), builder.option_type_let()]
-    L = Library(builder, QUAL, "crc32")
-    long_t, int_t = L.long_type(), L.int_type()
-    ui = builder.module_builder.builtin("types", "uint")
-    n = lambda x: integer_constant(builder, x, L.long_type)  # noqa: E731
-    top.append(builder.let("crc_table", builder.list_new(long_t)))
+    library = Library(builder, QUALIFIER, "crc32")
+    long_type, int_type = library.long_type(), library.int_type()
+    uint_type = builder.module_builder.builtin("types", "uint")
+    long_constant = lambda x: integer_constant(builder, x, library.long_type)  # noqa: E731
+    top.append(builder.let("crc_table", builder.list_new(long_type)))
     top.append(
-        L.for_range(
+        library.for_range(
             "__ct",
             "__i",
             builder.int_of(256),
-            builder.let("__c", builder.call_method(builder.use("__i"), "wrap", long_t)),
-            L.for_range(
+            builder.let("__c", builder.call_method(builder.use("__i"), "wrap", long_type)),
+            library.for_range(
                 "__cb",
                 "__k",
                 builder.int_of(8),
                 builder.module_builder.set(
                     builder.use("__c"),
                     builder.if_else(
-                        builder.equal(builder.module_builder.operator_and(builder.use("__c"), n(1)), n(0)),
-                        builder.module_builder.operator_ushr(builder.use("__c"), n(1)),
+                        builder.equal(
+                            builder.module_builder.operator_and(builder.use("__c"), long_constant(1)), long_constant(0)
+                        ),
+                        builder.module_builder.operator_ushr(builder.use("__c"), long_constant(1)),
                         builder.module_builder.operator_xor(
-                            builder.module_builder.operator_ushr(builder.use("__c"), n(1)), n(0xEDB88320)
+                            builder.module_builder.operator_ushr(builder.use("__c"), long_constant(1)),
+                            long_constant(0xEDB88320),
                         ),
                     ),
                 ),
@@ -44,38 +47,42 @@ def module(builder):
     set_function(
         builder,
         top,
-        QUAL,
+        QUALIFIER,
         "crc32",
-        L.ubytes_type(),
-        ui,
+        library.ubytes_type(),
+        uint_type,
         builder.sequence(
-            builder.let("__c", n(0xFFFFFFFF)),
+            builder.let("__c", long_constant(0xFFFFFFFF)),
             builder.foreach(
                 builder.use("arg"),
                 "__b",
                 builder.module_builder.set(
                     builder.use("__c"),
                     builder.module_builder.operator_xor(
-                        builder.module_builder.operator_ushr(builder.use("__c"), n(8)),
+                        builder.module_builder.operator_ushr(builder.use("__c"), long_constant(8)),
                         builder.call_method(
                             builder.lower(builder.use("crc_table")),
                             "get",
                             builder.call_method(
                                 builder.module_builder.operator_and(
                                     builder.module_builder.operator_xor(
-                                        builder.use("__c"), builder.call_method(builder.use("__b"), "wrap", long_t)
+                                        builder.use("__c"), builder.call_method(builder.use("__b"), "wrap", long_type)
                                     ),
-                                    n(0xFF),
+                                    long_constant(0xFF),
                                 ),
                                 "wrap",
-                                int_t,
+                                int_type,
                             ),
                         ),
                     ),
                 ),
             ),
             builder.return_(
-                builder.call_method(builder.module_builder.operator_xor(builder.use("__c"), n(0xFFFFFFFF)), "wrap", ui)
+                builder.call_method(
+                    builder.module_builder.operator_xor(builder.use("__c"), long_constant(0xFFFFFFFF)),
+                    "wrap",
+                    uint_type,
+                )
             ),
         ),
     )

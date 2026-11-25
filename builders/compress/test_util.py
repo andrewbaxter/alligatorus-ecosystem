@@ -11,19 +11,19 @@ class Bits:
     def __init__(self):
         self.bits = []
 
-    def put(self, value, n):
-        for i in range(n):
+    def put(self, value, count):
+        for i in range(count):
             self.bits.append((value >> i) & 1)
 
-    def huff(self, code, n):
-        for i in reversed(range(n)):
+    def huffman(self, code, count):
+        for i in reversed(range(count)):
             self.bits.append((code >> i) & 1)
 
     def bytes(self):
         out = bytearray()
         for i in range(0, len(self.bits), 8):
             chunk = self.bits[i : i + 8]
-            out.append(sum(b << j for j, b in enumerate(chunk)))
+            out.append(sum(bit << j for j, bit in enumerate(chunk)))
         return bytes(out)
 
 
@@ -31,7 +31,7 @@ def hex_bytes(builder, data):
     """The bytes `data` (a Python bytes, embedded as its hex text) as a `list(ubyte)` built as the module
     compiles: each pair of hex digits (the UTF-8 bytes of the text) one byte."""
     ubyte = builder.module_builder.builtin("types", "ubyte")
-    int_t = builder.module_builder.types_int()
+    int_type = builder.module_builder.types_int()
     return builder.module_builder.labeled(
         "__hd",
         builder.sequence(
@@ -44,7 +44,7 @@ def hex_bytes(builder, data):
                 ),
                 "__c",
                 builder.sequence(
-                    builder.let("__n", builder.call_method(builder.use("__c"), "wrap", int_t)),
+                    builder.let("__n", builder.call_method(builder.use("__c"), "wrap", int_type)),
                     builder.let(
                         "__d",
                         builder.if_else(
@@ -79,21 +79,21 @@ def hex_bytes(builder, data):
     )
 
 
-def same_bytes(builder, a, b):
+def same_bytes(builder, left, right):
     """Whether the `list(ubyte)` values `a` and `b` hold the same bytes, as the text `same` or `differs`."""
-    bool_t = builder.module_builder.types_bool()
+    boolean_type = builder.module_builder.types_bool()
     return builder.module_builder.labeled(
         "__sb",
         builder.sequence(
-            builder.let("__a", a),
-            builder.let("__b", b),
-            builder.let("__ok", builder.module_builder.as_(builder.boolean(True), bool_t)),
+            builder.let("__a", left),
+            builder.let("__b", right),
+            builder.let("__ok", builder.module_builder.as_(builder.boolean(True), boolean_type)),
             builder.if_else(
                 builder.not_(
                     builder.equal(builder.field(builder.use("__a"), "len"), builder.field(builder.use("__b"), "len"))
                 ),
                 builder.module_builder.set(
-                    builder.use("__ok"), builder.module_builder.as_(builder.boolean(False), bool_t)
+                    builder.use("__ok"), builder.module_builder.as_(builder.boolean(False), boolean_type)
                 ),
                 builder.sequence(
                     builder.let("__i", builder.int_of(0)),
@@ -109,7 +109,8 @@ def same_bytes(builder, a, b):
                                     )
                                 ),
                                 builder.module_builder.set(
-                                    builder.use("__ok"), builder.module_builder.as_(builder.boolean(False), bool_t)
+                                    builder.use("__ok"),
+                                    builder.module_builder.as_(builder.boolean(False), boolean_type),
                                 ),
                             ),
                             builder.increment(builder.use("__i")),
