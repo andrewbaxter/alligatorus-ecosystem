@@ -3,7 +3,7 @@
 `entries(bytes)` -> map(str, entry) (`list(ubyte)` in; the map in central directory order) finds the end of central
 directory record from the end of the archive (scanning back over a comment of any length the record admits), reads
 the central directory and yields each entry by its name: `entry {name, method, flags, crc: uint, csize, usize,
-local_offset, extra_len, comment_len}` (the sizes and the offset of its local header as the directory states
+local_offset, extra_length, comment_length}` (the sizes and the offset of its local header as the directory states
 them). `entry_raw((bytes, entry))` -> bytes is an entry's data as stored in the archive (its local header's own
 name and extra lengths locate the data; a writer re-emits it with the entry's `method`, `crc`, `csize` and `usize`
 without inflating). `entry_bytes((bytes, entry))` -> bytes is its data decoded: method 0 as it is, method 8 through
@@ -23,31 +23,31 @@ from ..model.inarybay_shorthands import Library
 from ..target_builder import body, integer_constant, return_method
 
 FILE = "zip_read.atz"
-QUAL = "zip_read"
+QUALIFIER = "zip_read"
 
-EOCD_SIG = 0x06054B50
-ZIP64_LOCATOR_SIG = 0x07064B50
-CENTRAL_SIG = 0x02014B50
-LOCAL_SIG = 0x04034B50
-EOCD = 22
+END_RECORD_SIGNATURE = 0x06054B50
+ZIP64_LOCATOR_SIGNATURE = 0x07064B50
+CENTRAL_SIGNATURE = 0x02014B50
+LOCAL_SIGNATURE = 0x04034B50
+END_RECORD = 22
 CENTRAL_HEADER = 46
 LOCAL_HEADER = 30
-MAX_COMMENT = 0xFFFF
+MAXIMUM_COMMENT = 0xFFFF
 METHOD_STORED = 0
 METHOD_DEFLATE = 8
 FUNCTIONS = ["kind_name", "error_text", "u16", "u32", "size", "name_at", "entries", "entry_raw", "entry_bytes"]
-ENTRY_FIELDS = ["method", "flags", "csize", "usize", "local_offset", "extra_len", "comment_len"]
+ENTRY_FIELDS = ["method", "flags", "csize", "usize", "local_offset", "extra_length", "comment_length"]
 
 
 def module(builder):
     top = [
-        builder.let("inf", builder.import_local("inf", inflate.FILE)),
+        builder.let("inflate_module", builder.import_local("inflate_module", inflate.FILE)),
         builder.let("crc", builder.import_local("crc", crc32.FILE)),
         builder.let("definer", builder.define()),
         builder.option_type_let(),
     ]
-    L = Library(builder, QUAL, "zip_read")
-    ui = lambda: builder.module_builder.builtin("types", "uint")  # noqa: E731
+    library = Library(builder, QUALIFIER, "zip_read")
+    uint_type = lambda: builder.module_builder.builtin("types", "uint")  # noqa: E731
     kinds = {
         "truncated": [],
         "no_end_record": [],
@@ -55,47 +55,50 @@ def module(builder):
         "split": [],
         "signature": [],
         "encrypted": [],
-        "method": [("method", L.int_type())],
+        "method": [("method", library.int_type())],
         "size": [],
-        "crc": [("expected", ui()), ("found", ui())],
+        "crc": [("expected", uint_type()), ("found", uint_type())],
         "name": [],
-        "inflate": [("error", builder.field(builder.use("inf"), "error", "type"))],
+        "inflate": [("error", builder.field(builder.use("inflate_module"), "error", "type"))],
     }
-    errors.declare(builder, L, top, kinds)
-    L.record(top, "entry")
-    L.implement(
+    errors.declare(builder, library, top, kinds)
+    library.record(top, "entry")
+    library.implement(
         top,
         "entry",
-        entry("name", L.string_type()),
-        entry("crc", ui()),
-        *[entry(name, L.int_type()) for name in ENTRY_FIELDS],
+        entry("name", library.string_type()),
+        entry("crc", uint_type()),
+        *[entry(name, library.int_type()) for name in ENTRY_FIELDS],
     )
     for name in FUNCTIONS:
-        L.declare(top, name)
-    _functions(builder, L, top, ui)
+        library.declare(top, name)
+    _functions(builder, library, top, uint_type)
     top.append(builder.finish(builder.use("definer")))
     top.append(
         builder.return_(
             builder.record(
-                entry("entry_type", L.record_type("entry")),
+                entry("entry_type", library.record_type("entry")),
                 entry("entries", builder.use("entries")),
                 entry("entry_raw", builder.use("entry_raw")),
                 entry("entry_bytes", builder.use("entry_bytes")),
-                entry("error", errors.export(builder, L)),
+                entry("error", errors.export(builder, library)),
             )
         )
     )
     return top
 
 
-def _functions(builder, L, top, ui):
-    I = builder.int_of  # noqa: E741
-    o = builder.module_builder
-    int_t, long_t = L.int_type(), L.long_type()
-    bytes_t = L.ubytes_type()
-    a = L.argument_element
-    n = lambda x: integer_constant(builder, x, L.long_type)  # noqa: E731
-    k = builder.use("__k")
+def _functions(builder, library, top, uint_type):
+    integer = builder.int_of  # noqa: E741
+    module_builder = builder.module_builder
+    int_type, long_type = library.int_type(), library.long_type()
+    bytes_type = library.ubytes_type()
+    argument_element = library.argument_element
+
+    def long_constant(value):
+        return integer_constant(builder, value, library.long_type)
+
+    payload = builder.use("__payload")
     texts = {
         "truncated": [builder.string("the archive ends before a structure, or an offset points past its end")],
         "no_end_record": [builder.string("no end of central directory record")],
@@ -105,95 +108,128 @@ def _functions(builder, L, top, ui):
         "encrypted": [builder.string("an encrypted entry (not supported)")],
         "method": [
             builder.string("compression method "),
-            builder.to_string(builder.field(k, "method")),
+            builder.to_string(builder.field(payload, "method")),
             builder.string(" (not supported)"),
         ],
         "size": [builder.string("an entry's data is not the size the directory states, or a size beyond 2^31 - 1")],
         "crc": [
             builder.string("CRC-32 mismatch: the directory states "),
-            builder.to_string(builder.field(k, "expected")),
+            builder.to_string(builder.field(payload, "expected")),
             builder.string(", the data has "),
-            builder.to_string(builder.field(k, "found")),
+            builder.to_string(builder.field(payload, "found")),
         ],
         "name": [builder.string("an entry name that is not UTF-8, or one the directory holds twice")],
         "inflate": [
             builder.string("inflate: "),
-            builder.call(builder.lower(builder.field(builder.use("inf"), "error", "text")), builder.field(k, "error")),
+            builder.call(
+                builder.lower(builder.field(builder.use("inflate_module"), "error", "text")),
+                builder.field(payload, "error"),
+            ),
         ],
     }
-    errors.functions(builder, L, top, texts)
-    fail = lambda kind, offset, **fields: errors.throw(builder, L, kind, offset, **fields)  # noqa: E731
-    err_t = L.record_type("err")
-    byte = lambda bytes_, i: builder.call_method(L.get(bytes_, i), "wrap", int_t)  # noqa: E731
-    at = lambda bytes_, off, i: byte(bytes_, o.operator_add(off, I(i)))  # noqa: E731
+    errors.functions(builder, library, top, texts)
+    fail = lambda kind, offset, **fields: errors.throw(builder, library, kind, offset, **fields)  # noqa: E731
+    error_type = library.record_type("error")
+    byte = lambda bytes_, i: builder.call_method(library.get(bytes_, i), "wrap", int_type)  # noqa: E731
+    at = lambda bytes_, offset, i: byte(bytes_, module_builder.operator_add(offset, integer(i)))  # noqa: E731
     # u16((bytes, offset)), u32((bytes, offset)): little-endian fields (the latter a long: the fields are unsigned)
-    L.define_function(
+    library.define_function(
         top,
         "u16",
-        builder.tuple(bytes_t, int_t),
-        int_t,
+        builder.tuple(bytes_type, int_type),
+        int_type,
         builder.sequence(
-            builder.if_only(o.operator_gt(o.operator_add(a(1), I(2)), L.length(a(0))), fail("truncated", a(1))),
-            builder.return_(o.operator_or(at(a(0), a(1), 0), o.operator_shl(at(a(0), a(1), 1), I(8)))),
+            builder.if_only(
+                module_builder.operator_gt(
+                    module_builder.operator_add(argument_element(1), integer(2)), library.length(argument_element(0))
+                ),
+                fail("truncated", argument_element(1)),
+            ),
+            builder.return_(
+                module_builder.operator_or(
+                    at(argument_element(0), argument_element(1), 0),
+                    module_builder.operator_shl(at(argument_element(0), argument_element(1), 1), integer(8)),
+                )
+            ),
         ),
-        err_t,
+        error_type,
     )
-    L.define_function(
+    library.define_function(
         top,
         "u32",
-        builder.tuple(bytes_t, int_t),
-        long_t,
+        builder.tuple(bytes_type, int_type),
+        long_type,
         builder.sequence(
-            builder.if_only(o.operator_gt(o.operator_add(a(1), I(4)), L.length(a(0))), fail("truncated", a(1))),
-            builder.let("__v", n(0)),
+            builder.if_only(
+                module_builder.operator_gt(
+                    module_builder.operator_add(argument_element(1), integer(4)), library.length(argument_element(0))
+                ),
+                fail("truncated", argument_element(1)),
+            ),
+            builder.let("__value", long_constant(0)),
             *[
-                o.set(
-                    builder.use("__v"),
-                    o.operator_or(
-                        builder.use("__v"),
-                        o.operator_shl(builder.call_method(at(a(0), a(1), i), "wrap", long_t), n(8 * i)),
+                module_builder.set(
+                    builder.use("__value"),
+                    module_builder.operator_or(
+                        builder.use("__value"),
+                        module_builder.operator_shl(
+                            builder.call_method(at(argument_element(0), argument_element(1), i), "wrap", long_type),
+                            long_constant(8 * i),
+                        ),
                     ),
                 )
                 for i in range(4)
             ],
-            builder.return_(builder.use("__v")),
+            builder.return_(builder.use("__value")),
         ),
-        err_t,
+        error_type,
     )
-    u16 = lambda bytes_, off: L.call("u16", bytes_, off)  # noqa: E731
-    u32 = lambda bytes_, off: L.call("u32", bytes_, off)  # noqa: E731
+    u16 = lambda bytes_, offset: library.call("u16", bytes_, offset)  # noqa: E731
+    u32 = lambda bytes_, offset: library.call("u32", bytes_, offset)  # noqa: E731
     # size((value, offset)): a 32-bit size or offset field as an int: the ZIP64 sentinel and anything 2^31 or more
     # (which no list here holds) are errors
-    L.define_function(
+    library.define_function(
         top,
         "size",
-        builder.tuple(long_t, int_t),
-        int_t,
+        builder.tuple(long_type, int_type),
+        int_type,
         builder.sequence(
-            builder.if_only(builder.equal(a(0), n(0xFFFFFFFF)), fail("zip64", a(1))),
-            builder.if_only(o.operator_ge(a(0), n(2**31)), fail("size", a(1))),
-            builder.return_(builder.call_method(a(0), "wrap", int_t)),
+            builder.if_only(
+                builder.equal(argument_element(0), long_constant(0xFFFFFFFF)), fail("zip64", argument_element(1))
+            ),
+            builder.if_only(
+                module_builder.operator_ge(argument_element(0), long_constant(2**31)), fail("size", argument_element(1))
+            ),
+            builder.return_(builder.call_method(argument_element(0), "wrap", int_type)),
         ),
-        err_t,
+        error_type,
     )
-    size = lambda value, off: L.call("size", value, off)  # noqa: E731
+    size = lambda value, offset: library.call("size", value, offset)  # noqa: E731
     # name_at((bytes, offset, len)): the UTF-8 name of `len` bytes at `offset`
-    L.define_function(
+    library.define_function(
         top,
         "name_at",
-        builder.tuple(bytes_t, int_t, int_t),
-        L.string_type(),
+        builder.tuple(bytes_type, int_type, int_type),
+        library.string_type(),
         builder.sequence(
-            builder.if_only(o.operator_gt(o.operator_add(a(1), a(2)), L.length(a(0))), fail("truncated", a(1))),
-            builder.let("__raw", L.new_list(builder.module_builder.types_byte())),
-            L.for_range(
-                "__nm",
+            builder.if_only(
+                module_builder.operator_gt(
+                    module_builder.operator_add(argument_element(1), argument_element(2)),
+                    library.length(argument_element(0)),
+                ),
+                fail("truncated", argument_element(1)),
+            ),
+            builder.let("__raw", library.new_list(builder.module_builder.types_byte())),
+            library.for_range(
+                "__name_bytes",
                 "__i",
-                a(2),
+                argument_element(2),
                 builder.push(
                     builder.use("__raw"),
                     builder.call_method(
-                        L.get(a(0), o.operator_add(a(1), builder.use("__i"))),
+                        library.get(
+                            argument_element(0), module_builder.operator_add(argument_element(1), builder.use("__i"))
+                        ),
                         "wrap",
                         builder.module_builder.types_byte(),
                     ),
@@ -202,223 +238,321 @@ def _functions(builder, L, top, ui):
             builder.return_(
                 builder.match_of(
                     builder.call(builder.eval_builtin("str_from_utf8"), builder.use("__raw")),
-                    "__s",
+                    "__string",
                     None,
-                    entry("some", builder.use("__s")),
-                    entry("none", fail("name", a(1))),
+                    entry("some", builder.use("__string")),
+                    entry("none", fail("name", argument_element(1))),
                 )
             ),
         ),
-        err_t,
+        error_type,
     )
     # entries(bytes): the end record (scanning back over a comment), then the central directory
-    z = builder.use("arg")
-    eocd = builder.use("__eocd")
-    L.define_function(
+    archive = builder.use("arg")
+    end_record = builder.use("__end_record")
+    library.define_function(
         top,
         "entries",
-        bytes_t,
-        builder.map_type(L.string_type(), L.record_type("entry")),
+        bytes_type,
+        builder.map_type(library.string_type(), library.record_type("entry")),
         body(
             builder,
-            builder.let("__len", L.length(z)),
-            builder.if_only(o.operator_lt(builder.use("__len"), I(EOCD)), fail("no_end_record", I(0))),
-            builder.let("__eocd", I(-1)),
-            builder.let("__i", o.operator_sub(builder.use("__len"), I(EOCD))),
-            builder.let("__low", o.operator_sub(builder.use("__i"), I(MAX_COMMENT))),
-            builder.if_only(o.operator_lt(builder.use("__low"), I(0)), o.set(builder.use("__low"), I(0))),
-            L.while_(
+            builder.let("__length", library.length(archive)),
+            builder.if_only(
+                module_builder.operator_lt(builder.use("__length"), integer(END_RECORD)),
+                fail("no_end_record", integer(0)),
+            ),
+            builder.let("__end_record", integer(-1)),
+            builder.let("__i", module_builder.operator_sub(builder.use("__length"), integer(END_RECORD))),
+            builder.let("__low", module_builder.operator_sub(builder.use("__i"), integer(MAXIMUM_COMMENT))),
+            builder.if_only(
+                module_builder.operator_lt(builder.use("__low"), integer(0)),
+                module_builder.set(builder.use("__low"), integer(0)),
+            ),
+            library.while_(
                 "__scan",
-                L.and_(o.operator_lt(eocd, I(0)), o.operator_ge(builder.use("__i"), builder.use("__low"))),
+                library.and_(
+                    module_builder.operator_lt(end_record, integer(0)),
+                    module_builder.operator_ge(builder.use("__i"), builder.use("__low")),
+                ),
                 builder.if_only(
-                    L.and_(
-                        builder.equal(u32(z, builder.use("__i")), n(EOCD_SIG)),
+                    library.and_(
+                        builder.equal(u32(archive, builder.use("__i")), long_constant(END_RECORD_SIGNATURE)),
                         builder.equal(
-                            u16(z, o.operator_add(builder.use("__i"), I(20))),
-                            o.operator_sub(o.operator_sub(builder.use("__len"), builder.use("__i")), I(EOCD)),
+                            u16(archive, module_builder.operator_add(builder.use("__i"), integer(20))),
+                            module_builder.operator_sub(
+                                module_builder.operator_sub(builder.use("__length"), builder.use("__i")),
+                                integer(END_RECORD),
+                            ),
                         ),
                     ),
-                    o.set(eocd, builder.use("__i")),
+                    module_builder.set(end_record, builder.use("__i")),
                 ),
-                o.set(builder.use("__i"), o.operator_sub(builder.use("__i"), I(1))),
+                module_builder.set(builder.use("__i"), module_builder.operator_sub(builder.use("__i"), integer(1))),
             ),
-            builder.if_only(o.operator_lt(eocd, I(0)), fail("no_end_record", I(0))),
+            builder.if_only(module_builder.operator_lt(end_record, integer(0)), fail("no_end_record", integer(0))),
             builder.if_only(
-                L.and_(
-                    o.operator_ge(eocd, I(20)), builder.equal(u32(z, o.operator_sub(eocd, I(20))), n(ZIP64_LOCATOR_SIG))
+                library.and_(
+                    module_builder.operator_ge(end_record, integer(20)),
+                    builder.equal(
+                        u32(archive, module_builder.operator_sub(end_record, integer(20))),
+                        long_constant(ZIP64_LOCATOR_SIGNATURE),
+                    ),
                 ),
-                fail("zip64", o.operator_sub(eocd, I(20))),
+                fail("zip64", module_builder.operator_sub(end_record, integer(20))),
             ),
             builder.if_only(
-                L.or_(
-                    builder.not_(builder.equal(u16(z, o.operator_add(eocd, I(4))), I(0))),
-                    builder.not_(builder.equal(u16(z, o.operator_add(eocd, I(6))), I(0))),
+                library.or_(
+                    builder.not_(
+                        builder.equal(u16(archive, module_builder.operator_add(end_record, integer(4))), integer(0))
+                    ),
+                    builder.not_(
+                        builder.equal(u16(archive, module_builder.operator_add(end_record, integer(6))), integer(0))
+                    ),
                 ),
-                fail("split", eocd),
+                fail("split", end_record),
             ),
-            builder.let("__count", u16(z, o.operator_add(eocd, I(8)))),
+            builder.let("__count", u16(archive, module_builder.operator_add(end_record, integer(8)))),
             builder.if_only(
-                L.or_(
-                    builder.equal(builder.use("__count"), I(0xFFFF)),
-                    builder.not_(builder.equal(builder.use("__count"), u16(z, o.operator_add(eocd, I(10))))),
+                library.or_(
+                    builder.equal(builder.use("__count"), integer(0xFFFF)),
+                    builder.not_(
+                        builder.equal(
+                            builder.use("__count"), u16(archive, module_builder.operator_add(end_record, integer(10)))
+                        )
+                    ),
                 ),
-                fail("zip64", eocd),
+                fail("zip64", end_record),
             ),
-            builder.let("__cd_size", size(u32(z, o.operator_add(eocd, I(12))), eocd)),
-            builder.let("__position", size(u32(z, o.operator_add(eocd, I(16))), eocd)),
-            builder.let("__out", builder.map_new(L.string_type(), L.body_record_type("entry"))),
-            L.for_range(
-                "__cd",
-                "__n",
+            builder.let(
+                "__directory_size", size(u32(archive, module_builder.operator_add(end_record, integer(12))), end_record)
+            ),
+            builder.let(
+                "__position", size(u32(archive, module_builder.operator_add(end_record, integer(16))), end_record)
+            ),
+            builder.let("__out", builder.map_new(library.string_type(), library.body_record_type("entry"))),
+            library.for_range(
+                "__directory",
+                "__entry_index",
                 builder.use("__count"),
-                builder.let("__h", builder.use("__position")),
+                builder.let("__header", builder.use("__position")),
                 builder.if_only(
-                    o.operator_gt(o.operator_add(builder.use("__h"), I(CENTRAL_HEADER)), builder.use("__len")),
-                    fail("truncated", builder.use("__h")),
+                    module_builder.operator_gt(
+                        module_builder.operator_add(builder.use("__header"), integer(CENTRAL_HEADER)),
+                        builder.use("__length"),
+                    ),
+                    fail("truncated", builder.use("__header")),
                 ),
                 builder.if_only(
-                    builder.not_(builder.equal(u32(z, builder.use("__h")), n(CENTRAL_SIG))),
-                    fail("signature", builder.use("__h")),
+                    builder.not_(
+                        builder.equal(u32(archive, builder.use("__header")), long_constant(CENTRAL_SIGNATURE))
+                    ),
+                    fail("signature", builder.use("__header")),
                 ),
-                builder.let("__name_len", u16(z, o.operator_add(builder.use("__h"), I(28)))),
-                builder.let("__extra_len", u16(z, o.operator_add(builder.use("__h"), I(30)))),
-                builder.let("__comment_len", u16(z, o.operator_add(builder.use("__h"), I(32)))),
+                builder.let(
+                    "__name_length", u16(archive, module_builder.operator_add(builder.use("__header"), integer(28)))
+                ),
+                builder.let(
+                    "__extra_length", u16(archive, module_builder.operator_add(builder.use("__header"), integer(30)))
+                ),
+                builder.let(
+                    "__comment_length", u16(archive, module_builder.operator_add(builder.use("__header"), integer(32)))
+                ),
                 builder.let(
                     "__name",
-                    L.call(
-                        "name_at", z, o.operator_add(builder.use("__h"), I(CENTRAL_HEADER)), builder.use("__name_len")
+                    library.call(
+                        "name_at",
+                        archive,
+                        module_builder.operator_add(builder.use("__header"), integer(CENTRAL_HEADER)),
+                        builder.use("__name_length"),
                     ),
                 ),
                 builder.if_only(
                     builder.call_method(builder.use("__out"), "has", builder.use("__name")),
-                    fail("name", builder.use("__h")),
+                    fail("name", builder.use("__header")),
                 ),
                 builder.call_method(
                     builder.use("__out"),
                     "put",
                     builder.tuple(
                         builder.use("__name"),
-                        L.make(
+                        library.make(
                             "entry",
                             entry("name", builder.use("__name")),
-                            entry("method", u16(z, o.operator_add(builder.use("__h"), I(10)))),
-                            entry("flags", u16(z, o.operator_add(builder.use("__h"), I(8)))),
+                            entry(
+                                "method",
+                                u16(archive, module_builder.operator_add(builder.use("__header"), integer(10))),
+                            ),
+                            entry(
+                                "flags", u16(archive, module_builder.operator_add(builder.use("__header"), integer(8)))
+                            ),
                             entry(
                                 "crc",
-                                builder.call_method(u32(z, o.operator_add(builder.use("__h"), I(16))), "wrap", ui()),
+                                builder.call_method(
+                                    u32(archive, module_builder.operator_add(builder.use("__header"), integer(16))),
+                                    "wrap",
+                                    uint_type(),
+                                ),
                             ),
-                            entry("csize", size(u32(z, o.operator_add(builder.use("__h"), I(20))), builder.use("__h"))),
-                            entry("usize", size(u32(z, o.operator_add(builder.use("__h"), I(24))), builder.use("__h"))),
+                            entry(
+                                "csize",
+                                size(
+                                    u32(archive, module_builder.operator_add(builder.use("__header"), integer(20))),
+                                    builder.use("__header"),
+                                ),
+                            ),
+                            entry(
+                                "usize",
+                                size(
+                                    u32(archive, module_builder.operator_add(builder.use("__header"), integer(24))),
+                                    builder.use("__header"),
+                                ),
+                            ),
                             entry(
                                 "local_offset",
-                                size(u32(z, o.operator_add(builder.use("__h"), I(42))), builder.use("__h")),
+                                size(
+                                    u32(archive, module_builder.operator_add(builder.use("__header"), integer(42))),
+                                    builder.use("__header"),
+                                ),
                             ),
-                            entry("extra_len", builder.use("__extra_len")),
-                            entry("comment_len", builder.use("__comment_len")),
+                            entry("extra_length", builder.use("__extra_length")),
+                            entry("comment_length", builder.use("__comment_length")),
                         ),
                     ),
                 ),
-                o.set(
+                module_builder.set(
                     builder.use("__position"),
-                    o.operator_add(
-                        o.operator_add(builder.use("__h"), I(CENTRAL_HEADER)),
-                        o.operator_add(
-                            builder.use("__name_len"),
-                            o.operator_add(builder.use("__extra_len"), builder.use("__comment_len")),
+                    module_builder.operator_add(
+                        module_builder.operator_add(builder.use("__header"), integer(CENTRAL_HEADER)),
+                        module_builder.operator_add(
+                            builder.use("__name_length"),
+                            module_builder.operator_add(builder.use("__extra_length"), builder.use("__comment_length")),
                         ),
                     ),
                 ),
             ),
             return_method(builder, builder.use("__out")),
         ),
-        err_t,
+        error_type,
     )
     # entry_raw((bytes, entry)): the data as stored, after the local header's own name and extra fields
-    z, en = a(0), a(1)
-    lo = builder.use("__lo")
-    L.define_function(
+    archive, entry_record = argument_element(0), argument_element(1)
+    local_offset = builder.use("__local_offset")
+    library.define_function(
         top,
         "entry_raw",
-        builder.tuple(bytes_t, L.record_type("entry")),
-        bytes_t,
+        builder.tuple(bytes_type, library.record_type("entry")),
+        bytes_type,
         builder.sequence(
-            builder.let("__lo", builder.field(en, "local_offset")),
+            builder.let("__local_offset", builder.field(entry_record, "local_offset")),
             builder.if_only(
-                builder.not_(builder.equal(o.operator_and(builder.field(en, "flags"), I(1)), I(0))),
-                fail("encrypted", lo),
-            ),
-            builder.if_only(o.operator_gt(o.operator_add(lo, I(LOCAL_HEADER)), L.length(z)), fail("truncated", lo)),
-            builder.if_only(builder.not_(builder.equal(u32(z, lo), n(LOCAL_SIG))), fail("signature", lo)),
-            builder.let(
-                "__data",
-                o.operator_add(
-                    o.operator_add(lo, I(LOCAL_HEADER)),
-                    o.operator_add(u16(z, o.operator_add(lo, I(26))), u16(z, o.operator_add(lo, I(28)))),
+                builder.not_(
+                    builder.equal(
+                        module_builder.operator_and(builder.field(entry_record, "flags"), integer(1)), integer(0)
+                    )
                 ),
+                fail("encrypted", local_offset),
             ),
             builder.if_only(
-                o.operator_gt(o.operator_add(builder.use("__data"), builder.field(en, "csize")), L.length(z)),
-                fail("truncated", builder.use("__data")),
+                module_builder.operator_gt(
+                    module_builder.operator_add(local_offset, integer(LOCAL_HEADER)), library.length(archive)
+                ),
+                fail("truncated", local_offset),
             ),
-            builder.let("__out", L.new_list(L.ubyte_type())),
-            L.for_range(
-                "__raw",
-                "__i",
-                builder.field(en, "csize"),
-                builder.push(builder.use("__out"), L.get(z, o.operator_add(builder.use("__data"), builder.use("__i")))),
+            builder.if_only(
+                builder.not_(builder.equal(u32(archive, local_offset), long_constant(LOCAL_SIGNATURE))),
+                fail("signature", local_offset),
             ),
-            builder.return_(builder.use("__out")),
-        ),
-        err_t,
-    )
-    # entry_bytes((bytes, entry)): the data decoded by its method, its size and CRC-32 checked
-    L.define_function(
-        top,
-        "entry_bytes",
-        builder.tuple(bytes_t, L.record_type("entry")),
-        bytes_t,
-        builder.sequence(
-            builder.let("__raw", L.call("entry_raw", z, en)),
             builder.let(
                 "__data",
-                builder.if_else(
-                    builder.equal(builder.field(en, "method"), I(METHOD_STORED)),
-                    builder.use("__raw"),
-                    builder.if_else(
-                        builder.equal(builder.field(en, "method"), I(METHOD_DEFLATE)),
-                        builder.module_builder.try_catch_finally(
-                            builder.call(
-                                builder.lower(builder.field(builder.use("inf"), "inflate")), builder.use("__raw")
-                            ),
-                            (
-                                "__ie",
-                                builder.lower(builder.field(builder.use("inf"), "error", "type")),
-                                fail("inflate", builder.field(en, "local_offset"), error=builder.use("__ie")),
-                            ),
-                            None,
-                        ),
-                        fail("method", builder.field(en, "local_offset"), method=builder.field(en, "method")),
+                module_builder.operator_add(
+                    module_builder.operator_add(local_offset, integer(LOCAL_HEADER)),
+                    module_builder.operator_add(
+                        u16(archive, module_builder.operator_add(local_offset, integer(26))),
+                        u16(archive, module_builder.operator_add(local_offset, integer(28))),
                     ),
                 ),
             ),
             builder.if_only(
-                builder.not_(builder.equal(L.length(builder.use("__data")), builder.field(en, "usize"))),
-                fail("size", builder.field(en, "local_offset")),
+                module_builder.operator_gt(
+                    module_builder.operator_add(builder.use("__data"), builder.field(entry_record, "csize")),
+                    library.length(archive),
+                ),
+                fail("truncated", builder.use("__data")),
+            ),
+            builder.let("__out", library.new_list(library.ubyte_type())),
+            library.for_range(
+                "__raw",
+                "__i",
+                builder.field(entry_record, "csize"),
+                builder.push(
+                    builder.use("__out"),
+                    library.get(archive, module_builder.operator_add(builder.use("__data"), builder.use("__i"))),
+                ),
+            ),
+            builder.return_(builder.use("__out")),
+        ),
+        error_type,
+    )
+    # entry_bytes((bytes, entry)): the data decoded by its method, its size and CRC-32 checked
+    library.define_function(
+        top,
+        "entry_bytes",
+        builder.tuple(bytes_type, library.record_type("entry")),
+        bytes_type,
+        builder.sequence(
+            builder.let("__raw", library.call("entry_raw", archive, entry_record)),
+            builder.let(
+                "__data",
+                builder.if_else(
+                    builder.equal(builder.field(entry_record, "method"), integer(METHOD_STORED)),
+                    builder.use("__raw"),
+                    builder.if_else(
+                        builder.equal(builder.field(entry_record, "method"), integer(METHOD_DEFLATE)),
+                        builder.module_builder.try_catch_finally(
+                            builder.call(
+                                builder.lower(builder.field(builder.use("inflate_module"), "inflate")),
+                                builder.use("__raw"),
+                            ),
+                            (
+                                "__inflate_error",
+                                builder.lower(builder.field(builder.use("inflate_module"), "error", "type")),
+                                fail(
+                                    "inflate",
+                                    builder.field(entry_record, "local_offset"),
+                                    error=builder.use("__inflate_error"),
+                                ),
+                            ),
+                            None,
+                        ),
+                        fail(
+                            "method",
+                            builder.field(entry_record, "local_offset"),
+                            method=builder.field(entry_record, "method"),
+                        ),
+                    ),
+                ),
+            ),
+            builder.if_only(
+                builder.not_(
+                    builder.equal(library.length(builder.use("__data")), builder.field(entry_record, "usize"))
+                ),
+                fail("size", builder.field(entry_record, "local_offset")),
             ),
             builder.let(
                 "__found",
                 builder.call(builder.lower(builder.field(builder.use("crc"), "crc32")), builder.use("__data")),
             ),
             builder.if_only(
-                builder.not_(builder.equal(builder.use("__found"), builder.field(en, "crc"))),
+                builder.not_(builder.equal(builder.use("__found"), builder.field(entry_record, "crc"))),
                 fail(
                     "crc",
-                    builder.field(en, "local_offset"),
-                    expected=builder.field(en, "crc"),
+                    builder.field(entry_record, "local_offset"),
+                    expected=builder.field(entry_record, "crc"),
                     found=builder.use("__found"),
                 ),
             ),
             builder.return_(builder.use("__data")),
         ),
-        err_t,
+        error_type,
     )

@@ -1,9 +1,9 @@
 """js_reference_test.atz: the compiler's reference aspect on the js target (the value model,
 docs/borrows-per-target-2026-11-20.md), through reference_test_library.atz's const functions
-(builders/core/reference_test.py):
-the shared read of a number binding is its value (`shared 5`); the assignment through a mutable reference lands in the
-binding (`assign 7`); a kept mutable reference to an object is the object, a field written through it is seen through
-the binding (`field 11`). js_fail_reference.atz: a kept mutable reference to a number binding is refused (build_fail).
+(builders/core/reference_test.py): the shared read of a number binding is its value (`shared 5`); the assignment through
+a mutable reference lands in the binding (`assign 7`); a kept mutable reference to an object is the object, a field
+written through it is seen through the binding (`field 11`). js_fail_reference.atz: a kept mutable reference to a number
+binding is refused (build_fail).
 """
 
 from .. import target_builder

@@ -249,7 +249,7 @@ def module(builder, part="test"):
         return builder.lower(builder.field(builder.use("inarybay_llvm"), name))
 
     def same(binding, hex_):
-        """Whether the byte vec `var` holds the bytes of `hex_`."""
+        """Whether the byte vector `binding` holds the bytes of `hex_`."""
         return bytes_same(builder, lower_use, builder.use(binding), bytes.fromhex(hex_))
 
     def write(case, value):

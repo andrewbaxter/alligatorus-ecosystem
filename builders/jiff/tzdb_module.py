@@ -15,8 +15,7 @@ def module(builder):
     """jiff_tzdb.atz: the bundled database, built as the module compiles (once: importers get the value): tz 2026e's
     sources (each opened with `open_git` at zic_db.TZ_COMMIT) through FILE_BUILD's `tzdb_bundle_compile`, flattened
     (`flat_lets`); exports the record of the three flat lists, FLAT (the sources are the pinned database: their failing
-    to compile
-    is a panic)."""
+    to compile is a panic)."""
     statements = [builder.let("jiff", builder.import_local("jiff", kit_dynamic.FILE_BUILD)), *build(builder)]
     statements += flat_lets(builder, lambda: builder.use("tzdb_bundled"))
     statements.append(builder.return_(builder.record(*[entry(name, builder.use(name)) for name in FLAT])))

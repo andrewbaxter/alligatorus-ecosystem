@@ -36,7 +36,7 @@ N succeeded`); any other dynamic error ends the case with `fail <case>: threw <k
 pg_uv.ERROR_KINDS; sqlite_db_test.py's `threw`), a failed connection `fail <case>: connect`. The exit status is the
 number of failures."""
 
-from .. import target_builder as target_builder
+from .. import target_builder
 from ..source_builder import entry
 from ..llvm.app import bytes_same
 from ..llvm.kit import Kit
