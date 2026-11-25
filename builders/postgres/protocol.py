@@ -134,9 +134,9 @@ def _columns(protocol_mirror, scope, identifier):
     element.rust_root(enumeration.output())
     enumeration.variant_unit("null", NULL_COLUMN)
     value_variant, value_tag = enumeration.default(identifier + "_value", "value")
-    b = value_variant.serial().dynamic_bytes(identifier + "_bytes")
-    protocol_mirror.connect(value_tag.output(), b.len())
-    value_variant.rust_root(b.output())
+    bytes_ = value_variant.serial().dynamic_bytes(identifier + "_bytes")
+    protocol_mirror.connect(value_tag.output(), bytes_.len())
+    value_variant.rust_root(bytes_.output())
     return array.output()
 
 
@@ -329,18 +329,21 @@ def module(builder):
             ),
         )
 
-    def list_ref(elem):
+    def list_ref(element):
         themodel = builder.use("themodel")
-        return builder.call(builder.field(themodel, "ref", "list"), elem)
+        return builder.call(builder.field(themodel, "ref", "list"), element)
 
     def named(type_name):
         return builder.call(builder.field(builder.use("themodel"), "ref", "named"), protocol_mirror.handle(type_name))
 
-    def list_of(name, elem):
+    def list_of(name, element):
         return builder.let(
             name + "_list",
             host(
-                "themodel_llvm", "list_of", entry("graph", builder.use("protocol_graph")), entry("ref", list_ref(elem))
+                "themodel_llvm",
+                "list_of",
+                entry("graph", builder.use("protocol_graph")),
+                entry("ref", list_ref(element)),
             ),
         )
 
