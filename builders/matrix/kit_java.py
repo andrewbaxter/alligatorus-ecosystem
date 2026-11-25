@@ -19,7 +19,7 @@ def _call(builder, fn, **fields):
 
 
 def _fn_t(builder, params, ret):
-    return _call(builder, "fn", params=builder.tuple(*params), ret=ret)
+    return _call(builder, "fn", parameters=builder.tuple(*params), ret=ret)
 
 
 def _finish(builder, stmts):
@@ -104,8 +104,8 @@ SPEC = kit_objects.Spec(
         builder,
         "func_declare",
         name=builder.string(key),
-        params=builder.tuple(*[builder.string(n) for n in names]),
-        ty=fn_t,
+        parameters=builder.tuple(*[builder.string(n) for n in names]),
+        type=fn_t,
     ),
     fn_impl=lambda builder, dep, body: _call(builder, "func_impl", dep=dep, body=body),
     fn_t=_fn_t,
