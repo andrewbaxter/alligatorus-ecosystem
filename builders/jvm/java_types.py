@@ -254,7 +254,9 @@ def _bind_implementation(builder, statements, shorthands, object_name):
                         builder.if_else(
                             builder.call_method(builder.use("vo"), "temp", builder.tuple()),
                             host_call(
-                                builder, "host_local_index", builder.call_method(builder.use("vo"), "src", builder.tuple())
+                                builder,
+                                "host_local_index",
+                                builder.call_method(builder.use("vo"), "src", builder.tuple()),
                             ),
                             fresh_local(builder, current_module_in(builder, bind_result_type), outer(builder)),
                         ),
@@ -550,7 +552,9 @@ def _number_literal(builder, shorthands, object_name, sort):
             builder.let("l", builder.call_method(double_value, "trunc", builder.module_builder.types_long())),
             builder.if_only(
                 builder.not_(
-                    builder.equal(builder.call_method(builder.use("l"), "to_float", builder.types_double()), double_value)
+                    builder.equal(
+                        builder.call_method(builder.use("l"), "to_float", builder.types_double()), double_value
+                    )
                 ),
                 return_method(
                     builder, error_code_value(builder, loc(builder), "java: an integer constant must be integral")
@@ -1107,9 +1111,9 @@ def scalar_types(builder, statements, shorthands):
         ),
         body(
             builder,
-            builder.let("st", code_value_value_type(builder, argument(builder, "cv"))),
+            builder.let("source_type", code_value_value_type(builder, argument(builder, "cv"))),
             builder.if_only(
-                is_equal(builder, xx(builder), outer(builder), builder.use("arms_state")),
+                is_equal(builder, xx(builder), outer(builder), builder.use("source_type")),
                 return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
             ),
             builder.return_(
@@ -1129,7 +1133,7 @@ def scalar_types(builder, statements, shorthands):
                                     aspect_of_type(
                                         builder,
                                         xx(builder),
-                                        builder.use("arms_state"),
+                                        builder.use("source_type"),
                                         builder.eval_builtin("aspect_bool_const"),
                                     ),
                                     code_value_value(builder, argument(builder, "cv")),
@@ -1211,9 +1215,9 @@ def scalar_types(builder, statements, shorthands):
         ),
         body(
             builder,
-            builder.let("st", code_value_value_type(builder, argument(builder, "cv"))),
+            builder.let("source_type", code_value_value_type(builder, argument(builder, "cv"))),
             builder.if_only(
-                is_equal(builder, xx(builder), outer(builder), builder.use("arms_state")),
+                is_equal(builder, xx(builder), outer(builder), builder.use("source_type")),
                 return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
             ),
             builder.return_(

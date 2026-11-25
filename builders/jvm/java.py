@@ -803,7 +803,9 @@ def definition_functions(builder, statements, shorthands):
                 target_builder.error_code_value(
                     builder,
                     loc(builder),
-                    builder.concatenate(builder.string("java method_reference: no method "), specification_field("name")),
+                    builder.concatenate(
+                        builder.string("java method_reference: no method "), specification_field("name")
+                    ),
                 ),
             ),
         ),
@@ -826,7 +828,9 @@ def definition_functions(builder, statements, shorthands):
             builder.not_(has_aspect(builder, xx(builder), specification_field("ty"), "vimpl_m")),
             return_method(
                 builder,
-                target_builder.error_code_value(builder, loc(builder), "java implementation_new: ty must be a java.impl type"),
+                target_builder.error_code_value(
+                    builder, loc(builder), "java implementation_new: ty must be a java.impl type"
+                ),
             ),
         ),
         return_wrapper(builder, construct(builder, "vt_inew", entry("ty", specification_field("ty")))),
@@ -2057,7 +2061,7 @@ def module_methods(builder, statements, shorthands):
             entry("sym", string_type(builder)),
             entry("name", string_type(builder)),
             entry("parameters", builder.list_type(string_type(builder))),
-            entry("ty", eval_type(builder)),
+            entry("type", eval_type(builder)),
             entry("body", builder.module_builder.types_expr()),
         ),
         eresult_string_type(builder),
@@ -2071,7 +2075,7 @@ def module_methods(builder, statements, shorthands):
                     outer(builder),
                     "typed_params",
                     builder.record(
-                        entry("parameters", argument(builder, "parameters")), entry("ty", argument(builder, "ty"))
+                        entry("parameters", argument(builder, "parameters")), entry("ty", argument(builder, "type"))
                     ),
                 ),
             ),
@@ -2086,7 +2090,7 @@ def module_methods(builder, statements, shorthands):
                             entry("parameters", builder.use("ps")),
                             entry(
                                 "exc",
-                                aspect_call(builder, builder.use("mxx"), argument(builder, "ty"), "vfn_m", "throws"),
+                                aspect_call(builder, builder.use("mxx"), argument(builder, "type"), "vfn_m", "throws"),
                             ),
                             entry("base", builder.int_of(0)),
                             entry("body", argument(builder, "body")),
@@ -2095,7 +2099,7 @@ def module_methods(builder, statements, shorthands):
                     string_type(builder),
                 ),
             ),
-            builder.let("ret", aspect_call(builder, builder.use("mxx"), argument(builder, "ty"), "vfn_m", "ret")),
+            builder.let("ret", aspect_call(builder, builder.use("mxx"), argument(builder, "type"), "vfn_m", "ret")),
             builder.let("out", instructions_new(builder)),
             *_function_return(
                 builder,
@@ -2122,13 +2126,13 @@ def module_methods(builder, statements, shorthands):
                     java_method_record(
                         builder,
                         argument(builder, "sym"),
-                        method_descriptor_of(builder, builder.use("mxx"), argument(builder, "ty")),
+                        method_descriptor_of(builder, builder.use("mxx"), argument(builder, "type")),
                         builder.int_of(PUBLIC | STATIC),
                         builder.call_method(outer(builder), "resolve_guards", builder.use("out")),
                         exception_classes(
                             builder,
                             builder.use("mxx"),
-                            aspect_call(builder, builder.use("mxx"), argument(builder, "ty"), "vfn_m", "throws"),
+                            aspect_call(builder, builder.use("mxx"), argument(builder, "type"), "vfn_m", "throws"),
                         ),
                     ),
                     builder.call_method(outer(builder), "needs", builder.tuple()),

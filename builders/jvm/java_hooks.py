@@ -81,7 +81,9 @@ def _arm_statements(builder, shorthands, code_value_name, fail):
                 builder.module_builder.operator_lt(builder.field(builder.use("arms_state"), "res"), builder.int_of(0)),
                 builder.module_builder.set(
                     builder.field(builder.use("arms_state"), "res"),
-                    fresh_local(builder, builder.use("module"), builder.field(builder.use("arms_state"), "type", "value")),
+                    fresh_local(
+                        builder, builder.use("module"), builder.field(builder.use("arms_state"), "type", "value")
+                    ),
                 ),
             ),
             load(builder, builder.use("bo"), binding_value),
@@ -536,7 +538,7 @@ def target_implementation(builder, statements, shorthands):
                 body(
                     builder,
                     builder.let("out", instructions_new(builder)),
-                    builder.let("st", builder.record(entry("any", builder.int_of(0)))),
+                    builder.let("seen_state", builder.record(entry("seen", builder.int_of(0)))),
                     builder.foreach(
                         argument(builder, "entries"),
                         "en",
@@ -544,7 +546,9 @@ def target_implementation(builder, statements, shorthands):
                             append_code(builder, builder.use("out"), builder.use("en")),
                             builder.if_only(
                                 is_target_code(builder, builder.use("en")),
-                                builder.module_builder.set(builder.field(builder.use("arms_state"), "has"), builder.int_of(1)),
+                                builder.module_builder.set(
+                                    builder.field(builder.use("seen_state"), "seen"), builder.int_of(1)
+                                ),
                             ),
                         ),
                     ),
@@ -552,7 +556,7 @@ def target_implementation(builder, statements, shorthands):
                         builder.eresult_ok(
                             code_type(builder),
                             builder.if_else(
-                                builder.equal(builder.field(builder.use("arms_state"), "has"), builder.int_of(1)),
+                                builder.equal(builder.field(builder.use("seen_state"), "seen"), builder.int_of(1)),
                                 code_of(builder, builder.use("out")),
                                 code_none(builder, loc(builder)),
                             ),

@@ -97,13 +97,13 @@ def module(builder):
         builder.let("to_jstr", builder.call(java_field("cast"), builder.record(entry("ty", builder.use("jstr_t"))))),
         # a record, an exception, a host interface over a host constructor, host instance fields, a union, an impl
         builder.let(
-            "point_type",
+            "record_point_type",
             builder.call(java_field("record_declare"), builder.record(entry("name", builder.string("Pt")))),
         ),
         builder.call(
             java_field("record_implementation"),
             builder.record(
-                entry("rec", builder.use("point_type")),
+                entry("rec", builder.use("record_point_type")),
                 entry("fields", builder.record(entry("x", java_field("int")), entry("y", java_field("int")))),
             ),
         ),
@@ -386,10 +386,10 @@ def module(builder):
             ),
         ),
         builder.let(
-            "r", typed(builder.record(entry("x", int_of(1)), entry("y", int_of(2))), builder.use("point_type"))
+            "r", typed(builder.record(entry("x", int_of(1)), entry("y", int_of(2))), builder.use("record_point_type"))
         ),
         builder.let(
-            "r2", typed(builder.record(entry("x", int_of(1)), entry("y", int_of(2))), builder.use("point_type"))
+            "r2", typed(builder.record(entry("x", int_of(1)), entry("y", int_of(2))), builder.use("record_point_type"))
         ),
         flag(builder.module_builder.operator_eq(builder.use("r"), builder.use("r2"))),
         builder.let(

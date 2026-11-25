@@ -260,7 +260,9 @@ def code_of(builder, instructions):
 def load(builder, out, code_value):
     """Appends the loads of the value `cv` to `out` (its code is appended by the caller)."""
     return builder.foreach(
-        host_call_record(builder, "host_load", entry("xx", xx(builder)), entry("v", java_value_of(builder, code_value))),
+        host_call_record(
+            builder, "host_load", entry("xx", xx(builder)), entry("v", java_value_of(builder, code_value))
+        ),
         "__li",
         target_builder.push(builder, out, builder.use("__li")),
     )
@@ -625,7 +627,7 @@ def objects(builder, library, shorthands, statements):
         builder.implement_interface(
             builder.use("vval"),
             builder.module_builder.eval_value(),
-            entry("type", inner_field(builder, "ty")),
+            entry("type", inner_field(builder, "type")),
             entry("artifact_exporter", target_builder.artifact_exporter_implementation(builder, "vval")),
         )
     )
@@ -1063,7 +1065,8 @@ DEPENDENCY = target_builder.DependencyCompile(
 
 def host_functions(builder, library, shorthands, statements):
     """`host_instructions`, `host_code`, `host_append`, `host_is_java`, `host_width`, `host_load`, `host_store`, `host_store_to`, the array element
-    opcodes, `host_class_of_descriptor`, `host_constant_string`, `host_function_descriptor`, `host_pool_bound`, `host_class_bytes`."""
+    opcodes, `host_class_of_descriptor`, `host_constant_string`, `host_function_descriptor`, `host_pool_bound`, `host_class_bytes`.
+    """
     target_builder.function_definition(
         builder, statements, TARGET, "host_instructions", code_type(builder), builder.list_type(builder.use("vinsn_t"))
     )
@@ -1118,7 +1121,9 @@ def host_functions(builder, library, shorthands, statements):
     target_builder.function_definition(
         builder, statements, TARGET, "host_array_new", shorthands.str, builder.use("vinsn_t")
     )
-    target_builder.function_definition(builder, statements, TARGET, "host_class_of_descriptor", shorthands.str, shorthands.str)
+    target_builder.function_definition(
+        builder, statements, TARGET, "host_class_of_descriptor", shorthands.str, shorthands.str
+    )
     target_builder.function_definition(
         builder, statements, TARGET, "host_field_name", builder.module_builder.types_constkey(), shorthands.str
     )
@@ -1335,7 +1340,9 @@ def host_functions(builder, library, shorthands, statements):
                 by_desc(
                     builder.use("arg"),
                     lambda opcodes: shorthands.symbolic_instruction("newarray", atype=shorthands.n(opcodes[2])),
-                    shorthands.type_instruction("anewarray", host_call(builder, "host_class_of_descriptor", builder.use("arg"))),
+                    shorthands.type_instruction(
+                        "anewarray", host_call(builder, "host_class_of_descriptor", builder.use("arg"))
+                    ),
                 )
             ),
         ),
@@ -1448,7 +1455,10 @@ def host_functions(builder, library, shorthands, statements):
                                 out_push(shorthands.local("iload", builder.field(operand, "index"))),
                                 out_push(
                                     shorthands.symbolic_instruction(
-                                        "op", opcode=host_call(builder, "host_array_load_opcode", builder.field(operand, "desc"))
+                                        "op",
+                                        opcode=host_call(
+                                            builder, "host_array_load_opcode", builder.field(operand, "desc")
+                                        ),
                                     )
                                 ),
                             ),
@@ -1488,7 +1498,11 @@ def host_functions(builder, library, shorthands, statements):
         ),
     )
     # the load/store/return opcodes of a type, by its sort (read off the type's `vtype_m` in the caller's context)
-    for name, table in [("host_load_opcode", LOAD_OPCODES), ("host_store_opcode", STORE_OPCODES), ("host_return_opcode", RETURN_OPCODES)]:
+    for name, table in [
+        ("host_load_opcode", LOAD_OPCODES),
+        ("host_store_opcode", STORE_OPCODES),
+        ("host_return_opcode", RETURN_OPCODES),
+    ]:
         target_builder.function_implementation(
             builder,
             statements,
@@ -1732,7 +1746,10 @@ def host_functions(builder, library, shorthands, statements):
                             loads,
                             out_push(
                                 shorthands.symbolic_instruction(
-                                    "op", opcode=host_call(builder, "host_array_store_opcode", builder.field(operand, "desc"))
+                                    "op",
+                                    opcode=host_call(
+                                        builder, "host_array_store_opcode", builder.field(operand, "desc")
+                                    ),
                                 )
                             ),
                         ),
@@ -2390,7 +2407,11 @@ def function_type_of(builder, xx_, parameters, return_type, throws):
             entry(
                 "mdesc",
                 host_call_record(
-                    builder, "host_function_descriptor", entry("xx", xx_), entry("parameters", parameters), entry("ret", return_type)
+                    builder,
+                    "host_function_descriptor",
+                    entry("xx", xx_),
+                    entry("parameters", parameters),
+                    entry("ret", return_type),
                 ),
             ),
         ),
