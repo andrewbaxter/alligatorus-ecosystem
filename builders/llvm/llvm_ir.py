@@ -6854,7 +6854,7 @@ def _declaration_functions(builder, middle_statements):
                     builder.module_builder.eval_lower_empty(),
                     builder.module_builder.as_(
                         builder.call(
-                            builder.field(builder.lower_use("k"), "lt_atomic_new"),
+                            builder.field(builder.lower_use("type_stage"), "lt_atomic_new"),
                             builder.record(
                                 builder.entry("id", target_builder.fresh_unique(builder)),
                                 builder.entry("kind", argument(builder, "kind")),
@@ -8173,18 +8173,6 @@ def module(builder):
             builder.entry("operand", _llvm_value_type(builder)),
             builder.entry("to", eval_type(builder)),
         ),
-    )
-    _define_instruction_variant(
-        builder,
-        inner_statements,
-        "load",
-        builder.record(builder.entry("result", _llvm_value_type(builder)), builder.entry("ptr", string_type(builder))),
-    )
-    _define_instruction_variant(
-        builder,
-        inner_statements,
-        "store",
-        builder.record(builder.entry("value", _llvm_value_type(builder)), builder.entry("ptr", string_type(builder))),
     )
     # The atomic forms (`atomic_fn`): an ordering is one of `ATOMIC_ORDERINGS` (checked where the callable is
     # called), `align` the operand type's byte size (an atomic access names its alignment).
@@ -17976,7 +17964,7 @@ def module(builder):
         )
     middle_definitions.append(builder.entry("dependencies_check", builder.use("dependencies_check")))
     for name, _ in CORO_HOST:
-        middle_definitions.append(builder.entry(name, builder.field(builder.use("k"), name)))
+        middle_definitions.append(builder.entry(name, builder.field(builder.use("type_stage"), name)))
     for name in exported:
         middle_definitions.append(builder.entry(name, builder.use(name)))
     middle_statements.append(builder.return_(builder.record(*middle_definitions)))
