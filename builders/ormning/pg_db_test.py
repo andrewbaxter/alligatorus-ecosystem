@@ -573,7 +573,7 @@ def module(builder, case_name):
     for n, text in [("s_path", "sock/.s.PGSQL.5432"), ("s_user", "at"), ("s_db", "postgres"), ("s_empty", "")]:
         k.text(top, n, text)
     k.global_zeroed(top, "fails", "type_i32")
-    client_test.pg_let(builder, top, client_uv.FILE)
+    client_test.postgres_let(builder, top, client_uv.FILE)
     queries = _queries(case)
     top.append(
         builder.let("mk", builder.lower(mk_block(builder, CaseDb(builder), case["versions"], [q[:3] for q in queries])))

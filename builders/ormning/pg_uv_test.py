@@ -277,7 +277,7 @@ def module(builder):
         k.text(top, name, text)
     k.text(top, "s_fail", "fail %d\n")
     k.global_zeroed(top, "fails", "type_i32")
-    client_test.pg_let(builder, top, client_uv.FILE)
+    client_test.postgres_let(builder, top, client_uv.FILE)
     # the versions, then every query built against the last one, and the migration
     queries = [(n, 1, spec) for n, spec, _ in QUERIES]
     top.append(

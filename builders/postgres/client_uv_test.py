@@ -20,11 +20,11 @@ class Awaiting:
     arguments are owned byte vecs of their constants bound first (the call borrows them), in a block yielding the
     call's result."""
 
-    def __init__(self, builder, k, io):
+    def __init__(self, builder, kit, io):
         self.builder = builder
-        self.k = k
+        self.kit = kit
         self.io = io
-        self.lower_use = k.lower_use
+        self.lower_use = kit.lower_use
         self.calls = itertools.count()
         self.checks = itertools.count()
 
@@ -32,76 +32,79 @@ class Awaiting:
         return self.builder.lower(self.builder.field(self.builder.use("pg"), name))
 
     def loop(self):
-        return self.k.lower_field("llvm", "loop")
+        return self.kit.lower_field("llvm", "loop")
 
-    def check(self, cond):
+    def check(self, condition):
         """A check (its index N from 0) printing `fail N` and counting in the global `fails` when `cond` fails."""
-        k = self.k
-        return k.if_(
-            self.builder.not_(cond),
-            k.library_call("c", "printf", k.c_string("s_fail"), k.number(next(self.checks), "type_i32")),
-            k.set(k.at(k.global_pointer("fails")), k.add(k.at(k.global_pointer("fails")), self.builder.number(1))),
+        kit = self.kit
+        return kit.if_(
+            self.builder.not_(condition),
+            kit.library_call("c", "printf", kit.c_string("s_fail"), kit.number(next(self.checks), "type_i32")),
+            kit.set(
+                kit.at(kit.global_pointer("fails")),
+                kit.add(kit.at(kit.global_pointer("fails")), self.builder.number(1)),
+            ),
         )
 
-    def call(self, name, *args):
+    def call(self, name, *arguments):
         builder = self.builder
-        n = next(self.calls)
+        call_index = next(self.calls)
         lets = []
         # a connection is made on the task's loop (`l`, the coroutine's parameter)
-        real = [builder.use("l")] if name == "connect" else []
-        for j, a in enumerate(args):
-            if isinstance(a, client_test.Text):
-                b = f"__t{n}_{j}"
-                lets.append(builder.let(b, self.io.text_buffer(a.name)))
-                real.append(builder.use(b))
+        actual = [builder.use("l")] if name == "connect" else []
+        for argument_index, argument in enumerate(arguments):
+            if isinstance(argument, client_test.Text):
+                binding = f"__t{call_index}_{argument_index}"
+                lets.append(builder.let(binding, self.io.text_buffer(argument.name)))
+                actual.append(builder.use(binding))
             else:
-                real.append(a)
+                actual.append(argument)
         awaited = builder.call(
             builder.lower(builder.field(builder.use("pg"), name, "call")),
-            real[0] if len(real) == 1 else builder.tuple(*real),
+            actual[0] if len(actual) == 1 else builder.tuple(*actual),
         )
         if not lets:
             return awaited
-        label = f"__c{n}"
+        label = f"__c{call_index}"
         return builder.module_builder.labeled(
             label, builder.sequence(*lets, builder.module_builder.return_to(label, awaited))
         )
 
 
 def module(builder):
-    k = Kit(builder)
-    v = builder.use
+    kit = Kit(builder)
+    use = builder.use
     top = []
-    k.bind(top)
-    top.append(builder.let("ll", builder.call(k.llvm("new"), builder.tuple())))
-    tasks.bind_libraries(builder, k, top)
+    kit.bind(top)
+    top.append(builder.let("ll", builder.call(kit.llvm("new"), builder.tuple())))
+    tasks.bind_libraries(builder, kit, top)
     for name, text in client_test.TEXTS:
-        k.text(top, name, text)
-    k.text(top, "s_fail", "fail %d\n")
-    k.global_zeroed(top, "fails", "type_i32")
-    client_test.pg_let(builder, top, client_uv.FILE)
+        kit.text(top, name, text)
+    kit.text(top, "s_fail", "fail %d\n")
+    kit.global_zeroed(top, "fails", "type_i32")
+    client_test.postgres_let(builder, top, client_uv.FILE)
     top.append(builder.let("t_loop", builder.field(builder.use("ex"), "loop")))
-    top.append(builder.let("checks_fn_t", k.function_type(["t_loop"], "type_void")))
-    top.append(builder.let("main_fn_t", k.function_type([], "type_i32")))
-    io = tasks.Io(builder, k)
+    top.append(builder.let("checks_fn_t", kit.function_type(["t_loop"], "type_void")))
+    top.append(builder.let("main_fn_t", kit.function_type([], "type_i32")))
+    io = tasks.Io(builder, kit)
     tasks.coroutine(
         builder,
-        k,
+        kit,
         top,
         "checks",
         ["l"],
         "checks_fn_t",
-        builder.sequence(*client_test.checks(builder, Awaiting(builder, k, io))),
+        builder.sequence(*client_test.checks(builder, Awaiting(builder, kit, io))),
     )
     body = tasks.main_body(
         builder,
-        k,
-        k.set(k.at(k.global_pointer("fails")), k.number(0, "type_i32")),
-        builder.let("g", io.executor_call("group", k.number(1, "type_i32"))),
-        builder.let("l0", io.executor_call("loop_at", v("g"), k.number(0, "type_i32"))),
-        tasks.spawn(builder, k, "checks", v("l0"), io.executor_call("loop_clone", v("l0"))),
-        builder.let("left", io.executor_call("run", v("g"))),
-        builder.module_builder.return_to("main", k.add(builder.use("left"), k.at(k.global_pointer("fails")))),
+        kit,
+        kit.set(kit.at(kit.global_pointer("fails")), kit.number(0, "type_i32")),
+        builder.let("g", io.executor_call("group", kit.number(1, "type_i32"))),
+        builder.let("l0", io.executor_call("loop_at", use("g"), kit.number(0, "type_i32"))),
+        tasks.spawn(builder, kit, "checks", use("l0"), io.executor_call("loop_clone", use("l0"))),
+        builder.let("left", io.executor_call("run", use("g"))),
+        builder.module_builder.return_to("main", kit.add(builder.use("left"), kit.at(kit.global_pointer("fails")))),
     )
     top.append(platform_let(builder))
     top.append(

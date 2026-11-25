@@ -22,4 +22,4 @@ def _test(case):
     return name + ".att", json.dumps(test, indent=2) + "\n"
 
 
-main("builders.ormning", DIR, dict(_test(c) for c in pg_db_spec.CASES), ["good_ormning_pg_db_*.att"])
+main("builders.ormning", DIR, dict(_test(case) for case in pg_db_spec.CASES), ["good_ormning_pg_db_*.att"])

@@ -54,9 +54,9 @@ from . import client
 
 FILE = "postgres_uv.atz"
 # the connection's read buffer (bytes)
-CAP = 8192
+BUFFER_CAPACITY = 8192
 # what of the read buffer is unread: from `start` up to `end`
-STATE = [("start", "t_usize"), ("end", "t_usize")]
+BUFFER_STATE = [("start", "t_usize"), ("end", "t_usize")]
 
 
 class Executor:
@@ -68,12 +68,12 @@ class Executor:
     LABEL = "postgres_uv.client"
     IMPORTS = ["ex", "uv", "lt", "values"]
     MEMBERS = ["conn_mut"]
-    CONNECT_PARAMS = [("l", "loop_ref")]
+    CONNECT_PARAMETERS = [("l", "loop_ref")]
 
     def __init__(self, builder):
         self.builder = builder
-        self.k = Kit(builder, 1)
-        self.io = tasks.Io(builder, self.k)
+        self.kit = Kit(builder, 1)
+        self.io = tasks.Io(builder, self.kit)
 
     def imports(self, top):
         builder = self.builder
@@ -82,105 +82,115 @@ class Executor:
         top.append(builder.let("lt", builder.import_local("lifetimes", "lifetimes.atz")))
         top.append(builder.let("values", builder.import_local("values", values.FILE)))
 
-    def types(self, x):
+    def types(self, library_statements):
         """Binds `conn`, `conn_ref`, `conn_mut`, `conn_arg` (the connection parameter type of the coroutines), `text`
         (a text parameter: a borrowed byte vec), `span` (the byte slice `buf_of` copies) and `t_io`."""
         builder = self.builder
-        v = builder.use
+        use = builder.use
         let = builder.let
         # tasks.Io's awaits name the target `llvm`
-        x.append(let("llvm", v("lib")))
-        x.append(let("stream", builder.field(v("ex"), "stream")))
-        x.append(let("loop_ref", builder.field(v("ex"), "loop_ref")))
-        x.append(let("span", builder.field(v("ex"), "span")))
-        x.append(
+        library_statements.append(let("llvm", use("lib")))
+        library_statements.append(let("stream", builder.field(use("ex"), "stream")))
+        library_statements.append(let("loop_ref", builder.field(use("ex"), "loop_ref")))
+        library_statements.append(let("span", builder.field(use("ex"), "span")))
+        library_statements.append(
             let(
                 "t_state",
-                builder.call(builder.field(v("lib"), "record"), builder.record(*[entry(n, v(t_)) for n, t_ in STATE])),
-            )
-        )
-        x.append(
-            let(
-                "connection",
                 builder.call(
-                    builder.field(v("lib"), "record"),
-                    builder.record(entry("stream", v("stream")), entry("buf", v("buf")), entry("state", v("t_state"))),
+                    builder.field(use("lib"), "record"),
+                    builder.record(*[entry(name, use(type_name)) for name, type_name in BUFFER_STATE]),
                 ),
             )
         )
-        for part, fn in [("conn_ref", "ref"), ("conn_mut", "mut")]:
-            x.append(
+        library_statements.append(
+            let(
+                "connection",
+                builder.call(
+                    builder.field(use("lib"), "record"),
+                    builder.record(
+                        entry("stream", use("stream")), entry("buf", use("buf")), entry("state", use("t_state"))
+                    ),
+                ),
+            )
+        )
+        for part, borrow in [("conn_ref", "ref"), ("conn_mut", "mut")]:
+            library_statements.append(
                 let(
                     part,
                     builder.call(
-                        builder.lower(builder.field(v("lt"), fn)),
+                        builder.lower(builder.field(use("lt"), borrow)),
                         builder.record(
-                            entry("xx", xx(builder)), entry("loc", loc(builder)), entry("type", v("connection"))
+                            entry("xx", xx(builder)), entry("loc", loc(builder)), entry("type", use("connection"))
                         ),
                     ),
                 )
             )
-        x.append(let("conn_arg", v("conn_mut")))
-        x.append(let("text", v("buffer_ref")))
-        x.append(let("t_io", v("type_i64")))
+        library_statements.append(let("conn_arg", use("conn_mut")))
+        library_statements.append(let("text", use("buffer_ref")))
+        library_statements.append(let("t_io", use("type_i64")))
 
-    def dependency(self, x, name, params, fn_t, body, io):
+    def dependency(self, library_statements, name, parameters, function_type, body, io):
         (library_coroutine_dependency if io else library_function_dependency)(
-            self.builder, x, "lib", name, params, fn_t, body
+            self.builder, library_statements, "lib", name, parameters, function_type, body
         )
 
-    def call(self, name, *args):
+    def call(self, name, *arguments):
         """The coroutine `name` awaited in place (its `call`: a borrow passed is lent for the await)."""
         builder = self.builder
-        return builder.call(self.k.lower_field(name, "call"), args[0] if len(args) == 1 else builder.tuple(*args))
+        return builder.call(
+            self.kit.lower_field(name, "call"), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
+        )
 
     def text_span(self, text):
         return client._slice(self.builder, text)
 
     def _failed(self, status):
         """Statement: the executor status binding `status` (an i64) thrown as `io` when it is an error."""
-        k = self.k
-        return k.if_(k.less(status, self.builder.number(0)), client._error(self.builder, "io", code=status))
+        kit = self.kit
+        return kit.if_(kit.less(status, self.builder.number(0)), client._error(self.builder, "io", code=status))
 
-    def write(self, s, out):
+    def write(self, connection, out):
         """Statements: the owned byte vec `out` moved into a write to the connection `s`'s stream (awaited)."""
         builder = self.builder
-        k = self.k
+        kit = self.kit
         io = self.io
         return builder.sequence(
-            builder.let("__wl", k.number(builder.field(out, "len"), "type_usize")),
+            builder.let("__wl", kit.number(builder.field(out, "len"), "type_usize")),
             builder.let(
                 "__ws",
                 io.await_operation(
                     io.executor_call(
-                        "write_own", builder.field(s, "stream"), client._move(builder, out), builder.use("__wl")
+                        "write_own",
+                        builder.field(connection, "stream"),
+                        client._move(builder, out),
+                        builder.use("__wl"),
                     )
                 ),
             ),
             self._failed(builder.use("__ws")),
         )
 
-    def read_into(self, s, dst, n):
-        return self.call("read_into", s, dst, n)
+    def read_into(self, connection, destination, count):
+        return self.call("read_into", connection, destination, count)
 
-    def functions(self, fn):
+    def functions(self, function):
         """The layer's own functions: `conn_new(stream)` (the connection over a connected stream), `open(l, path)`
         (the connection to the socket file `path`, its pipe the loop `l`'s), `read_into(s, dst, n)` (`n` bytes pushed
         onto the byte vec `dst` from
         the connection's read buffer, refilled from the stream whenever it runs out)."""
         builder = self.builder
-        k = self.k
+        kit = self.kit
         io = self.io
-        v = builder.use
+        use = builder.use
 
-        def st(name):
+        def state_field(name):
             """The place of the field `name` of the connection `s`'s state."""
-            return builder.field(builder.field(v("s"), "state"), name)
+            return builder.field(builder.field(use("s"), "state"), name)
 
-        def blen(b):
-            return k.number(builder.field(b, "len"), "type_usize")
+        def buffer_length(buffer):
+            return kit.number(builder.field(buffer, "len"), "type_usize")
 
-        fn(
+        function(
             "connection_new",
             False,
             ["st"],
@@ -189,61 +199,61 @@ class Executor:
             builder.return_(
                 builder.module_builder.as_(
                     builder.record(
-                        entry("stream", v("st")),
-                        entry("buf", io.executor_call("buffer_new", k.number(CAP, "type_usize"))),
-                        entry("state", builder.call(k.lower_field("values", "zero"), k.lower_use("t_state"))),
+                        entry("stream", use("st")),
+                        entry("buf", io.executor_call("buffer_new", kit.number(BUFFER_CAPACITY, "type_usize"))),
+                        entry("state", builder.call(kit.lower_field("values", "zero"), kit.lower_use("t_state"))),
                     ),
-                    k.lower_use("connection"),
+                    kit.lower_use("connection"),
                 )
             ),
         )
-        fn(
+        function(
             "open",
             True,
             ["l", "path"],
             ["loop_ref", "text"],
             "connection",
-            builder.let("ps", io.executor_call("pipe_new", v("l"))),
-            builder.let("pr", io.pipe_connect(v("ps"), v("path"))),
-            self._failed(v("pr")),
-            builder.return_(client._call(builder, "connection_new", client._move(builder, v("ps")))),
+            builder.let("ps", io.executor_call("pipe_new", use("l"))),
+            builder.let("pr", io.pipe_connect(use("ps"), use("path"))),
+            self._failed(use("pr")),
+            builder.return_(client._call(builder, "connection_new", client._move(builder, use("ps")))),
         )
-        fn(
+        function(
             "read_into",
             True,
             ["s", "dst", "n"],
             ["conn_arg", "buf_mut", "t_usize"],
             "type_void",
-            k.loop(
+            kit.loop(
                 "fill",
-                k.if_(k.equal(blen(v("dst")), v("n")), k.break_("fill")),
-                k.if_(
-                    k.equal(st("start"), st("end")),
+                kit.if_(kit.equal(buffer_length(use("dst")), use("n")), kit.break_("fill")),
+                kit.if_(
+                    kit.equal(state_field("start"), state_field("end")),
                     builder.let(
                         "got",
                         io.read(
-                            builder.field(v("s"), "stream"),
-                            builder.field(v("s"), "buf"),
-                            k.number(0, "type_usize"),
-                            blen(builder.field(v("s"), "buf")),
+                            builder.field(use("s"), "stream"),
+                            builder.field(use("s"), "buf"),
+                            kit.number(0, "type_usize"),
+                            buffer_length(builder.field(use("s"), "buf")),
                         ),
                     ),
-                    self._failed(v("got")),
-                    k.set(st("start"), k.number(0, "type_usize")),
-                    k.set(st("end"), io.count(v("got"))),
+                    self._failed(use("got")),
+                    kit.set(state_field("start"), kit.number(0, "type_usize")),
+                    kit.set(state_field("end"), io.count(use("got"))),
                 ),
-                builder.let("want", k.subtract(v("n"), blen(v("dst")))),
-                builder.let("take", k.subtract(st("end"), st("start"))),
-                k.if_(k.less(v("want"), v("take")), k.set(v("take"), v("want"))),
-                builder.let("from", st("start")),
+                builder.let("want", kit.subtract(use("n"), buffer_length(use("dst")))),
+                builder.let("take", kit.subtract(state_field("end"), state_field("start"))),
+                kit.if_(kit.less(use("want"), use("take")), kit.set(use("take"), use("want"))),
+                builder.let("from", state_field("start")),
                 builder.call(
-                    builder.field(v("dst"), "extend"),
+                    builder.field(use("dst"), "extend"),
                     builder.call(
-                        builder.field(client._slice(builder, builder.field(v("s"), "buf")), "sub"),
-                        builder.tuple(v("from"), k.add(v("from"), v("take"))),
+                        builder.field(client._slice(builder, builder.field(use("s"), "buf")), "sub"),
+                        builder.tuple(use("from"), kit.add(use("from"), use("take"))),
                     ),
                 ),
-                k.set(st("start"), k.add(v("from"), v("take"))),
+                kit.set(state_field("start"), kit.add(use("from"), use("take"))),
             ),
         )
 

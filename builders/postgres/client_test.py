@@ -45,7 +45,7 @@ DIVISION_BY_ZERO = "22012"
 # type oids (pg_type)
 INT4, INT8, TEXT, BYTEA, BOOL, FLOAT8 = 23, 20, 25, 17, 16, 701
 # the binary parameters of `s_qp1` ((oid, bytes; None a NULL)), which the server sends back as they are
-PARAMS = [
+PARAMETERS = [
     (INT4, struct.pack(">i", 42)),
     (INT8, struct.pack(">q", -2)),
     (TEXT, "hé".encode()),
@@ -111,11 +111,11 @@ def module(builder):
             ),
         )
     check = app.top_start()
-    pg_let(builder, app.top, client.FILE)
+    postgres_let(builder, app.top, client.FILE)
     return app.finish(checks(builder, Blocking(builder, app, check)))
 
 
-def pg_let(builder, top, file):
+def postgres_let(builder, top, file):
     """The client of the library module `file` (`pg`)."""
     top.append(builder.let("postgres_library", builder.import_local("postgres", file)))
     top.append(
@@ -129,14 +129,14 @@ def pg_let(builder, top, file):
     )
 
 
-def checks(builder, h):
+def checks(builder, harness):
     """The checks (statements) over the harness `h` (`Blocking`, or postgres_uv_test's): `call(name, *args)` a library
     call, `check(cond)`, `pg(name)` a library member, `lo(name)` a module binding, `loop()`."""
     module_builder = builder.module_builder
-    lowered = h.lower_use
-    postgres_field = h.postgres_field
-    call = h.call
-    check = h.check
+    lowered = harness.lower_use
+    postgres_field = harness.postgres_field
+    call = harness.call
+    check = harness.check
 
     def true():
         return module_builder.as_(builder.boolean(True), lowered("type_i1"))
@@ -211,7 +211,7 @@ def checks(builder, h):
                                 module_builder.labeled(
                                     "__pop",
                                     builder.foreach(
-                                        h.loop(),
+                                        harness.loop(),
                                         "_",
                                         builder.match_of(
                                             builder.call(builder.field(fields, "pop"), builder.tuple()),
@@ -268,10 +268,10 @@ def checks(builder, h):
     def connect(user, password):
         return call("connect", Text("string_path"), Text(user), Text("string_database"), Text(password))
 
-    def close(c):
-        return call("close", builder.use(c))
+    def close(connection):
+        return call("close", builder.use(connection))
 
-    def params(name, values):
+    def parameters(name, values):
         """Statements binding `<name>_t` to the vec of the parameter type oids and `<name>_p` to the vec of the
         parameters of `values` ((oid, bytes; None a NULL))."""
         out = [
@@ -293,14 +293,15 @@ def checks(builder, h):
                     )
                 )
                 continue
-            byte = f"{name}_b{i}"
-            out.append(builder.let(byte, builder.call(postgres_field("buffer_new"), builder.tuple())))
-            out += [builder.call(builder.field(builder.use(byte), "push"), u8(x)) for x in data]
+            buffer_name = f"{name}_b{i}"
+            out.append(builder.let(buffer_name, builder.call(postgres_field("buffer_new"), builder.tuple())))
+            out += [builder.call(builder.field(builder.use(buffer_name), "push"), u8(byte)) for byte in data]
             out.append(
                 builder.call(
                     builder.field(builder.use(name + "_p"), "push"),
                     builder.call(
-                        postgres_field("column_value"), builder.call_method_no_argument(builder.use(byte), "move")
+                        postgres_field("column_value"),
+                        builder.call_method_no_argument(builder.use(buffer_name), "move"),
                     ),
                 )
             )
@@ -370,32 +371,32 @@ def checks(builder, h):
         check(column_is("result_7", 0, 1, "3")),
         check(same(builder.field(builder.use("result_7"), "tag"), "SELECT 1")),
         # the extended query protocol: binary parameters of each type and a NULL, sent back in binary
-        *params("x1", PARAMS),
+        *parameters("x1", PARAMETERS),
         builder.let("rp1", query_params("x1", "s_qp1")),
-        check(length_is(builder.field(builder.use("rp1"), "fields"), len(PARAMS))),
+        check(length_is(builder.field(builder.use("rp1"), "fields"), len(PARAMETERS))),
         check(builder.equal(builder.field(field("rp1", 0), "type_oid"), builder.number(INT4))),
         check(builder.equal(builder.field(field("rp1", 5), "type_oid"), builder.number(FLOAT8))),
         check(builder.equal(builder.field(field("rp1", 0), "format"), builder.number(BINARY))),
         check(length_is(builder.field(builder.use("rp1"), "rows"), 1)),
-        *[check(column_is("rp1", 0, i, data)) for i, (_, data) in enumerate(PARAMS) if data is not None],
-        *[check(column_null("rp1", 0, i)) for i, (_, data) in enumerate(PARAMS) if data is None],
+        *[check(column_is("rp1", 0, i, data)) for i, (_, data) in enumerate(PARAMETERS) if data is not None],
+        *[check(column_null("rp1", 0, i)) for i, (_, data) in enumerate(PARAMETERS) if data is None],
         check(same(builder.field(builder.use("rp1"), "tag"), "SELECT 1")),
         # no parameters
-        *params("x2", []),
+        *parameters("x2", []),
         builder.let("rp2", query_params("x2", "s_qp2")),
         check(length_is(builder.field(builder.use("rp2"), "rows"), 1)),
         check(column_is("rp2", 0, 0, struct.pack(">i", 2))),
         # a statement without rows (NoData): its tag; the parameter types left to the server (oid 0)
-        *params("x5", [(0, struct.pack(">i", 3)), (0, b"z")]),
+        *parameters("x5", [(0, struct.pack(">i", 3)), (0, b"z")]),
         builder.let("rp5", query_params("x5", "s_qp5")),
         check(same(builder.field(builder.use("rp5"), "tag"), "INSERT 0 1")),
         check(length_is(builder.field(builder.use("rp5"), "fields"), 0)),
         check(length_is(builder.field(builder.use("rp5"), "rows"), 0)),
         # a parameter the server refuses at Bind (an int4 of 5 bytes), a failure at Execute: the connection usable
-        *params("x4", [(INT4, b"\0\0\0\0\0")]),
+        *parameters("x4", [(INT4, b"\0\0\0\0\0")]),
         *server_error("bind", builder.sequence(builder.let("__rp4", query_params("x4", "s_qp4"))), INVALID_BINARY),
         check(builder.use("bind")),
-        *params("x3", [(INT4, struct.pack(">i", 0))]),
+        *parameters("x3", [(INT4, struct.pack(">i", 0))]),
         *server_error("execute", builder.sequence(builder.let("__rp3", query_params("x3", "s_qp3"))), DIVISION_BY_ZERO),
         check(builder.use("execute")),
         builder.let("rp6", query_params("x2", "s_qp2")),

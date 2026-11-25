@@ -137,8 +137,8 @@ ERROR_KINDS = {
 VECS = ["buffer", *protocol.LISTS]
 # the members every build yields (the I/O layer adds its own)
 MEMBERS = ["connection", "connection_ref", "result", "error", "graph", "codec", "column_null", "column_value"]
-MEMBERS += [f"{n}_{part}" for n in VECS for part in ["ref", "mut", "new"]] + VECS
-MEMBERS += ["type_" + n for n in MODEL_TYPES] + [f"v_{union}_{value}" for union, value in VARIANTS]
+MEMBERS += [f"{name}_{part}" for name in VECS for part in ["ref", "mut", "new"]] + VECS
+MEMBERS += ["type_" + name for name in MODEL_TYPES] + [f"v_{union}_{value}" for union, value in VARIANTS]
 MEMBERS += ["connect", "query", "query_params", "close"]
 
 
@@ -162,8 +162,8 @@ def _usize(builder, value):
     return builder.module_builder.as_(builder.number(value), _lower_use(builder, "type_usize"))
 
 
-def _u8(builder, n):
-    return builder.module_builder.as_(builder.number(n), _lower_use(builder, "type_u8"))
+def _u8(builder, value):
+    return builder.module_builder.as_(builder.number(value), _lower_use(builder, "type_u8"))
 
 
 def _i1(builder, boolean):
@@ -181,29 +181,29 @@ def _error(builder, kind, **fields):
     )
 
 
-def _wire_length(builder, name, n, type_byte):
+def _wire_length(builder, name, length, type_byte):
     """Statements binding `name` to the message length field (the protocol's Int32) of a body of `n` bytes (a
     `usize`) and the field's own 4: the one conversion of a length to the wire's Int32, a body too long for it (past
     2147483643 bytes) a `protocol` error over the message's type byte."""
     return [
         builder.if_only(
-            builder.module_builder.operator_gt(n, builder.number(2147483643)),
+            builder.module_builder.operator_gt(length, builder.number(2147483643)),
             _error(builder, "protocol", type=type_byte),
         ),
         builder.let(
             name,
             builder.call(
-                builder.field(builder.module_builder.operator_add(n, builder.number(4)), "wrap"),
+                builder.field(builder.module_builder.operator_add(length, builder.number(4)), "wrap"),
                 _lower_use(builder, "type_i32"),
             ),
         ),
     ]
 
 
-def _body_length(builder, n):
+def _body_length(builder, length_field):
     """The body length (a `usize`) of a received message's length field less its own 4 bytes, `n` (an `i32`, not
     negative: checked before): the one conversion of the wire's Int32 to a length, lossless there."""
-    return builder.call(builder.field(n, "wrap"), _lower_use(builder, "type_usize"))
+    return builder.call(builder.field(length_field, "wrap"), _lower_use(builder, "type_usize"))
 
 
 def _read(builder, prefix, source, type_byte):
@@ -257,9 +257,9 @@ def _move(builder, value):
     return builder.call_method_no_argument(value, "move")
 
 
-def _extend(builder, dst, source):
+def _extend(builder, destination, source):
     """Statement: the bytes of the byte vec `src` pushed onto the byte vec `dst`."""
-    return builder.call(builder.field(dst, "extend"), _slice(builder, source))
+    return builder.call(builder.field(destination, "extend"), _slice(builder, source))
 
 
 def _new_fields(builder):
@@ -302,7 +302,7 @@ class Socket:
     IMPORTS = ["sockets"]
     MEMBERS = ["bytes", "bytes_of"]
     # the parameters `connect` takes before the texts, passed on to `open` ((name, type binding) pairs)
-    CONNECT_PARAMS = []
+    CONNECT_PARAMETERS = []
 
     def __init__(self, builder):
         self.builder = builder
@@ -346,16 +346,16 @@ class Socket:
         builder = self.builder
         return builder.call(builder.lower(builder.field(builder.use("sockets"), name)), builder.tuple(*arguments))
 
-    def write(self, s, out):
+    def write(self, connection, out):
         """Statement: the byte vec `out` written whole to the connection `s`."""
-        return self._io_rethrown(self._socket_field("write_all", s, _slice(self.builder, out)))
+        return self._io_rethrown(self._socket_field("write_all", connection, _slice(self.builder, out)))
 
-    def read_into(self, s, dst, n):
+    def read_into(self, connection, destination, count):
         """Statement: the next `n` (a usize) bytes from the connection `s` into the fresh empty byte vec `dst`."""
         builder = self.builder
         return builder.sequence(
-            builder.call(builder.field(dst, "zeroed"), n),
-            self._io_rethrown(self._socket_field("read_exact", s, dst, _usize(builder, 0), n)),
+            builder.call(builder.field(destination, "zeroed"), count),
+            self._io_rethrown(self._socket_field("read_exact", connection, destination, _usize(builder, 0), count)),
         )
 
     def functions(self, function):
@@ -672,11 +672,12 @@ def _functions(builder, io):
     function(
         "connect",
         True,
-        [*[n for n, _ in io.CONNECT_PARAMS], "path", "user", "database", "password"],
-        [*[t for _, t in io.CONNECT_PARAMS], "text", "text", "text", "text"],
+        [*[name for name, _ in io.CONNECT_PARAMETERS], "path", "user", "database", "password"],
+        [*[type_name for _, type_name in io.CONNECT_PARAMETERS], "text", "text", "text", "text"],
         "connection",
         builder.let(
-            "client_socket", io.call("open", *[builder.use(n) for n, _ in io.CONNECT_PARAMS], builder.use("path"))
+            "client_socket",
+            io.call("open", *[builder.use(name) for name, _ in io.CONNECT_PARAMETERS], builder.use("path")),
         ),
         io.call("send_startup", builder.use("client_socket"), builder.use("user"), builder.use("database")),
         _message_loop(
@@ -853,7 +854,9 @@ def module(builder, io_layer=Socket):
     top.append(builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)))
     top.append(builder.let("inarybay_llvm", builder.import_local("inarybay_llvm", inarybay_llvm.FILE)))
     top.append(builder.let("protocol", builder.import_local("protocol", protocol.FILE)))
-    const_function_library_module(builder, top, io.LABEL, "client", lambda e_: client_body(e_, io), "protocol")
+    const_function_library_module(
+        builder, top, io.LABEL, "client", lambda body_builder: client_body(body_builder, io), "protocol"
+    )
     return top
 
 
@@ -861,11 +864,11 @@ def client_body(builder, io):
     """The statements of `client`'s body over the I/O layer `io` (the imports lowered in, the protocol set up, the
     types, the error, the functions) and the names of the record it yields."""
     library_statements = [builder.let(name, builder.lower(builder.use(name))) for name in IMPORTS + io.IMPORTS]
+
     # the protocol setup: its graph, codec, vecinfos, types and variant handles as host values
-    object_type = lambda *path: (
-        "object",
-        builder.lower(builder.field(builder.use(path[0]), *path[1:], "type")),
-    )  # noqa: E731
+    def object_type(*path):
+        return ("object", builder.lower(builder.field(builder.use(path[0]), *path[1:], "type")))
+
     spec = [
         ("graph", object_type("themodel_llvm", "graph")),
         ("codec", object_type("inarybay_llvm", "codec")),
@@ -902,13 +905,13 @@ def client_body(builder, io):
             )
         )
     # the vecs: bytes (text and column values), then the protocol's lists
-    infos = [("buffer", builder.call_method_no_argument(builder.use("graph"), "bytes"))]
-    infos += [
+    vectors = [("buffer", builder.call_method_no_argument(builder.use("graph"), "bytes"))]
+    vectors += [
         (name, builder.call_method(builder.field(setup, "lists"), "get", builder.string(name)))
         for name in protocol.LISTS
     ]
-    for name, info in infos:
-        library_statements.append(builder.let(name + "_vector_information", info))
+    for name, vector_information in vectors:
+        library_statements.append(builder.let(name + "_vector_information", vector_information))
         for part in ["type", "ref", "mut", "new"]:
             library_statements.append(
                 builder.let(
