@@ -24,6 +24,7 @@ def module(builder):
             ("churn_button", "button_type"),
             ("layers_component", "layers.layers_component_type"),
         ],
+        "Layers test",
     )
     kit = app.kit
     use = builder.use

@@ -94,6 +94,7 @@ def module(builder):
             ("canvas_component", "canvas.canvas_component_type"),
             ("app_element", "element_type"),
         ],
+        "Calligraphy",
     )
     kit = app.kit
     use = builder.use

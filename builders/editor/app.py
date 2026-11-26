@@ -40,7 +40,7 @@ taking its child), then the exports.
 from ..collections import closure as closure_lib, interface as iface_lib, record as record_lib
 from ..source_builder import entry
 from ..memory import destructor
-from ..merman.merman_editor import FILE as EDITOR_FILE
+from ..merman.merman_editor import FILE as EDITOR_FILE, build_argument
 from . import component, editor_json, editor_memory, editor_state, editor_types, editor_ui
 from ..numeric import math_llvm
 from ..llvm.kit import Kit
@@ -81,11 +81,15 @@ STORE_FIELD = ("store", "state.store_type")
 
 
 class App:
-    def __init__(self, builder, doc_name, doc_key, libraries, fields):
+    def __init__(self, builder, doc_name, doc_key, libraries, fields, name, input=(), output=()):
         """`libraries`: further (binding, file) imports; `fields`: the editor's record fields, a list of (name, type)
         where the type is a binding name at the record's level (`type_i32`, `type_f64`, an editor_ui type, or a type an
-        imported library exports as `<lib>.<name>`, written `"lib.name"`)."""
+        imported library exports as `<lib>.<name>`, written `"lib.name"`); `name`, `input` and `output`: the
+        editor's declaration (merman_editor.build_argument)."""
         self.builder = builder
+        self.name = name
+        self.input = input
+        self.output = output
         self.kit = Kit(builder)
         self.doc_name = doc_name
         self.doc_key = doc_key
@@ -538,12 +542,18 @@ class App:
         for export in self.exports:
             self._export(*export)
         self.top_level.append(
+            builder.let(
+                "app_render",
+                target_builder.module_must(
+                    builder, builder.call_method_no_argument(builder.use("llvm_module"), "render")
+                ),
+            )
+        )
+        self.top_level.append(
             builder.return_(
                 builder.call(
                     builder.field(builder.use("editor"), "build"),
-                    target_builder.module_must(
-                        builder, builder.call_method_no_argument(builder.use("llvm_module"), "render")
-                    ),
+                    build_argument(builder, builder.use("app_render"), self.name, self.input, self.output),
                 )
             )
         )

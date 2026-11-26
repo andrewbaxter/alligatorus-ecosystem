@@ -13,7 +13,7 @@ from ..collections import record as record_lib
 from ..editor import editor_memory
 from ..llvm.kit import Kit
 from ..root_mode import platform_let
-from .merman_editor import FILE as EDITOR_FILE
+from .merman_editor import FILE as EDITOR_FILE, build_argument
 
 EDITED = "edited"
 HOST = ["doc_open", "doc_edit", "fs_write", "log"]
@@ -332,10 +332,16 @@ def module(builder):
         )
         top.append(builder.call(builder.field(use("wasm32"), "export_host_function"), builder.record(*fields)))
     top.append(
+        builder.let(
+            "render",
+            target_builder.module_must(builder, builder.call_method_no_argument(use("llvm_module"), "render")),
+        )
+    )
+    top.append(
         builder.return_(
             builder.call(
                 builder.field(use("editor"), "build"),
-                target_builder.module_must(builder, builder.call_method_no_argument(use("llvm_module"), "render")),
+                build_argument(builder, use("render"), "Hello", input=("txt",)),
             )
         )
     )

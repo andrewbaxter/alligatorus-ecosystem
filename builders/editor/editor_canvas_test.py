@@ -25,6 +25,7 @@ def module(builder):
         "1",
         [("canvas", "editor_canvas.atz"), ("webidl", "webidl_llvm.atz")],
         [("canvas_component", "canvas.canvas_component_type"), ("texture", "canvas.texture_type")],
+        "Canvas test",
     )
     kit = app.kit
     use = builder.use

@@ -27,6 +27,7 @@ def module(builder):
             ("recorder", "recorder.recorder_type"),
             ("clear_button", "button_type"),
         ],
+        "Stylus recorder",
     )
     kit = app.kit
     use = builder.use

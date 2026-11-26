@@ -25,6 +25,13 @@
     "frames.json": [
       "files",
       "frames.json"
+    ],
+    "editor_name": [
+      "name"
+    ],
+    "editor_input_0": [
+      "input",
+      "0"
     ]
   },
   "check": [

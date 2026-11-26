@@ -23,6 +23,7 @@ def module(builder):
             ("checkbox", "input_widget_type"),
             ("name_textbox", "input_widget_type"),
         ],
+        "UI test",
     )
     kit = app.kit
     use = builder.use
