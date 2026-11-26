@@ -838,7 +838,7 @@ def _define(builder, target, variant, label, header):
     def implement(dependency, body_):
         return builder.call(
             builder.lower(builder.field(builder.use("lib"), "host_function_implementation")),
-            builder.record(entry("dep", builder.use(dependency)), entry("body", body_)),
+            builder.record(entry("dependency", builder.use(dependency)), entry("body", body_)),
         )
 
     out.append(

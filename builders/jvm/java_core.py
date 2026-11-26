@@ -374,7 +374,7 @@ def value_type(builder, xx_, type_):
         aspect_call(builder, xx_, type_, "java_function_dependency_interface", "type"),
         builder.if_else(
             has_aspect(builder, xx_, type_, "aspect_static"),
-            aspect_call(builder, xx_, type_, "aspect_static", "ty"),
+            aspect_call(builder, xx_, type_, "aspect_static", "type"),
             type_,
         ),
     )
@@ -534,7 +534,7 @@ def records(builder, library, shorthands, statements):
     library.implement(statements, "java_label", entry("key", builder.types_jump_key()), entry("label", shorthands.int))
     library.record(statements, "java_parameter")
     library.implement(
-        statements, "java_parameter", entry("name", shorthands.string_type), entry("ty", eval_type(builder))
+        statements, "java_parameter", entry("name", shorthands.string_type), entry("type", eval_type(builder))
     )
     # the landings' classes: a landing catching a class, a landing passing on to its parent (or out of the function)
     library.record(statements, "java_landing_class")
@@ -580,14 +580,14 @@ def objects(builder, library, shorthands, statements):
         statements,
         "aspect_function",
         entry("parameters", builder.list_type(eval_type(builder))),
-        entry("ret", eval_type(builder)),
+        entry("return_type", eval_type(builder)),
         entry("throws", builder.call(builder.module_builder.types_option(), eval_type(builder))),
         entry("method_descriptor", string_type(builder)),
     )
     target_builder.define_interface(builder, statements, "aspect_array", entry("element", eval_type(builder)))
     target_builder.define_interface(builder, statements, "aspect_array_new", entry("element", eval_type(builder)))
-    target_builder.define_interface(builder, statements, "aspect_is", entry("ty", eval_type(builder)))
-    target_builder.define_interface(builder, statements, "aspect_cast", entry("ty", eval_type(builder)))
+    target_builder.define_interface(builder, statements, "aspect_is", entry("type", eval_type(builder)))
+    target_builder.define_interface(builder, statements, "aspect_cast", entry("type", eval_type(builder)))
     target_builder.define_interface(builder, statements, "java_module_interface")
     target_builder.define_interface(builder, statements, "aspect_binding")
     target_builder.define_interface(builder, statements, "java_throw_interface")
@@ -657,10 +657,10 @@ def objects(builder, library, shorthands, statements):
         statements,
         "java_binding",
         "java binding",
-        builder.record(entry("index", shorthands.int), entry("ty", eval_type(builder))),
+        builder.record(entry("index", shorthands.int), entry("type", eval_type(builder))),
     )
     accessor(builder, statements, "java_binding", "index", shorthands.int)
-    accessor(builder, statements, "java_binding", "ty", eval_type(builder))
+    accessor(builder, statements, "java_binding", "type", eval_type(builder))
     statements.append(
         builder.implement_interface(builder.use("java_binding"), builder.module_builder.eval_binding_slot())
     )
@@ -674,7 +674,7 @@ def objects(builder, library, shorthands, statements):
                     builder,
                     "java_binding",
                     entry("index", inner_field(builder, "index")),
-                    entry("ty", builder.use("arg")),
+                    entry("type", builder.use("arg")),
                 ),
             ),
         )
@@ -692,7 +692,7 @@ def objects(builder, library, shorthands, statements):
                         argument(builder, "code"),
                         java_value(
                             builder,
-                            inner_field(builder, "ty"),
+                            inner_field(builder, "type"),
                             shorthands.operand("local", index=inner_field(builder, "index")),
                             place=True,
                         ),
@@ -729,7 +729,7 @@ def objects(builder, library, shorthands, statements):
         "aspect_static",
         entry("owner", string_type(builder)),
         entry("name", string_type(builder)),
-        entry("ty", eval_type(builder)),
+        entry("type", eval_type(builder)),
         entry("is_field", shorthands.bool),
         entry("is_interface", shorthands.bool),
     )
@@ -838,7 +838,7 @@ def objects(builder, library, shorthands, statements):
         "java function type",
         builder.record(
             entry("parameters", builder.list_type(eval_type(builder))),
-            entry("ret", eval_type(builder)),
+            entry("return_type", eval_type(builder)),
             entry("throws", builder.call(builder.module_builder.types_option(), eval_type(builder))),
             entry("method_descriptor", string_type(builder)),
         ),
@@ -859,19 +859,19 @@ def objects(builder, library, shorthands, statements):
         "java array constructor",
         builder.record(entry("element", eval_type(builder)), entry("desc", string_type(builder))),
     )
-    define_object(builder, statements, "type_is", "java instanceof", builder.record(entry("ty", eval_type(builder))))
-    define_object(builder, statements, "type_cast", "java checkcast", builder.record(entry("ty", eval_type(builder))))
+    define_object(builder, statements, "type_is", "java instanceof", builder.record(entry("type", eval_type(builder))))
+    define_object(builder, statements, "type_cast", "java checkcast", builder.record(entry("type", eval_type(builder))))
     keys_type = builder.list_type(builder.module_builder.types_constkey())
     unit_option_type = builder.call(builder.module_builder.types_option(), object_type(builder, "java_unit"))
     members_type = builder.list_type(
         builder.record(
             entry("key", builder.module_builder.types_constkey()),
             entry("name", string_type(builder)),
-            entry("ty", eval_type(builder)),
+            entry("type", eval_type(builder)),
         )
     )
     variants_type = builder.list_type(
-        builder.record(entry("key", builder.module_builder.types_constkey()), entry("ty", eval_type(builder)))
+        builder.record(entry("key", builder.module_builder.types_constkey()), entry("type", eval_type(builder)))
     )
     define_object(
         builder,
@@ -882,7 +882,7 @@ def objects(builder, library, shorthands, statements):
             entry("id", target_builder.unique_type(builder)),
             entry("sym", string_type(builder)),
             entry("named", builder.call(builder.module_builder.types_option(), string_type(builder))),
-            entry("impl", shorthands.bool),
+            entry("implemented", shorthands.bool),
             entry("keys", keys_type),
             entry("elements", builder.list_type(eval_type(builder))),
             entry("names", builder.list_type(string_type(builder))),
@@ -900,7 +900,7 @@ def objects(builder, library, shorthands, statements):
             entry("id", target_builder.unique_type(builder)),
             entry("sym", string_type(builder)),
             entry("named", builder.call(builder.module_builder.types_option(), string_type(builder))),
-            entry("impl", shorthands.bool),
+            entry("implemented", shorthands.bool),
             entry("variants", variants_type),
             entry("unit", unit_option_type),
             entry("java_units", builder.list_type(object_type(builder, "java_unit"))),
@@ -912,7 +912,7 @@ def objects(builder, library, shorthands, statements):
         "type_variant",
         "java variant constructor",
         builder.record(
-            entry("ty", eval_type(builder)),
+            entry("type", eval_type(builder)),
             entry("key", builder.module_builder.types_constkey()),
             entry("index", shorthands.int),
             entry("payload", eval_type(builder)),
@@ -969,7 +969,7 @@ def objects(builder, library, shorthands, statements):
         statements,
         "type_implementation_new",
         "java implementation constructor",
-        builder.record(entry("ty", eval_type(builder))),
+        builder.record(entry("type", eval_type(builder))),
     )
     target_builder.define_interface(
         builder,
@@ -993,7 +993,7 @@ def objects(builder, library, shorthands, statements):
         builder,
         statements,
         "aspect_variant",
-        entry("ty", eval_type(builder)),
+        entry("type", eval_type(builder)),
         entry("key", builder.module_builder.types_constkey()),
     )
     target_builder.define_interface(
@@ -1021,7 +1021,7 @@ def objects(builder, library, shorthands, statements):
         entry("inner", eval_type(builder)),
         entry("methods", members_type),
     )
-    target_builder.define_interface(builder, statements, "aspect_implementation_new", entry("ty", eval_type(builder)))
+    target_builder.define_interface(builder, statements, "aspect_implementation_new", entry("type", eval_type(builder)))
     target_builder.define_interface(
         builder,
         statements,
@@ -1148,7 +1148,7 @@ def host_functions(builder, library, shorthands, statements):
             statements,
             TARGET,
             name,
-            builder.record(entry("xx", xx_type(builder)), entry("ty", eval_type(builder))),
+            builder.record(entry("xx", xx_type(builder)), entry("type", eval_type(builder))),
             shorthands.int,
         )
     target_builder.function_definition(
@@ -1226,7 +1226,7 @@ def host_functions(builder, library, shorthands, statements):
         builder.record(
             entry("xx", xx_type(builder)),
             entry("parameters", builder.list_type(eval_type(builder))),
-            entry("ret", eval_type(builder)),
+            entry("return_type", eval_type(builder)),
         ),
         shorthands.string_type,
     )
@@ -1253,7 +1253,9 @@ def host_functions(builder, library, shorthands, statements):
                     builder.string("("),
                     builder.join(builder.use("__descriptors"), ""),
                     builder.string(")"),
-                    aspect_call(builder, argument(builder, "xx"), argument(builder, "ret"), "aspect_java_type", "desc"),
+                    aspect_call(
+                        builder, argument(builder, "xx"), argument(builder, "return_type"), "aspect_java_type", "desc"
+                    ),
                 )
             ),
         ),
@@ -1447,7 +1449,7 @@ def host_functions(builder, library, shorthands, statements):
                                             builder,
                                             "host_load_opcode",
                                             entry("xx", argument(builder, "xx")),
-                                            entry("ty", builder.use("__value_type")),
+                                            entry("type", builder.use("__value_type")),
                                         ),
                                         index=builder.field(operand, "index"),
                                     )
@@ -1588,7 +1590,7 @@ def host_functions(builder, library, shorthands, statements):
             name,
             body(
                 builder,
-                builder.let("__sort", sort_of(builder, argument(builder, "xx"), argument(builder, "ty"))),
+                builder.let("__sort", sort_of(builder, argument(builder, "xx"), argument(builder, "type"))),
                 builder.return_(op_by_sort(builder.use("__sort"), table)),
             ),
         )
@@ -2395,7 +2397,7 @@ def constructor_instructions(builder, shorthands, xx_, symbol, super_name, names
                                 builder,
                                 "host_load_opcode",
                                 entry("xx", xx_),
-                                entry("ty", builder.use("__constructor_type")),
+                                entry("type", builder.use("__constructor_type")),
                             ),
                             index=builder.field(builder.use("__slot"), "value"),
                         ),
@@ -2550,7 +2552,7 @@ def function_type_of(builder, xx_, parameters, return_type, throws):
             builder,
             "type_function",
             entry("parameters", parameters),
-            entry("ret", return_type),
+            entry("return_type", return_type),
             entry("throws", throws),
             entry(
                 "method_descriptor",
@@ -2559,7 +2561,7 @@ def function_type_of(builder, xx_, parameters, return_type, throws):
                     "host_function_descriptor",
                     entry("xx", xx_),
                     entry("parameters", parameters),
-                    entry("ret", return_type),
+                    entry("return_type", return_type),
                 ),
             ),
         ),

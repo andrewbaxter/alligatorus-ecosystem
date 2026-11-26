@@ -44,7 +44,7 @@ def _function_dependency(builder, top, bind, parameters, type_, code):
             _js_define(
                 builder,
                 "function_implementation",
-                builder.entry("dep", builder.use(bind)),
+                builder.entry("dependency", builder.use(bind)),
                 builder.entry("body", builder.stage(code)),
             ),
         )

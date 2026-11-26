@@ -304,7 +304,7 @@ def _dependency(builder, js, top, bind, name, parameters, type_, body_, block=Tr
             bind,
             js.call(
                 "function_implementation",
-                builder.entry("dep", builder.use(bind)),
+                builder.entry("dependency", builder.use(bind)),
                 builder.entry("body", builder.stage(body_)),
             ),
         )

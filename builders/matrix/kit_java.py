@@ -22,7 +22,7 @@ def _call(builder, function, **fields):
 
 
 def _function_type(builder, parameters, return_type):
-    return _call(builder, "fn", parameters=builder.tuple(*parameters), ret=return_type)
+    return _call(builder, "function", parameters=builder.tuple(*parameters), return_type=return_type)
 
 
 def _finish(builder, statements):
@@ -53,30 +53,30 @@ SPEC = kit_objects.Spec(
             "exit",
             _call(
                 builder,
-                "static_fn",
+                "static_function",
                 owner=builder.string("java/lang/System"),
                 name=builder.string("exit"),
-                ty=_function_type(builder, [_java(builder, "int")], _java(builder, "void")),
+                type=_function_type(builder, [_java(builder, "int")], _java(builder, "void")),
             ),
         )
     ],
     struct_declare=lambda builder, key: _call(builder, "record_declare", name=builder.string(key)),
     struct_implementation=lambda builder, key, fields: [
-        _call(builder, "record_implementation", rec=builder.use("declaration_type_" + key), fields=fields)
+        _call(builder, "record_implementation", record=builder.use("declaration_type_" + key), fields=fields)
     ],
     union=lambda builder, key, variants: [
         builder.let("declaration_type_" + key, _call(builder, "tagged_declare", name=builder.string(key))),
         _call(
             builder,
-            "tagged_impl",
-            ty=builder.use("declaration_type_" + key),
+            "tagged_implementation",
+            type=builder.use("declaration_type_" + key),
             variants=kit_objects.keys.record_of(builder, variants),
         ),
     ],
     variant=lambda builder, key, name: _call(
         builder,
         "variant",
-        ty=builder.use("declaration_type_" + key),
+        type=builder.use("declaration_type_" + key),
         key=kit_objects.keys.key_expression(builder, name),
     ),
     interface=lambda builder, key, methods: [
@@ -97,7 +97,7 @@ SPEC = kit_objects.Spec(
             "declaration_type_" + key,
             _call(
                 builder,
-                "impl",
+                "implementation",
                 name=builder.string(key),
                 object=builder.use("declaration_type_" + interface_key),
                 inner=inner,
@@ -114,16 +114,18 @@ SPEC = kit_objects.Spec(
         )
     ],
     implementation_new=lambda builder, key: _call(
-        builder, "implementation_new", ty=builder.use("declaration_type_" + key)
+        builder, "implementation_new", type=builder.use("declaration_type_" + key)
     ),
     function_declare=lambda builder, key, names, function_type: _call(
         builder,
-        "func_declare",
+        "function_declare",
         name=builder.string(key),
         parameters=builder.tuple(*[builder.string(name) for name in names]),
         type=function_type,
     ),
-    function_implementation=lambda builder, dependency, body: _call(builder, "func_impl", dep=dependency, body=body),
+    function_implementation=lambda builder, dependency, body: _call(
+        builder, "function_implementation", dependency=dependency, body=body
+    ),
     function_type=_function_type,
     finish=_finish,
 )

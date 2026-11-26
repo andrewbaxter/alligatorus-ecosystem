@@ -142,7 +142,7 @@ SPEC = kit_objects.Spec(
         type=function_type,
     ),
     function_implementation=lambda builder, dependency, body: _call(
-        builder, "function_implementation", dep=dependency, body=body
+        builder, "function_implementation", dependency=dependency, body=body
     ),
     function_type=_function_type,
     finish=_finish,

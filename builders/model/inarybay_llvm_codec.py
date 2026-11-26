@@ -1184,7 +1184,10 @@ def build(builder, top):
                         builder.call(
                             llvm_member("host_function_implementation"),
                             builder.record(
-                                entry("dep", builder.call_method(codec, "procedure_read", builder.use("schema_scope"))),
+                                entry(
+                                    "dependency",
+                                    builder.call_method(codec, "procedure_read", builder.use("schema_scope")),
+                                ),
                                 entry("body", _generate_body(builder, "generate_procedure_read")),
                             ),
                         ),
@@ -1192,7 +1195,8 @@ def build(builder, top):
                             llvm_member("host_function_implementation"),
                             builder.record(
                                 entry(
-                                    "dep", builder.call_method(codec, "procedure_write", builder.use("schema_scope"))
+                                    "dependency",
+                                    builder.call_method(codec, "procedure_write", builder.use("schema_scope")),
                                 ),
                                 entry(
                                     "body",

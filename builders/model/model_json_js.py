@@ -162,7 +162,7 @@ def _declarations(builder, top):
                 _js_factory(
                     builder,
                     "function_implementation",
-                    entry("dep", builder.use("dynamic_" + name)),
+                    entry("dependency", builder.use("dynamic_" + name)),
                     entry("body", builder.stage(body_)),
                 ),
             )
@@ -681,7 +681,10 @@ def _build(builder, top):
                 builder.sequence(
                     js_host_call(
                         "function_implementation",
-                        entry("dep", builder.call_method(builder.use("writers"), "get", key_of(builder.use("handle")))),
+                        entry(
+                            "dependency",
+                            builder.call_method(builder.use("writers"), "get", key_of(builder.use("handle"))),
+                        ),
                         entry(
                             "body",
                             model_json.generated_body(
@@ -691,7 +694,10 @@ def _build(builder, top):
                     ),
                     js_host_call(
                         "function_implementation",
-                        entry("dep", builder.call_method(builder.use("readers"), "get", key_of(builder.use("handle")))),
+                        entry(
+                            "dependency",
+                            builder.call_method(builder.use("readers"), "get", key_of(builder.use("handle"))),
+                        ),
                         entry(
                             "body",
                             model_json.generated_body(builder, "gen_read", builder.use("parser"), builder.use("event")),

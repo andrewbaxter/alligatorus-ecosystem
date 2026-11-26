@@ -115,7 +115,7 @@ def static_member_type(builder):
     return builder.record(
         entry("key", builder.module_builder.types_constkey()),
         entry("name", string_type(builder)),
-        entry("ty", eval_type(builder)),
+        entry("type", eval_type(builder)),
         entry("is_field", target_builder.bool_type(builder)),
         entry("is_interface", target_builder.bool_type(builder)),
     )
@@ -133,7 +133,7 @@ def jar_members_type(builder):
 def view_type(builder):
     """A decoded class: its host type, its constructors (keyed by descriptor) and its static members."""
     return builder.record(
-        entry("ty", eval_type(builder)),
+        entry("type", eval_type(builder)),
         entry("constructors", members_type(builder)),
         entry("statics", static_members_type(builder)),
     )
@@ -286,7 +286,7 @@ def _plain_member(builder, member):
             "key", builder.module_builder.as_(builder.field(member, "name"), builder.module_builder.types_constkey())
         ),
         entry("name", builder.field(member, "name")),
-        entry("ty", builder.field(member, "ty")),
+        entry("type", builder.field(member, "type")),
     )
 
 
@@ -296,7 +296,7 @@ def _plain_static_member(builder, member):
             "key", builder.module_builder.as_(builder.field(member, "name"), builder.module_builder.types_constkey())
         ),
         entry("name", builder.field(member, "name")),
-        entry("ty", builder.field(member, "ty")),
+        entry("type", builder.field(member, "type")),
         entry("is_field", builder.field(member, "is_field")),
         entry("is_interface", builder.field(member, "is_interface")),
     )
@@ -473,7 +473,7 @@ def define_jar(builder, statements, shorthands):
         ),
     )
     # desc_type({xx, loc, desc, at}): the type the descriptor bytes `desc` hold at `at`, and where it ends
-    descriptor_type_type = builder.record(entry("ty", eval_type(builder)), entry("end", int_type))
+    descriptor_type_type = builder.record(entry("type", eval_type(builder)), entry("end", int_type))
     eresult_descriptor_type = builder.call(builder.module_builder.types_eresult(), descriptor_type_type)
     fail_descriptor_type = target_builder.fail_eresult(builder, descriptor_type_type, argument(builder, "loc"))
     descriptor_bytes, position = builder.use("__descriptor_bytes"), builder.use("__position")
@@ -484,7 +484,7 @@ def define_jar(builder, statements, shorthands):
                 descriptor_type_type,
                 builder.record(
                     entry(
-                        "ty",
+                        "type",
                         builder.module_builder.as_(
                             target_builder.construct_with(builder, object_name, builder.tuple()), eval_type(builder)
                         ),
@@ -532,12 +532,14 @@ def define_jar(builder, statements, shorthands):
                         descriptor_type_type,
                         builder.record(
                             entry(
-                                "ty",
+                                "type",
                                 java_array_type(
                                     builder,
-                                    builder.field(builder.use("__element"), "ty"),
+                                    builder.field(builder.use("__element"), "type"),
                                     descriptor_of(
-                                        builder, argument(builder, "xx"), builder.field(builder.use("__element"), "ty")
+                                        builder,
+                                        argument(builder, "xx"),
+                                        builder.field(builder.use("__element"), "type"),
                                     ),
                                 ),
                             ),
@@ -596,14 +598,14 @@ def define_jar(builder, statements, shorthands):
                 builder.equal(builder.use("__class_name"), builder.string(STRING)),
                 ok(
                     descriptor_type_type,
-                    builder.record(entry("ty", java_string_type(builder)), entry("end", builder.use("__end"))),
+                    builder.record(entry("type", java_string_type(builder)), entry("end", builder.use("__end"))),
                 ),
             ),
             ok(
                 descriptor_type_type,
                 builder.record(
                     entry(
-                        "ty",
+                        "type",
                         target_builder.unwrap_method(
                             builder, self_call("class_type", name=builder.use("__class_name")), descriptor_type_type
                         ),
@@ -654,7 +656,7 @@ def define_jar(builder, statements, shorthands):
                     ),
                 ),
                 target_builder.push(
-                    builder, builder.use("__parameters"), builder.field(builder.use("__parameter_type"), "ty")
+                    builder, builder.use("__parameters"), builder.field(builder.use("__parameter_type"), "type")
                 ),
                 builder.module_builder.set(position, builder.field(builder.use("__parameter_type"), "end")),
             ),
@@ -680,7 +682,7 @@ def define_jar(builder, statements, shorthands):
                     builder,
                     argument(builder, "xx"),
                     builder.use("__parameters"),
-                    builder.field(builder.use("__result_value"), "ty"),
+                    builder.field(builder.use("__result_value"), "type"),
                     argument(builder, "throws"),
                 ),
             ),
@@ -712,7 +714,7 @@ def define_jar(builder, statements, shorthands):
                 ),
                 fail_type("java jar: a field descriptor has trailing characters"),
             ),
-            ok(eval_type(builder), builder.field(builder.use("__result_value"), "ty")),
+            ok(eval_type(builder), builder.field(builder.use("__result_value"), "type")),
         ),
     )
     # decode({xx, loc, name}): the class `name` (an entry of the jar) decoded: its shell memoized first (cycles end
@@ -742,14 +744,14 @@ def define_jar(builder, statements, shorthands):
         return builder.record(
             entry("key", builder.module_builder.as_(key, builder.module_builder.types_constkey())),
             entry("name", name_value),
-            entry("ty", type_value),
+            entry("type", type_value),
         )
 
     def smember(key, name_value, type_value, is_field, is_interface):
         return builder.record(
             entry("key", builder.module_builder.as_(key, builder.module_builder.types_constkey())),
             entry("name", name_value),
-            entry("ty", type_value),
+            entry("type", type_value),
             entry("is_field", builder.module_builder.as_(builder.boolean(is_field), target_builder.bool_type(builder))),
             entry("is_interface", is_interface),
         )
@@ -1099,7 +1101,7 @@ def define_jar(builder, statements, shorthands):
                 builder.tuple(
                     decoded_name,
                     builder.record(
-                        entry("ty", builder.use("__shape")),
+                        entry("type", builder.use("__shape")),
                         entry("constructors", builder.use("__constructors")),
                         entry("statics", builder.use("__plain_statics")),
                     ),
@@ -1597,7 +1599,7 @@ def jar_views(builder, statements):
                         "__loaded",
                         target_builder.unwrap_code_value_method(builder, load(jar_(class_view), name_(class_view))),
                     ),
-                    return_type_object(builder, builder.field(builder.use("__loaded"), "ty")),
+                    return_type_object(builder, builder.field(builder.use("__loaded"), "type")),
                 ),
             ),
             builder.if_only(
@@ -1669,13 +1671,13 @@ def jar_views(builder, statements):
                         construct(
                             builder,
                             "type_host_new",
-                            entry("class", builder.field(builder.use("__loaded"), "ty")),
+                            entry("class", builder.field(builder.use("__loaded"), "type")),
                             entry(
                                 "parameters",
                                 aspect_call(
                                     builder,
                                     xx(builder),
-                                    builder.field(found, "member", "ty"),
+                                    builder.field(found, "member", "type"),
                                     "aspect_function",
                                     "parameters",
                                 ),
@@ -1736,7 +1738,7 @@ def jar_views(builder, statements):
                             "java_static",
                             entry("owner", name_(constructors_view)),
                             entry("name", builder.field(found, "member", "name")),
-                            entry("ty", builder.field(found, "member", "ty")),
+                            entry("type", builder.field(found, "member", "type")),
                             entry("is_field", builder.field(found, "member", "is_field")),
                             entry("is_interface", builder.field(found, "member", "is_interface")),
                             entry(

@@ -44,7 +44,8 @@ def module(builder, kind):
 
     def function_type(parameters, return_type):
         return builder.call(
-            java_field("fn"), builder.record(entry("parameters", builder.tuple(*parameters)), entry("ret", return_type))
+            java_field("function"),
+            builder.record(entry("parameters", builder.tuple(*parameters)), entry("return_type", return_type)),
         )
 
     def int_of(number):
@@ -123,7 +124,7 @@ def module(builder, kind):
                 builder.record(
                     entry("owner", builder.string("java/lang/System")),
                     entry("name", builder.string("out")),
-                    entry("ty", builder.use("print_stream_type")),
+                    entry("type", builder.use("print_stream_type")),
                 ),
             ),
         ),
@@ -157,20 +158,22 @@ def module(builder, kind):
         builder.let(
             "list_of",
             builder.call(
-                java_field("static_iface_fn"),
+                java_field("static_interface_function"),
                 builder.record(
                     entry("owner", builder.string("java/util/List")),
                     entry("name", builder.string("of")),
-                    entry("ty", function_type([], builder.use("list_type"))),
+                    entry("type", function_type([], builder.use("list_type"))),
                 ),
             ),
         ),
         builder.let(
-            "to_greeter", builder.call(java_field("cast"), builder.record(entry("ty", builder.use("greeter_type"))))
+            "to_greeter", builder.call(java_field("cast"), builder.record(entry("type", builder.use("greeter_type"))))
         ),
-        builder.let("to_base", builder.call(java_field("cast"), builder.record(entry("ty", builder.use("base_type"))))),
         builder.let(
-            "is_subclass", builder.call(java_field("is"), builder.record(entry("ty", builder.use("sub_type"))))
+            "to_base", builder.call(java_field("cast"), builder.record(entry("type", builder.use("base_type"))))
+        ),
+        builder.let(
+            "is_subclass", builder.call(java_field("is"), builder.record(entry("type", builder.use("sub_type"))))
         ),
         builder.let("url", builder.call(java_field("maven_url"), coords())),
         builder.let("spec", builder.call(java_field("maven"), coords(entry("sha256", builder.string(DIGEST))))),

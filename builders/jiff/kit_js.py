@@ -288,7 +288,7 @@ def _dependency(builder, statements, bind, name, parameter_names, type_, code):
             bind,
             builder.call(
                 _js(builder, "function_implementation"),
-                builder.record(entry("dep", builder.use(bind)), entry("body", builder.stage(code))),
+                builder.record(entry("dependency", builder.use(bind)), entry("body", builder.stage(code))),
             ),
         )
     )
@@ -670,7 +670,8 @@ def module(builder):
                 builder.call(
                     _js(builder, "function_implementation"),
                     builder.record(
-                        entry("dep", builder.use("function_" + function.name)), entry("body", builder.stage(code))
+                        entry("dependency", builder.use("function_" + function.name)),
+                        entry("body", builder.stage(code)),
                     ),
                 ),
             )

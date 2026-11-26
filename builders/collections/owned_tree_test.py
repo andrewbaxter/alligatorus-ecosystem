@@ -112,7 +112,7 @@ def module(builder):
             builder.call(
                 builder.field(library, "function_implementation"),
                 builder.record(
-                    builder.entry("dep", builder.use("node_drop")),
+                    builder.entry("dependency", builder.use("node_drop")),
                     builder.entry(
                         "body",
                         builder.stage(

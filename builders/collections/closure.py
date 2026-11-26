@@ -300,7 +300,8 @@ def _owning_constructor(builder, constructor, call_dependency, destroy_dependenc
     last) and the host's record and callable types."""
     keys = [
         builder.call(
-            builder.lower(builder.field(builder.use("lib"), "dependency_key")), builder.record(entry("dep", dependency))
+            builder.lower(builder.field(builder.use("lib"), "dependency_key")),
+            builder.record(entry("dependency", dependency)),
         )
         for dependency in [call_dependency, destroy_dependency]
     ]
@@ -646,7 +647,7 @@ def _of(builder, statements):
             "function_key",
             builder.call(
                 builder.lower(builder.field(builder.use("lib"), "dependency_key")),
-                builder.record(entry("dep", builder.use("function_wrapper"))),
+                builder.record(entry("dependency", builder.use("function_wrapper"))),
             ),
         )
     )

@@ -92,7 +92,7 @@ def _chunk_functions(builder, statements, library_function, type_, bodies):
                 name,
                 builder.call(
                     library_function("function_implementation"),
-                    builder.record(entry("dep", builder.use(name)), entry("body", builder.stage(code))),
+                    builder.record(entry("dependency", builder.use(name)), entry("body", builder.stage(code))),
                 ),
             )
         )

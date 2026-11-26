@@ -11,10 +11,10 @@ integral or any value for the floats), a narrower type widens losslessly (`byte`
 `to_float` and `trunc` convert lossily; `lt`/`le` on floats compare with `fcmpg`/`dcmpg` and `gt`/`ge` with
 `fcmpl`/`dcmpl`, so every ordering of a NaN is false. `bool` (`and`/`or` short-circuit by jumps, a constant
 `true`/`false`), `string` (`+` is `concat`, comparisons `equals`/`compareTo`, `length`), `void` (a function's
-absent result). `fn{params, ret[, throws]}` is a function type: its values are `MethodHandle`s; a call of a value
-whose source is a function symbol or a JDK static method is `invokestatic`, of any other `MethodHandle.invokeExact`.
-`array{elem}` is a JVM array (`a.length`, `a.at(i)` a place, a tuple literal converts), `array_new{elem}(len)` makes
-one; `is{ty}(v)` is `instanceof`, `cast{ty}(v)` `checkcast`."""
+absent result). `function{parameters, return_type[, throws]}` is a function type: its values are `MethodHandle`s; a call
+of a value whose source is a function symbol or a JDK static method is `invokestatic`, of any other
+`MethodHandle.invokeExact`. `array{elem}` is a JVM array (`a.length`, `a.at(i)` a place, a tuple literal converts),
+`array_new{elem}(len)` makes one; `is{ty}(v)` is `instanceof`, `cast{ty}(v)` `checkcast`."""
 
 from .. import target_builder
 from ..source_builder import entry
@@ -287,7 +287,7 @@ def _bind_implementation(builder, statements, shorthands, object_name):
                                             builder,
                                             "java_binding",
                                             entry("index", builder.use("local_index")),
-                                            entry("ty", outer(builder)),
+                                            entry("type", outer(builder)),
                                         ),
                                     ),
                                 ),
@@ -1548,9 +1548,10 @@ def _short_circuit_implementation(builder, statements, shorthands, operator_name
 
 
 def function_type(builder, statements, shorthands):
-    """`fn{params, ret[, throws]}`: a function type; its values are `MethodHandle`s (`method_descriptor`: the method
-    descriptor). A call of a value whose source is a function symbol is `invokestatic` of its holder's method, of a
-    JDK static method `invokestatic` of it, of any other value `MethodHandle.invokeExact`."""
+    """`function{parameters, return_type[, throws]}`: a function type; its values are `MethodHandle`s
+    (`method_descriptor`: the method descriptor). A call of a value whose source is a function symbol is `invokestatic`
+    of its holder's method, of a JDK static method `invokestatic` of it, of any other value
+    `MethodHandle.invokeExact`."""
     marker = "aspect_function"
     _java_type(
         builder,
@@ -1568,10 +1569,10 @@ def function_type(builder, statements, shorthands):
             ),
             builder.return_(
                 builder.concatenate(
-                    builder.string("fn("),
+                    builder.string("function("),
                     builder.join(builder.use("__descriptions"), ", "),
                     builder.string(") -> "),
-                    type_description(builder, inner_field(builder, "ret")),
+                    type_description(builder, inner_field(builder, "return_type")),
                 )
             ),
         ),
@@ -1592,8 +1593,8 @@ def function_type(builder, statements, shorthands):
                     is_equal(
                         builder,
                         xx(builder),
-                        inner_field(builder, "ret"),
-                        aspect_call(builder, xx(builder), argument(builder, "other"), marker, "ret"),
+                        inner_field(builder, "return_type"),
+                        aspect_call(builder, xx(builder), argument(builder, "other"), marker, "return_type"),
                     )
                 ),
                 return_method(builder, bool_false(builder)),
@@ -1618,7 +1619,7 @@ def function_type(builder, statements, shorthands):
         ),
         [
             ("parameters", inner_field(builder, "parameters")),
-            ("ret", inner_field(builder, "ret")),
+            ("return_type", inner_field(builder, "return_type")),
             ("throws", inner_field(builder, "throws")),
             ("method_descriptor", inner_field(builder, "method_descriptor")),
         ],
@@ -1630,7 +1631,7 @@ def function_type(builder, statements, shorthands):
         statements,
         "type_function",
         inner_field(builder, "parameters"),
-        inner_field(builder, "ret"),
+        inner_field(builder, "return_type"),
         [
             target_builder.part_option(
                 builder,
@@ -1664,18 +1665,20 @@ def function_type(builder, statements, shorthands):
         ),
         variadic=None,
         is_void=lambda type_: has_aspect(builder, xx(builder), type_, "aspect_void"),
-        call_void=lambda: [_call_instructions(builder, shorthands, inner_field(builder, "ret"))],
+        call_void=lambda: [_call_instructions(builder, shorthands, inner_field(builder, "return_type"))],
         call_valued=lambda: (
             [
                 builder.let(
-                    "__result_local", fresh_local(builder, current_module(builder), inner_field(builder, "ret"))
+                    "__result_local", fresh_local(builder, current_module(builder), inner_field(builder, "return_type"))
                 ),
-                _call_instructions(builder, shorthands, inner_field(builder, "ret")),
-                store_into(builder, builder.use("out"), builder.use("__result_local"), inner_field(builder, "ret")),
+                _call_instructions(builder, shorthands, inner_field(builder, "return_type")),
+                store_into(
+                    builder, builder.use("out"), builder.use("__result_local"), inner_field(builder, "return_type")
+                ),
             ],
             java_value(
                 builder,
-                inner_field(builder, "ret"),
+                inner_field(builder, "return_type"),
                 shorthands.operand("local", index=builder.use("__result_local")),
                 True,
             ),
@@ -2265,7 +2268,7 @@ def array_type(builder, statements, shorthands):
     )
     for object_name, marker, label, operator_name, result_type in [
         ("type_is", "aspect_is", "java.is", "instanceof", java_bool_type(builder)),
-        ("type_cast", "aspect_cast", "java.cast", "checkcast", inner_field(builder, "ty")),
+        ("type_cast", "aspect_cast", "java.cast", "checkcast", inner_field(builder, "type")),
     ]:
         empty_callable(
             builder,
@@ -2273,7 +2276,9 @@ def array_type(builder, statements, shorthands):
             object_name,
             marker,
             builder.concatenate(
-                builder.string(label + "("), type_description(builder, inner_field(builder, "ty")), builder.string(")")
+                builder.string(label + "("),
+                type_description(builder, inner_field(builder, "type")),
+                builder.string(")"),
             ),
             body(
                 builder,
@@ -2284,24 +2289,24 @@ def array_type(builder, statements, shorthands):
                         is_equal(
                             builder,
                             xx(builder),
-                            inner_field(builder, "ty"),
-                            aspect_call(builder, xx(builder), argument(builder, "other"), marker, "ty"),
+                            inner_field(builder, "type"),
+                            aspect_call(builder, xx(builder), argument(builder, "other"), marker, "type"),
                         ),
                     )
                 ),
             ),
-            [("ty", inner_field(builder, "ty"))],
+            [("type", inner_field(builder, "type"))],
             body(
                 builder,
                 *_reference_value(builder, label, argument(builder, "argument")),
                 builder.let("module", current_module(builder)),
                 builder.if_only(
-                    has_aspect(builder, xx(builder), inner_field(builder, "ty"), "aspect_object"),
+                    has_aspect(builder, xx(builder), inner_field(builder, "type"), "aspect_object"),
                     use_unit_option(
                         builder,
                         builder.use("module"),
                         builder.call_method(
-                            reinterpret(builder, inner_field(builder, "ty"), "type_object"), "unit", builder.tuple()
+                            reinterpret(builder, inner_field(builder, "type"), "type_object"), "unit", builder.tuple()
                         ),
                     ),
                 ),
@@ -2314,7 +2319,7 @@ def array_type(builder, statements, shorthands):
                     builder,
                     builder.use("out"),
                     shorthands.type_instruction(
-                        operator_name, class_of(builder, xx(builder), inner_field(builder, "ty"))
+                        operator_name, class_of(builder, xx(builder), inner_field(builder, "type"))
                     ),
                 ),
                 store_into(builder, builder.use("out"), builder.use("__result_local"), builder.use("result_type")),

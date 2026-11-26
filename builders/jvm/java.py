@@ -4,19 +4,21 @@ own classes, function dependencies are static methods in classes of their own, a
 it reaches (docs/java-target.md).
 
 Types: `byte`, `short`, `char`, `int`, `long`, `float`, `double`, `bool`, `string`, `unit`, `void` (java_types.py),
-`fn{parameters, ret}` / `fn_throws{parameters, ret, throws}` (method handles), `array{element}`. Declarations
-(java_declarations.py): `record{fields}`, `record_declare{name}` / `record_implementation{rec, fields}` (a final class
-with a named public field per key, a canonical constructor, `equals`/`hashCode`/`toString` through `ObjectMethods`),
-`exception_declare{name}` / `exception_implementation{exc, fields}` (the same extending `java/lang/Exception`),
-`tagged_declare{name}` / `tagged_impl{ty, variants}` and `variant{ty, key}` (an abstract class with a final subclass per
-variant holding `value`: unions and options), `object{name}` / `members{object, methods, fields}` (an interface) and
-`method_reference{object, name}`, `impl{name, object, inner, methods}` / `impl_new{ty}` (an implementation class over an
-`inner` field, each method an instance method), `host_class{name}` / `host_interface{name}` (JDK types whose `members`
-declares methods and instance fields) and `host_new{cls, params}` (a JDK constructor), `static_fn{owner, name, ty}` (a
-static method of a class), `static_iface_fn{owner, name, ty}` (a static method declared on an interface: its
-`invokestatic` and method handle hold an `InterfaceMethodref`) and `static_field{owner, name, ty}` (JDK statics),
-`func_declare{name, params, ty}` / `func_impl{dep, body}` (a function dependency, a static method packed into a holder
-class), `array_new`, `null_of`, `is`, `cast`, `throw` and `panic`.
+`function{parameters, return_type}` / `function_throws{parameters, return_type, throws}` (method handles),
+`array{element}`. Declarations (java_declarations.py): `record{fields}`, `record_declare{name}` /
+`record_implementation{record, fields}` (a final class with a named public field per key, a canonical constructor,
+`equals`/`hashCode`/`toString` through `ObjectMethods`), `exception_declare{name}` /
+`exception_implementation{exception, fields}` (the same extending `java/lang/Exception`), `tagged_declare{name}` /
+`tagged_implementation{type, variants}` and `variant{type, key}` (an abstract class with a final subclass per variant
+holding `value`: unions and options), `object{name}` / `members{object, methods, fields}` (an interface) and
+`method_reference{object, name}`, `implementation{name, object, inner, methods}` / `implementation_new{type}` (an
+implementation class over an `inner` field, each method an instance method), `host_class{name}` / `host_interface{name}`
+(JDK types whose `members` declares methods and instance fields) and `host_new{class, parameters}` (a JDK constructor),
+`static_function{owner, name, type}` (a static method of a class), `static_interface_function{owner, name, type}` (a
+static method declared on an interface: its `invokestatic` and method handle hold an `InterfaceMethodref`) and
+`static_field{owner, name, type}` (JDK statics), `function_declare{name, parameters, type}` /
+`function_implementation{dependency, body}` (a function dependency, a static method packed into a holder class),
+`array_new`, `null_of`, `is`, `cast`, `throw` and `panic`.
 
 `java.new(())` -> a module `java_module`: `java_module.run(staged)` compiles the body as the application's `main`;
 `java_module.app(())` gathers the units the body reaches (transitively through the dependencies and declared types it
@@ -109,15 +111,15 @@ FILE = "java.atz"
 PUBLIC = ACCESS["public"]
 STATIC = ACCESS["static"]
 DEFINITION_KINDS = [
-    "fn",
-    "fn_throws",
+    "function",
+    "function_throws",
     "record",
     "record_declare",
     "record_implementation",
     "exception_declare",
     "exception_implementation",
     "tagged_declare",
-    "tagged_impl",
+    "tagged_implementation",
     "variant",
     "object",
     "host_class",
@@ -125,10 +127,10 @@ DEFINITION_KINDS = [
     "host_new",
     "members",
     "method_reference",
-    "impl",
+    "implementation",
     "implementation_new",
-    "static_fn",
-    "static_iface_fn",
+    "static_function",
+    "static_interface_function",
     "static_field",
     "array",
     "array_new",
@@ -136,7 +138,10 @@ DEFINITION_KINDS = [
     "is",
     "cast",
 ]
-DEPENDENCY_FUNCTIONS = [("func_declare", "c_function_declare"), ("func_impl", "c_function_implementation")]
+DEPENDENCY_FUNCTIONS = [
+    ("function_declare", "c_function_declare"),
+    ("function_implementation", "c_function_implementation"),
+]
 HOST_FUNCTIONS = ["jar"]
 # zip_reader's error type and text, exported for the callers of `jar` (a malformed archive throws it)
 JAR_ERROR = [("jar_error", ("error", "type")), ("jar_error_text", ("error", "text"))]
@@ -233,7 +238,7 @@ def definition_functions(builder, statements, shorthands):
                     builder,
                     loc(builder),
                     builder.concatenate(
-                        builder.string("java fn: parameters must be java types, not "),
+                        builder.string("java function: parameters must be java types, not "),
                         type_description(builder, builder.use("__parameter_type")),
                     ),
                 ),
@@ -242,12 +247,13 @@ def definition_functions(builder, statements, shorthands):
         builder.if_only(
             has_aspect(builder, xx(builder), builder.use("__parameter_type"), "aspect_void"),
             return_method(
-                builder, target_builder.error_code_value(builder, loc(builder), "java fn: void is not a parameter type")
+                builder,
+                target_builder.error_code_value(builder, loc(builder), "java function: void is not a parameter type"),
             ),
         ),
     ]
-    for kind, with_throws in [("fn", False), ("fn_throws", True)]:
-        fields = [("parameters", ("tuple", "type", eval_type(builder))), ("ret", "type")] + (
+    for kind, with_throws in [("function", False), ("function_throws", True)]:
+        fields = [("parameters", ("tuple", "type", eval_type(builder))), ("return_type", "type")] + (
             [("throws", "type")] if with_throws else []
         )
         define(
@@ -255,15 +261,15 @@ def definition_functions(builder, statements, shorthands):
             ("record", fields),
             builder.foreach(specification_field("parameters"), "__parameter_type", builder.sequence(*type_members())),
             builder.if_only(
-                builder.not_(has_aspect(builder, xx(builder), specification_field("ret"), "aspect_java_type")),
+                builder.not_(has_aspect(builder, xx(builder), specification_field("return_type"), "aspect_java_type")),
                 return_method(
                     builder,
                     target_builder.error_code_value(
                         builder,
                         loc(builder),
                         builder.concatenate(
-                            builder.string("java fn: ret must be a java type, not "),
-                            type_description(builder, specification_field("ret")),
+                            builder.string("java function: return_type must be a java type, not "),
+                            type_description(builder, specification_field("return_type")),
                         ),
                     ),
                 ),
@@ -275,7 +281,7 @@ def definition_functions(builder, statements, shorthands):
                         return_method(
                             builder,
                             target_builder.error_code_value(
-                                builder, loc(builder), "java fn_throws: throws must be a class or exception type"
+                                builder, loc(builder), "java function_throws: throws must be a class or exception type"
                             ),
                         ),
                     )
@@ -294,7 +300,7 @@ def definition_functions(builder, statements, shorthands):
                                 builder,
                                 xx(builder),
                                 specification_field("parameters"),
-                                specification_field("ret"),
+                                specification_field("return_type"),
                                 (
                                     builder.option_some(eval_type(builder), specification_field("throws"))
                                     if with_throws
@@ -321,7 +327,7 @@ def definition_functions(builder, statements, shorthands):
                 entry("id", builder.use("__id")),
                 entry("sym", builder.use("__symbol")),
                 entry("named", builder.option_none(string_type(builder))),
-                entry("impl", builder.not_(target_builder.bool_false(builder))),
+                entry("implemented", builder.not_(target_builder.bool_false(builder))),
                 entry("keys", builder.use("keys")),
                 entry("elements", builder.use("elements")),
                 entry("names", builder.use("names")),
@@ -345,7 +351,7 @@ def definition_functions(builder, statements, shorthands):
             ),
         ),
     )
-    for kind, super_name, what in [("record", OBJECT, "rec"), ("exception", EXCEPTION, "exc")]:
+    for kind, super_name, what in [("record", OBJECT, "record"), ("exception", EXCEPTION, "exception")]:
         define(
             kind + "_declare",
             ("record", [("name", "string")]),
@@ -360,7 +366,7 @@ def definition_functions(builder, statements, shorthands):
                         "sym", target_builder.symbol_of(builder, specification_field("name"), builder.use("__id"), "$")
                     ),
                     entry("named", builder.option_some(string_type(builder), specification_field("name"))),
-                    entry("impl", target_builder.bool_false(builder)),
+                    entry("implemented", target_builder.bool_false(builder)),
                     entry("keys", builder.list_new(builder.module_builder.types_constkey())),
                     entry("elements", builder.list_new(eval_type(builder))),
                     entry("names", builder.list_new(string_type(builder))),
@@ -438,12 +444,12 @@ def definition_functions(builder, statements, shorthands):
                 entry("id", builder.use("__id")),
                 entry("sym", target_builder.symbol_of(builder, specification_field("name"), builder.use("__id"), "$")),
                 entry("named", builder.option_some(string_type(builder), specification_field("name"))),
-                entry("impl", target_builder.bool_false(builder)),
+                entry("implemented", target_builder.bool_false(builder)),
                 entry(
                     "variants",
                     builder.list_new(
                         builder.record(
-                            entry("key", builder.module_builder.types_constkey()), entry("ty", eval_type(builder))
+                            entry("key", builder.module_builder.types_constkey()), entry("type", eval_type(builder))
                         )
                     ),
                 ),
@@ -453,22 +459,22 @@ def definition_functions(builder, statements, shorthands):
         ),
     )
     define(
-        "tagged_impl",
-        ("record", [("ty", "type"), ("variants", ("keyed", "type"))]),
+        "tagged_implementation",
+        ("record", [("type", "type"), ("variants", ("keyed", "type"))]),
         builder.if_only(
-            builder.not_(has_aspect(builder, xx(builder), specification_field("ty"), "aspect_tagged")),
+            builder.not_(has_aspect(builder, xx(builder), specification_field("type"), "aspect_tagged")),
             return_method(
                 builder,
                 target_builder.error_code_value(
-                    builder, loc(builder), "java tagged_impl: ty must be a java.tagged_declare type"
+                    builder, loc(builder), "java tagged_implementation: type must be a java.tagged_declare type"
                 ),
             ),
         ),
-        *_canonical(builder, specification_field("variants"), "java tagged_impl"),
+        *_canonical(builder, specification_field("variants"), "java tagged_implementation"),
         builder.let(
             "__variants",
             builder.list_new(
-                builder.record(entry("key", builder.module_builder.types_constkey()), entry("ty", eval_type(builder)))
+                builder.record(entry("key", builder.module_builder.types_constkey()), entry("type", eval_type(builder)))
             ),
         ),
         target_builder.zip_lists(
@@ -481,10 +487,12 @@ def definition_functions(builder, statements, shorthands):
             target_builder.push(
                 builder,
                 builder.use("__variants"),
-                builder.record(entry("key", builder.use("__variant_key")), entry("ty", builder.use("__variant_type"))),
+                builder.record(
+                    entry("key", builder.use("__variant_key")), entry("type", builder.use("__variant_type"))
+                ),
             ),
         ),
-        builder.let("__tagged_type", reinterpret(builder, specification_field("ty"), "type_tagged")),
+        builder.let("__tagged_type", reinterpret(builder, specification_field("type"), "type_tagged")),
         builder.call_method(
             builder.use("__tagged_type"),
             "set_variants",
@@ -520,18 +528,20 @@ def definition_functions(builder, statements, shorthands):
     )
     define(
         "variant",
-        ("record", [("ty", "type"), ("key", "key")]),
+        ("record", [("type", "type"), ("key", "key")]),
         builder.if_only(
-            builder.not_(has_aspect(builder, xx(builder), specification_field("ty"), "aspect_tagged")),
+            builder.not_(has_aspect(builder, xx(builder), specification_field("type"), "aspect_tagged")),
             return_method(
                 builder,
-                target_builder.error_code_value(builder, loc(builder), "java variant: ty must be a tagged union type"),
+                target_builder.error_code_value(
+                    builder, loc(builder), "java variant: type must be a tagged union type"
+                ),
             ),
         ),
         builder.let(
             "__variants",
             builder.call_method(
-                reinterpret(builder, specification_field("ty"), "type_tagged"), "variants", builder.tuple()
+                reinterpret(builder, specification_field("type"), "type_tagged"), "variants", builder.tuple()
             ),
         ),
         builder.let("__variant_index", builder.record(entry("value", builder.int_of(-1)))),
@@ -571,7 +581,7 @@ def definition_functions(builder, statements, shorthands):
             construct(
                 builder,
                 "type_variant",
-                entry("ty", specification_field("ty")),
+                entry("type", specification_field("type")),
                 entry("key", specification_field("key")),
                 entry("index", builder.field(builder.use("__variant_index"), "value")),
                 entry(
@@ -580,7 +590,7 @@ def definition_functions(builder, statements, shorthands):
                         builder.call_method(
                             builder.use("__variants"), "get", builder.field(builder.use("__variant_index"), "value")
                         ),
-                        "ty",
+                        "type",
                     ),
                 ),
             ),
@@ -590,7 +600,7 @@ def definition_functions(builder, statements, shorthands):
     member_record_type = builder.record(
         entry("key", builder.module_builder.types_constkey()),
         entry("name", string_type(builder)),
-        entry("ty", eval_type(builder)),
+        entry("type", eval_type(builder)),
     )
     for kind, host, is_interface in [
         ("object", False, True),
@@ -694,7 +704,7 @@ def definition_functions(builder, statements, shorthands):
                             ),
                         ),
                         entry("name", builder.field(builder.use("__field_entry"), "key")),
-                        entry("ty", builder.field(builder.use("__field_entry"), "value")),
+                        entry("type", builder.field(builder.use("__field_entry"), "value")),
                     ),
                 ),
             ),
@@ -711,7 +721,7 @@ def definition_functions(builder, statements, shorthands):
                     return_method(
                         builder,
                         target_builder.error_code_value(
-                            builder, loc(builder), "java members: methods must be java.fn types"
+                            builder, loc(builder), "java members: methods must be java.function types"
                         ),
                     ),
                 ),
@@ -726,7 +736,7 @@ def definition_functions(builder, statements, shorthands):
                             ),
                         ),
                         entry("name", builder.use("__method_name")),
-                        entry("ty", builder.use("__method_type")),
+                        entry("type", builder.use("__method_type")),
                     ),
                 ),
                 target_builder.push(
@@ -812,7 +822,7 @@ def definition_functions(builder, statements, shorthands):
                 builder.equal(builder.field(builder.use("__method"), "name"), specification_field("name")),
                 builder.module_builder.set(
                     builder.field(builder.use("__signature"), "value"),
-                    builder.option_some(eval_type(builder), builder.field(builder.use("__method"), "ty")),
+                    builder.option_some(eval_type(builder), builder.field(builder.use("__method"), "type")),
                 ),
             ),
         ),
@@ -843,17 +853,19 @@ def definition_functions(builder, statements, shorthands):
     _implementation_definition(builder, statements, shorthands, define, specification_field)
     define(
         "implementation_new",
-        ("record", [("ty", "type")]),
+        ("record", [("type", "type")]),
         builder.if_only(
-            builder.not_(has_aspect(builder, xx(builder), specification_field("ty"), "aspect_implementation")),
+            builder.not_(has_aspect(builder, xx(builder), specification_field("type"), "aspect_implementation")),
             return_method(
                 builder,
                 target_builder.error_code_value(
-                    builder, loc(builder), "java implementation_new: ty must be a java.impl type"
+                    builder, loc(builder), "java implementation_new: type must be a java.implementation type"
                 ),
             ),
         ),
-        return_wrapper(builder, construct(builder, "type_implementation_new", entry("ty", specification_field("ty")))),
+        return_wrapper(
+            builder, construct(builder, "type_implementation_new", entry("type", specification_field("type")))
+        ),
     )
     define(
         "host_new",
@@ -869,7 +881,7 @@ def definition_functions(builder, statements, shorthands):
             return_method(
                 builder,
                 target_builder.error_code_value(
-                    builder, loc(builder), "java host_new: cls must be a java.host_class type"
+                    builder, loc(builder), "java host_new: class must be a java.host_class type"
                 ),
             ),
         ),
@@ -885,19 +897,19 @@ def definition_functions(builder, statements, shorthands):
         ),
     )
     for kind, is_field, on_interface in [
-        ("static_fn", False, False),
-        ("static_iface_fn", False, True),
+        ("static_function", False, False),
+        ("static_interface_function", False, True),
         ("static_field", True, False),
     ]:
         define(
             kind,
-            ("record", [("owner", "string"), ("name", "string"), ("ty", "type")]),
+            ("record", [("owner", "string"), ("name", "string"), ("type", "type")]),
             builder.if_only(
                 builder.not_(
                     has_aspect(
                         builder,
                         xx(builder),
-                        specification_field("ty"),
+                        specification_field("type"),
                         "aspect_java_type" if is_field else "aspect_function",
                     )
                 ),
@@ -906,7 +918,7 @@ def definition_functions(builder, statements, shorthands):
                     target_builder.error_code_value(
                         builder,
                         loc(builder),
-                        "java " + kind + ": ty must be a java" + (" type" if is_field else ".fn type"),
+                        "java " + kind + ": type must be a java" + (" type" if is_field else ".function type"),
                     ),
                 ),
             ),
@@ -917,7 +929,7 @@ def definition_functions(builder, statements, shorthands):
                     "java_static",
                     entry("owner", specification_field("owner")),
                     entry("name", specification_field("name")),
-                    entry("ty", specification_field("ty")),
+                    entry("type", specification_field("type")),
                     entry(
                         "is_field",
                         builder.module_builder.as_(builder.boolean(is_field), target_builder.bool_type(builder)),
@@ -981,16 +993,16 @@ def definition_functions(builder, statements, shorthands):
                 builder.not_(
                     target_builder.and_bool(
                         builder,
-                        has_aspect(builder, xx(builder), specification_field("ty"), "aspect_java_type"),
+                        has_aspect(builder, xx(builder), specification_field("type"), "aspect_java_type"),
                         builder.equal(
-                            sort_of(builder, xx(builder), specification_field("ty")), builder.int_of(SORT_REFERENCE)
+                            sort_of(builder, xx(builder), specification_field("type")), builder.int_of(SORT_REFERENCE)
                         ),
                     )
                 ),
                 return_method(
                     builder,
                     target_builder.error_code_value(
-                        builder, loc(builder), "java " + kind + ": ty must be a java reference type"
+                        builder, loc(builder), "java " + kind + ": type must be a java reference type"
                     ),
                 ),
             )
@@ -998,7 +1010,7 @@ def definition_functions(builder, statements, shorthands):
 
     define(
         "null_of",
-        ("record", [("ty", "type")]),
+        ("record", [("type", "type")]),
         *ref_ok("null_of"),
         return_method(
             builder,
@@ -1007,7 +1019,7 @@ def definition_functions(builder, statements, shorthands):
                 java_code_value(
                     builder,
                     target_builder.code_none(builder, loc(builder)),
-                    specification_field("ty"),
+                    specification_field("type"),
                     shorthands.operand("constant_null"),
                 ),
             ),
@@ -1016,9 +1028,9 @@ def definition_functions(builder, statements, shorthands):
     for kind, object_name in [("is", "type_is"), ("cast", "type_cast")]:
         define(
             kind,
-            ("record", [("ty", "type")]),
+            ("record", [("type", "type")]),
             *ref_ok(kind),
-            return_wrapper(builder, construct(builder, object_name, entry("ty", specification_field("ty")))),
+            return_wrapper(builder, construct(builder, object_name, entry("type", specification_field("type")))),
         )
 
 
@@ -1110,7 +1122,7 @@ def _function_return(
                         shorthands.symbolic_instruction(
                             "op",
                             opcode=host_call_record(
-                                builder, "host_return_opcode", entry("xx", module_context), entry("ty", return_type)
+                                builder, "host_return_opcode", entry("xx", module_context), entry("type", return_type)
                             ),
                         ),
                     ),
@@ -1130,9 +1142,9 @@ def _implementation_definition(builder, statements, shorthands, define, specific
         ("record", [("parameters", ("tuple", "string", string_type(builder))), ("body", "expr")]),
     )
     signature_method = builder.use("__signature_method")
-    signature = builder.field(signature_method, "ty")
+    signature = builder.field(signature_method, "type")
     define(
-        "impl",
+        "implementation",
         ("record", [("name", "string"), ("object", "type"), ("inner", "type"), ("methods", methods_specification)]),
         builder.if_only(
             builder.not_(
@@ -1146,13 +1158,18 @@ def _implementation_definition(builder, statements, shorthands, define, specific
             ),
             return_method(
                 builder,
-                target_builder.error_code_value(builder, loc(builder), "java impl: object must be a java.object type"),
+                target_builder.error_code_value(
+                    builder, loc(builder), "java implementation: object must be a java.object type"
+                ),
             ),
         ),
         builder.if_only(
             builder.not_(has_aspect(builder, xx(builder), specification_field("inner"), "aspect_java_type")),
             return_method(
-                builder, target_builder.error_code_value(builder, loc(builder), "java impl: inner must be a java type")
+                builder,
+                target_builder.error_code_value(
+                    builder, loc(builder), "java implementation: inner must be a java type"
+                ),
             ),
         ),
         builder.let("__object_type", reinterpret(builder, specification_field("object"), "type_object")),
@@ -1191,7 +1208,7 @@ def _implementation_definition(builder, statements, shorthands, define, specific
                 builder.record(
                     entry("key", builder.module_builder.types_constkey()),
                     entry("name", string_type(builder)),
-                    entry("ty", eval_type(builder)),
+                    entry("type", eval_type(builder)),
                 )
             ),
         ),
@@ -1211,7 +1228,8 @@ def _implementation_definition(builder, statements, shorthands, define, specific
                             builder,
                             loc(builder),
                             builder.concatenate(
-                                builder.string("java impl misses the method "), builder.field(signature_method, "name")
+                                builder.string("java implementation misses the method "),
+                                builder.field(signature_method, "name"),
                             ),
                         ),
                     ),
@@ -1236,7 +1254,7 @@ def _implementation_definition(builder, statements, shorthands, define, specific
                             builder,
                             loc(builder),
                             builder.concatenate(
-                                builder.string("java impl method "),
+                                builder.string("java implementation method "),
                                 builder.field(signature_method, "name"),
                                 builder.string(" names a parameter per argument"),
                             ),
@@ -1259,7 +1277,7 @@ def _implementation_definition(builder, statements, shorthands, define, specific
                             builder.module_builder.as_(
                                 builder.record(
                                     entry("name", builder.use("__parameter_name")),
-                                    entry("ty", builder.use("__parameter_type")),
+                                    entry("type", builder.use("__parameter_type")),
                                 ),
                                 builder.lower(builder.use("java_parameter_record_type")),
                             ),
@@ -1278,7 +1296,7 @@ def _implementation_definition(builder, statements, shorthands, define, specific
                     builder.use("__parameters"),
                     builder.module_builder.as_(
                         builder.record(
-                            entry("name", builder.string("inner")), entry("ty", specification_field("inner"))
+                            entry("name", builder.string("inner")), entry("type", specification_field("inner"))
                         ),
                         builder.lower(builder.use("java_parameter_record_type")),
                     ),
@@ -1299,7 +1317,10 @@ def _implementation_definition(builder, statements, shorthands, define, specific
                             "lower",
                             builder.record(
                                 entry("parameters", builder.use("__parameters")),
-                                entry("exc", aspect_call(builder, xx(builder), signature, "aspect_function", "throws")),
+                                entry(
+                                    "exception",
+                                    aspect_call(builder, xx(builder), signature, "aspect_function", "throws"),
+                                ),
                                 entry("base", builder.int_of(1)),
                                 entry("body", builder.field(builder.use("__method_entry"), "body")),
                             ),
@@ -1329,7 +1350,7 @@ def _implementation_definition(builder, statements, shorthands, define, specific
                     xx(builder),
                     builder.field(signature_method, "name"),
                     builder.use("__function_location"),
-                    aspect_call(builder, xx(builder), signature, "aspect_function", "ret"),
+                    aspect_call(builder, xx(builder), signature, "aspect_function", "return_type"),
                     builder.use("__result_value"),
                     builder.use("__instructions"),
                     lambda message: return_method(
@@ -1375,7 +1396,7 @@ def _implementation_definition(builder, statements, shorthands, define, specific
                     builder.record(
                         entry("key", builder.field(signature_method, "key")),
                         entry("name", builder.field(signature_method, "name")),
-                        entry("ty", signature),
+                        entry("type", signature),
                     ),
                 ),
             ),
@@ -1852,7 +1873,7 @@ def module_methods(builder, statements, shorthands):
         "context",
         builder.record(
             entry("parameters", parameters_type),
-            entry("exc", builder.call(builder.module_builder.types_option(), eval_type(builder))),
+            entry("exception", builder.call(builder.module_builder.types_option(), eval_type(builder))),
             entry("base", shorthands.int),
             entry("loc", loc_type(builder)),
         ),
@@ -1890,14 +1911,14 @@ def module_methods(builder, statements, shorthands):
                         ),
                         entry("target", builder.use("java_target_value")),
                         entry("vx", builder.use("vx")),
-                        entry("exception_type", argument(builder, "exc")),
+                        entry("exception_type", argument(builder, "exception")),
                     ),
                 ),
             ),
             builder.module_builder.set(
                 inner_field(builder, "exception_class"),
                 builder.match_of(
-                    argument(builder, "exc"),
+                    argument(builder, "exception"),
                     "__element_type",
                     None,
                     entry(
@@ -1927,7 +1948,7 @@ def module_methods(builder, statements, shorthands):
                             aspect_lookup(
                                 builder,
                                 builder.use("parameter_context"),
-                                builder.field(builder.use("parameter_name"), "ty"),
+                                builder.field(builder.use("parameter_name"), "type"),
                                 builder.module_builder.eval_aspect_initial_bind(),
                             ),
                         ),
@@ -1938,7 +1959,7 @@ def module_methods(builder, statements, shorthands):
                             )(
                                 builder.concatenate(
                                     builder.string("java: "),
-                                    type_description(builder, builder.field(builder.use("parameter_name"), "ty")),
+                                    type_description(builder, builder.field(builder.use("parameter_name"), "type")),
                                     builder.string(" cannot be a parameter"),
                                 )
                             ),
@@ -1951,7 +1972,7 @@ def module_methods(builder, statements, shorthands):
                                 width_of(
                                     builder,
                                     builder.use("parameter_context"),
-                                    builder.field(builder.use("parameter_name"), "ty"),
+                                    builder.field(builder.use("parameter_name"), "type"),
                                 ),
                             ),
                         ),
@@ -1976,7 +1997,7 @@ def module_methods(builder, statements, shorthands):
                                                     builder,
                                                     "java_binding",
                                                     entry("index", builder.use("parameter_index")),
-                                                    entry("ty", builder.field(builder.use("parameter_name"), "ty")),
+                                                    entry("type", builder.field(builder.use("parameter_name"), "type")),
                                                 ),
                                             ),
                                         ),
@@ -2016,7 +2037,7 @@ def module_methods(builder, statements, shorthands):
                             entry("scope", builder.use("scope")),
                             entry("target", builder.use("java_target_value")),
                             entry("vx", builder.use("vx")),
-                            entry("exception_type", argument(builder, "exc")),
+                            entry("exception_type", argument(builder, "exception")),
                         ),
                     ),
                 )
@@ -2030,7 +2051,7 @@ def module_methods(builder, statements, shorthands):
         "lower",
         builder.record(
             entry("parameters", parameters_type),
-            entry("exc", builder.call(builder.module_builder.types_option(), eval_type(builder))),
+            entry("exception", builder.call(builder.module_builder.types_option(), eval_type(builder))),
             entry("base", shorthands.int),
             entry("body", builder.module_builder.types_expr()),
         ),
@@ -2046,7 +2067,7 @@ def module_methods(builder, statements, shorthands):
                         "context",
                         builder.record(
                             entry("parameters", argument(builder, "parameters")),
-                            entry("exc", argument(builder, "exc")),
+                            entry("exception", argument(builder, "exception")),
                             entry("base", argument(builder, "base")),
                             entry("loc", builder.call(builder.eval_builtin("expr_loc"), argument(builder, "body"))),
                         ),
@@ -2081,14 +2102,14 @@ def module_methods(builder, statements, shorthands):
         statements,
         "java_module",
         "typed_parameters",
-        builder.record(entry("parameters", builder.list_type(string_type(builder))), entry("ty", eval_type(builder))),
+        builder.record(entry("parameters", builder.list_type(string_type(builder))), entry("type", eval_type(builder))),
         parameters_type,
         builder.sequence(
             builder.let("method_xx", inner_field(builder, "xx", "value")),
             builder.let(
                 "parameter_types",
                 aspect_call(
-                    builder, builder.use("method_xx"), argument(builder, "ty"), "aspect_function", "parameters"
+                    builder, builder.use("method_xx"), argument(builder, "type"), "aspect_function", "parameters"
                 ),
             ),
             builder.let(
@@ -2106,7 +2127,7 @@ def module_methods(builder, statements, shorthands):
                             builder.record(
                                 entry("name", builder.use("parameter_name")),
                                 entry(
-                                    "ty",
+                                    "type",
                                     builder.call_method(
                                         builder.use("parameter_types"),
                                         "get",
@@ -2148,7 +2169,7 @@ def module_methods(builder, statements, shorthands):
                     outer(builder),
                     "typed_parameters",
                     builder.record(
-                        entry("parameters", argument(builder, "parameters")), entry("ty", argument(builder, "type"))
+                        entry("parameters", argument(builder, "parameters")), entry("type", argument(builder, "type"))
                     ),
                 ),
             ),
@@ -2162,7 +2183,7 @@ def module_methods(builder, statements, shorthands):
                         builder.record(
                             entry("parameters", builder.use("parameter_records")),
                             entry(
-                                "exc",
+                                "exception",
                                 aspect_call(
                                     builder,
                                     builder.use("method_xx"),
@@ -2179,8 +2200,10 @@ def module_methods(builder, statements, shorthands):
                 ),
             ),
             builder.let(
-                "ret",
-                aspect_call(builder, builder.use("method_xx"), argument(builder, "type"), "aspect_function", "ret"),
+                "return_type",
+                aspect_call(
+                    builder, builder.use("method_xx"), argument(builder, "type"), "aspect_function", "return_type"
+                ),
             ),
             builder.let("out", instructions_new(builder)),
             *_function_return(
@@ -2189,7 +2212,7 @@ def module_methods(builder, statements, shorthands):
                 builder.use("method_xx"),
                 argument(builder, "name"),
                 builder.use("function_location"),
-                builder.use("ret"),
+                builder.use("return_type"),
                 builder.use("result"),
                 builder.use("out"),
                 lambda message: return_method(
@@ -2257,7 +2280,7 @@ def module_methods(builder, statements, shorthands):
                                                 builder.record(
                                                     entry("name", builder.string("args")),
                                                     entry(
-                                                        "ty",
+                                                        "type",
                                                         java_array_type(
                                                             builder,
                                                             java_string_type(builder),
@@ -2269,7 +2292,7 @@ def module_methods(builder, statements, shorthands):
                                             ),
                                         ),
                                     ),
-                                    entry("exc", builder.option_none(eval_type(builder))),
+                                    entry("exception", builder.option_none(eval_type(builder))),
                                     entry("base", builder.int_of(0)),
                                     entry("body", builder.use("arg")),
                                 ),

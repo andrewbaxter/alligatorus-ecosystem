@@ -940,7 +940,7 @@ def _implement(builder, statements):
             "destroy_key",
             builder.call(
                 builder.lower(builder.field(builder.use("lib"), "dependency_key")),
-                builder.record(entry("dep", builder.use("destroy_dependency"))),
+                builder.record(entry("dependency", builder.use("destroy_dependency"))),
             ),
         )
     )

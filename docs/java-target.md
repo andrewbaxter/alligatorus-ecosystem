@@ -131,15 +131,15 @@ are declared with their types. The value model applies (borrows are not material
   `fcmpl`/`dcmpl`: NaN compares false both ways), `bool`, `string` (concat, equals, compareTo, length), `unit` (an int
   0: payload-less variants, `()`), `void` (results only; rejected as a parameter, member, field, variant or array
   element type).
-- `fn{params, ret}` / `fn_throws{params, ret, throws}`: JVM type `Ljava/lang/invoke/MethodHandle;`. A call of a value
+- `function{parameters, return_type}` / `function_throws{parameters, return_type, throws}`: JVM type `Ljava/lang/invoke/MethodHandle;`. A call of a value
   whose source is a symbol or a JDK static is `invokestatic`; of any other value `invokevirtual
   MethodHandle.invokeExact(desc)`. `throws` is any throwable type (below).
 - `array{elem}`: `a.length`, `a.at(i)` a place, `java.array_new{elem}(len)`; `main`'s `args` is `array{string}`.
-- `null_of{ty}` (`aconst_null`), `is{ty}(v)` (`instanceof`), `cast{ty}(v)` (`checkcast`) on reference types.
+- `null_of{type}` (`aconst_null`), `is{type}(v)` (`instanceof`), `cast{type}(v)` (`checkcast`) on reference types.
 
 ### Declarations and their JVM shapes
 
-- Records: `record{fields}` (anonymous, `R$<id>`), `record_declare{name}` / `record_impl{rec, fields}` (`<name>$<id>`):
+- Records: `record{fields}` (anonymous, `R$<id>`), `record_declare{name}` / `record_implementation{record, fields}` (`<name>$<id>`):
   `public final class` extending `java/lang/Object` with a **named** public field per key: a str key whose text is not
   empty and has none of `. ; [ /` is the field name as it is; any other key is `k_` + the identifier of its canonical
   text (`h_field_name`, one host function). A canonical constructor `<init>(fields...)V` (in canonical key order)
@@ -148,34 +148,34 @@ are declared with their types. The value model applies (borrows are not material
   joined by `;` and one `REF_getField` handle per field (the JVM accepts the bootstrap for a non-record class: no
   hand-written methods). Fields are not final: `r.k` is a place. A record literal converts field by field, then `new;
   dup; loads; invokespecial <init>`. `==` / `!=` on records are `equals` (`!=` negates with `iconst_1; ixor`).
-- Exceptions: `exception_declare{name}` / `exception_impl{exc, fields}`: the record machinery with `super_name`
+- Exceptions: `exception_declare{name}` / `exception_implementation{exception, fields}`: the record machinery with `super_name`
   `java/lang/Exception` (the constructor calls `Exception.<init>()V` first). A throwable type is a declared exception
-  or any `host_class` (the verifier is the check that a host class is a `Throwable`); `fn_throws.throws` and `throw`
+  or any `host_class` (the verifier is the check that a host class is a `Throwable`); `function_throws.throws` and `throw`
   require one. An exception is constructed from a record literal, thrown, caught by `try` into a slot of its type, and
   its fields read from the caught value.
-- Tagged unions and options: `tagged_declare{name}` / `tagged_impl{ty, variants}` (`unit` for a payload-less variant):
+- Tagged unions and options: `tagged_declare{name}` / `tagged_implementation{type, variants}` (`unit` for a payload-less variant):
   `public abstract class U` (flags public|abstract|super) whose `PermittedSubclasses` names every variant class, and
   per variant `public final class U$<field name of the key> extends U` holding `public final <T> value` (none for
-  `unit`) with the constructor `(T)V` or `()V`. `variant{ty, key}(v)` is `new U$V; dup; [load]; invokespecial
+  `unit`) with the constructor `(T)V` or `()V`. `variant{type, key}(v)` is `new U$V; dup; [load]; invokespecial
   <init>`; `match` tests with `aload; instanceof U$V` and extracts with `checkcast U$V; astore` then the `value` field
   of that local (a `unit` payload extracts to the constant `0`). The union's units are the base plus one per variant,
   all recorded by a use.
 - Interfaces: `object{name}` / `members{object, methods, fields}` (`fields` must be empty for an interface) -> a JVM
   interface (`<name>$<id>`, public|interface|abstract, each method abstract with its `Exceptions`); `method_ref{object,
   name}` is the method called with the receiver first; `o.m(args)` is `invokeinterface`.
-- Implementations: `impl{name, object, inner, methods}`: `public final class <name>$<id> implements I` with a `public
+- Implementations: `implementation{name, object, inner, methods}`: `public final class <name>$<id> implements I` with a `public
   final <inner> inner` field and the constructor `(inner)V`; **each method is an instance method of the class**
-  compiled when `impl` is evaluated from its staged body in a builder of its own: `this` in local 0, the parameters
+  compiled when `implementation` is evaluated from its staged body in a builder of its own: `this` in local 0, the parameters
   from local 1, `inner` in the slot after them (loaded from the field at entry; the body binds `inner` and the
-  parameter names); a `fn_throws` method declares `Exceptions`; body errors are `impl`'s. The class unit's needs are
-  the methods' builders' merged. `impl_new{ty}(inner)` is `new; dup; load; invokespecial <init>(inner)V`; the
+  parameter names); a `function_throws` method declares `Exceptions`; body errors are `implementation`'s. The class unit's needs are
+  the methods' builders' merged. `impl_new{type}(inner)` is `new; dup; load; invokespecial <init>(inner)V`; the
   implementation converts to its interface type.
-- Functions: `func_declare{name, params, ty}` / `func_impl{dep, body}`: a static method `<name>$<id>` compiled at
-  `func_impl` into a `fn` unit; packed into holders at `app`; as a value a method handle.
-- Statics: `static_fn{owner, name, ty}` (`invokestatic` directly, a method handle constant as a value),
-  `static_iface_fn{owner, name, ty}` (the same for a static method declared on an interface, `java/util/List.of`: its
+- Functions: `function_declare{name, parameters, type}` / `function_implementation{dependency, body}`: a static method `<name>$<id>` compiled at
+  `function_implementation` into a `function` unit; packed into holders at `app`; as a value a method handle.
+- Statics: `static_function{owner, name, type}` (`invokestatic` directly, a method handle constant as a value),
+  `static_interface_function{owner, name, type}` (the same for a static method declared on an interface, `java/util/List.of`: its
   `invokestatic` and `REF_invokeStatic` handle hold an `InterfaceMethodref`, JVMS 6.5, which the class file's
-  `ACC_INTERFACE` flag demands; the internal `vstatic` carries `is_iface`), `static_field{owner, name, ty}` (a place:
+  `ACC_INTERFACE` flag demands; the internal `vstatic` carries `is_iface`), `static_field{owner, name, type}` (a place:
   `getstatic`/`putstatic`; an interface's constant needs no flag, a `Fieldref` is a `Fieldref`).
 - Host: `host_class{name}` and `host_interface{name}` are JDK types (`members{object, methods, fields}` declares their
   instance methods and instance fields: `o.f` is a `getfield`/`putfield` place; a method on a host interface is
@@ -213,7 +213,7 @@ nothing is resolved, fetched or scanned by the target itself.
   interface, usable wherever a hand-declared one is (`cast`, `is`, exception types, parameters). `.new."(I)V"` -> the
   constructor of that descriptor, a `host_new` (a missing descriptor is a compile error listing the constructors'
   keys). `.static.twice` / `.static."twice(I)I"` / `.static."TOTAL:I"` -> a static method or static field of the class
-  (`static_fn` / `static_field`; a static method of an interface is a `static_iface_fn`, `deps."fix/Greeter".static.of`,
+  (`static_function` / `static_field`; a static method of an interface is a `static_interface_function`, `deps."fix/Greeter".static.of`,
   its constants `static_field`), by its key. A class the jar has not, a key that is not a string, or a field of the
   view other than `type`/`new`/`static` is a compile error naming what was asked.
 - Instance members: public methods and fields only (protected, private, package-private, synthetic and bridge members
@@ -231,7 +231,7 @@ nothing is resolved, fetched or scanned by the target itself.
   `cast` to a hand-declared host type for those.
 - Types in descriptors: primitives map to the target's, `java/lang/String` to `string`, arrays to `array`, classes of
   the jar are decoded recursively, any other class is a member-less host class memoized per jar; generics are erased
-  (the `Signature` attribute is not read). A method's `Exceptions` attribute makes it `fn_throws` (one exception: that
+  (the `Signature` attribute is not read). A method's `Exceptions` attribute makes it `function_throws` (one exception: that
   class; several: `java/lang/Throwable`).
 - Packaging: the jar is one unit, recorded by the uses of its members, constructors, statics, `is` and `cast`; `app`
   ships a jar only when something reached it, as a fat jar: the reached jars' entries are copied into the app jar
@@ -246,7 +246,7 @@ nothing is resolved, fetched or scanned by the target itself.
   come from outside (a lockfile of coordinates), one `maven`/`open`/`jar` per artifact.
 - Tests: `tests/jvm/java-jar-test.att` (statics, constructors by descriptor, overloads by key, fields, interface and
   base casts, `is`, inherited members, a declared exception caught, an interface's static method and constant, a
-  hand-declared `static_iface_fn` over `java/util/List.of`, `maven_url` printed), `java-jar-app-test.att` (the fat jar
+  hand-declared `static_interface_function` over `java/util/List.of`, `maven_url` printed), `java-jar-app-test.att` (the fat jar
   listed: fixture resources present, no directories, one manifest; then run), `java-jar-fail-overload.att`,
   `java-jar-fail-protected.att` and `java-jar-fail-dup.att`; the fixture `tests/jvm/jar-fixture.jar` is built from `tests/jvm/jar-fixture/`.
 
@@ -266,7 +266,7 @@ relocates, assembles each class with the hierarchy map, and yields the jar app.
 ### Limits and what is not done
 
 - Host views: `members` describes instance methods and fields by name; two overloads of one name cannot both be
-  declared (the map is keyed by name). Static fields and methods go through `static_field`/`static_fn`. Members
+  declared (the map is keyed by name). Static fields and methods go through `static_field`/`static_function`. Members
   imported from a jar are keyed by their qualified key as well (`add(I)I`), so overloads coexist there.
 - Jars (the section above): no dependency resolution, the JDK is not imported, generics erased, signatures dropped,
   only public members imported (protected ones return when the target can extend host classes), members inherited
@@ -291,7 +291,7 @@ project `jvm`:
 | `java.atz` jar dependencies | `java_jar.py`: `jar` (the constant's fields `."pkg/Cls".type`/`.new."desc"`/`.static.key`), the fat jar in `app`, `maven_url`/`maven` | `java-jar-test.att`, `java-jar-app-test.att`, `java-jar-fail-overload.att`, `java-jar-fail-protected.att`, `java-jar-fail-dup.att` over `tests/jvm/jar-fixture.jar` |
 
 `java-test.att` covers: arithmetic, a recursive function, function values (bound, passed, called through the handle),
-`Integer.parseInt` through `fn_throws` caught and rethrown, NaN comparisons, `args`, an int array, `char`,
+`Integer.parseInt` through `function_throws` caught and rethrown, NaN comparisons, `args`, an int array, `char`,
 `null_of`/`is`/`cast`, a declared record (`toString` through `Object`, `equals` as `==`/`!=`, a field assigned and
 re-read), a declared exception thrown with a payload and caught (its field read), a `java/util/List` host interface
 over a `host_new` `ArrayList`, `java/awt/Point`'s instance fields through `members`, a tagged union matched through

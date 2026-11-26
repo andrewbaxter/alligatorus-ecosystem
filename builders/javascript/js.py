@@ -20,15 +20,15 @@ inner, methods}` (an implementation of an object type's methods over an inner va
 function dependency; `implementation_new{type}` its constructor, the value an object literal converting to `object`).
 `global_function{name, type}`, `variable_function{module, name, type}` and `internal_function{module, name, parameters,
 type, body}` define and declare values; `function_declare{name, parameters, type}` declares a module-free function
-dependency whose body `function_implementation{dep, body}` gives later (so bodies can call each other and themselves),
-defined in a module where it is first used; `data_dependency{name, type, values}` is constant data as a module-free
-dependency, the typed array `type` (`uint8array.type`, `int32array.type`, or another declared typed array object) of the
-integers `values`, a module-level `const` defined once in a module where it is first used, every use that same array.
-`as` converts losslessly (constants, members into unions, anything into `any`); `b.wrap(bigint)`, `x.to_float(number)`
-and `n.trunc(bigint)` convert between the numbers. `generated_function{module, name, parameters, type, loc, gen}`
-defines a function whose body `gen` (a callable: its function aspect) makes from the parameters, handed to it as one
-tuple code value: the shape of such a body is the generator's to decide (a library building glue over a spec builds its
-calls from lists).
+dependency whose body `function_implementation{dependency, body}` gives later (so bodies can call each other and
+themselves), defined in a module where it is first used; `data_dependency{name, type, values}` is constant data as a
+module-free dependency, the typed array `type` (`uint8array.type`, `int32array.type`, or another declared typed array
+object) of the integers `values`, a module-level `const` defined once in a module where it is first used, every use that
+same array. `as` converts losslessly (constants, members into unions, anything into `any`); `b.wrap(bigint)`,
+`x.to_float(number)` and `n.trunc(bigint)` convert between the numbers. `generated_function{module, name, parameters,
+type, loc, gen}` defines a function whose body `gen` (a callable: its function aspect) makes from the parameters, handed
+to it as one tuple code value: the shape of such a body is the generator's to decide (a library building glue over a
+spec builds its calls from lists).
 
 Every call and `new` lands in a fresh `var`; a binding of such a value is that variable itself (no copy), while a
 binding of any other expression copies it into a fresh `var`; operators, fields and literals are pure expressions.
@@ -2460,8 +2460,8 @@ def _function_dependency_fields(builder):
 
 def _function_dependency_type(builder, out):
     """`function_dependency{id, name, parameters, type, cell}`: a function dependency (`function_declare{name,
-    parameters, type}`, given its body once by `function_implementation{dep, body}`, compiled then into its cell's
-    unit): `target_builder.fdep_type`, the value its symbol.
+    parameters, type}`, given its body once by `function_implementation{dependency, body}`, compiled then into its
+    cell's unit): `target_builder.fdep_type`, the value its symbol.
     """
     target_builder.function_dependency_type(
         builder,

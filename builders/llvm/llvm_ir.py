@@ -1598,7 +1598,9 @@ def _dependency_instruction(builder, variant, *fields):
         "metadata",
         builder.entry(
             "kind",
-            builder.call(builder.lower_use("metadata_dependency"), builder.record(builder.entry("dep", dependency))),
+            builder.call(
+                builder.lower_use("metadata_dependency"), builder.record(builder.entry("dependency", dependency))
+            ),
         ),
     )
     return _instruction_bare(builder, "metadata", builder.entry("metadata", metadata))
@@ -5924,7 +5926,9 @@ def _llvm_module_metadata_method(builder):
                         builder.let(
                             "key",
                             builder.match_of(
-                                builder.call_method(builder.field(builder.use("item"), "dep"), "kind", builder.tuple()),
+                                builder.call_method(
+                                    builder.field(builder.use("item"), "dependency"), "kind", builder.tuple()
+                                ),
                                 "p",
                                 None,
                                 builder.entry(
@@ -6199,7 +6203,9 @@ def _llvm_module_render(builder, statements):
                         builder.entry(
                             "dependency",
                             builder.match_of(
-                                builder.call_method(builder.field(builder.use("item"), "dep"), "kind", builder.tuple()),
+                                builder.call_method(
+                                    builder.field(builder.use("item"), "dependency"), "kind", builder.tuple()
+                                ),
                                 "p",
                                 None,
                                 builder.entry(
@@ -7604,14 +7610,14 @@ def _function_pointer_dependency_functions(builder, statements):
     """Function references by identity, for libraries' host code (vtables: interface_llvm.atz, closure_llvm.atz).
     `host_function_key{xx, loc, type}` is the key `function_key{type}` of the function of type `type` (what a lowering
     wrapper names in host code, or a body's function value's type): a function dependency or a declared function
-    (`internal_function`, `export_function`); anything else is an error. `host_dependency_key{dep}` keys a function
-    dependency as host code holds it (its lowering wrapper; no context to check it: `host_key_function` panics on a key
-    that is neither). `host_key_function{xx, key}` is the key's function type. `function_pointer_dependency_keys({name,
-    element, keys})` is a data dependency (its lowering wrapper) whose function value defines, once per module that uses
-    it, a constant array of the keys' function pointers in order and yields the pointer to its first element as
-    `ptr(element)` (`element` a pointer type: an entry is read as it and converted with `pointer_to_function` or
-    `pointer_cast`); a dependency key's cell is used then (its unit joins the assembly) and its body's compile errors
-    are the call's, every key's together."""
+    (`internal_function`, `export_function`); anything else is an error. `host_dependency_key{dependency}` keys a
+    function dependency as host code holds it (its lowering wrapper; no context to check it: `host_key_function` panics
+    on a key that is neither). `host_key_function{xx, key}` is the key's function type.
+    `function_pointer_dependency_keys({name, element, keys})` is a data dependency (its lowering wrapper) whose function
+    value defines, once per module that uses it, a constant array of the keys' function pointers in order and yields the
+    pointer to its first element as `ptr(element)` (`element` a pointer type: an entry is read as it and converted with
+    `pointer_to_function` or `pointer_cast`); a dependency key's cell is used then (its unit joins the assembly) and its
+    body's compile errors are the call's, every key's together."""
     define_object(
         builder,
         statements,
@@ -7676,7 +7682,7 @@ def _function_pointer_dependency_functions(builder, statements):
         builder,
         statements,
         "host_dependency_key",
-        builder.record(builder.entry("dep", builder.module_builder.eval_value())),
+        builder.record(builder.entry("dependency", builder.module_builder.eval_value())),
         object_type(builder, "function_key"),
     )
     function_implementation(
@@ -7689,7 +7695,7 @@ def _function_pointer_dependency_functions(builder, statements):
                 construct(
                     builder,
                     "function_key",
-                    builder.entry("type", target_builder.wrapper_type(builder, argument(builder, "dep"))),
+                    builder.entry("type", target_builder.wrapper_type(builder, argument(builder, "dependency"))),
                 )
             ),
         ),
@@ -8426,7 +8432,9 @@ def module(builder):
                 "variant",
                 builder.record(
                     builder.entry("tag", builder.string("dependency")),
-                    builder.entry("type_ref", builder.record(builder.entry("dep", object_type(builder, "dependency")))),
+                    builder.entry(
+                        "type_ref", builder.record(builder.entry("dependency", object_type(builder, "dependency")))
+                    ),
                 ),
             ),
         )
@@ -12351,8 +12359,8 @@ def module(builder):
             ),
         )
     # `function_declare{name, parameters, type}` makes the dependency without its body, so bodies can refer to it (self
-    # and mutual recursion); `function_implementation{dep, body}` gives it its body, once, compiled then, and yields the
-    # completed dependency.
+    # and mutual recursion); `function_implementation{dependency, body}` gives it its body, once, compiled then, and
+    # yields the completed dependency.
     target_builder.dependency_declare_implementation(
         builder,
         inner_statements,

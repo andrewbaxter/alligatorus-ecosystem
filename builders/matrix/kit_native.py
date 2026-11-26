@@ -254,7 +254,7 @@ def _implementations_top(builder, top, declarations, body):
                 _function(
                     builder,
                     "implementation",
-                    builder.entry("dep", builder.use(constructor)),
+                    builder.entry("dependency", builder.use(constructor)),
                     builder.entry("body", builder.stage(builder.sequence(builder.return_(record)))),
                 ),
             )
@@ -282,7 +282,7 @@ def _implementations_top(builder, top, declarations, body):
                     _function(
                         builder,
                         "implementation",
-                        builder.entry("dep", builder.use(function_key)),
+                        builder.entry("dependency", builder.use(function_key)),
                         builder.entry("body", builder.stage(code)),
                     ),
                 )
@@ -413,7 +413,7 @@ def program(native, builder, matrix_file, declarations, functions, statements):
                 builder.call(
                     builder.field(builder.use("library"), "function_implementation"),
                     builder.record(
-                        builder.entry("dep", builder.use("function_" + function.key)),
+                        builder.entry("dependency", builder.use("function_" + function.key)),
                         builder.entry("body", builder.stage(code)),
                     ),
                 ),

@@ -138,7 +138,7 @@ def module(builder):
             "echo",
             json_definition(
                 "function_implementation",
-                builder.entry("dep", builder.use("echo")),
+                builder.entry("dependency", builder.use("echo")),
                 builder.entry("body", builder.stage(echo_body)),
             ),
         )

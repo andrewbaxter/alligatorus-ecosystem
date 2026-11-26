@@ -684,7 +684,7 @@ def declare(builder, statements, function):
 
 def implementation(builder, statements, name, staged):
     """Implements the function dependency `name` with the staged body `staged`."""
-    dependency = builder.record(entry("dep", builder.use(name)), entry("body", staged))
+    dependency = builder.record(entry("dependency", builder.use(name)), entry("body", staged))
     statements.append(
         builder.let(name, builder.call(builder.field(builder.use("library"), "function_implementation"), dependency))
     )

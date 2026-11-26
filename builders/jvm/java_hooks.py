@@ -422,7 +422,7 @@ def exception_hooks(builder, shorthands):
                         builder,
                         "java_binding",
                         entry("index", fresh_local(builder, inner_field(builder, "module"), argument(builder, "type"))),
-                        entry("ty", argument(builder, "type")),
+                        entry("type", argument(builder, "type")),
                     ),
                 ),
                 builder.return_(
@@ -443,7 +443,7 @@ def exception_hooks(builder, shorthands):
 
 
 def load_opcode(builder, type_):
-    return target_builder.host_call_record(builder, "host_load_opcode", entry("xx", xx(builder)), entry("ty", type_))
+    return target_builder.host_call_record(builder, "host_load_opcode", entry("xx", xx(builder)), entry("type", type_))
 
 
 def try_hook(builder, shorthands):
@@ -498,7 +498,7 @@ def try_hook(builder, shorthands):
                                 class_of(
                                     builder,
                                     xx(builder),
-                                    builder.call_method(builder.use("slot"), "ty", builder.tuple()),
+                                    builder.call_method(builder.use("slot"), "type", builder.tuple()),
                                 ),
                             ),
                         ),
@@ -508,7 +508,7 @@ def try_hook(builder, shorthands):
                         builder,
                         builder.use("arm_out"),
                         builder.call_method(builder.use("slot"), "index", builder.tuple()),
-                        builder.call_method(builder.use("slot"), "ty", builder.tuple()),
+                        builder.call_method(builder.use("slot"), "type", builder.tuple()),
                     ),
                     builder.let("catch_body", builder.field(builder.use("catch_case"), "body")),
                     _arm_statements(

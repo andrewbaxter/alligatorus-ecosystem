@@ -3547,13 +3547,13 @@ def dependency_type(
 
 def dependency_declare_implementation(builder, out, object_name, target, declare_fields, compile_body, declare_args=()):
     """The host functions `c_function_declare{name, parameters, type}` (the function dependency `object_name` without
-    its body, as its lowering wrapper) and `c_function_implementation{dep, body}` (its body given once, compiled then
-    into the dependency's cell; the completed dependency, `dep` the wrapper; a second body is an error at it). A
-    dependency used while unimplemented is found at assembly. `declare_fields` are the target's further fields of the
-    dependency (its `cell` among them), as `c_function_declare` sets them; `compile_body(builder, field)` the target's
-    statements compiling the body into the cell, over the dependency's fields `field(name)` (`body` the one given);
-    `declare_args` the target's further (name, type) arguments of `c_function_declare` (what `declare_fields` read with
-    `argument`)."""
+    its body, as its lowering wrapper) and `c_function_implementation{dependency, body}` (its body given once, compiled
+    then into the dependency's cell; the completed dependency, `dependency` the wrapper; a second body is an error at
+    it). A dependency used while unimplemented is found at assembly. `declare_fields` are the target's further fields of
+    the dependency (its `cell` among them), as `c_function_declare` sets them; `compile_body(builder, field)` the
+    target's statements compiling the body into the cell, over the dependency's fields `field(name)` (`body` the one
+    given); `declare_args` the target's further (name, type) arguments of `c_function_declare` (what `declare_fields`
+    read with `argument`)."""
     method(
         builder,
         out,
@@ -3611,12 +3611,14 @@ def dependency_declare_implementation(builder, out, object_name, target, declare
         target,
         "c_function_implementation",
         builder.record(
-            entry("dep", builder.module_builder.eval_value()), entry("body", builder.module_builder.types_expr())
+            entry("dependency", builder.module_builder.eval_value()), entry("body", builder.module_builder.types_expr())
         ),
         builder.module_builder.eval_value(),
     )
     function_module_throws(builder, "c_function_implementation")
-    not_dependency = target + ": c_function_implementation: dep must be a function dependency (c_function_declare)"
+    not_dependency = (
+        target + ": c_function_implementation: dependency must be a function dependency (c_function_declare)"
+    )
     dependency_steps = [
         builder.let(
             name,
@@ -3630,7 +3632,7 @@ def dependency_declare_implementation(builder, out, object_name, target, declare
             ),
         )
         for name, value, type_ in [
-            ("dependency_object", argument(builder, "dep"), value_object_const_type(builder)),
+            ("dependency_object", argument(builder, "dependency"), value_object_const_type(builder)),
             (
                 "dependency_wrapper",
                 builder.field(builder.use("dependency_object"), "data"),
@@ -3650,7 +3652,7 @@ def dependency_declare_implementation(builder, out, object_name, target, declare
         body(
             builder,
             builder.let("body_location", builder.call(builder.eval_builtin("expr_loc"), argument(builder, "body"))),
-            # `dep` must be this target's function dependency: each step of unwrapping it is an error at the body
+            # `dependency` must be this target's function dependency: each step of unwrapping it is an error at the body
             *dependency_steps,
             builder.let(
                 "body_cell",
@@ -3690,7 +3692,7 @@ def dependency_declare_implementation(builder, out, object_name, target, declare
                 ),
             ),
             builder.call_method(builder.use("dependency"), "impl_body", argument(builder, "body")),
-            builder.return_(argument(builder, "dep")),
+            builder.return_(argument(builder, "dependency")),
         ),
     )
 
@@ -6251,7 +6253,7 @@ def library_function_implementation(builder, out, library, name, body_expression
             builder.call(
                 builder.field(library, "function_implementation"),
                 builder.record(
-                    entry("dep", builder.use(name)),
+                    entry("dependency", builder.use(name)),
                     entry("body", builder.stage(builder.sequence(builder.return_(body_expression)))),
                 ),
             ),
