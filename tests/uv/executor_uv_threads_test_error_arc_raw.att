@@ -1,0 +1,4 @@
+{
+  "module": "../../code/uv/executor_uv_threads_test_error_arc_raw.atz",
+  "mode": "build_fail"
+}

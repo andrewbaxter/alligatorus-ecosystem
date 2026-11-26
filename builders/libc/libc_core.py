@@ -1,13 +1,13 @@
-"""libc-core.atz: the core of the C library, what every platform's C runtime provides (built per architecture;
-glibc on Linux, wasi-libc on WASI, crt-browser.atz in a browser: upstream dlmalloc and musl, the rest llvm code):
+"""libc_core.atz: the core of the C library, what every platform's C runtime provides (built per architecture;
+glibc on Linux, wasi-libc on WASI, crt_browser.atz in a browser: upstream dlmalloc and musl, the rest llvm code):
 allocation (`malloc`, `calloc`, `realloc`, `free`), memory (`memset`, `memcpy`, `memmove`, `memcmp`), `strlen`,
 `strtod` and libm. None of it reaches a host: a portable llvm library takes what it needs of the C library
-from here alone (registry.py `LIBS`), and the hosted C library (libc-hosted.atz: stdio, files, the environment, clocks)
+from here alone (registry.py `LIBS`), and the hosted C library (libc_hosted.atz: stdio, files, the environment, clocks)
 re-exports it. The externs name no library: which ones hold the core is the platform's C runtime's
 (its platform layer links them: glibc's libm is a library of its own). `size_t` is the llvm target's `usize`
 (the architecture's)."""
 
-from ..llvm.extern import Extern, bind_types, llvm_top
+from ..llvm.extern import Extern, bind_types, llvm_field_accessor
 
 EXTERNS = [
     Extern("sin", ["f64"], "f64", False),
@@ -37,35 +37,42 @@ EXTERNS = [
     Extern("hypot", ["f64", "f64"], "f64", False),
     Extern("fmin", ["f64", "f64"], "f64", False),
     Extern("fmax", ["f64", "f64"], "f64", False),
-    Extern("memset", ["pv", "i32", "usize"], "pv", False),
-    Extern("memcpy", ["pv", "pv", "usize"], "pv", False),
-    Extern("memmove", ["pv", "pv", "usize"], "pv", False),
-    Extern("malloc", ["usize"], "pv", False),
-    Extern("calloc", ["usize", "usize"], "pv", False),
-    Extern("realloc", ["pv", "usize"], "pv", False),
-    Extern("free", ["pv"], "void", False),
-    Extern("strlen", ["pu8"], "usize", False),
-    Extern("memcmp", ["pv", "pv", "usize"], "i32", False),
-    Extern("strtod", ["pu8", "pv"], "f64", False),
+    Extern("memset", ["pointer_void", "i32", "usize"], "pointer_void", False),
+    Extern("memcpy", ["pointer_void", "pointer_void", "usize"], "pointer_void", False),
+    Extern("memmove", ["pointer_void", "pointer_void", "usize"], "pointer_void", False),
+    Extern("malloc", ["usize"], "pointer_void", False),
+    Extern("calloc", ["usize", "usize"], "pointer_void", False),
+    Extern("realloc", ["pointer_void", "usize"], "pointer_void", False),
+    Extern("free", ["pointer_void"], "void", False),
+    Extern("strlen", ["pointer_u8"], "usize", False),
+    Extern("memcmp", ["pointer_void", "pointer_void", "usize"], "i32", False),
+    Extern("strtod", ["pointer_u8", "pointer_void"], "f64", False),
 ]
 
 
-def externs_module(e, externs, reexport=()):
+def externs_module(builder, externs, reexport=()):
     """The module exporting `externs` (pairs of an `Extern` and the libraries it links) and the fields `reexport` of
     the module bound as `core`."""
     top = []
-    top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-    llvm = llvm_top(e)
-    bind_types(e, top, llvm)
-    for ex, _ in externs:
-        top.append(e.let(ex.name + "_fn_t", ex.fn_type(e, llvm)))
+    top.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
+    llvm = llvm_field_accessor(builder)
+    bind_types(builder, top, llvm)
+    for extern, _ in externs:
+        top.append(builder.let(extern.name + "_function_type", extern.function_type(builder, llvm)))
     fields = []
-    for ex, libs in externs:
-        fields.append(e.p(ex.name, ex.declare(e, llvm("extern_fn"), e.v(ex.name + "_fn_t"), *libs)))
-    fields += [e.p(name, e.fld(e.v("core"), name)) for name in reexport]
-    top.append(e.ret(e.rec(*fields)))
+    for extern, libraries in externs:
+        fields.append(
+            builder.entry(
+                extern.name,
+                extern.declare(
+                    builder, llvm("extern_function"), builder.use(extern.name + "_function_type"), *libraries
+                ),
+            )
+        )
+    fields += [builder.entry(name, builder.field(builder.use("core"), name)) for name in reexport]
+    top.append(builder.return_(builder.record(*fields)))
     return top
 
 
-def module(e):
-    return externs_module(e, [(ex, []) for ex in EXTERNS])
+def module(builder):
+    return externs_module(builder, [(extern, []) for extern in EXTERNS])

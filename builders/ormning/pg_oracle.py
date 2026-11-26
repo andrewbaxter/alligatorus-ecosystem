@@ -1,36 +1,39 @@
-"""The oracle program for good-ormning-pg-test.atz (see oracle.py)."""
+"""The oracle program for good_ormning_pg_test.atz (see oracle.py)."""
 
 from . import pg_spec as spec
 from . import oracle_common
-from .oracle_common import PRIM_RUST, camel, rs_bool, rs_str
+from .oracle_common import PRIMITIVE_RUST, camel, rust_boolean, rust_string
 
 
-def pg_serial_expr(x):
-    kind = x[0]
+def pg_serial_expr(expression):
+    kind = expression[0]
     if kind == "str":
-        return "SerialExpr::LitString(%s.to_string())" % rs_str(x[1])
+        return "SerialExpr::LitString(%s.to_string())" % rust_string(expression[1])
     if kind == "null":
-        return "SerialExpr::LitNull(SimpleType { custom: None, type_: SimpleSimpleType::%s })" % PRIM_RUST[x[1]]
+        return (
+            "SerialExpr::LitNull(SimpleType { custom: None, type_: SimpleSimpleType::%s })"
+            % PRIMITIVE_RUST[expression[1]]
+        )
     if kind in ("auto", "i16", "i32", "i64", "u32"):
-        return "SerialExpr::Lit%s(%d)" % (PRIM_RUST[kind], x[1])
+        return "SerialExpr::Lit%s(%d)" % (PRIMITIVE_RUST[kind], expression[1])
     if kind in ("f32", "f64"):
-        return "SerialExpr::Lit%s(%r)" % (PRIM_RUST[kind], x[1])
+        return "SerialExpr::Lit%s(%r)" % (PRIMITIVE_RUST[kind], expression[1])
     if kind == "bool":
-        return "SerialExpr::LitBool(%s)" % ("true" if x[1] else "false")
+        return "SerialExpr::LitBool(%s)" % ("true" if expression[1] else "false")
     if kind == "bytes":
-        return "SerialExpr::LitBytes(vec![%s])" % ", ".join(str(b) for b in x[1])
+        return "SerialExpr::LitBytes(vec![%s])" % ", ".join(str(byte) for byte in expression[1])
     if kind == "utc":
-        return "SerialExpr::LitUtcTimeChrono(chrono::DateTime::from_timestamp_millis(%d).unwrap())" % x[1]
+        return "SerialExpr::LitUtcTimeChrono(chrono::DateTime::from_timestamp_millis(%d).unwrap())" % expression[1]
     if kind == "fixed":
         return (
             "SerialExpr::LitFixedOffsetTimeChrono(chrono::DateTime::from_timestamp_millis(%d).unwrap()"
-            ".with_timezone(&chrono::FixedOffset::east_opt(%d).unwrap()))" % (x[1], x[2] * 60)
+            ".with_timezone(&chrono::FixedOffset::east_opt(%d).unwrap()))" % (expression[1], expression[2] * 60)
         )
-    raise ValueError(x)
+    raise ValueError(expression)
 
 
-def pg_version(ops):
-    return oracle_common.version(ops, pg_serial_expr, {})
+def pg_version(operations):
+    return oracle_common.version(operations, pg_serial_expr, {})
 
 
 PG_HEAD = r"""#![allow(unused_variables, unused_imports)]
@@ -99,14 +102,14 @@ PG_HELPER_FIELD = {
 }
 
 
-class PgQ:
+class PgQueryRenderer:
     """Rust expressions for the spec's query cases."""
 
-    rs_str = staticmethod(rs_str)
+    rust_string = staticmethod(rust_string)
     type_ = oracle_common.type_
-    fref = oracle_common.fref
+    field_reference = oracle_common.field_reference
     box = oracle_common.box
-    opt_box = oracle_common.opt_box
+    option_box = oracle_common.option_box
     exprs = oracle_common.exprs
     orders = oracle_common.orders
     bound = oracle_common.bound
@@ -114,218 +117,235 @@ class PgQ:
     body = oracle_common.body
     with_ = oracle_common.with_
 
-    def joins(self, cl):
+    def joins(self, clauses):
         return "".join(
             ".join(Join { source: Box::new(%s), type_: JoinType::%s, on: %s })"
-            % (self.source(jsrc, jalias), camel(jt), "None" if on is None else "Some(%s)" % self.expr(on))
-            for jt, jsrc, jalias, on in cl.get("joins", [])
+            % (
+                self.source(joined_source, joined_alias),
+                camel(join_type),
+                "None" if on is None else "Some(%s)" % self.expr(on),
+            )
+            for join_type, joined_source, joined_alias, on in clauses.get("joins", [])
         )
 
-    def junctions(self, cl):
+    def junctions(self, clauses):
         return [
             "q.q.junctions.push(SelectJunction { op: SelectJunctionOperator::%s, body: %s });"
-            % (camel(op), self.body(js))
-            for op, js in cl.get("junctions", [])
+            % (camel(operator), self.body(junction_body))
+            for operator, junction_body in clauses.get("junctions", [])
         ]
 
-    def custom_type(self, cid, mods):
-        return "c_%s.field_type().type_" % cid + "".join(".%s()" % m for m in mods)
+    def custom_type(self, custom_id, modifiers):
+        return "c_%s.field_type().type_" % custom_id + "".join(".%s()" % modifier for modifier in modifiers)
 
-    def fn(self, name, args):
+    def function(self, name, arguments):
         if name in ("and", "or"):
-            return "expr_%s(%s)" % (name, self.exprs(args[0]))
+            return "expr_%s(%s)" % (name, self.exprs(arguments[0]))
         if name in PG_HELPER_FIELD:
-            return "%s(%s, &f_%s_%s)" % (PG_HELPER_FIELD[name], rs_str(args[0]), args[1], args[2])
-        return oracle_common.fn(self, name, args)
+            return "%s(%s, &f_%s_%s)" % (PG_HELPER_FIELD[name], rust_string(arguments[0]), arguments[1], arguments[2])
+        return oracle_common.function(self, name, arguments)
 
-    def expr(self, x):
-        k = x[0]
-        if k == "utc":
-            return "Expr::LitUtcTimeChrono(chrono::DateTime::from_timestamp_millis(%d).unwrap())" % x[1]
-        if k == "fixed":
+    def expr(self, expression):
+        kind = expression[0]
+        if kind == "utc":
+            return "Expr::LitUtcTimeChrono(chrono::DateTime::from_timestamp_millis(%d).unwrap())" % expression[1]
+        if kind == "fixed":
             return (
                 "Expr::LitFixedOffsetTimeChrono(chrono::DateTime::from_timestamp_millis(%d).unwrap()"
-                ".with_timezone(&chrono::FixedOffset::east_opt(%d).unwrap()))" % (x[1], x[2] * 60)
+                ".with_timezone(&chrono::FixedOffset::east_opt(%d).unwrap()))" % (expression[1], expression[2] * 60)
             )
-        if k == "tuple":
-            return "Expr::Tuple(%s)" % self.exprs(x[1])
-        if k == "like":
+        if kind == "tuple":
+            return "Expr::Tuple(%s)" % self.exprs(expression[1])
+        if kind == "like":
             return "Expr::Like { expr: %s, pattern: %s, escape: %s, ilike: %s }" % (
-                self.box(x[1]),
-                self.box(x[2]),
-                self.opt_box(x[3]),
-                rs_bool(x[4]),
+                self.box(expression[1]),
+                self.box(expression[2]),
+                self.option_box(expression[3]),
+                rust_boolean(expression[4]),
             )
-        if k == "is_json":
+        if kind == "is_json":
             return "Expr::IsJson { expr: %s, negated: %s, kind: %s, unique_keys: %s }" % (
-                self.box(x[1]),
-                rs_bool(x[2]),
-                "None" if x[3] is None else "Some(JsonKind::%s)" % camel(x[3]),
-                "None" if x[4] is None else "Some(%s)" % rs_bool(x[4]),
+                self.box(expression[1]),
+                rust_boolean(expression[2]),
+                "None" if expression[3] is None else "Some(JsonKind::%s)" % camel(expression[3]),
+                "None" if expression[4] is None else "Some(%s)" % rust_boolean(expression[4]),
             )
-        if k == "call":
-            _, func, args, rt, filt, distinct, orders = x
+        if kind == "call":
+            _, function_name, arguments, result_type, filter_, distinct, orders = expression
             return (
                 "Expr::Call { func: %s.to_string(), args: %s, compute_type: ComputeType(Rc::new(move |_, _, _| "
                 "ExprType(vec![(ExprValName::empty(), %s)]))), filter: %s, distinct: %s, order_by: %s }"
                 % (
-                    rs_str(func),
-                    self.exprs(args),
-                    self.type_(rt),
-                    self.opt_box(filt),
-                    rs_bool(distinct),
+                    rust_string(function_name),
+                    self.exprs(arguments),
+                    self.type_(result_type),
+                    self.option_box(filter_),
+                    rust_boolean(distinct),
                     self.orders(orders),
                 )
             )
-        return oracle_common.expr(self, x)
+        return oracle_common.expr(self, expression)
 
-    def source(self, src, alias):
-        k = src[0]
-        if k == "lateral":
-            js = "JoinSource::Lateral(Box::new(%s.q))" % self.select(src[1])
-        elif k == "func":
-            _, name, args, ordinality, cols = src
-            js = "JoinSource::Func { name: %s.to_string(), args: %s, with_ordinality: %s, columns: vec![%s] }" % (
-                rs_str(name),
-                self.exprs(args),
-                rs_bool(ordinality),
-                ", ".join("%s.to_string()" % rs_str(c) for c in cols),
+    def source(self, source, alias):
+        kind = source[0]
+        if kind == "lateral":
+            join_text = "JoinSource::Lateral(Box::new(%s.q))" % self.select(source[1])
+        elif kind == "func":
+            _, name, arguments, ordinality, columns = source
+            join_text = (
+                "JoinSource::Func { name: %s.to_string(), args: %s, with_ordinality: %s, columns: vec![%s] }"
+                % (
+                    rust_string(name),
+                    self.exprs(arguments),
+                    rust_boolean(ordinality),
+                    ", ".join("%s.to_string()" % rust_string(column) for column in columns),
+                )
             )
         else:
-            js = oracle_common.join_source(self, src)
-        return "NamedSelectSource { source: %s, alias: %s }" % (js, oracle_common.opt_string(self, alias))
+            join_text = oracle_common.join_source(self, source)
+        return "NamedSelectSource { source: %s, alias: %s }" % (join_text, oracle_common.option_string(self, alias))
 
     def select_body(self, spec):
-        _, src, cl = spec
-        if cl.get("new"):
-            out = "new_select_body(&t_%s)" % src[1]
+        _, source, clauses = spec
+        if clauses.get("new"):
+            out = "new_select_body(&t_%s)" % source[1]
         else:
-            out = "sb_from(%s)" % self.source(src, cl.get("alias"))
-        out += self.returns(cl.get("returns", []))
-        if "where" in cl:
-            out += ".where_(%s)" % self.expr(cl["where"])
-        out += self.joins(cl)
-        if "group" in cl:
-            out += ".group(%s)" % self.exprs(cl["group"])
-        for o, od in cl.get("order", []):
-            out += ".order(%s, Order::%s)" % (self.expr(o), camel(od))
-        if "limit" in cl:
-            out += ".limit(%s)" % self.expr(cl["limit"])
-        if "offset" in cl:
-            out += ".offset(%s)" % self.expr(cl["offset"])
-        if cl.get("distinct"):
+            out = "sb_from(%s)" % self.source(source, clauses.get("alias"))
+        out += self.returns(clauses.get("returns", []))
+        if "where" in clauses:
+            out += ".where_(%s)" % self.expr(clauses["where"])
+        out += self.joins(clauses)
+        if "group" in clauses:
+            out += ".group(%s)" % self.exprs(clauses["group"])
+        for ordered, direction in clauses.get("order", []):
+            out += ".order(%s, Order::%s)" % (self.expr(ordered), camel(direction))
+        if "limit" in clauses:
+            out += ".limit(%s)" % self.expr(clauses["limit"])
+        if "offset" in clauses:
+            out += ".offset(%s)" % self.expr(clauses["offset"])
+        if clauses.get("distinct"):
             out += ".distinct()"
-        tail = self.junctions(cl)
-        if "having" in cl:
-            tail.append("q.q.having = Some(%s);" % self.expr(cl["having"]))
+        tail = self.junctions(clauses)
+        if "having" in clauses:
+            tail.append("q.q.having = Some(%s);" % self.expr(clauses["having"]))
         return "{ let mut q = %s; %s q.build() }" % (out, " ".join(tail))
 
     def select(self, spec):
-        _, src, cl = spec
-        if cl.get("new"):
-            out = "new_select(&t_%s)" % src[1]
+        _, source, clauses = spec
+        if clauses.get("new"):
+            out = "new_select(&t_%s)" % source[1]
         else:
-            out = "new_select_from(%s)" % self.source(src, cl.get("alias"))
-        out += self.returns(cl.get("returns", []))
-        if "where" in cl:
-            out += ".where_(%s)" % self.expr(cl["where"])
-        out += self.joins(cl)
-        if "group" in cl:
-            out += ".group(%s)" % self.exprs(cl["group"])
-        for o, od in cl.get("order", []):
-            out += ".order(%s, Order::%s)" % (self.expr(o), camel(od))
-        if "limit" in cl:
-            out += ".limit(%s)" % self.expr(cl["limit"])
-        if "offset" in cl:
-            out += ".offset(%s)" % self.expr(cl["offset"])
-        if "with_" in cl:
-            out += ".with(%s)" % self.with_(cl["with_"])
-        tail = self.junctions(cl)
-        if "having" in cl:
-            tail.append("q.q.having = Some(%s);" % self.expr(cl["having"]))
-        if cl.get("distinct"):
+            out = "new_select_from(%s)" % self.source(source, clauses.get("alias"))
+        out += self.returns(clauses.get("returns", []))
+        if "where" in clauses:
+            out += ".where_(%s)" % self.expr(clauses["where"])
+        out += self.joins(clauses)
+        if "group" in clauses:
+            out += ".group(%s)" % self.exprs(clauses["group"])
+        for ordered, direction in clauses.get("order", []):
+            out += ".order(%s, Order::%s)" % (self.expr(ordered), camel(direction))
+        if "limit" in clauses:
+            out += ".limit(%s)" % self.expr(clauses["limit"])
+        if "offset" in clauses:
+            out += ".offset(%s)" % self.expr(clauses["offset"])
+        if "with_" in clauses:
+            out += ".with(%s)" % self.with_(clauses["with_"])
+        tail = self.junctions(clauses)
+        if "having" in clauses:
+            tail.append("q.q.having = Some(%s);" % self.expr(clauses["having"]))
+        if clauses.get("distinct"):
             tail.append("q.q.distinct = true;")
-        if "distinct_on" in cl:
-            tail.append("q.q.distinct_on = %s;" % self.exprs(cl["distinct_on"]))
-        if "fetch" in cl:
-            qty, ties = cl["fetch"]
+        if "distinct_on" in clauses:
+            tail.append("q.q.distinct_on = %s;" % self.exprs(clauses["distinct_on"]))
+        if "fetch" in clauses:
+            quantity, ties = clauses["fetch"]
             tail.append(
                 "q.q.fetch = Some(SelectFetch { quantity: %s, with_ties: %s });"
-                % ("None" if qty is None else "Some(%s)" % self.expr(qty), rs_bool(ties))
+                % ("None" if quantity is None else "Some(%s)" % self.expr(quantity), rust_boolean(ties))
             )
-        for strength, of, wait in cl.get("locks", []):
+        for strength, of, wait in clauses.get("locks", []):
             tail.append(
                 "q.q.lock.push(SelectLock { strength: SelectLockStrength::%s, of: vec![%s], wait: SelectLockWait::%s"
-                " });" % (camel(strength), ", ".join("%s.to_string()" % rs_str(o) for o in of), camel(wait))
+                " });"
+                % (
+                    camel(strength),
+                    ", ".join("%s.to_string()" % rust_string(locked_name) for locked_name in of),
+                    camel(wait),
+                )
             )
         if tail:
             return "{ let mut q = %s; %s q }" % (out, " ".join(tail))
         return "(%s)" % out
 
-    def fields(self, t, names):
-        return ", ".join("f_%s_%s.to_ref()" % (t, c) for c in names)
+    def fields(self, table, names):
+        return ", ".join("f_%s_%s.to_ref()" % (table, column) for column in names)
 
-    def values(self, t, values):
-        return "vec![%s]" % ", ".join("(f_%s_%s.clone(), %s)" % (t, f, self.expr(x)) for f, x in values)
+    def values(self, table, values):
+        return "vec![%s]" % ", ".join(
+            "(f_%s_%s.clone(), %s)" % (table, field, self.expr(expression)) for field, expression in values
+        )
 
     def query(self, spec):
         kind = spec[0]
-        rc = "QueryResCount::%s" % camel(spec[-1])
+        result_count = "QueryResCount::%s" % camel(spec[-1])
         if kind == "select":
-            return '%s.build_query("q", %s)' % (self.select(spec[:3]), rc)
-        return '%s.build_query("q", %s)' % (self.write(spec), rc)
+            return '%s.build_query("q", %s)' % (self.select(spec[:3]), result_count)
+        return '%s.build_query("q", %s)' % (self.write(spec), result_count)
 
     def write(self, spec):
         kind = spec[0]
-        stmts = []
+        statements = []
         if kind in ("insert", "update"):
-            _, t, values, cl = spec[:4]
-            stmts.append("let mut w = new_%s(&t_%s, %s);" % (kind, t, self.values(t, values)))
+            _, table, values, clauses = spec[:4]
+            statements.append("let mut w = new_%s(&t_%s, %s);" % (kind, table, self.values(table, values)))
         else:
-            _, t, cl = spec[:3]
-            stmts.append("let mut w = new_delete(&t_%s);" % t)
+            _, table, clauses = spec[:3]
+            statements.append("let mut w = new_delete(&t_%s);" % table)
         if kind == "insert":
-            if "rows" in cl:
-                cols, rows = cl["rows"]
-                stmts.append(
+            if "rows" in clauses:
+                columns, rows = clauses["rows"]
+                statements.append(
                     "w.q.source = InsertSource::Rows(InsertRows { columns: vec![%s], rows: vec![%s] });"
-                    % (self.fields(t, cols), ", ".join(self.exprs(r) for r in rows))
+                    % (self.fields(table, columns), ", ".join(self.exprs(row) for row in rows))
                 )
-            if "select" in cl:
-                cols, sl = cl["select"]
-                stmts.append(
+            if "select" in clauses:
+                columns, select_spec = clauses["select"]
+                statements.append(
                     "w.q.source = InsertSource::Select { columns: vec![%s], select: %s.q };"
-                    % (self.fields(t, cols), self.select(sl))
+                    % (self.fields(table, columns), self.select(select_spec))
                 )
-            if "conflict" in cl:
-                c = cl["conflict"]
-                if c[0] == "do_update":
-                    stmts.append(
+            if "conflict" in clauses:
+                conflict = clauses["conflict"]
+                if conflict[0] == "do_update":
+                    statements.append(
                         "w = w.on_conflict_do_update(&[%s], %s);"
-                        % (", ".join("&f_%s_%s" % (t, f) for f in c[1]), self.values(t, c[2]))
+                        % (
+                            ", ".join("&f_%s_%s" % (table, field) for field in conflict[1]),
+                            self.values(table, conflict[2]),
+                        )
                     )
-                elif c[0] == "do_nothing":
-                    stmts.append("w = w.on_conflict_do_nothing();")
-                elif c[0] == "do_nothing_on":
-                    stmts.append(
+                elif conflict[0] == "do_nothing":
+                    statements.append("w = w.on_conflict_do_nothing();")
+                elif conflict[0] == "do_nothing_on":
+                    statements.append(
                         "w.q.on_conflict = Some(InsertConflict::DoNothingOn { conflict: vec![%s] });"
-                        % self.fields(t, c[1])
+                        % self.fields(table, conflict[1])
                     )
                 else:
-                    raise ValueError(c)
-        if "alias" in cl:
-            stmts.append("w.q.alias = Some(%s.to_string());" % rs_str(cl["alias"]))
-        for src, al in cl.get("from", []):
-            stmts.append("w.q.from.push(%s);" % self.source(src, al))
-        for src, al in cl.get("using", []):
-            stmts.append("w.q.using.push(%s);" % self.source(src, al))
-        if "with_" in cl:
-            stmts.append("w = w.with(%s);" % self.with_(cl["with_"]))
-        if "where" in cl:
-            stmts.append("w = w.where_(%s);" % self.expr(cl["where"]))
-        if cl.get("returns"):
-            stmts.append("w = w%s;" % self.returns(cl["returns"]))
-        return "{ %s w }" % " ".join(stmts)
+                    raise ValueError(conflict)
+        if "alias" in clauses:
+            statements.append("w.q.alias = Some(%s.to_string());" % rust_string(clauses["alias"]))
+        for source, alias in clauses.get("from", []):
+            statements.append("w.q.from.push(%s);" % self.source(source, alias))
+        for source, alias in clauses.get("using", []):
+            statements.append("w.q.using.push(%s);" % self.source(source, alias))
+        if "with_" in clauses:
+            statements.append("w = w.with(%s);" % self.with_(clauses["with_"]))
+        if "where" in clauses:
+            statements.append("w = w.where_(%s);" % self.expr(clauses["where"]))
+        if clauses.get("returns"):
+            statements.append("w = w%s;" % self.returns(clauses["returns"]))
+        return "{ %s w }" % " ".join(statements)
 
 
 PG_QUERY_HEAD = (
@@ -404,9 +424,9 @@ fn query_case(name: &str, version: Version, q: Query) {
 )
 
 
-def pg_query_version(ops):
-    return oracle_common.query_version(pg_version(ops))
+def pg_query_version(operations):
+    return oracle_common.query_version(pg_version(operations))
 
 
-def main_rs():
-    return oracle_common.main_rs([PG_HEAD, PG_QUERY_HEAD], spec, pg_version, pg_query_version, PgQ())
+def main_rust():
+    return oracle_common.main_rust([PG_HEAD, PG_QUERY_HEAD], spec, pg_version, pg_query_version, PgQueryRenderer())

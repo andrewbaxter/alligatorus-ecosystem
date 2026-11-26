@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/lifetimes_test_error.atz",
+  "mode": "build_fail"
+}

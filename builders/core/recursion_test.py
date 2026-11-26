@@ -1,66 +1,71 @@
-"""recursion-test.atz: an llvm app whose dependencies recurse: `fact` calls itself
-and `even`/`odd` call each other, declared (`func_declare`) before their bodies are given (`func_impl`); the exit
-status is `fact(4) + 100 * even(10)` = 124."""
+"""recursion_test.atz: an llvm app whose dependencies recurse: `fact` calls itself
+and `even`/`odd` call each other, declared (`function_declare`) before their bodies are given
+(`function_implementation`); the exit status is `fact(4) + 100 * even(10)` = 124."""
 
 from ..llvm.app import AppTest
-from ..target_mb import lib_func_impl
+from ..target_builder import library_function_implementation
 
 
-def module(e):
-    app = AppTest(e)
-    app.fn_type("i32_fn_t", ["t_i32"], "t_i32")
-    app.lower()
-    lib = app.lib_v()
-    lo = app.lo
+def module(builder):
+    app = AppTest(builder)
+    app.function_type("i32_function_type", ["type_i32"], "type_i32")
+    app.top_start()
+    llvm = app.target_use()
+    lower_use = app.lower_use
     for name in ["fact", "even", "odd"]:
         app.top.append(
-            e.let(
+            builder.let(
                 name,
-                e.call(
-                    e.fld(lib, "func_declare"),
-                    e.rec(
-                        e.p("name", e.s(name)),
-                        e.p("params", e.tup(e.s("n"))),
-                        e.p("ty", e.v("i32_fn_t")),
+                builder.call(
+                    builder.field(llvm, "function_declare"),
+                    builder.record(
+                        builder.entry("name", builder.string(name)),
+                        builder.entry("parameters", builder.tuple(builder.string("number"))),
+                        builder.entry("type", builder.use("i32_function_type")),
                     ),
                 ),
             )
         )
 
-    def dcall(name, arg):
-        return e.call(lo(name), arg)
+    def call_dependency(name, argument):
+        return builder.call(lower_use(name), argument)
 
-    def impl(name, body):
-        lib_func_impl(e, app.top, lib, name, body)
+    def implement(name, body):
+        library_function_implementation(builder, app.top, llvm, name, body)
 
-    n = e.v("n")
-    impl(
+    parameter = builder.use("number")
+    implement(
         "fact",
-        e.if_else(
-            e.mb.operator_le(n, e.n(1)),
-            e.mb.as_(e.n(1), lo("t_i32")),
-            e.mb.operator_mul(n, dcall("fact", e.mb.operator_sub(n, e.n(1)))),
+        builder.if_else(
+            builder.module_builder.operator_le(parameter, builder.number(1)),
+            builder.module_builder.as_(builder.number(1), lower_use("type_i32")),
+            builder.module_builder.operator_mul(
+                parameter, call_dependency("fact", builder.module_builder.operator_sub(parameter, builder.number(1)))
+            ),
         ),
     )
-    impl(
+    implement(
         "even",
-        e.if_else(
-            e.eq(n, e.n(0)),
-            e.mb.as_(e.n(1), lo("t_i32")),
-            dcall("odd", e.mb.operator_sub(n, e.n(1))),
+        builder.if_else(
+            builder.equal(parameter, builder.number(0)),
+            builder.module_builder.as_(builder.number(1), lower_use("type_i32")),
+            call_dependency("odd", builder.module_builder.operator_sub(parameter, builder.number(1))),
         ),
     )
-    impl(
+    implement(
         "odd",
-        e.if_else(
-            e.eq(n, e.n(0)),
-            e.mb.as_(e.n(0), lo("t_i32")),
-            dcall("even", e.mb.operator_sub(n, e.n(1))),
+        builder.if_else(
+            builder.equal(parameter, builder.number(0)),
+            builder.module_builder.as_(builder.number(0), lower_use("type_i32")),
+            call_dependency("even", builder.module_builder.operator_sub(parameter, builder.number(1))),
         ),
     )
     return app.exit(
-        e.mb.operator_add(
-            dcall("fact", e.mb.as_(e.n(4), lo("t_i32"))),
-            e.mb.operator_mul(e.n(100), dcall("even", e.mb.as_(e.n(10), lo("t_i32")))),
+        builder.module_builder.operator_add(
+            call_dependency("fact", builder.module_builder.as_(builder.number(4), lower_use("type_i32"))),
+            builder.module_builder.operator_mul(
+                builder.number(100),
+                call_dependency("even", builder.module_builder.as_(builder.number(10), lower_use("type_i32"))),
+            ),
         )
     )

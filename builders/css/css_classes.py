@@ -1,156 +1,201 @@
-"""css-classes.atz: unique class names over css.atz's stylesheets.
+"""css_classes.atz: unique class names over css.atz's stylesheets.
 
     classes((sheet, prefix))  a class maker writing into `sheet` (css.atz's `sheet(())`), its names `<prefix>-<n>`
                               (`prefix` an identifier no generated name can collide with: the maker's own)
-    class_((maker, decls))    a new class: the rule `.<name> { decls }` added to the sheet, located at the call
+    class_((maker, declarations))    a new class: the rule `.<name> { declarations }` added to the sheet, located at the
+    call
                               (the declarations checked as css.atz's `rule` checks them); yields the name
 
 A name is the maker's prefix and the class's number among the maker's classes, so two makers over one sheet need
 different prefixes; nothing else names a class. The rule is an ordinary rule of the sheet: the name selects it in
-further rules (`css.rule((sheet, "." + name + ":hover", decls))`).
+further rules (`css.rule((sheet, "." + name + ":hover", declarations))`).
 """
 
-from ..eco_mb import p
-from ..target_mb import (
-    a,
+from ..source_builder import entry
+from ..target_builder import (
+    argument,
     accessor,
     body,
-    errs_t,
+    errors_type,
     const_eval_in,
-    const_fn,
-    def_obj,
+    const_function,
+    define_object,
     graft,
-    in_,
-    int_t,
+    inner_field,
+    int_type,
     loc,
-    lv,
+    lower_use,
     method,
-    mk,
-    str_,
-    t,
+    construct,
+    string_type,
+    object_type,
     xx,
 )
 
-FILE = "css-classes.atz"
+FILE = "css_classes.atz"
 
 
-def _fail(e, loc_, msg):
-    return e.match_er(
-        e.eresult_err(str_(e), loc_, msg),
-        "__x",
-        e.mb.panic(e.s("css-classes: an error result held no error")),
-        e.mb.throw_(e.v("__x")),
+def _fail(builder, loc_, message):
+    return builder.match_eresult(
+        builder.eresult_error(string_type(builder), loc_, message),
+        "__errors",
+        builder.module_builder.panic(builder.string("css_classes: an error result held no error")),
+        builder.module_builder.throw_(builder.use("__errors")),
     )
 
 
-def _upper(e):
-    x = []
-    x.append(e.let("css", e.import_local("css", "css.atz")))
-    x.append(e.let("d", e.define()))
-    x.append(e.option_type_let())
+def _upper(builder):
+    statements = []
+    statements.append(builder.let("css", builder.import_local("css", "css.atz")))
+    statements.append(builder.let("definer", builder.define()))
+    statements.append(builder.option_type_let())
 
-    def css_t(name):
-        return e.fld(e.v("css"), name)
+    def css_field(name):
+        return builder.field(builder.use("css"), name)
 
-    def_obj(
-        e,
-        x,
+    define_object(
+        builder,
+        statements,
         "maker",
         "css class maker",
-        e.rec(p("sheet", css_t("node_t")), p("prefix", str_(e)), p("n", int_t(e))),
+        builder.record(
+            entry("sheet", css_field("node_type")),
+            entry("prefix", string_type(builder)),
+            entry("count", int_type(builder)),
+        ),
     )
-    accessor(e, x, "maker", "sheet", css_t("node_t"))
+    accessor(builder, statements, "maker", "sheet", css_field("node_type"))
     # the next class's name, counted
     method(
-        e,
-        x,
+        builder,
+        statements,
         "maker",
         "next",
-        e.tup(),
-        str_(e),
-        e.seq(
-            e.let("name", e.cat(in_(e, "prefix"), e.s("-"), e.to_str(in_(e, "n")))),
-            e.incr(in_(e, "n")),
-            e.ret(e.v("name")),
+        builder.tuple(),
+        string_type(builder),
+        builder.sequence(
+            builder.let(
+                "name",
+                builder.concatenate(
+                    inner_field(builder, "prefix"),
+                    builder.string("-"),
+                    builder.to_string(inner_field(builder, "count")),
+                ),
+            ),
+            builder.increment(inner_field(builder, "count")),
+            builder.return_(builder.use("name")),
         ),
     )
     for name in ["classes_loc", "class_loc"]:
-        x.append(e.let(name + "_b", e.def_func(e.v("d"), "css_classes." + name)))
-        x.append(e.let(name, e.fld(e.v(name + "_b"), "func")))
-    # classes_loc({sheet, prefix, loc}): the prefix is checked as an identifier (a class selector's name)
-    x.append(
-        e.func_impl(
-            e.v("classes_loc_b"),
-            e.rec(p("sheet", css_t("node_t")), p("prefix", str_(e)), p("loc", e.types_loc())),
-            e.option_type_some(t(e, "maker")),
-            e.mb.opt_some_type(errs_t(e)),
-            e.stage(
-                e.seq(
-                    e.if_only(
-                        e.not_(e.call(e.lower(css_t("ident_ok")), a(e, "prefix"))),
-                        _fail(
-                            e,
-                            a(e, "loc"),
-                            e.cat(e.s("css-classes: a class prefix must be a CSS identifier: "), a(e, "prefix")),
-                        ),
-                    ),
-                    e.ret(mk(e, "maker", p("sheet", a(e, "sheet")), p("prefix", a(e, "prefix")), p("n", e.int_of(0)))),
-                )
-            ),
+        statements.append(
+            builder.let(name + "_builder", builder.define_function(builder.use("definer"), "css_classes." + name))
         )
-    )
-    # class_loc({maker, decls, loc})
-    x.append(
-        e.func_impl(
-            e.v("class_loc_b"),
-            e.rec(p("maker", t(e, "maker")), p("decls", e.list_type(css_t("decl_t"))), p("loc", e.types_loc())),
-            e.option_type_some(str_(e)),
-            e.mb.opt_some_type(errs_t(e)),
-            e.stage(
-                e.seq(
-                    e.let("name", e.call_m(a(e, "maker"), "next", e.tup())),
-                    e.let(
-                        "__r",
-                        e.call(
-                            e.lower(css_t("rule_loc")),
-                            e.rec(
-                                p("parent", e.call_m(a(e, "maker"), "sheet", e.tup())),
-                                p("selector", e.cat(e.s("."), e.v("name"))),
-                                p("decls", a(e, "decls")),
-                                p("loc", a(e, "loc")),
+        statements.append(builder.let(name, builder.field(builder.use(name + "_builder"), "func")))
+    # classes_loc({sheet, prefix, loc}): the prefix is checked as an identifier (a class selector's name)
+    statements.append(
+        builder.function_implementation(
+            builder.use("classes_loc_builder"),
+            builder.record(
+                entry("sheet", css_field("node_type")),
+                entry("prefix", string_type(builder)),
+                entry("loc", builder.types_loc()),
+            ),
+            builder.option_type_some(object_type(builder, "maker")),
+            builder.module_builder.option_some_type(errors_type(builder)),
+            builder.stage(
+                builder.sequence(
+                    builder.if_only(
+                        builder.not_(
+                            builder.call(builder.lower(css_field("identifier_ok")), argument(builder, "prefix"))
+                        ),
+                        _fail(
+                            builder,
+                            argument(builder, "loc"),
+                            builder.concatenate(
+                                builder.string("css_classes: a class prefix must be a CSS identifier: "),
+                                argument(builder, "prefix"),
                             ),
                         ),
                     ),
-                    e.ret(e.v("name")),
+                    builder.return_(
+                        construct(
+                            builder,
+                            "maker",
+                            entry("sheet", argument(builder, "sheet")),
+                            entry("prefix", argument(builder, "prefix")),
+                            entry("count", builder.int_of(0)),
+                        )
+                    ),
                 )
             ),
         )
     )
-    for name, impl, fields in [
+    # class_loc({maker, declarations, loc})
+    statements.append(
+        builder.function_implementation(
+            builder.use("class_loc_builder"),
+            builder.record(
+                entry("maker", object_type(builder, "maker")),
+                entry("declarations", builder.list_type(css_field("declaration_type"))),
+                entry("loc", builder.types_loc()),
+            ),
+            builder.option_type_some(string_type(builder)),
+            builder.module_builder.option_some_type(errors_type(builder)),
+            builder.stage(
+                builder.sequence(
+                    builder.let("name", builder.call_method(argument(builder, "maker"), "next", builder.tuple())),
+                    builder.let(
+                        "__rule",
+                        builder.call(
+                            builder.lower(css_field("rule_loc")),
+                            builder.record(
+                                entry(
+                                    "parent", builder.call_method(argument(builder, "maker"), "sheet", builder.tuple())
+                                ),
+                                entry("selector", builder.concatenate(builder.string("."), builder.use("name"))),
+                                entry("declarations", argument(builder, "declarations")),
+                                entry("loc", argument(builder, "loc")),
+                            ),
+                        ),
+                    ),
+                    builder.return_(builder.use("name")),
+                )
+            ),
+        )
+    )
+    for name, implementation, fields in [
         ("classes", "classes_loc", ["sheet", "prefix"]),
-        ("class_", "class_loc", ["maker", "decls"]),
+        ("class_", "class_loc", ["maker", "declarations"]),
     ]:
-        const_fn(
-            e,
-            x,
-            name + "_cb",
+        const_function(
+            builder,
+            statements,
+            name + "_const_function",
             name,
             body(
-                e,
-                e.ret(
+                builder,
+                builder.return_(
                     const_eval_in(
-                        e,
-                        xx(e),
-                        loc(e),
-                        e.stage(
-                            e.seq(
-                                e.let("__a", graft(e, a(e, "argument"))),
-                                e.ret(
-                                    e.call(
-                                        e.lower(lv(e, impl)),
-                                        e.rec(
-                                            *[p(f, e.mb.field(e.v("__a"), e.n(i))) for i, f in enumerate(fields)],
-                                            p("loc", e.lower(loc(e))),
+                        builder,
+                        xx(builder),
+                        loc(builder),
+                        builder.stage(
+                            builder.sequence(
+                                builder.let("__arguments", graft(builder, argument(builder, "argument"))),
+                                builder.return_(
+                                    builder.call(
+                                        builder.lower(lower_use(builder, implementation)),
+                                        builder.record(
+                                            *[
+                                                entry(
+                                                    field,
+                                                    builder.module_builder.field(
+                                                        builder.use("__arguments"), builder.number(i)
+                                                    ),
+                                                )
+                                                for i, field in enumerate(fields)
+                                            ],
+                                            entry("loc", builder.lower(loc(builder))),
                                         ),
                                     )
                                 ),
@@ -160,25 +205,32 @@ def _upper(e):
                 ),
             ),
         )
-    x.append(e.finish(e.v("d")))
-    x.append(
-        e.ret(
-            e.rec(
-                p("classes", e.fld(e.v("classes_cb"), "func")),
-                p("class_", e.fld(e.v("class__cb"), "func")),
-                p("classes_loc", e.v("classes_loc")),
-                p("class_loc", e.v("class_loc")),
-                p("maker_t", t(e, "maker")),
+    statements.append(builder.finish(builder.use("definer")))
+    statements.append(
+        builder.return_(
+            builder.record(
+                entry("classes", builder.field(builder.use("classes_const_function"), "func")),
+                entry("class_", builder.field(builder.use("class__const_function"), "func")),
+                entry("classes_loc", builder.use("classes_loc")),
+                entry("class_loc", builder.use("class_loc")),
+                entry("maker_type", object_type(builder, "maker")),
             )
         )
     )
-    return x
+    return statements
 
 
-def module(e):
+def module(builder):
     top = []
-    top.append(e.let("k", e.lower(e.mb.seq(_upper(e)))))
+    top.append(builder.let("definitions", builder.lower(builder.module_builder.sequence(_upper(builder)))))
     top.append(
-        e.ret(e.rec(*[p(f, e.fld(e.v("k"), f)) for f in ["classes", "class_", "classes_loc", "class_loc", "maker_t"]]))
+        builder.return_(
+            builder.record(
+                *[
+                    entry(field, builder.field(builder.use("definitions"), field))
+                    for field in ["classes", "class_", "classes_loc", "class_loc", "maker_type"]
+                ]
+            )
+        )
     )
     return top

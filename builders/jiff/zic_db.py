@@ -1,4 +1,4 @@
-"""jiff-dynamic-test-zic_compiler-db.atz: the whole IANA time zone database (tz 2026e, read at compile time from
+"""jiff_dynamic_test_zic_compiler_db.atz: the whole IANA time zone database (tz 2026e, read at compile time from
 eggert/tz at `TZ_COMMIT`) compiled by `zic_compile` as the module compiles, every output file (name, link target,
 TZif bytes) compared with what IANA's zic made of the same files (`zic -b fat`, in `TZ_FILES` order: the order of
 tz's Makefile TDATA), recorded in zic_db_expected.json by the oracle (zic_compiler.oracle_python). A difference
@@ -7,10 +7,9 @@ panics naming the file."""
 import json
 import pathlib
 
-from ..eco_mb import p
 from . import kit_dynamic
 
-TZ_REPO = "https://github.com/eggert/tz"
+TZ_REPOSITORY = "https://github.com/eggert/tz"
 TZ_COMMIT = "039ef27cc5f062a2055cb67435d6d71adbefd27d"
 TZ_FILES = [
     "africa",
@@ -27,97 +26,138 @@ TZ_FILES = [
 EXPECTED = pathlib.Path(__file__).resolve().parent / "zic_db_expected.json"
 
 
-def _hex_bytes(e, hex_, out):
+def _hex_bytes(builder, hex_, out):
     """Statements binding `out` to the `list(byte)` of the lowercase hex digits of the string `hex_`."""
-    mb = e.mb
-    hi = out + "_hi"
-    digit = lambda: e.call_m(e.v("__ch"), "wrap", mb.types_int())  # noqa: E731
-    value = e.if_else(
-        mb.operator_lt(digit(), e.int_of(58)),
-        mb.operator_sub(digit(), e.int_of(48)),
-        mb.operator_sub(digit(), e.int_of(87)),
+    module_builder = builder.module_builder
+    high_name = out + "_high"
+    digit = lambda: builder.call_method(builder.use("__character"), "wrap", module_builder.types_int())  # noqa: E731
+    value = builder.if_else(
+        module_builder.operator_lt(digit(), builder.int_of(58)),
+        module_builder.operator_sub(digit(), builder.int_of(48)),
+        module_builder.operator_sub(digit(), builder.int_of(87)),
     )
-    pair = mb.operator_add(mb.operator_mul(e.v(hi), e.int_of(16)), e.v("__d"))
-    step = e.seq(
-        e.let("__d", value),
-        e.if_else(
-            mb.operator_lt(e.v(hi), e.int_of(0)),
-            mb.set(e.v(hi), e.v("__d")),
-            e.seq(e.push(e.v(out), e.call_m(pair, "wrap", mb.types_byte())), mb.set(e.v(hi), e.int_of(-1))),
+    pair = module_builder.operator_add(
+        module_builder.operator_mul(builder.use(high_name), builder.int_of(16)), builder.use("__digit")
+    )
+    step = builder.sequence(
+        builder.let("__digit", value),
+        builder.if_else(
+            module_builder.operator_lt(builder.use(high_name), builder.int_of(0)),
+            module_builder.set(builder.use(high_name), builder.use("__digit")),
+            builder.sequence(
+                builder.push(builder.use(out), builder.call_method(pair, "wrap", module_builder.types_byte())),
+                module_builder.set(builder.use(high_name), builder.int_of(-1)),
+            ),
         ),
     )
     return [
-        e.let(out, e.list_new(mb.types_byte())),
-        e.let(hi, e.int_of(-1)),
-        e.foreach(e.call(mb.eval_str_utf8(), hex_), "__ch", step),
+        builder.let(out, builder.list_new(module_builder.types_byte())),
+        builder.let(high_name, builder.int_of(-1)),
+        builder.foreach(builder.call(module_builder.eval_str_utf8(), hex_), "__character", step),
     ]
 
 
-def module(e):
-    mb = e.mb
+def module(builder):
+    module_builder = builder.module_builder
     want = json.loads(EXPECTED.read_text())
-    jiff = lambda name: e.fld(e.v("jiff"), name)  # noqa: E731
+    jiff = lambda name: builder.field(builder.use("jiff"), name)  # noqa: E731
     # a name zic_compile wrote is UTF-8 (its input's bytes): `text_to_string` fails only on a bug
-    not_utf8 = lambda: mb.panic(e.s("zic_db: a file name is not UTF-8"))  # noqa: E731
-    string = lambda t: e.match_of(  # noqa: E731
-        e.call(jiff("text_to_string"), t), "__s", None, e.p("ok", e.v("__s")), e.p("err", not_utf8())
+    not_utf8 = lambda: module_builder.panic(builder.string("zic_db: a file name is not UTF-8"))  # noqa: E731
+    string = lambda text: builder.match_of(  # noqa: E731
+        builder.call(jiff("text_to_string"), text),
+        "__string",
+        None,
+        builder.entry("ok", builder.use("__string")),
+        builder.entry("err", not_utf8()),
     )
-    fail = lambda what: mb.panic(e.cat(e.s("zic_db: "), what))  # noqa: E731
-    x = [
-        e.let("jiff", e.import_local("jiff", kit_dynamic.FILE)),
-        e.let("tz", e.import_git("tz", TZ_REPO, TZ_COMMIT)),
-        e.let("files", e.list_new(kit_dynamic.text_t(e))),
+    fail = lambda what: module_builder.panic(builder.concatenate(builder.string("zic_db: "), what))  # noqa: E731
+    statements = [
+        builder.let("jiff", builder.import_local("jiff", kit_dynamic.FILE)),
+        builder.let("files", builder.list_new(kit_dynamic.text_type(builder))),
     ]
     for name in TZ_FILES:
-        f = lambda name=name: e.fld(e.v("tz"), name)  # noqa: E731
-        read = e.call_m(f(), "read", e.rec(p("offset", e.int_of(0)), p("len", e.fld(f(), "len"))))
-        x.append(e.push(e.v("files"), read))
-    x.append(
-        e.let(
-            "out",
-            e.match_of(
-                e.call(jiff("zic_compile"), e.v("files")),
-                "__r",
+        statements.append(
+            builder.push(builder.use("files"), builder.file_bytes(builder.open_git(TZ_REPOSITORY, TZ_COMMIT, name)))
+        )
+    statements.append(
+        builder.let(
+            "outputs",
+            builder.match_of(
+                builder.call(jiff("zic_compile"), builder.use("files")),
+                "__result",
                 None,
-                e.p("ok", e.v("__r")),
-                e.p("err", mb.panic(e.s("zic_db: zic_compile failed"))),
+                builder.entry("ok", builder.use("__result")),
+                builder.entry("err", module_builder.panic(builder.string("zic_db: zic_compile failed"))),
             ),
         )
     )
-    x.append(
-        e.if_only(
-            mb.operator_ne(e.call_m(e.fld(e.v("out"), "len"), "wrap", mb.types_int()), e.int_of(len(want))),
-            fail(e.s("the number of files differs")),
+    statements.append(
+        builder.if_only(
+            module_builder.operator_ne(
+                builder.call_method(builder.field(builder.use("outputs"), "len"), "wrap", module_builder.types_int()),
+                builder.int_of(len(want)),
+            ),
+            fail(builder.string("the number of files differs")),
         )
     )
     # the expected files in order (zic_compile's: by name), a link's target or "" (none)
-    x.append(e.let("names", e.str_list(*[e.s(n) for n, _, _ in want])))
-    x.append(e.let("links", e.str_list(*[e.s("" if lk is None else lk) for _, lk, _ in want])))
-    x.append(e.let("tzifs", e.str_list(*[e.s(h) for _, _, h in want])))
-    x.append(e.let("i", e.int_of(0)))
-    o = lambda: e.call_m(e.v("out"), "get", e.v("i"))  # noqa: E731
-    link_differs = e.match_of(
-        e.fld(o(), "link"),
-        "__l",
+    statements.append(builder.let("names", builder.string_list(*[builder.string(name) for name, _, _ in want])))
+    statements.append(
+        builder.let(
+            "links", builder.string_list(*[builder.string("" if link is None else link) for _, link, _ in want])
+        )
+    )
+    statements.append(builder.let("tzifs", builder.string_list(*[builder.string(tzif_hex) for _, _, tzif_hex in want])))
+    statements.append(builder.let("i", builder.int_of(0)))
+    output = lambda: builder.call_method(builder.use("outputs"), "get", builder.use("i"))  # noqa: E731
+    link_differs = builder.match_of(
+        builder.field(output(), "link"),
+        "__link",
         None,
-        e.p(
+        builder.entry(
             "some",
-            e.not_(e.call(jiff("text_eq"), e.tup(string(e.v("__l")), e.call_m(e.v("links"), "get", e.v("i"))))),
+            builder.not_(
+                builder.call(
+                    jiff("text_equal"),
+                    builder.tuple(
+                        string(builder.use("__link")),
+                        builder.call_method(builder.use("links"), "get", builder.use("i")),
+                    ),
+                )
+            ),
         ),
-        e.p("none", e.not_(e.call(jiff("text_eq"), e.tup(e.call_m(e.v("links"), "get", e.v("i")), e.s(""))))),
+        builder.entry(
+            "none",
+            builder.not_(
+                builder.call(
+                    jiff("text_equal"),
+                    builder.tuple(
+                        builder.call_method(builder.use("links"), "get", builder.use("i")), builder.string("")
+                    ),
+                )
+            ),
+        ),
     )
-    check = e.seq(
-        e.if_only(
-            e.not_(e.call(jiff("text_eq"), e.tup(string(e.fld(o(), "name")), e.v("name")))),
-            fail(e.cat(e.s("the file names differ at "), e.v("name"))),
+    check = builder.sequence(
+        builder.if_only(
+            builder.not_(
+                builder.call(
+                    jiff("text_equal"), builder.tuple(string(builder.field(output(), "name")), builder.use("name"))
+                )
+            ),
+            fail(builder.concatenate(builder.string("the file names differ at "), builder.use("name"))),
         ),
-        e.if_only(link_differs, fail(e.cat(e.s("the link targets differ: "), e.v("name")))),
-        *_hex_bytes(e, e.call_m(e.v("tzifs"), "get", e.v("i")), "__want"),
-        e.if_only(
-            e.not_(e.call(jiff("bytes_eq"), e.tup(e.fld(o(), "tzif"), e.v("__want")))),
-            fail(e.cat(e.s("the TZif data differs: "), e.v("name"))),
+        builder.if_only(
+            link_differs, fail(builder.concatenate(builder.string("the link targets differ: "), builder.use("name")))
         ),
-        e.incr(e.v("i")),
+        *_hex_bytes(builder, builder.call_method(builder.use("tzifs"), "get", builder.use("i")), "__want"),
+        builder.if_only(
+            builder.not_(
+                builder.call(jiff("bytes_equal"), builder.tuple(builder.field(output(), "tzif"), builder.use("__want")))
+            ),
+            fail(builder.concatenate(builder.string("the TZif data differs: "), builder.use("name"))),
+        ),
+        builder.increment(builder.use("i")),
     )
-    x.append(e.foreach(e.v("names"), "name", check))
-    return x
+    statements.append(builder.foreach(builder.use("names"), "name", check))
+    return statements

@@ -1,155 +1,190 @@
-"""heap-leak-test-<route>.atz: the leaking controls of platform-linux-heapcheck.atz's heap balance check, one per route
+"""heap-leak-test-<route>.atz: the leaking controls of platform_linux_heap_check.atz's heap balance check, one per route
 a library allocates through (registry.py `HEAP_LEAK_ROUTES`). Each app makes one value of its route and loses it, so one
 or more of the library's blocks stay live past `main`, and the check must end the run with status 86 (tests/platform).
 Nothing reads a lost block: an optimizer that knows the heap functions deletes such an allocation, and the check would
 see nothing.
 
-- `vec`: an i32 vec (vec-llvm.atz) with an element pushed (its buffer), forgotten (destructor-sys's `forget`);
-- `box`: a box of an i32 (box-llvm.atz), forgotten;
-- `shared`: a shared i32 (shared-llvm.atz, the count beside the value), forgotten;
-- `record`: a heap record `{n: i32}` (record-llvm.atz), forgotten;
-- `option`: a zeroed static place of an option of a box (option-llvm.atz) given a value twice through values.atz's
-  `elem_put` (which takes the place as empty), then taken out once: the first payload is overwritten, never dropped;
-- `json`: a json writer into a byte vec (json-llvm.atz's `vec_writer`, a record owning the vec) with a piece written,
+- `vec`: an i32 vec (vec_llvm.atz) with an element pushed (its buffer), forgotten (destructor_sys's `forget`);
+- `box`: a box of an i32 (box_llvm.atz), forgotten;
+- `shared`: a shared i32 (shared_llvm.atz, the count beside the value), forgotten;
+- `record`: a heap record `{number: i32}` (record_llvm.atz), forgotten;
+- `option`: a zeroed static place of an option of a box (option_llvm.atz) given a value twice through values.atz's
+  `element_put` (which takes the place as empty), then taken out once: the first payload is overwritten, never dropped;
+- `json`: a json writer into a byte vec (json_llvm.atz's `vec_writer`, a record owning the vec) with a piece written,
   forgotten;
-- `executor`: a spawned coroutine task (executor-uv.atz) making a buffer (`buf_new`) and forgetting it, the executor
+- `executor`: a spawned coroutine task (executor_uv.atz) making a buffer (`buffer_new`) and forgetting it, the executor
   run to completion and torn down;
 - `libc`: a path resolved by glibc into a block it allocates (`realpath(".", NULL)`: a shared library's allocation,
   counted through the executable's `malloc`), never freed;
-- `uv`: a name resolved on libuv's thread pool (`ex.resolve`, its address list dropped), the executor run to
-  completion but not torn down: what libuv keeps until `ex.teardown` (its thread pool) stays live."""
+- `uv`: a name resolved on libuv's thread pool (`executor.resolve`, its address list dropped), the executor run to
+  completion but not torn down: what libuv keeps until `executor.teardown` (its thread pool) stays live."""
 
-from .. import target_mb as tm
-from ..eco_mb import p
+from .. import target_builder
+from ..source_builder import entry
 from ..llvm.kit import Kit
 from ..root_mode import APP, platform_let, root_mode_finish
 from ..uv import tasks
 
 
-def module(e, route):
-    k = Kit(e)
+def module(builder, route):
+    kit = Kit(builder)
     top = []
-    k.bind(top)
-    top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
-    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
-    top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
-    v = e.v
+    kit.bind(top)
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
+    top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
+    use = builder.use
 
     def forget(name):
-        return tm.sys_forget(e, v(name), k.lof("destructor", "forget_key"))
+        return target_builder.sys_forget(builder, use(name), kit.lower_field("destructor", "forget_key"))
 
-    def i32(n):
-        return k.num(n, "t_i32")
+    def i32(number):
+        return kit.number(number, "type_i32")
 
     def import_(name, project, file):
-        top.append(e.let(name, e.import_local(project, file)))
+        top.append(builder.let(name, builder.import_local(project, file)))
 
-    def type_of(name, lib, elem):
-        top.append(e.let(name, e.call(e.fld(v(lib), "type"), elem)))
+    def type_of(name, library, element):
+        top.append(builder.let(name, builder.call(builder.field(use(library), "type"), element)))
 
     if route in ["vec", "json"]:
-        import_("vec", "vec", "vec-llvm.atz")
+        import_("vec", "vec", "vec_llvm.atz")
     if route in ["box", "option"]:
-        import_("box", "box", "box-llvm.atz")
-        type_of("bi", "box", v("t_i32"))
+        import_("box", "box", "box_llvm.atz")
+        type_of("box_i32", "box", use("type_i32"))
     if route == "vec":
-        type_of("ints", "vec", v("t_i32"))
-        body = [e.let("x", k.lib("ints", "new", e.tup())), k.m(v("x"), "push", i32(7)), forget("x")]
+        type_of("ints", "vec", use("type_i32"))
+        body = [
+            builder.let("lost", kit.library_call("ints", "new", builder.tuple())),
+            kit.call_method(use("lost"), "push", i32(7)),
+            forget("lost"),
+        ]
     elif route == "box":
-        body = [e.let("x", k.lib("bi", "new", i32(5))), forget("x")]
+        body = [builder.let("lost", kit.library_call("box_i32", "new", i32(5))), forget("lost")]
     elif route == "shared":
-        import_("shared", "shared", "shared-llvm.atz")
-        type_of("si", "shared", v("t_i32"))
-        body = [e.let("x", k.lib("si", "new", i32(5))), forget("x")]
+        import_("shared", "shared", "shared_llvm.atz")
+        type_of("shared_i32", "shared", use("type_i32"))
+        body = [builder.let("lost", kit.library_call("shared_i32", "new", i32(5))), forget("lost")]
     elif route == "record":
-        import_("record", "record", "record-llvm.atz")
-        type_of("ri", "record", e.rec(p("fields", e.rec(p("n", v("t_i32"))))))
-        body = [e.let("x", k.lib("ri", "new", e.rec(p("n", i32(5))))), forget("x")]
+        import_("record", "record", "record_llvm.atz")
+        type_of(
+            "record_i32", "record", builder.record(entry("fields", builder.record(entry("number", use("type_i32")))))
+        )
+        body = [
+            builder.let("lost", kit.library_call("record_i32", "new", builder.record(entry("number", i32(5))))),
+            forget("lost"),
+        ]
     elif route == "option":
-        import_("option", "option", "option-llvm.atz")
+        import_("option", "option", "option_llvm.atz")
         import_("values", "values", "values.atz")
-        type_of("ob", "option", e.fld(v("bi"), "type"))
-        top.append(e.let("t_ob", e.fld(v("ob"), "type")))
-        k.global_(top, "cell", "t_ob")
+        type_of("option_box", "option", builder.field(use("box_i32"), "type"))
+        top.append(builder.let("option_box_type", builder.field(use("option_box"), "type")))
+        kit.global_zeroed(top, "cell", "option_box_type")
 
-        def put(n):
-            return k.lib("values", "elem_put", k.at(k.gptr("cell")), k.some("ob", k.lib("bi", "new", i32(n))))
+        def put(number):
+            return kit.library_call(
+                "values",
+                "element_put",
+                kit.at(kit.global_pointer("cell")),
+                kit.some("option_box", kit.library_call("box_i32", "new", i32(number))),
+            )
 
-        body = [put(1), put(2), e.let("x", k.lib("values", "elem_take", k.at(k.gptr("cell"))))]
+        body = [
+            put(1),
+            put(2),
+            builder.let("lost", kit.library_call("values", "element_take", kit.at(kit.global_pointer("cell")))),
+        ]
     elif route == "json":
-        import_("json", "json", "json-llvm.atz")
-        type_of("bytes", "vec", v("t_u8"))
-        for f in ["new", "null"]:
-            top.append(e.let("jw_" + f, e.fld(e.fld(v("json"), "vec_writer"), f)))
-        body = [e.let("x", k.call("jw_new", k.lib("bytes", "new", e.tup()))), k.call("jw_null", v("x")), forget("x")]
+        import_("json", "json", "json_llvm.atz")
+        type_of("bytes", "vec", use("type_u8"))
+        for function_name in ["new", "null"]:
+            top.append(
+                builder.let(
+                    "json_writer_" + function_name,
+                    builder.field(builder.field(use("json"), "vec_writer"), function_name),
+                )
+            )
+        body = [
+            builder.let("lost", kit.call("json_writer_new", kit.library_call("bytes", "new", builder.tuple()))),
+            kit.call("json_writer_null", use("lost")),
+            forget("lost"),
+        ]
     elif route == "executor":
-        tasks.bind_libs(e, k, top)
-        top.append(e.let("t_loop", e.fld(e.v("ex"), "loop")))
-        top.append(e.let("lose_fn_t", k.fn_t(["t_loop", "t_i32"], "t_void")))
-        io = tasks.Io(e, k)
-        tasks.coro(
-            e,
-            k,
+        tasks.bind_libraries(builder, kit, top)
+        top.append(builder.let("type_loop", builder.field(builder.use("executor"), "loop")))
+        top.append(builder.let("lose_function_type", kit.function_type(["type_loop", "type_i32"], "type_void")))
+        io = tasks.Io(builder, kit)
+        tasks.coroutine(
+            builder,
+            kit,
             top,
             "lose",
-            ["l", "n"],
-            "lose_fn_t",
-            e.seq(e.let("b", io.ex("buf_new", k.num(16, "t_usize"))), forget("b")),
+            ["loop", "argument"],
+            "lose_function_type",
+            builder.sequence(
+                builder.let("buffer", io.executor_call("buffer_new", kit.number(16, "type_usize"))), forget("buffer")
+            ),
         )
-        # (the group is torn down when `g` drops at the end of `main`)
+        # (the group is torn down when `group` drops at the end of `main`)
         body = [
-            e.let("g", io.ex("group", i32(1))),
-            e.let("l0", io.ex("loop_at", v("g"), i32(0))),
-            tasks.spawn(e, k, "lose", v("l0"), io.ex("loop_clone", v("l0")), i32(0)),
-            e.let("left", io.ex("run", v("g"))),
+            builder.let("group", io.executor_call("group", i32(1))),
+            builder.let("loop", io.executor_call("loop_at", use("group"), i32(0))),
+            tasks.spawn(builder, kit, "lose", use("loop"), io.executor_call("loop_clone", use("loop")), i32(0)),
+            builder.let("left", io.executor_call("run", use("group"))),
         ]
     elif route == "libc":
-        import_("c", "libc", "libc-hosted.atz")
-        k.text(top, "s_dot", ".")
-        body = [e.let("x", k.lib("c", "realpath", k.cstr("s_dot"), k.null("t_pu8")))]
+        import_("libc", "libc", "libc_hosted.atz")
+        kit.text(top, "dot_text", ".")
+        body = [
+            builder.let(
+                "lost", kit.library_call("libc", "realpath", kit.c_string("dot_text"), kit.null("type_pointer_u8"))
+            )
+        ]
     elif route == "uv":
-        tasks.bind_libs(e, k, top)
-        k.text(top, "s_host", "127.0.0.1")
-        top.append(e.let("t_loop", e.fld(e.v("ex"), "loop")))
-        top.append(e.let("look_fn_t", k.fn_t(["t_loop", "t_i32"], "t_void")))
-        io = tasks.Io(e, k)
-        tasks.coro(
-            e,
-            k,
+        tasks.bind_libraries(builder, kit, top)
+        kit.text(top, "host_text", "127.0.0.1")
+        top.append(builder.let("type_loop", builder.field(builder.use("executor"), "loop")))
+        top.append(builder.let("look_function_type", kit.function_type(["type_loop", "type_i32"], "type_void")))
+        io = tasks.Io(builder, kit)
+        tasks.coroutine(
+            builder,
+            kit,
             top,
             "look",
-            ["l", "n"],
-            "look_fn_t",
-            e.seq(
-                e.let("h", io.text_buf("s_host")),
-                e.let("r", io.resolve(v("h"), k.num(80, "t_u16"), k.num(5000, "t_u64"))),
+            ["loop", "argument"],
+            "look_function_type",
+            builder.sequence(
+                builder.let("host_buffer", io.text_buffer("host_text")),
+                builder.let(
+                    "resolved", io.resolve(use("host_buffer"), kit.number(80, "type_u16"), kit.number(5000, "type_u64"))
+                ),
             ),
         )
         # the group forgotten: what libuv keeps until a teardown stays live (the route's leak)
         body = [
-            e.let("g", io.ex("group", i32(1))),
-            e.let("l0", io.ex("loop_at", v("g"), i32(0))),
-            tasks.spawn(e, k, "look", v("l0"), io.ex("loop_clone", v("l0")), i32(0)),
-            e.let("left", io.ex("run", v("g"))),
-            forget("g"),
+            builder.let("group", io.executor_call("group", i32(1))),
+            builder.let("loop", io.executor_call("loop_at", use("group"), i32(0))),
+            tasks.spawn(builder, kit, "look", use("loop"), io.executor_call("loop_clone", use("loop")), i32(0)),
+            builder.let("left", io.executor_call("run", use("group"))),
+            forget("group"),
         ]
     else:
         raise AssertionError(route)
-    body.append(e.ret(i32(0)))
-    top.append(platform_let(e))
+    body.append(builder.return_(i32(0)))
+    top.append(platform_let(builder))
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(v("platform"), "main_fn"),
-                e.rec(
-                    p("mod", v("ll")),
-                    p("params", e.tup()),
-                    p("ty", v("main_fn_t")),
-                    p("body", e.stage(e.seq(*body))),
+            builder.call(
+                builder.field(use("platform"), "main_function"),
+                builder.record(
+                    entry("module", use("llvm_module")),
+                    entry("parameters", builder.tuple()),
+                    entry("type", use("main_function_type")),
+                    entry("body", builder.stage(builder.sequence(*body))),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, v("platform"), v("ll")))
+    top.append(root_mode_finish(APP, builder, use("platform"), use("llvm_module")))
     return top

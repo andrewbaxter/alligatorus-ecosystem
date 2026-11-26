@@ -1,4 +1,4 @@
-"""readonly.atz: read-only and sealed-after-init wrappers over any runtime type.
+"""readonly.atz: read-only and sealed-after-init wrappers over any dynamic type.
 
 `readonly.type(T)` is `T` whose values cannot be assigned: `set` on a read-only value is a compile error, everything
 else (fields, calls, operators, conversions to `T`) behaves as `T`. It is shallow, like Java's `final`: a field read
@@ -8,76 +8,76 @@ yields the plain field value. Bindings of a read-only value keep it read-only wh
 acts as `T`; `set` through it assigns until `.seal()` is called on it, after which `set` is a compile error. Sealing
 is a compile-time state of the binding, so a binding sealed in some branches but not others is a compile error.
 
-Both have the runtime representation of `T` (retagged values).
+Both have the dynamic representation of `T` (retagged values).
 """
 
-from .. import target_mb as tm
+from .. import target_builder
 from ..core import values
-from ..eco_mb import p
-from ..target_mb import (
+from ..source_builder import entry
+from ..target_builder import (
     bind_value_aspects,
-    drop_i,
-    has_b,
-    drop_id,
-    a,
-    acc,
-    and_b,
-    asp_id,
-    asp_iface,
-    bim,
+    drop_aspect,
+    has_aspect_type,
+    drop_aspect_id,
+    argument,
+    aspect_call,
+    and_bool,
+    aspect_id,
+    aspect_interface,
+    interface_call,
     body,
-    bool_t,
+    bool_type,
     cast_to_panic,
     cast_value,
     code_none,
-    code_t,
-    cv_no,
-    cv_of,
-    cve_has,
-    cve_t,
-    cve_type,
-    def_iface,
-    def_obj,
-    err_cve,
-    fn_def,
-    fn_impl,
-    has,
-    im0,
-    in_,
-    int_t,
+    code_type,
+    code_value_no_value,
+    code_value_of,
+    code_value_has_value,
+    code_value_type,
+    code_value_value_type,
+    define_interface,
+    define_object,
+    error_code_value,
+    function_definition,
+    function_implementation,
+    has_aspect,
+    lowered_interface_call_no_argument,
+    inner_field,
+    int_type,
     is_equal,
     loc,
-    lookup,
-    lt,
-    lv,
-    mk,
-    ok_cve,
-    or_b,
+    aspect_lookup,
+    lowered_object_type,
+    lower_use,
+    construct,
+    ok_code_value,
+    or_bool,
     outer,
     reinterpret,
-    ret_m,
+    return_method,
     self_type,
-    t,
-    ty,
-    ty_desc,
+    object_type,
+    eval_type,
+    type_description,
     type_aspect,
     type_can_cast_from,
-    unwrap_m,
+    unwrap_method,
     xx,
 )
 from . import borrows, lifetimes
 from .borrows import (
-    binding_t,
+    binding_type,
     binding_use,
     delegate_field,
     dispatch,
-    rec_xl,
-    retag_m,
+    record_xx_loc,
+    retag_in_method,
     retag_use,
     setter_get_inner,
     setter_set,
     setter_set_inner,
-    setter_t,
+    setter_type,
 )
 
 FILE = "readonly.atz"
@@ -85,216 +85,279 @@ FILE = "readonly.atz"
 TARGET = "readonly"
 
 
-def _wrapper_casts(e, under):
+def _wrapper_casts(builder, under):
     """can_cast_from / cast_from / can_cast_to / cast_to for a wrapper that reads as `under`."""
     return [
         # An `under` value casts to the wrapper (wrapping it); a wrapped value is its own type.
         body(
-            e,
-            e.ret(
-                or_b(
-                    e,
-                    is_equal(e, xx(e), outer(e), a(e, "source_type")),
-                    type_can_cast_from(e, xx(e), loc(e), under(), a(e, "source_type")),
+            builder,
+            builder.return_(
+                or_bool(
+                    builder,
+                    is_equal(builder, xx(builder), outer(builder), argument(builder, "source_type")),
+                    type_can_cast_from(builder, xx(builder), loc(builder), under(), argument(builder, "source_type")),
                 )
             ),
         ),
         body(
-            e,
-            e.if_only(
-                is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))),
-                ret_m(e, ok_cve(e, a(e, "cv"))),
+            builder,
+            builder.if_only(
+                is_equal(builder, xx(builder), outer(builder), code_value_value_type(builder, argument(builder, "cv"))),
+                return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
             ),
-            e.if_only(
-                e.not_(cve_has(e, a(e, "cv"))),
-                ret_m(e, err_cve(e, loc(e), "cast source has no value")),
+            builder.if_only(
+                builder.not_(code_value_has_value(builder, argument(builder, "cv"))),
+                return_method(builder, error_code_value(builder, loc(builder), "cast source has no value")),
             ),
-            e.let(
-                "v",
-                unwrap_m(e, cast_value(e, xx(e), loc(e), under(), a(e, "cv")), cve_t(e)),
+            builder.let(
+                "retagged",
+                unwrap_method(
+                    builder,
+                    cast_value(builder, xx(builder), loc(builder), under(), argument(builder, "cv")),
+                    code_value_type(builder),
+                ),
             ),
-            e.ret(ok_cve(e, retag_m(e, e.v("v"), outer(e), cve_t(e)))),
+            builder.return_(
+                ok_code_value(
+                    builder, retag_in_method(builder, builder.use("retagged"), outer(builder), code_value_type(builder))
+                )
+            ),
         ),
         # A wrapped value converts to `under` itself (unwrapping it: the wrapper's identity is its own, so the under
         # type does not take the wrapped value for its own) and to whatever `under` converts to.
-        e.if_else(
-            or_b(
-                e,
-                is_equal(e, xx(e), outer(e), a(e, "dest_type")),
-                is_equal(e, xx(e), under(), a(e, "dest_type")),
+        builder.if_else(
+            or_bool(
+                builder,
+                is_equal(builder, xx(builder), outer(builder), argument(builder, "dest_type")),
+                is_equal(builder, xx(builder), under(), argument(builder, "dest_type")),
             ),
-            e.mb.as_(e.b(True), bool_t(e)),
-            bim(
-                e,
-                e.mb.eval_type(),
+            builder.module_builder.as_(builder.boolean(True), bool_type(builder)),
+            interface_call(
+                builder,
+                builder.module_builder.eval_type(),
                 "can_cast_to",
                 under(),
-                rec_xl(e, p("dest_type", a(e, "dest_type"))),
+                record_xx_loc(builder, entry("dest_type", argument(builder, "dest_type"))),
             ),
         ),
         body(
-            e,
-            e.if_only(
-                is_equal(e, xx(e), outer(e), a(e, "dest_type")),
-                ret_m(e, ok_cve(e, a(e, "cv"))),
+            builder,
+            builder.if_only(
+                is_equal(builder, xx(builder), outer(builder), argument(builder, "dest_type")),
+                return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
             ),
-            e.let("v", retag_m(e, a(e, "cv"), under(), cve_t(e))),
-            e.if_only(
-                is_equal(e, xx(e), under(), a(e, "dest_type")),
-                ret_m(e, ok_cve(e, e.v("v"))),
+            builder.let(
+                "retagged", retag_in_method(builder, argument(builder, "cv"), under(), code_value_type(builder))
             ),
-            e.ret(
-                bim(
-                    e,
-                    e.mb.eval_type(),
+            builder.if_only(
+                is_equal(builder, xx(builder), under(), argument(builder, "dest_type")),
+                return_method(builder, ok_code_value(builder, builder.use("retagged"))),
+            ),
+            builder.return_(
+                interface_call(
+                    builder,
+                    builder.module_builder.eval_type(),
                     "cast_to",
                     under(),
-                    rec_xl(e, p("cv", e.v("v")), p("dest_type", a(e, "dest_type"))),
+                    record_xx_loc(
+                        builder,
+                        entry("cv", builder.use("retagged")),
+                        entry("dest_type", argument(builder, "dest_type")),
+                    ),
                 )
             ),
         ),
     ]
 
 
-def _drops_dispatch(e, under):
+def _drops_dispatch(builder, under):
     """The rest of a wrapper's aspect dispatch: the drop aspect (`_under_drop`) when the under type drops (a wrapper
     over a type that does not drop does not either), every other aspect the under type's."""
-    return e.mb.if_of(
+    return builder.module_builder.if_of(
         [
             (
-                and_b(e, e.eq(a(e, "key"), drop_id(e)), has_b(e, xx(e), under(), drop_i(e))),
-                e.opt_some(e.mb.types_aspect(), outer(e)),
+                and_bool(
+                    builder,
+                    builder.equal(argument(builder, "key"), drop_aspect_id(builder)),
+                    has_aspect_type(builder, xx(builder), under(), drop_aspect(builder)),
+                ),
+                builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
             )
         ],
-        type_aspect(e, xx(e), under(), a(e, "key")),
+        type_aspect(builder, xx(builder), under(), argument(builder, "key")),
     )
 
 
-def _under_drop(e, x, obj):
+def _under_drop(builder, out, object_name):
     """Dropping a wrapped value outside a binding drops the `under` value."""
-    x.append(
-        e.impl_interface(
-            e.v(obj),
-            e.v("drop_i"),
-            p(
+    out.append(
+        builder.implement_interface(
+            builder.use(object_name),
+            builder.use("drop_aspect"),
+            entry(
                 "drop",
                 body(
-                    e,
-                    e.let("v", retag_m(e, a(e, "cv"), in_(e, "under"), code_t(e))),
-                    e.ret(e.call(e.mb.eval_drop_value(), rec_xl(e, p("cv", e.v("v"))))),
+                    builder,
+                    builder.let(
+                        "retagged",
+                        retag_in_method(
+                            builder, argument(builder, "cv"), inner_field(builder, "under"), code_type(builder)
+                        ),
+                    ),
+                    builder.return_(
+                        builder.call(
+                            builder.module_builder.eval_drop_value(),
+                            record_xx_loc(builder, entry("cv", builder.use("retagged"))),
+                        )
+                    ),
                 ),
             ),
         )
     )
 
 
-def _holds(e, inner):
+def _holds(builder, inner):
     """Host expression (where the method has a `loc`): whether the binding `inner` holds lifetime levels (lifetimes'
-    `holder_m`): a wrapper records it when it is made, so its `levels` (no `loc`) can forward."""
-    return e.fld(tm.reinterpret_opt(e, inner, lt(e, "holder_m"), "__hb"), "is_some")
+    `holder_interface`): a wrapper records it when it is made, so its `levels` (no `loc`) can forward."""
+    return builder.field(
+        target_builder.reinterpret_option(builder, inner, lowered_object_type(builder, "holder_interface"), "__holder"),
+        "is_some",
+    )
 
 
-def _tracker_forwards(e, x, obj):
-    """The borrow tracker's interfaces of the wrapper binding `obj` over `inner`, forwarded to it (lifetimes.atz
-    scans the live scope for level holders, and resolves roots: a wrapper is what its inner is): `holder_m` lists the
-    inner's levels where the inner holds any (`holder`, recorded at bind), else none; `root_m` is the inner's own
-    state (a wrapper over a binding that is no root is never resolved as one: `must_reinterpret`)."""
-    x.append(
-        e.impl_interface(
-            e.v(obj),
-            t(e, "holder_m"),
-            p(
+def _tracker_forwards(builder, out, object_name):
+    """The borrow tracker's interfaces of the wrapper binding `object_name` over `inner`, forwarded to it (lifetimes.atz
+    scans the live scope for level holders, and resolves roots: a wrapper is what its inner is): `holder_interface`
+    lists the inner's levels where the inner holds any (`holder`, recorded at bind), else none; `root_interface` is the
+    inner's own state (a wrapper over a binding that is no root is never resolved as one: `must_reinterpret`)."""
+    out.append(
+        builder.implement_interface(
+            builder.use(object_name),
+            object_type(builder, "holder_interface"),
+            entry(
                 "levels",
-                e.if_else(
-                    in_(e, "holder"),
-                    im0(e, "holder_m", "levels", reinterpret(e, in_(e, "inner"), "holder_m")),
-                    e.list_new(lv(e, "lvlh_t")),
+                builder.if_else(
+                    inner_field(builder, "holder"),
+                    lowered_interface_call_no_argument(
+                        builder,
+                        "holder_interface",
+                        "levels",
+                        reinterpret(builder, inner_field(builder, "inner"), "holder_interface"),
+                    ),
+                    builder.list_new(lower_use(builder, "level_holder_type")),
                 ),
             ),
         )
     )
-    x.append(
-        e.impl_interface(
-            e.v(obj),
-            t(e, "root_m"),
-            p("tracked", im0(e, "root_m", "tracked", reinterpret(e, in_(e, "inner"), "root_m"))),
+    out.append(
+        builder.implement_interface(
+            builder.use(object_name),
+            object_type(builder, "root_interface"),
+            entry(
+                "tracked",
+                lowered_interface_call_no_argument(
+                    builder,
+                    "root_interface",
+                    "tracked",
+                    reinterpret(builder, inner_field(builder, "inner"), "root_interface"),
+                ),
+            ),
         )
     )
 
 
-def _plain_binding(e, x, obj, setter_obj, wrap_type, make):
+def _plain_binding(builder, out, object_name, setter_object_name, wrap_type, make):
     """A binding wrapping the under binding whose loads are retagged to `wrap_type()`; `make(inner, holder)` rebuilds
     it (`holder`: whether the inner holds lifetime levels, carried from the binding it rebuilds)."""
-    _tracker_forwards(e, x, obj)
-    x.append(
-        e.impl_interface(
-            e.v(obj),
-            binding_t(e),
-            p(
+    _tracker_forwards(builder, out, object_name)
+    out.append(
+        builder.implement_interface(
+            builder.use(object_name),
+            binding_type(builder),
+            entry(
                 "use",
                 retag_use(
-                    e,
+                    builder,
                     binding_use(
-                        e,
-                        in_(e, "inner"),
-                        mk(
-                            e,
-                            setter_obj,
-                            p("setter", a(e, "setter")),
-                            p("ty", wrap_type()),
+                        builder,
+                        inner_field(builder, "inner"),
+                        construct(
+                            builder,
+                            setter_object_name,
+                            entry("setter", argument(builder, "setter")),
+                            entry("wrap_type", wrap_type()),
                         ),
-                        a(e, "code"),
+                        argument(builder, "code"),
                     ),
                     wrap_type(),
                 ),
             ),
-            p("drop", bim(e, binding_t(e), "drop", in_(e, "inner"), rec_xl(e))),
-            p("fork", make(tm.fork_inner(e, binding_t(e), in_(e, "inner")), in_(e, "holder"))),
-            p(
+            entry(
+                "drop",
+                interface_call(
+                    builder, binding_type(builder), "drop", inner_field(builder, "inner"), record_xx_loc(builder)
+                ),
+            ),
+            entry(
+                "fork",
+                make(
+                    target_builder.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
+                    inner_field(builder, "holder"),
+                ),
+            ),
+            entry(
                 "merge",
                 body(
-                    e,
-                    e.let("inners", e.list_new(binding_t(e))),
-                    e.foreach(
-                        a(e, "others"),
-                        "o",
-                        e.push(
-                            e.v("inners"),
-                            e.call_m(reinterpret(e, e.v("o"), obj), "inner", e.tup()),
-                        ),
-                    ),
-                    e.let(
-                        "m",
-                        unwrap_m(
-                            e,
-                            bim(
-                                e,
-                                binding_t(e),
-                                "merge",
-                                in_(e, "inner"),
-                                rec_xl(e, p("others", e.v("inners"))),
+                    builder,
+                    builder.let("inners", builder.list_new(binding_type(builder))),
+                    builder.foreach(
+                        argument(builder, "others"),
+                        "other",
+                        builder.push(
+                            builder.use("inners"),
+                            builder.call_method(
+                                reinterpret(builder, builder.use("other"), object_name), "inner", builder.tuple()
                             ),
-                            binding_t(e),
                         ),
                     ),
-                    e.ret(e.eresult_ok(binding_t(e), make(e.v("m"), in_(e, "holder")))),
+                    builder.let(
+                        "merged",
+                        unwrap_method(
+                            builder,
+                            interface_call(
+                                builder,
+                                binding_type(builder),
+                                "merge",
+                                inner_field(builder, "inner"),
+                                record_xx_loc(builder, entry("others", builder.use("inners"))),
+                            ),
+                            binding_type(builder),
+                        ),
+                    ),
+                    builder.return_(
+                        builder.eresult_ok(
+                            binding_type(builder), make(builder.use("merged"), inner_field(builder, "holder"))
+                        )
+                    ),
                 ),
             ),
         )
     )
-    x.append(
-        e.impl_interface(
-            e.v(setter_obj),
-            setter_t(e),
-            p("get", setter_get_inner(e, in_(e, "setter"), obj)),
-            p(
+    out.append(
+        builder.implement_interface(
+            builder.use(setter_object_name),
+            setter_type(builder),
+            entry("get", setter_get_inner(builder, inner_field(builder, "setter"), object_name)),
+            entry(
                 "set",
                 setter_set_inner(
-                    e,
-                    in_(e, "setter"),
-                    obj,
-                    lambda cur: make(a(e, "new_binding"), e.call_m(cur, "holder", e.tup())),
-                    a(e, "drop_modified"),
+                    builder,
+                    inner_field(builder, "setter"),
+                    object_name,
+                    lambda current: make(
+                        argument(builder, "new_binding"), builder.call_method(current, "holder", builder.tuple())
+                    ),
+                    argument(builder, "drop_modified"),
                 ),
             ),
         )
@@ -304,328 +367,388 @@ def _plain_binding(e, x, obj, setter_obj, wrap_type, make):
 # ---- read-only ---------------------------------------------------------------------------------------------------
 
 
-def _ro(e, x):
+def _readonly(builder, out):
     def under():
-        return in_(e, "under")
+        return inner_field(builder, "under")
 
-    x.append(e.impl_interface(e.v("ro"), t(e, "ro_m"), p("under", under())))
+    out.append(
+        builder.implement_interface(
+            builder.use("readonly"), object_type(builder, "readonly_interface"), entry("under", under())
+        )
+    )
     self_type(
-        e,
-        x,
-        "ro",
-        e.cat(e.s("read-only "), ty_desc(e, under())),
+        builder,
+        out,
+        "readonly",
+        builder.concatenate(builder.string("read-only "), type_description(builder, under())),
         dispatch(
-            e,
+            builder,
             [
-                asp_id(e, "set"),
-                asp_id(e, "field"),
-                asp_id(e, "bind"),
-                asp_id(e, "initial_bind"),
-                lv(e, "ro_m_id"),
+                aspect_id(builder, "set"),
+                aspect_id(builder, "field"),
+                aspect_id(builder, "bind"),
+                aspect_id(builder, "initial_bind"),
+                lower_use(builder, "readonly_interface_id"),
             ],
-            _drops_dispatch(e, under),
+            _drops_dispatch(builder, under),
         ),
-        *_wrapper_casts(e, under),
+        *_wrapper_casts(builder, under),
         body(
-            e,
-            e.ret(
-                and_b(
-                    e,
-                    has(e, xx(e), a(e, "other"), "ro_m"),
-                    is_equal(e, xx(e), under(), acc(e, xx(e), a(e, "other"), "ro_m", "under")),
+            builder,
+            builder.return_(
+                and_bool(
+                    builder,
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "readonly_interface"),
+                    is_equal(
+                        builder,
+                        xx(builder),
+                        under(),
+                        aspect_call(builder, xx(builder), argument(builder, "other"), "readonly_interface", "under"),
+                    ),
                 )
             ),
         ),
     )
-    x.append(
-        e.impl_interface(
-            e.v("ro"),
-            e.mb.eval_aspect_set(),
-            p(
+    out.append(
+        builder.implement_interface(
+            builder.use("readonly"),
+            builder.module_builder.eval_aspect_set(),
+            entry(
                 "set",
-                err_cve(
-                    e,
-                    loc(e),
-                    e.cat(
-                        e.s("read-only "),
-                        ty_desc(e, under()),
-                        e.s(" cannot be assigned"),
+                error_code_value(
+                    builder,
+                    loc(builder),
+                    builder.concatenate(
+                        builder.string("read-only "),
+                        type_description(builder, under()),
+                        builder.string(" cannot be assigned"),
                     ),
                 ),
             ),
         )
     )
-    delegate_field(e, x, "ro", under, "the value has no fields")
-    _under_drop(e, x, "ro")
+    delegate_field(builder, out, "readonly", under, "the value has no fields")
+    _under_drop(builder, out, "readonly")
     borrows.bind_wrapping(
-        e,
-        x,
-        "ro",
+        builder,
+        out,
         "readonly",
-        in_(e, "under"),
-        lambda inner, rt, initial: mk(e, "rob", p("inner", inner), p("ty", outer(e)), p("holder", _holds(e, inner))),
+        "readonly",
+        inner_field(builder, "under"),
+        lambda inner, result_type, initial: construct(
+            builder,
+            "readonly_binding",
+            entry("inner", inner),
+            entry("wrap_type", outer(builder)),
+            entry("holder", _holds(builder, inner)),
+        ),
     )
     _plain_binding(
-        e,
-        x,
-        "rob",
-        "robsetter",
-        lambda: in_(e, "ty"),
-        lambda inner, holder: mk(e, "rob", p("inner", inner), p("ty", in_(e, "ty")), p("holder", holder)),
+        builder,
+        out,
+        "readonly_binding",
+        "readonly_binding_setter",
+        lambda: inner_field(builder, "wrap_type"),
+        lambda inner, holder: construct(
+            builder,
+            "readonly_binding",
+            entry("inner", inner),
+            entry("wrap_type", inner_field(builder, "wrap_type")),
+            entry("holder", holder),
+        ),
     )
 
 
 # ---- sealed ------------------------------------------------------------------------------------------------------
 
 
-def _sb(e, inner, sealed, done, holder):
-    return mk(e, "sb", p("inner", inner), p("sealed", sealed), p("done", done), p("holder", holder))
+def _sealed_binding(builder, inner, sealed, done, holder):
+    return construct(
+        builder,
+        "sealed_binding",
+        entry("inner", inner),
+        entry("sealed", sealed),
+        entry("done", done),
+        entry("holder", holder),
+    )
 
 
-def _sealed(e, x):
+def _sealed(builder, out):
     def under():
-        return in_(e, "under")
+        return inner_field(builder, "under")
 
-    x.append(e.impl_interface(e.v("sealed"), t(e, "sealed_m"), p("under", under())))
+    out.append(
+        builder.implement_interface(
+            builder.use("sealed"), object_type(builder, "sealed_interface"), entry("under", under())
+        )
+    )
     self_type(
-        e,
-        x,
+        builder,
+        out,
         "sealed",
-        e.cat(e.s("sealed "), ty_desc(e, under())),
+        builder.concatenate(builder.string("sealed "), type_description(builder, under())),
         dispatch(
-            e,
+            builder,
             [
-                asp_id(e, "bind"),
-                asp_id(e, "initial_bind"),
-                lv(e, "sealed_m_id"),
+                aspect_id(builder, "bind"),
+                aspect_id(builder, "initial_bind"),
+                lower_use(builder, "sealed_interface_id"),
             ],
-            _drops_dispatch(e, under),
+            _drops_dispatch(builder, under),
         ),
-        *_wrapper_casts(e, under),
+        *_wrapper_casts(builder, under),
         body(
-            e,
-            e.ret(
-                and_b(
-                    e,
-                    has(e, xx(e), a(e, "other"), "sealed_m"),
+            builder,
+            builder.return_(
+                and_bool(
+                    builder,
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "sealed_interface"),
                     is_equal(
-                        e,
-                        xx(e),
+                        builder,
+                        xx(builder),
                         under(),
-                        acc(e, xx(e), a(e, "other"), "sealed_m", "under"),
+                        aspect_call(builder, xx(builder), argument(builder, "other"), "sealed_interface", "under"),
                     ),
                 )
             ),
         ),
     )
-    _under_drop(e, x, "sealed")
+    _under_drop(builder, out, "sealed")
     borrows.bind_wrapping(
-        e,
-        x,
+        builder,
+        out,
         "sealed",
         "sealed",
-        in_(e, "under"),
-        lambda inner, rt, initial: _sb(e, inner, outer(e), e.b(False), _holds(e, inner)),
+        inner_field(builder, "under"),
+        lambda inner, result_type, initial: _sealed_binding(
+            builder, inner, outer(builder), builder.boolean(False), _holds(builder, inner)
+        ),
     )
-    _tracker_forwards(e, x, "sb")
+    _tracker_forwards(builder, out, "sealed_binding")
     # the binding: loads yield a reference that knows whether the binding is sealed
-    x.append(
-        e.impl_interface(
-            e.v("sb"),
-            binding_t(e),
-            p(
+    out.append(
+        builder.implement_interface(
+            builder.use("sealed_binding"),
+            binding_type(builder),
+            entry(
                 "use",
                 retag_use(
-                    e,
+                    builder,
                     binding_use(
-                        e,
-                        in_(e, "inner"),
-                        mk(
-                            e,
-                            "sbsetter",
-                            p("setter", a(e, "setter")),
-                            p("sealed", in_(e, "sealed")),
-                            p("done", in_(e, "done")),
+                        builder,
+                        inner_field(builder, "inner"),
+                        construct(
+                            builder,
+                            "sealed_binding_setter",
+                            entry("setter", argument(builder, "setter")),
+                            entry("sealed", inner_field(builder, "sealed")),
+                            entry("done", inner_field(builder, "done")),
                         ),
-                        a(e, "code"),
+                        argument(builder, "code"),
                     ),
-                    mk(
-                        e,
-                        "sref",
-                        p("sealed", in_(e, "sealed")),
-                        p("inner", in_(e, "inner")),
-                        p("setter", a(e, "setter")),
-                        p("done", in_(e, "done")),
+                    construct(
+                        builder,
+                        "sealed_reference",
+                        entry("sealed", inner_field(builder, "sealed")),
+                        entry("inner", inner_field(builder, "inner")),
+                        entry("setter", argument(builder, "setter")),
+                        entry("done", inner_field(builder, "done")),
                     ),
                 ),
             ),
-            p("drop", bim(e, binding_t(e), "drop", in_(e, "inner"), rec_xl(e))),
-            p(
+            entry(
+                "drop",
+                interface_call(
+                    builder, binding_type(builder), "drop", inner_field(builder, "inner"), record_xx_loc(builder)
+                ),
+            ),
+            entry(
                 "fork",
-                _sb(
-                    e,
-                    tm.fork_inner(e, binding_t(e), in_(e, "inner")),
-                    in_(e, "sealed"),
-                    in_(e, "done"),
-                    in_(e, "holder"),
+                _sealed_binding(
+                    builder,
+                    target_builder.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
+                    inner_field(builder, "sealed"),
+                    inner_field(builder, "done"),
+                    inner_field(builder, "holder"),
                 ),
             ),
-            p(
+            entry(
                 "merge",
                 body(
-                    e,
+                    builder,
                     # the branches' sealed states and the inner merge are independent: the errors of both (the
                     # first disagreement of the states) are the merge's
-                    tm.gather_let(e, "__smc"),
+                    target_builder.gather_let(builder, "__merge_collector"),
                     borrows.branch_check(
-                        e,
-                        "__smc",
-                        a(e, "others"),
-                        "sb",
-                        lambda ob: e.not_(e.eq(e.call_m(ob, "done", e.tup()), in_(e, "done"))),
+                        builder,
+                        "__merge_collector",
+                        argument(builder, "others"),
+                        "sealed_binding",
+                        lambda other: builder.not_(
+                            builder.equal(
+                                builder.call_method(other, "done", builder.tuple()), inner_field(builder, "done")
+                            )
+                        ),
                         "value sealed in some branches but not others",
                     ),
-                    *borrows.inners_let(e, a(e, "others"), "sb"),
-                    borrows.inner_merge(e, "__smc"),
-                    tm.fail_gathered(e, "__smc", borrows.fail_result(e, binding_t(e))),
-                    tm.part_value(e, "m"),
-                    e.ret(
-                        e.eresult_ok(
-                            binding_t(e),
-                            _sb(e, e.v("m"), in_(e, "sealed"), in_(e, "done"), in_(e, "holder")),
+                    *borrows.inners_let(builder, argument(builder, "others"), "sealed_binding"),
+                    borrows.inner_merge(builder, "__merge_collector"),
+                    target_builder.fail_gathered(
+                        builder, "__merge_collector", borrows.fail_result(builder, binding_type(builder))
+                    ),
+                    target_builder.part_value(builder, "merged"),
+                    builder.return_(
+                        builder.eresult_ok(
+                            binding_type(builder),
+                            _sealed_binding(
+                                builder,
+                                builder.use("merged"),
+                                inner_field(builder, "sealed"),
+                                inner_field(builder, "done"),
+                                inner_field(builder, "holder"),
+                            ),
                         )
                     ),
                 ),
             ),
         )
     )
-    x.append(
-        e.impl_interface(
-            e.v("sbsetter"),
-            setter_t(e),
-            p("get", setter_get_inner(e, in_(e, "setter"), "sb")),
+    out.append(
+        builder.implement_interface(
+            builder.use("sealed_binding_setter"),
+            setter_type(builder),
+            entry("get", setter_get_inner(builder, inner_field(builder, "setter"), "sealed_binding")),
             # the binding as it is now keeps its sealed flag (sealed since the reference was taken)
-            p(
+            entry(
                 "set",
                 setter_set_inner(
-                    e,
-                    in_(e, "setter"),
-                    "sb",
-                    lambda cur: _sb(
-                        e,
-                        a(e, "new_binding"),
-                        in_(e, "sealed"),
-                        e.call_m(cur, "done", e.tup()),
-                        e.call_m(cur, "holder", e.tup()),
+                    builder,
+                    inner_field(builder, "setter"),
+                    "sealed_binding",
+                    lambda current: _sealed_binding(
+                        builder,
+                        argument(builder, "new_binding"),
+                        inner_field(builder, "sealed"),
+                        builder.call_method(current, "done", builder.tuple()),
+                        builder.call_method(current, "holder", builder.tuple()),
                     ),
-                    a(e, "drop_modified"),
+                    argument(builder, "drop_modified"),
                 ),
             ),
         )
     )
 
     # the reference: acts as `under`; `set` assigns until sealed; `.seal()` seals the binding
-    def runder():
-        return acc(e, xx(e), in_(e, "sealed"), "sealed_m", "under")
+    def reference_under():
+        return aspect_call(builder, xx(builder), inner_field(builder, "sealed"), "sealed_interface", "under")
 
-    x.append(
-        e.impl_interface(
-            e.v("sref"),
-            t(e, "sref_m"),
-            p("sealed", in_(e, "sealed")),
-            p("inner", in_(e, "inner")),
-            p("setter", in_(e, "setter")),
-            p("done", in_(e, "done")),
+    out.append(
+        builder.implement_interface(
+            builder.use("sealed_reference"),
+            object_type(builder, "sealed_reference_interface"),
+            entry("sealed", inner_field(builder, "sealed")),
+            entry("inner", inner_field(builder, "inner")),
+            entry("setter", inner_field(builder, "setter")),
+            entry("done", inner_field(builder, "done")),
         )
     )
     self_type(
-        e,
-        x,
-        "sref",
-        e.cat(e.s("reference to "), ty_desc(e, in_(e, "sealed"))),
+        builder,
+        out,
+        "sealed_reference",
+        builder.concatenate(builder.string("reference to "), type_description(builder, inner_field(builder, "sealed"))),
         dispatch(
-            e,
+            builder,
             [
-                asp_id(e, "set"),
-                asp_id(e, "field"),
-                drop_id(e),
-                asp_id(e, "bind"),
-                lv(e, "sref_m_id"),
+                aspect_id(builder, "set"),
+                aspect_id(builder, "field"),
+                drop_aspect_id(builder),
+                aspect_id(builder, "bind"),
+                lower_use(builder, "sealed_reference_interface_id"),
             ],
-            type_aspect(e, xx(e), runder(), a(e, "key")),
+            type_aspect(builder, xx(builder), reference_under(), argument(builder, "key")),
         ),
-        e.mb.as_(e.b(False), bool_t(e)),
-        cast_to_panic(e),
+        builder.module_builder.as_(builder.boolean(False), bool_type(builder)),
+        cast_to_panic(builder),
         # the reference reads as its under: it converts to the under itself and to whatever the under converts to
-        or_b(
-            e,
-            is_equal(e, xx(e), runder(), a(e, "dest_type")),
-            bim(
-                e,
-                e.mb.eval_type(),
+        or_bool(
+            builder,
+            is_equal(builder, xx(builder), reference_under(), argument(builder, "dest_type")),
+            interface_call(
+                builder,
+                builder.module_builder.eval_type(),
                 "can_cast_to",
-                runder(),
-                rec_xl(e, p("dest_type", a(e, "dest_type"))),
+                reference_under(),
+                record_xx_loc(builder, entry("dest_type", argument(builder, "dest_type"))),
             ),
         ),
         body(
-            e,
-            e.let("v", retag_m(e, a(e, "cv"), runder(), cve_t(e))),
-            e.if_only(
-                is_equal(e, xx(e), runder(), a(e, "dest_type")),
-                ret_m(e, ok_cve(e, e.v("v"))),
+            builder,
+            builder.let(
+                "retagged",
+                retag_in_method(builder, argument(builder, "cv"), reference_under(), code_value_type(builder)),
             ),
-            e.ret(
-                bim(
-                    e,
-                    e.mb.eval_type(),
+            builder.if_only(
+                is_equal(builder, xx(builder), reference_under(), argument(builder, "dest_type")),
+                return_method(builder, ok_code_value(builder, builder.use("retagged"))),
+            ),
+            builder.return_(
+                interface_call(
+                    builder,
+                    builder.module_builder.eval_type(),
                     "cast_to",
-                    runder(),
-                    rec_xl(e, p("cv", e.v("v")), p("dest_type", a(e, "dest_type"))),
+                    reference_under(),
+                    record_xx_loc(
+                        builder,
+                        entry("cv", builder.use("retagged")),
+                        entry("dest_type", argument(builder, "dest_type")),
+                    ),
                 )
             ),
         ),
         # equal to another reference to a sealed value of the same under
-        and_b(
-            e,
-            has(e, xx(e), a(e, "other"), "sref_m"),
+        and_bool(
+            builder,
+            has_aspect(builder, xx(builder), argument(builder, "other"), "sealed_reference_interface"),
             is_equal(
-                e,
-                xx(e),
-                runder(),
-                acc(
-                    e,
-                    xx(e),
-                    acc(e, xx(e), a(e, "other"), "sref_m", "sealed"),
-                    "sealed_m",
+                builder,
+                xx(builder),
+                reference_under(),
+                aspect_call(
+                    builder,
+                    xx(builder),
+                    aspect_call(
+                        builder, xx(builder), argument(builder, "other"), "sealed_reference_interface", "sealed"
+                    ),
+                    "sealed_interface",
                     "under",
                 ),
             ),
         ),
     )
     delegate_field(
-        e,
-        x,
-        "sref",
-        runder,
+        builder,
+        out,
+        "sealed_reference",
+        reference_under,
         "the value has no fields",
         prelude=[
-            e.if_only(
-                tm.key_eq(e, a(e, "key"), "seal"),
-                ret_m(
-                    e,
-                    ok_cve(
-                        e,
-                        cv_of(
-                            e,
-                            code_none(e, loc(e)),
-                            e.call(
-                                e.eval_builtin("value_empty"),
-                                mk(
-                                    e,
-                                    "sseal",
-                                    p("ref", outer(e)),
-                                    p("self", a(e, "value")),
+            builder.if_only(
+                target_builder.key_equals(builder, argument(builder, "key"), "seal"),
+                return_method(
+                    builder,
+                    ok_code_value(
+                        builder,
+                        code_value_of(
+                            builder,
+                            code_none(builder, loc(builder)),
+                            builder.call(
+                                builder.eval_builtin("value_empty"),
+                                construct(
+                                    builder,
+                                    "seal_method",
+                                    entry("ref", outer(builder)),
+                                    entry("self", argument(builder, "value")),
                                 ),
                             ),
                         ),
@@ -634,257 +757,373 @@ def _sealed(e, x):
             )
         ],
     )
-    x.append(
-        e.impl_interface(
-            e.v("sref"),
-            e.mb.eval_aspect_set(),
-            p(
+    out.append(
+        builder.implement_interface(
+            builder.use("sealed_reference"),
+            builder.module_builder.eval_aspect_set(),
+            entry(
                 "set",
                 body(
-                    e,
+                    builder,
                     # the seal, the under's set, the value and the target are independent: the errors of all of
                     # them are the assignment's
-                    tm.gather_let(e, "__rsc"),
-                    e.if_only(
-                        in_(e, "done"),
-                        tm.fail_collect(e, "__rsc", e.seq())(
-                            e.cat(
-                                e.s("sealed "),
-                                ty_desc(e, runder()),
-                                e.s(" cannot be assigned"),
+                    target_builder.gather_let(builder, "__set_collector"),
+                    builder.if_only(
+                        inner_field(builder, "done"),
+                        target_builder.fail_collect(builder, "__set_collector", builder.sequence())(
+                            builder.concatenate(
+                                builder.string("sealed "),
+                                type_description(builder, reference_under()),
+                                builder.string(" cannot be assigned"),
                             )
                         ),
                     ),
-                    e.let("us", lookup(e, xx(e), runder(), e.mb.eval_aspect_set())),
-                    e.if_only(
-                        e.not_(e.fld(e.v("us"), "is_some")),
-                        tm.fail_collect(e, "__rsc", e.seq())("the value is not assignable"),
+                    builder.let(
+                        "set_aspect",
+                        aspect_lookup(
+                            builder, xx(builder), reference_under(), builder.module_builder.eval_aspect_set()
+                        ),
                     ),
-                    tm.part_opt(
-                        e,
-                        "__rsc",
-                        "nv",
-                        cve_t(e),
+                    builder.if_only(
+                        builder.not_(builder.field(builder.use("set_aspect"), "is_some")),
+                        target_builder.fail_collect(builder, "__set_collector", builder.sequence())(
+                            "the value is not assignable"
+                        ),
+                    ),
+                    target_builder.part_option(
+                        builder,
+                        "__set_collector",
+                        "new_value",
+                        code_value_type(builder),
                         lambda fail: [
-                            e.if_only(e.not_(cve_has(e, a(e, "value"))), fail("assigned expression has no value")),
-                            e.let("nv", tm.unwrap_or(e, cast_value(e, xx(e), loc(e), runder(), a(e, "value")), fail)),
+                            builder.if_only(
+                                builder.not_(code_value_has_value(builder, argument(builder, "value"))),
+                                fail("assigned expression has no value"),
+                            ),
+                            builder.let(
+                                "new_value",
+                                target_builder.unwrap_or(
+                                    builder,
+                                    cast_value(
+                                        builder,
+                                        xx(builder),
+                                        loc(builder),
+                                        reference_under(),
+                                        argument(builder, "value"),
+                                    ),
+                                    fail,
+                                ),
+                            ),
                         ],
                     ),
-                    tm.part_opt(
-                        e,
-                        "__rsc",
-                        "sv",
-                        cve_t(e),
+                    target_builder.part_option(
+                        builder,
+                        "__set_collector",
+                        "target_value",
+                        code_value_type(builder),
                         lambda fail: [
-                            e.let(
-                                "sv",
-                                tm.unwrap_or(
-                                    e, tm.as_er(e, borrows.retag(e, a(e, "target"), runder()), cve_t(e)), fail
+                            builder.let(
+                                "target_value",
+                                target_builder.unwrap_or(
+                                    builder,
+                                    target_builder.as_eresult(
+                                        builder,
+                                        borrows.retag(builder, argument(builder, "target"), reference_under()),
+                                        code_value_type(builder),
+                                    ),
+                                    fail,
                                 ),
                             )
                         ],
                     ),
-                    tm.fail_gathered(e, "__rsc", tm.fail_ret(e)),
-                    tm.part_value(e, "nv"),
-                    tm.part_value(e, "sv"),
-                    e.ret(
-                        bim(
-                            e,
-                            e.mb.eval_aspect_set(),
+                    target_builder.fail_gathered(builder, "__set_collector", target_builder.fail_return(builder)),
+                    target_builder.part_value(builder, "new_value"),
+                    target_builder.part_value(builder, "target_value"),
+                    builder.return_(
+                        interface_call(
+                            builder,
+                            builder.module_builder.eval_aspect_set(),
                             "set",
-                            e.fld(e.v("us"), "value"),
-                            rec_xl(e, p("target", e.v("sv")), p("value", e.v("nv"))),
+                            builder.field(builder.use("set_aspect"), "value"),
+                            record_xx_loc(
+                                builder,
+                                entry("target", builder.use("target_value")),
+                                entry("value", builder.use("new_value")),
+                            ),
                         )
                     ),
                 ),
             ),
         )
     )
-    x.append(
-        e.impl_interface(
-            e.v("sref"),
-            e.mb.eval_aspect_bind(),
-            p(
+    out.append(
+        builder.implement_interface(
+            builder.use("sealed_reference"),
+            builder.module_builder.eval_aspect_bind(),
+            entry(
                 "bind",
-                e.eresult_err(
-                    e.mb.types_bind_result(),
-                    loc(e),
-                    e.s("a reference to a sealed binding cannot be bound; convert it to its type"),
+                builder.eresult_error(
+                    builder.module_builder.types_bind_result(),
+                    loc(builder),
+                    builder.string("a reference to a sealed binding cannot be bound; convert it to its type"),
                 ),
             ),
         )
     )
-    x.append(
-        e.impl_interface(
-            e.v("sref"),
-            e.v("drop_i"),
-            p("drop", e.eresult_ok(code_t(e), code_none(e, loc(e)))),
+    out.append(
+        builder.implement_interface(
+            builder.use("sealed_reference"),
+            builder.use("drop_aspect"),
+            entry("drop", builder.eresult_ok(code_type(builder), code_none(builder, loc(builder)))),
         )
     )
     # `.seal()`: marks the binding sealed; yields no value.
-    no = e.mb.as_(e.b(False), bool_t(e))
+    no = builder.module_builder.as_(builder.boolean(False), bool_type(builder))
     self_type(
-        e,
-        x,
-        "sseal",
-        e.s("seal"),
-        e.aspect_dispatch(asp_id(e, "function")),
+        builder,
+        out,
+        "seal_method",
+        builder.string("seal"),
+        builder.aspect_dispatch(aspect_id(builder, "function")),
         no,
-        cast_to_panic(e),
+        cast_to_panic(builder),
         no,
-        cast_to_panic(e),
+        cast_to_panic(builder),
         no,
     )
-    x.append(
-        e.impl_interface(
-            e.v("sseal"),
-            asp_iface(e, "function"),
-            p(
+    out.append(
+        builder.implement_interface(
+            builder.use("seal_method"),
+            aspect_interface(builder, "function"),
+            entry(
                 "call",
                 body(
-                    e,
-                    e.let("r", in_(e, "ref")),
-                    e.let(
-                        "__s",
+                    builder,
+                    builder.let("reference", inner_field(builder, "ref")),
+                    builder.let(
+                        "__sealed_set",
                         setter_set(
-                            e,
-                            acc(e, xx(e), e.v("r"), "sref_m", "setter"),
-                            _sb(
-                                e,
-                                acc(e, xx(e), e.v("r"), "sref_m", "inner"),
-                                acc(e, xx(e), e.v("r"), "sref_m", "sealed"),
-                                e.b(True),
-                                _holds(e, acc(e, xx(e), e.v("r"), "sref_m", "inner")),
+                            builder,
+                            aspect_call(
+                                builder, xx(builder), builder.use("reference"), "sealed_reference_interface", "setter"
                             ),
-                            e.b(True),
+                            _sealed_binding(
+                                builder,
+                                aspect_call(
+                                    builder,
+                                    xx(builder),
+                                    builder.use("reference"),
+                                    "sealed_reference_interface",
+                                    "inner",
+                                ),
+                                aspect_call(
+                                    builder,
+                                    xx(builder),
+                                    builder.use("reference"),
+                                    "sealed_reference_interface",
+                                    "sealed",
+                                ),
+                                builder.boolean(True),
+                                _holds(
+                                    builder,
+                                    aspect_call(
+                                        builder,
+                                        xx(builder),
+                                        builder.use("reference"),
+                                        "sealed_reference_interface",
+                                        "inner",
+                                    ),
+                                ),
+                            ),
+                            builder.boolean(True),
                         ),
                     ),
-                    e.ret(ok_cve(e, cv_no(e, code_none(e, loc(e))))),
+                    builder.return_(
+                        ok_code_value(builder, code_value_no_value(builder, code_none(builder, loc(builder))))
+                    ),
                 ),
             ),
-            p("exception_type", e.option_type_lowered_none()),
+            entry("exception_type", builder.option_type_lowered_none()),
         )
     )
 
 
-def module(e):
-    x = []
-    x.append(e.let("values", e.import_local("values", values.FILE)))
-    bind_value_aspects(e, x)
-    x.append(e.let("d", e.define()))
-    x.append(e.option_type_let())
+def module(builder):
+    out = []
+    out.append(builder.let("values", builder.import_local("values", values.FILE)))
+    bind_value_aspects(builder, out)
+    out.append(builder.let("definer", builder.define()))
+    out.append(builder.option_type_let())
     # The borrow tracker's interfaces (lifetimes.atz) a wrapper binding forwards to its inner: a root's state
-    # (`root_m`) and the levels a binding holds (`holder_m`, one as `lvlh_t`: the set and the level).
-    x.append(e.let("lifetimes", e.import_local("lifetimes", lifetimes.FILE_SYS)))
-    for n in ["root_m", "holder_m"]:
-        x.append(e.let(n, e.rec(p("type", e.fld(e.v("lifetimes"), n)))))
-    x.append(e.let("lvlh_t", e.rec(p("set", e.fld(e.v("lifetimes"), "set_t")), p("level", int_t(e)))))
-    def_iface(e, x, "ro_m", p("under", ty(e)))
-    def_iface(e, x, "sealed_m", p("under", ty(e)))
-    def_iface(
-        e,
-        x,
-        "sref_m",
-        p("sealed", ty(e)),
-        p("inner", binding_t(e)),
-        p("setter", setter_t(e)),
-        p("done", bool_t(e)),
+    # (`root_interface`) and the levels a binding holds (`holder_interface`, one as `level_holder_type`: the set and the
+    # level).
+    out.append(builder.let("lifetimes", builder.import_local("lifetimes", lifetimes.FILE_SYS)))
+    for name in ["root_interface", "holder_interface"]:
+        out.append(builder.let(name, builder.record(entry("type", builder.field(builder.use("lifetimes"), name)))))
+    out.append(
+        builder.let(
+            "level_holder_type",
+            builder.record(
+                entry("set", builder.field(builder.use("lifetimes"), "set_type")), entry("level", int_type(builder))
+            ),
+        )
     )
-    def_obj(e, x, "ro", "read-only type", e.rec(p("under", ty(e))))
-    def_obj(
-        e,
-        x,
-        "rob",
+    define_interface(builder, out, "readonly_interface", entry("under", eval_type(builder)))
+    define_interface(builder, out, "sealed_interface", entry("under", eval_type(builder)))
+    define_interface(
+        builder,
+        out,
+        "sealed_reference_interface",
+        entry("sealed", eval_type(builder)),
+        entry("inner", binding_type(builder)),
+        entry("setter", setter_type(builder)),
+        entry("done", bool_type(builder)),
+    )
+    define_object(builder, out, "readonly", "read-only type", builder.record(entry("under", eval_type(builder))))
+    define_object(
+        builder,
+        out,
+        "readonly_binding",
         "read-only binding",
-        e.rec(p("inner", binding_t(e)), p("ty", ty(e)), p("holder", bool_t(e))),
-    )
-    def_obj(
-        e,
-        x,
-        "robsetter",
-        "read-only binding setter",
-        e.rec(p("setter", setter_t(e)), p("ty", ty(e))),
-    )
-    def_obj(e, x, "sealed", "sealed type", e.rec(p("under", ty(e))))
-    def_obj(
-        e,
-        x,
-        "sb",
-        "sealed binding",
-        e.rec(p("inner", binding_t(e)), p("sealed", ty(e)), p("done", bool_t(e)), p("holder", bool_t(e))),
-    )
-    def_obj(
-        e,
-        x,
-        "sbsetter",
-        "sealed binding setter",
-        e.rec(p("setter", setter_t(e)), p("sealed", ty(e)), p("done", bool_t(e))),
-    )
-    def_obj(
-        e,
-        x,
-        "sref",
-        "sealed reference type",
-        e.rec(
-            p("sealed", ty(e)),
-            p("inner", binding_t(e)),
-            p("setter", setter_t(e)),
-            p("done", bool_t(e)),
+        builder.record(
+            entry("inner", binding_type(builder)),
+            entry("wrap_type", eval_type(builder)),
+            entry("holder", bool_type(builder)),
         ),
     )
-    def_obj(e, x, "sseal", "seal", e.rec(p("ref", ty(e)), p("self", cve_t(e))))
-    x.append(
-        e.method_impl(
-            e.v("rob"),
+    define_object(
+        builder,
+        out,
+        "readonly_binding_setter",
+        "read-only binding setter",
+        builder.record(entry("setter", setter_type(builder)), entry("wrap_type", eval_type(builder))),
+    )
+    define_object(builder, out, "sealed", "sealed type", builder.record(entry("under", eval_type(builder))))
+    define_object(
+        builder,
+        out,
+        "sealed_binding",
+        "sealed binding",
+        builder.record(
+            entry("inner", binding_type(builder)),
+            entry("sealed", eval_type(builder)),
+            entry("done", bool_type(builder)),
+            entry("holder", bool_type(builder)),
+        ),
+    )
+    define_object(
+        builder,
+        out,
+        "sealed_binding_setter",
+        "sealed binding setter",
+        builder.record(
+            entry("setter", setter_type(builder)),
+            entry("sealed", eval_type(builder)),
+            entry("done", bool_type(builder)),
+        ),
+    )
+    define_object(
+        builder,
+        out,
+        "sealed_reference",
+        "sealed reference type",
+        builder.record(
+            entry("sealed", eval_type(builder)),
+            entry("inner", binding_type(builder)),
+            entry("setter", setter_type(builder)),
+            entry("done", bool_type(builder)),
+        ),
+    )
+    define_object(
+        builder,
+        out,
+        "seal_method",
+        "seal",
+        builder.record(entry("ref", eval_type(builder)), entry("self", code_value_type(builder))),
+    )
+    out.append(
+        builder.method_implementation(
+            builder.use("readonly_binding"),
             "inner",
-            e.tup(),
-            e.option_type_some(binding_t(e)),
-            e.mb.opt_none_type(),
-            e.stage(in_(e, "inner")),
+            builder.tuple(),
+            builder.option_type_some(binding_type(builder)),
+            builder.module_builder.option_none_type(),
+            builder.stage(inner_field(builder, "inner")),
         )
     )
-    for f, ft in [("inner", binding_t(e)), ("done", bool_t(e)), ("holder", bool_t(e))]:
-        x.append(e.method_impl(e.v("sb"), f, e.tup(), e.option_type_some(ft), e.mb.opt_none_type(), e.stage(in_(e, f))))
-    x.append(
-        e.method_impl(
-            e.v("rob"),
+    for field, field_type in [
+        ("inner", binding_type(builder)),
+        ("done", bool_type(builder)),
+        ("holder", bool_type(builder)),
+    ]:
+        out.append(
+            builder.method_implementation(
+                builder.use("sealed_binding"),
+                field,
+                builder.tuple(),
+                builder.option_type_some(field_type),
+                builder.module_builder.option_none_type(),
+                builder.stage(inner_field(builder, field)),
+            )
+        )
+    out.append(
+        builder.method_implementation(
+            builder.use("readonly_binding"),
             "holder",
-            e.tup(),
-            e.option_type_some(bool_t(e)),
-            e.mb.opt_none_type(),
-            e.stage(in_(e, "holder")),
+            builder.tuple(),
+            builder.option_type_some(bool_type(builder)),
+            builder.module_builder.option_none_type(),
+            builder.stage(inner_field(builder, "holder")),
         )
     )
-    _ro(e, x)
-    _sealed(e, x)
-    fn_def(e, x, TARGET, "c_ro", ty(e), ty(e))
-    fn_impl(
-        e,
-        x,
-        "c_ro",
-        body(e, e.ret(e.mb.as_(mk(e, "ro", p("under", e.v("arg"))), ty(e)))),
+    _readonly(builder, out)
+    _sealed(builder, out)
+    function_definition(builder, out, TARGET, "host_readonly", eval_type(builder), eval_type(builder))
+    function_implementation(
+        builder,
+        out,
+        "host_readonly",
+        body(
+            builder,
+            builder.return_(
+                builder.module_builder.as_(
+                    construct(builder, "readonly", entry("under", builder.use("arg"))), eval_type(builder)
+                )
+            ),
+        ),
     )
-    fn_def(e, x, TARGET, "c_sealed", ty(e), ty(e))
-    fn_impl(
-        e,
-        x,
-        "c_sealed",
-        body(e, e.ret(e.mb.as_(mk(e, "sealed", p("under", e.v("arg"))), ty(e)))),
+    function_definition(builder, out, TARGET, "host_sealed", eval_type(builder), eval_type(builder))
+    function_implementation(
+        builder,
+        out,
+        "host_sealed",
+        body(
+            builder,
+            builder.return_(
+                builder.module_builder.as_(
+                    construct(builder, "sealed", entry("under", builder.use("arg"))), eval_type(builder)
+                )
+            ),
+        ),
     )
     # The type factories as const functions (a constant type in, a constant type out); the host functions
-    # (`h_type`, `h_sealed`) are for other libraries' host code.
-    tm.const_factory(e, x, "ro_b", "readonly.type", e.v("c_ro"), "type")
-    tm.const_factory(e, x, "sealed_b", "readonly.sealed", e.v("c_sealed"), "type")
-    x.append(e.finish(e.v("d")))
-    x.append(
-        e.ret(
-            e.rec(
-                p("type", e.fld(e.v("ro_b"), "func")),
-                p("sealed", e.fld(e.v("sealed_b"), "func")),
-                p("h_type", e.v("c_ro")),
-                p("h_sealed", e.v("c_sealed")),
+    # (`host_type`, `host_sealed`) are for other libraries' host code.
+    target_builder.const_factory(
+        builder, out, "readonly_definition", "readonly.type", builder.use("host_readonly"), "type"
+    )
+    target_builder.const_factory(
+        builder, out, "sealed_definition", "readonly.sealed", builder.use("host_sealed"), "type"
+    )
+    out.append(builder.finish(builder.use("definer")))
+    out.append(
+        builder.return_(
+            builder.record(
+                entry("type", builder.field(builder.use("readonly_definition"), "func")),
+                entry("sealed", builder.field(builder.use("sealed_definition"), "func")),
+                entry("host_type", builder.use("host_readonly")),
+                entry("host_sealed", builder.use("host_sealed")),
             )
         )
     )
 
-    return x
+    return out

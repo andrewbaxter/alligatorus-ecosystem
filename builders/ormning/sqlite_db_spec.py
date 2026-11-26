@@ -1,5 +1,5 @@
 """The crate's sqlite integration tests (good-ormning `source/integration_tests`: `build_sqlite.rs` and
-`tests/sqlite.rs`), ported for good-ormning-sqlite-db-test.atz, which runs them on a real database.
+`tests/sqlite.rs`), ported for the good_ormning_sqlite_db_<case>.atz modules, which runs them on a real database.
 
 A case is `{name, versions, steps}`:
 - `versions`: `[(number, ops), ...]` in migration order, `ops` as in sqlite_spec.py (the version builders).
@@ -20,74 +20,74 @@ Queries are what the crate's query macro makes of each test's SQL: field referen
 sqlite_db_test.py's `CaseDb`): `("null", "any_null")` (the macro's `null`), `("agg", call, cond or None, [(x, order)])`
 (a function call with `filter (where cond)` and an in-argument `order by`).
 Values: int (an integer column), float (a real), str (text), None (NULL), `("blob", text)` (a blob of the text's bytes),
-`("array", [values])` (an array parameter: sqlite-rarray-3.51.atz's array of the values, which the query reads with
+`("array", [values])` (an array parameter: sqlite_rarray_3_51.atz's array of the values, which the query reads with
 `rarray(?N)`, the crate's `Rc<Vec<Value>>`; the port renders an array parameter as `rarray(?N)`, and `x in ($1)` as
 `x in (select value from rarray(?N))`, like the crate).
 Time values are their stored form (`utctime_s` integer seconds, `utctime_ms` text), the crate's chrono/jiff variants
 being the same at the SQL level.
 """
 
-from .sqlite_spec import sel
+from .sqlite_spec import inner_select
 
 
-def p(name, prim, *mods):
-    return ("param", name, (prim,) + mods)
+def parameter(name, primitive, *modifiers):
+    return ("param", name, (primitive,) + modifiers)
 
 
-def f(table, field):
+def field_reference(table, field):
     """A field reference as the crate's query macro makes it (`"table"."field"`, table "" for a bare `"field"`)."""
     return ("fref", table, field)
 
 
-def ai(n):
-    return ("anyint", n)
+def any_int(number):
+    return ("anyint", number)
 
 
-def s(text):
+def string(text):
     return ("str", text)
 
 
-def nm(name, x):
-    return ("named", name, x)
+def named(name, expression):
+    return ("named", name, expression)
 
 
-def rf(table, field):
+def returned_field(table, field):
     """`"table"."field" as "field"`."""
-    return nm(field, f(table, field))
+    return named(field, field_reference(table, field))
 
 
-def eq(a, b):
-    return ("bin", "equals", a, b)
+def equals(left, right):
+    return ("bin", "equals", left, right)
 
 
-def select(rc, source, **clauses):
-    return ("select", source, clauses, rc)
+def select(result_count, source, **clauses):
+    return ("select", source, clauses, result_count)
 
 
-def insert(table, values, rc="none", **clauses):
-    return ("insert", table, values, clauses, rc)
+def insert(table, values, result_count="none", **clauses):
+    return ("insert", table, values, clauses, result_count)
 
 
-def update(table, values, rc="none", **clauses):
-    return ("update", table, values, clauses, rc)
+def update(table, values, result_count="none", **clauses):
+    return ("update", table, values, clauses, result_count)
 
 
-def delete(table, rc="none", **clauses):
-    return ("delete", table, clauses, rc)
+def delete(table, result_count="none", **clauses):
+    return ("delete", table, clauses, result_count)
 
 
-def get(rc, table, *fields, **clauses):
+def get(result_count, table, *fields, **clauses):
     """`select "table"."field" as "field", ... from "table"`."""
-    return select(rc, ("table", table), returns=[rf(table, x) for x in fields], **clauses)
+    return select(result_count, ("table", table), returns=[returned_field(table, field) for field in fields], **clauses)
 
 
-def q(query, expect=None, version=1, **params):
-    return ("query", version, query, params, expect)
+def query_step(query, expect=None, version=1, **parameters):
+    return ("query", version, query, parameters, expect)
 
 
 def table(name, *fields):
     """A table and its fields `(name, type)`."""
-    return [("table", name)] + [("field", name, fn, ft) for fn, ft in fields]
+    return [("table", name)] + [("field", name, field_name, field_type) for field_name, field_type in fields]
 
 
 def one(*ops):
@@ -112,8 +112,8 @@ CUSTOM_FIELDS = [
 # The custom fields' values, stored form.
 CUSTOM_VALUES = [True, 13, -22, 14, 12.0, 99.0, ("blob", "hi"), "hogo", 942541333, 929355237, 942541333, 929355237]
 # 1937-12-01 00:00:00 UTC, the time tests' date: utctime_s, utctime_ms stored forms.
-DATE_S = -1012521600
-DATE_MS = "1937-12-01 00:00:00.000"
+DATE_SECONDS = -1012521600
+DATE_MILLISECONDS = "1937-12-01 00:00:00.000"
 
 
 def bananna(*type_):
@@ -206,8 +206,8 @@ SCHEMAS = {
         (1, table("bnanaa", ("hizat", ("str",)))),
     ],
     "migrate_remove_table": [
-        (v, table("bananana", ("hizat", ("str",))) + table("migrate_remove_table_two", ("two", ("i32",))))
-        for v in [0, 1]
+        (version, table("bananana", ("hizat", ("str",))) + table("migrate_remove_table_two", ("two", ("i32",))))
+        for version in [0, 1]
     ],
     "migrate_indices": [
         (0, table("bananna", ("hizat", ("str",))) + [("index", "bananna", "bananna_hizat", ["hizat"], False, None)]),
@@ -257,8 +257,8 @@ SCHEMAS = {
         (
             1,
             [
-                ("custom", cid, cname, base)
-                for cid, cname, base in [
+                ("custom", custom_id, rust_name, base)
+                for custom_id, rust_name, base in [
                     ("my_bool", "MyBool", "bool"),
                     ("my_i32", "MyI32", "i32"),
                     ("my_i64", "MyI64", "i64"),
@@ -271,7 +271,9 @@ SCHEMAS = {
                     ("my_utctime_jiff", "MyUtctimeJiff", "utctime_s"),
                 ]
             ]
-            + table("bananna", *[("x_" + str(i), ("ct:" + c,)) for i, c in enumerate(CUSTOM_FIELDS)]),
+            + table(
+                "bananna", *[("x_" + str(i), ("ct:" + custom_field,)) for i, custom_field in enumerate(CUSTOM_FIELDS)]
+            ),
         )
     ],
     "param_opt_custom": one(
@@ -319,13 +321,13 @@ SCHEMAS = {
     ),
 }
 
-COUNT = nm("x", ("fn", "count", ("i32", 1)))  # `count(*) as "x"`
-TUPLES = [[s("a"), ai(1)], [s("b"), ai(2)], [s("c"), ai(3)]]
+COUNT = named("x", ("fn", "count", ("i32", 1)))  # `count(*) as "x"`
+TUPLES = [[string("a"), any_int(1)], [string("b"), any_int(2)], [string("c"), any_int(3)]]
 
 
-def count(rc, table, where):
+def count(result_count, table, where):
     """`select count(*) as "x" from "table" where ...`."""
-    return select(rc, ("table", table), returns=[COUNT], where=where)
+    return select(result_count, ("table", table), returns=[COUNT], where=where)
 
 
 GENRE = ["date", "genre", "secondary", "sort", "rank", "track"]
@@ -335,26 +337,38 @@ GENRE_TYPES = {"genre": "str", "secondary": "str", "track": "str"}
 def pairs(*rows):
     """Inserts of `(hizat, hizat2)` params into `bannanana`."""
     return [
-        q(insert("bannanana", [("hizat", p("p1", "i32")), ("hizat2", p("p2", "i32"))]), p1=a, p2=b) for a, b in rows
+        query_step(
+            insert("bannanana", [("hizat", parameter("p1", "i32")), ("hizat2", parameter("p2", "i32"))]),
+            p1=hizat,
+            p2=hizat2,
+        )
+        for hizat, hizat2 in rows
     ]
 
 
-def join_case(name, join_type, b_rows, two_rows, expect):
+def join_case(name, join_type, left_rows, right_rows, expect):
     """A select_join case: `b` and `select_join_two` rows (inserted in the migrate callback), then `b` joined to
     `select_join_two` on `hizat`."""
-    on = None if join_type == "cross" else eq(("paren", f("b", "hizat")), f("select_join_two", "hizat"))
+    on = (
+        None
+        if join_type == "cross"
+        else equals(("paren", field_reference("b", "hizat")), field_reference("select_join_two", "hizat"))
+    )
     return {
         "name": name,
         "versions": SCHEMAS["select_join"],
         "steps": [("migrate", 1)]
-        + [q(insert("b", [("hizat", s(h)), ("three", ai(t))])) for h, t in b_rows]
-        + [q(insert("select_join_two", [("hizat", s(h)), ("two", s(t))])) for h, t in two_rows]
+        + [query_step(insert("b", [("hizat", string(hizat)), ("three", any_int(value))])) for hizat, value in left_rows]
         + [
-            q(
+            query_step(insert("select_join_two", [("hizat", string(hizat)), ("two", string(value))]))
+            for hizat, value in right_rows
+        ]
+        + [
+            query_step(
                 select(
                     "one" if join_type == "left" else "many",
                     ("table", "b"),
-                    returns=[rf("b", "three"), rf("select_join_two", "two")],
+                    returns=[returned_field("b", "three"), returned_field("select_join_two", "two")],
                     joins=[(join_type, ("table", "select_join_two"), None, on)],
                 ),
                 expect,
@@ -363,12 +377,12 @@ def join_case(name, join_type, b_rows, two_rows, expect):
     }
 
 
-T_NAME = [("expr", f("t", "name"))]  # `select "t"."name"`
+TABLE_T_NAME = [("expr", field_reference("t", "name"))]  # `select "t"."name"`
 
 
-def t_names(rc, **clauses):
+def table_t_names(result_count, **clauses):
     """`select "t"."name" from "t" ...`."""
-    return select(rc, ("table", "t"), returns=T_NAME, **clauses)
+    return select(result_count, ("table", "t"), returns=TABLE_T_NAME, **clauses)
 
 
 TRIPLE = ["subject", "predicate", "object", "commit_"]
@@ -378,8 +392,8 @@ CASES = [
         "versions": SCHEMAS["base_insert"],
         "steps": [
             ("migrate", 1),
-            q(insert("bannanana", [("hizat", p("p1", "str"))]), p1="soy"),
-            q(get("one", "bannanana", "hizat"), [["soy"]]),
+            query_step(insert("bannanana", [("hizat", parameter("p1", "str"))]), p1="soy"),
+            query_step(get("one", "bannanana", "hizat"), [["soy"]]),
         ],
     },
     {"name": "constraint", "versions": SCHEMAS["base_insert"], "steps": [("migrate", 1)]},
@@ -388,10 +402,10 @@ CASES = [
         "versions": SCHEMAS["delete"],
         "steps": [
             ("migrate", 1),
-            q(insert("b", [("hizat", s("seeon"))])),
-            q(get("maybe_one", "b", "hizat"), [["seeon"]]),
-            q(delete("b")),
-            q(get("maybe_one", "b", "hizat"), []),
+            query_step(insert("b", [("hizat", string("seeon"))])),
+            query_step(get("maybe_one", "b", "hizat"), [["seeon"]]),
+            query_step(delete("b")),
+            query_step(get("maybe_one", "b", "hizat"), []),
         ],
     },
     {
@@ -399,16 +413,16 @@ CASES = [
         "versions": SCHEMAS["delete"],
         "steps": [
             ("migrate", 1),
-            q(insert("b", [("hizat", s("seeon"))])),
-            q(
+            query_step(insert("b", [("hizat", string("seeon"))])),
+            query_step(
                 delete(
                     "b",
                     where=(
                         "exists",
-                        sel(
+                        inner_select(
                             ("table_id", "hibbo"),
-                            returns=[rf("hibbo", "zathi")],
-                            where=eq(f("hibbo", "zathi"), f("b", "hizat")),
+                            returns=[returned_field("hibbo", "zathi")],
+                            where=equals(field_reference("hibbo", "zathi"), field_reference("b", "hizat")),
                         ),
                     ),
                     **{
@@ -418,7 +432,9 @@ CASES = [
                                 (
                                     "hibbo",
                                     [("zathi", None)],
-                                    sel(("table", "b"), returns=[nm("zathi", f("b", "hizat"))]),
+                                    inner_select(
+                                        ("table", "b"), returns=[named("zathi", field_reference("b", "hizat"))]
+                                    ),
                                     [],
                                 )
                             ],
@@ -426,7 +442,7 @@ CASES = [
                     },
                 )
             ),
-            q(get("maybe_one", "b", "hizat"), []),
+            query_step(get("maybe_one", "b", "hizat"), []),
         ],
     },
     {
@@ -434,10 +450,10 @@ CASES = [
         "versions": SCHEMAS["delete"],
         "steps": [
             ("migrate", 1),
-            q(insert("b", [("hizat", s("seeon"))])),
-            q(get("maybe_one", "b", "hizat"), 1),
-            q(delete("b", where=eq(f("b", "hizat"), p("p1", "str"))), p1="seeon"),
-            q(get("maybe_one", "b", "hizat"), 0),
+            query_step(insert("b", [("hizat", string("seeon"))])),
+            query_step(get("maybe_one", "b", "hizat"), 1),
+            query_step(delete("b", where=equals(field_reference("b", "hizat"), parameter("p1", "str"))), p1="seeon"),
+            query_step(get("maybe_one", "b", "hizat"), 0),
         ],
     },
     {
@@ -445,11 +461,11 @@ CASES = [
         "versions": one(*table("ba", ("hizat", ("str",)))),
         "steps": [
             ("migrate", 1),
-            q(insert("ba", [("hizat", s("seeon"))])),
-            q(delete("ba", where=eq(f("ba", "hizat"), p("p1", "str"))), p1="nozo"),
-            q(get("maybe_one", "ba", "hizat"), [["seeon"]]),
-            q(delete("ba", where=eq(f("ba", "hizat"), p("p1", "str"))), p1="seeon"),
-            q(get("maybe_one", "ba", "hizat"), []),
+            query_step(insert("ba", [("hizat", string("seeon"))])),
+            query_step(delete("ba", where=equals(field_reference("ba", "hizat"), parameter("p1", "str"))), p1="nozo"),
+            query_step(get("maybe_one", "ba", "hizat"), [["seeon"]]),
+            query_step(delete("ba", where=equals(field_reference("ba", "hizat"), parameter("p1", "str"))), p1="seeon"),
+            query_step(get("maybe_one", "ba", "hizat"), []),
         ],
     },
     {"name": "get_version_postmigrate", "versions": SCHEMAS["base_insert"], "steps": [("migrate", 1), ("version", 1)]},
@@ -460,8 +476,8 @@ CASES = [
         "versions": SCHEMAS["default"],
         "steps": [
             ("migrate", 1),
-            q(insert("default_table", [("id", ai(1))])),
-            q(insert("default_table", [("id", ai(2))]), version=0),
+            query_step(insert("default_table", [("id", any_int(1))])),
+            query_step(insert("default_table", [("id", any_int(2))]), version=0),
         ],
     },
     {
@@ -469,8 +485,8 @@ CASES = [
         "versions": SCHEMAS["base_insert"],
         "steps": [
             ("migrate", 1),
-            q(insert("bannanana", [("hizat", s("test"))])),
-            q(insert("bannanana", [("hizat", s("test2"))])),
+            query_step(insert("bannanana", [("hizat", string("test"))])),
+            query_step(insert("bannanana", [("hizat", string("test2"))])),
         ],
     },
     {
@@ -478,19 +494,19 @@ CASES = [
         "versions": SCHEMAS["hello_world"],
         "steps": [
             ("migrate", 1),
-            q(
-                insert("hello_world_users", [("name", p("p1", "str")), ("points", p("p2", "i64"))]),
+            query_step(
+                insert("hello_world_users", [("name", parameter("p1", "str")), ("points", parameter("p2", "i64"))]),
                 p1="rust human",
                 p2=0,
             ),
-            q(get("many", "hello_world_users", "rowid"), [[1]]),
-            q(
+            query_step(get("many", "hello_world_users", "rowid"), [[1]]),
+            query_step(
                 get(
                     "one",
                     "hello_world_users",
                     "name",
                     "points",
-                    where=eq(f("hello_world_users", "rowid"), p("p1", "i64")),
+                    where=equals(field_reference("hello_world_users", "rowid"), parameter("p1", "i64")),
                 ),
                 [["rust human", 0]],
                 p1=1,
@@ -502,13 +518,18 @@ CASES = [
         "versions": SCHEMAS["inline_param_i32"],
         "steps": [
             ("migrate", 1),
-            q(insert("bananna", [("hizat", p("p1", "i32"))]), p1=47),
-            q(
+            query_step(insert("bananna", [("hizat", parameter("p1", "i32"))]), p1=47),
+            query_step(
                 get(
                     "one",
                     "bananna",
                     "hizat",
-                    where=("bin", "and", eq(f("bananna", "hizat"), p("p1", "i32")), p("p2", "bool")),
+                    where=(
+                        "bin",
+                        "and",
+                        equals(field_reference("bananna", "hizat"), parameter("p1", "i32")),
+                        parameter("p2", "bool"),
+                    ),
                 ),
                 [[47]],
                 p1=47,
@@ -522,8 +543,17 @@ CASES = [
             "versions": versions,
             "steps": [
                 ("migrate", 1),
-                q(insert("bananna", [("hizat", p("p1", "i32"))]), p1=22),
-                q(get("one", "bananna", "hizat", where=eq(f("bananna", "hizat"), p("p1", "i32"))), [[22]], p1=22),
+                query_step(insert("bananna", [("hizat", parameter("p1", "i32"))]), p1=22),
+                query_step(
+                    get(
+                        "one",
+                        "bananna",
+                        "hizat",
+                        where=equals(field_reference("bananna", "hizat"), parameter("p1", "i32")),
+                    ),
+                    [[22]],
+                    p1=22,
+                ),
             ],
         }
         for name, versions in [
@@ -536,8 +566,8 @@ CASES = [
         "versions": SCHEMAS["inline_param_i32"],
         "steps": [
             ("migrate", 1),
-            q(insert("bananna", [("hizat", p("p1", "i32"))]), p1=2147483647),
-            q(get("one", "bananna", "hizat"), [[2147483647]]),
+            query_step(insert("bananna", [("hizat", parameter("p1", "i32"))]), p1=2147483647),
+            query_step(get("one", "bananna", "hizat"), [[2147483647]]),
         ],
     },
     {
@@ -546,18 +576,18 @@ CASES = [
         "steps": [
             ("migrate", 1),
             *[
-                q(
+                query_step(
                     insert(
                         "bannanana",
-                        [("hizat", p("p1", "str"))],
+                        [("hizat", parameter("p1", "str"))],
                         "maybe_one",
                         conflict=("do_nothing",),
-                        returns=[nm("one", ai(1))],
+                        returns=[named("one", any_int(1))],
                     ),
-                    n,
+                    expected,
                     p1="soy",
                 )
-                for n in [1, 0]
+                for expected in [1, 0]
             ],
         ],
     },
@@ -566,13 +596,17 @@ CASES = [
         "versions": SCHEMAS["insert_on_conflict_update"],
         "steps": [("migrate", 1)]
         + [
-            q(
+            query_step(
                 insert(
                     "bannanana",
-                    [("hizat", p("p1", "str")), ("two", p("p2", "i32"))],
+                    [("hizat", parameter("p1", "str")), ("two", parameter("p2", "i32"))],
                     "one",
-                    conflict=("do_update", ["hizat"], [("two", ("bin", "plus", f("bannanana", "two"), ai(1)))]),
-                    returns=[rf("bannanana", "two")],
+                    conflict=(
+                        "do_update",
+                        ["hizat"],
+                        [("two", ("bin", "plus", field_reference("bannanana", "two"), any_int(1)))],
+                    ),
+                    returns=[returned_field("bannanana", "two")],
                 ),
                 [[want]],
                 p1=hizat,
@@ -586,11 +620,18 @@ CASES = [
         "versions": SCHEMAS["insert_select"],
         "steps": [
             ("migrate", 1),
-            q(
+            query_step(
                 insert(
                     "triple_snapshot",
-                    [(c, p("p" + str(i + 1), "i64" if c == "commit_" else "str")) for i, c in enumerate(TRIPLE)],
-                    conflict=("do_update", ["subject", "predicate", "object"], [("commit_", f("excluded", "commit_"))]),
+                    [
+                        (column, parameter("p" + str(i + 1), "i64" if column == "commit_" else "str"))
+                        for i, column in enumerate(TRIPLE)
+                    ],
+                    conflict=(
+                        "do_update",
+                        ["subject", "predicate", "object"],
+                        [("commit_", field_reference("excluded", "commit_"))],
+                    ),
                 ),
                 p1="a",
                 p2="b",
@@ -604,76 +645,89 @@ CASES = [
         "versions": SCHEMAS["insert_select"],
         "steps": [
             ("migrate", 1),
-            q(
+            query_step(
                 insert(
                     "triple",
                     [],
                     rows=(
                         TRIPLE + ["exists"],
                         [
-                            [s("s1"), s("p1"), s("o1"), ai(1), ("bool", True)],
-                            [s("s1"), s("p1"), s("o1"), ai(2), ("bool", False)],
-                            [s("s2"), s("p2"), s("o2"), ai(1), ("bool", True)],
+                            [string("s1"), string("p1"), string("o1"), any_int(1), ("bool", True)],
+                            [string("s1"), string("p1"), string("o1"), any_int(2), ("bool", False)],
+                            [string("s2"), string("p2"), string("o2"), any_int(1), ("bool", True)],
                         ],
                     ),
                 )
             ),
-            q(
+            query_step(
                 insert(
                     "subjobj",
                     [],
                     conflict=("or_ignore",),
                     select=(
                         ["value"],
-                        sel(
+                        inner_select(
                             ("table", "triple"),
-                            returns=[("expr", f("", "subject"))],
-                            junctions=[("union", sel(("table", "triple"), returns=[("expr", f("", "object"))]))],
+                            returns=[("expr", field_reference("", "subject"))],
+                            junctions=[
+                                (
+                                    "union",
+                                    inner_select(
+                                        ("table", "triple"), returns=[("expr", field_reference("", "object"))]
+                                    ),
+                                )
+                            ],
                         ),
                     ),
                 )
             ),
-            q(
+            query_step(
                 insert(
                     "predicate",
                     [],
                     conflict=("or_ignore",),
-                    select=(["value"], sel(("table", "triple"), returns=[("expr", f("", "predicate"))])),
+                    select=(
+                        ["value"],
+                        inner_select(("table", "triple"), returns=[("expr", field_reference("", "predicate"))]),
+                    ),
                 )
             ),
-            q(
+            query_step(
                 insert(
                     "triple2",
                     [],
                     select=(
                         TRIPLE + ["exists"],
-                        sel(("table", "triple"), returns=[("expr", f("", c)) for c in TRIPLE + ["exists"]]),
+                        inner_select(
+                            ("table", "triple"),
+                            returns=[("expr", field_reference("", column)) for column in TRIPLE + ["exists"]],
+                        ),
                     ),
                 )
             ),
-            q(
+            query_step(
                 insert(
                     "triple_snapshot",
                     [],
                     select=(
                         TRIPLE,
-                        sel(
+                        inner_select(
                             ("table", "triple"),
                             alias="t1",
-                            returns=[("expr", f("", c)) for c in TRIPLE],
+                            returns=[("expr", field_reference("", column)) for column in TRIPLE],
                             where=(
                                 "paren",
                                 (
                                     "bin",
                                     "and",
-                                    eq(
-                                        f("", "commit_"),
+                                    equals(
+                                        field_reference("", "commit_"),
                                         (
                                             "subsel",
-                                            sel(
+                                            inner_select(
                                                 ("table", "triple"),
                                                 alias="t2",
-                                                returns=[("expr", ("fn", "max", f("", "commit_")))],
+                                                returns=[("expr", ("fn", "max", field_reference("", "commit_")))],
                                                 where=(
                                                     "paren",
                                                     (
@@ -682,16 +736,25 @@ CASES = [
                                                         (
                                                             "bin",
                                                             "and",
-                                                            eq(f("t1", "subject"), f("t2", "subject")),
-                                                            eq(f("t1", "predicate"), f("t2", "predicate")),
+                                                            equals(
+                                                                field_reference("t1", "subject"),
+                                                                field_reference("t2", "subject"),
+                                                            ),
+                                                            equals(
+                                                                field_reference("t1", "predicate"),
+                                                                field_reference("t2", "predicate"),
+                                                            ),
                                                         ),
-                                                        eq(f("t1", "object"), f("t2", "object")),
+                                                        equals(
+                                                            field_reference("t1", "object"),
+                                                            field_reference("t2", "object"),
+                                                        ),
                                                     ),
                                                 ),
                                             ),
                                         ),
                                     ),
-                                    eq(f("", "exists"), ("bool", True)),
+                                    equals(field_reference("", "exists"), ("bool", True)),
                                 ),
                             ),
                         ),
@@ -705,23 +768,25 @@ CASES = [
         "versions": SCHEMAS["migrate_add_field"],
         "steps": [
             ("migrate", 0),
-            q(insert("bannna", [("hizat", s("nizoot"))]), version=0),
+            query_step(insert("bannna", [("hizat", string("nizoot"))]), version=0),
             ("migrate", 1),
-            q(get("maybe_one", "bannna", "hizat", "zomzom", "zamzam", "zemzem"), [["nizoot", 1, 7, 5]]),
-            q(update("bannna", [("zamzam", ("prefix", "minus", ai(9))), ("zemzem", ("paren", ai(4)))])),
-            q(
+            query_step(get("maybe_one", "bannna", "hizat", "zomzom", "zamzam", "zemzem"), [["nizoot", 1, 7, 5]]),
+            query_step(
+                update("bannna", [("zamzam", ("prefix", "minus", any_int(9))), ("zemzem", ("paren", any_int(4)))])
+            ),
+            query_step(
                 insert(
                     "bannna",
                     [
-                        ("hizat", s("b")),
+                        ("hizat", string("b")),
                         ("zomzom", ("bool", False)),
-                        ("zamzam", ("prefix", "minus", ai(1))),
-                        ("zemzem", ai(2)),
+                        ("zamzam", ("prefix", "minus", any_int(1))),
+                        ("zemzem", any_int(2)),
                     ],
                 )
             ),
-            q(
-                get("many", "bannna", "hizat", "zamzam", "zemzem", order=[(f("bannna", "hizat"), "asc")]),
+            query_step(
+                get("many", "bannna", "hizat", "zamzam", "zemzem", order=[(field_reference("bannna", "hizat"), "asc")]),
                 [["b", -1, 2], ["nizoot", -9, 4]],
             ),
         ],
@@ -729,21 +794,24 @@ CASES = [
     {
         "name": "migrate_add_table",
         "versions": SCHEMAS["migrate_add_table"],
-        "steps": [("migrate", 1), q(insert("migrate_add_table_two", [("two", p("p1", "i32"))]), p1=23)],
+        "steps": [
+            ("migrate", 1),
+            query_step(insert("migrate_add_table_two", [("two", parameter("p1", "i32"))]), p1=23),
+        ],
     },
     {
         "name": "migrate_pre_migration",
         "versions": SCHEMAS["migrate_pre_migration"],
         "steps": [
             ("migrate", 0),
-            q(insert("migrate_pre_migration_v0_two", [("two", ai(7))]), version=0),
+            query_step(insert("migrate_pre_migration_v0_two", [("two", any_int(7))]), version=0),
             ("migrate", 1),
         ],
     },
     {
         "name": "migrate_remove_field",
         "versions": SCHEMAS["migrate_remove_field"],
-        "steps": [("migrate", 1), q(insert("bnanaa", [("hizat", p("p1", "str"))]), p1="yordol")],
+        "steps": [("migrate", 1), query_step(insert("bnanaa", [("hizat", parameter("p1", "str"))]), p1="yordol")],
     },
     {"name": "migrate_remove_table", "versions": SCHEMAS["migrate_remove_table"], "steps": [("migrate", 1)]},
     {
@@ -751,8 +819,8 @@ CASES = [
         "versions": SCHEMAS["migrate_indices"],
         "steps": [
             ("migrate", 2),
-            q(insert("banana", [("hizat2", s("a"))]), version=2),
-            q(insert("banana", [("hizat2", s("a"))]), "fail", version=2),
+            query_step(insert("banana", [("hizat2", string("a"))]), version=2),
+            query_step(insert("banana", [("hizat2", string("a"))]), "fail", version=2),
         ],
     },
     {
@@ -760,39 +828,42 @@ CASES = [
         "versions": SCHEMAS["migrate_rebuild_table"],
         "steps": [
             ("migrate", 0),
-            q(insert("bananna", [("hizat", s("a")), ("zomzom", ai(1))]), version=0),
+            query_step(insert("bananna", [("hizat", string("a")), ("zomzom", any_int(1))]), version=0),
             ("migrate", 1),
-            q(
+            query_step(
                 insert(
                     "bananna_new",
                     [],
                     select=(
                         ["hizat", "zomzom"],
-                        sel(
+                        inner_select(
                             ("table", "bananna"),
-                            returns=[("expr", f("bananna", "hizat")), ("expr", f("bananna", "zomzom"))],
+                            returns=[
+                                ("expr", field_reference("bananna", "hizat")),
+                                ("expr", field_reference("bananna", "zomzom")),
+                            ],
                         ),
                     ),
                 )
             ),
             ("migrate", 2),
-            q(get("many", "bananna", "hizat", "zomzom"), [["a", 1]], version=2),
-            q(insert("bananna", [("hizat", s("b")), ("zomzom", ai(1))]), "fail", version=2),
+            query_step(get("many", "bananna", "hizat", "zomzom"), [["a", 1]], version=2),
+            query_step(insert("bananna", [("hizat", string("b")), ("zomzom", any_int(1))]), "fail", version=2),
         ],
     },
     {
         "name": "migrate_rename_field",
         "versions": SCHEMAS["migrate_rename_field"],
-        "steps": [("migrate", 1), q(insert("bannna", [("hizat", s("nizoot"))]))],
+        "steps": [("migrate", 1), query_step(insert("bannna", [("hizat", string("nizoot"))]))],
     },
     {
         "name": "migrate_rename_table",
         "versions": SCHEMAS["migrate_rename_table"],
         "steps": [
             ("migrate", 0),
-            q(insert("migrate_rename_table_bnanana", [("hizat", s("survives"))]), version=0),
+            query_step(insert("migrate_rename_table_bnanana", [("hizat", string("survives"))]), version=0),
             ("migrate", 1),
-            q(get("maybe_one", "bana", "hizat"), [["survives"]]),
+            query_step(get("maybe_one", "bana", "hizat"), [["survives"]]),
         ],
     },
     {
@@ -800,16 +871,19 @@ CASES = [
         "versions": SCHEMAS["nested_paren"],
         "steps": [("migrate", 1)]
         + [
-            q(
-                insert("t", [("val", p("p1", "i32")), ("a", p("p2", "bool")), ("b", p("p3", "bool"))]),
-                p1=val,
-                p2=a,
-                p3=b,
+            query_step(
+                insert(
+                    "t",
+                    [("val", parameter("p1", "i32")), ("a", parameter("p2", "bool")), ("b", parameter("p3", "bool"))],
+                ),
+                p1=number,
+                p2=flag_a,
+                p3=flag_b,
             )
-            for val, a, b in [(1, False, True), (2, True, False), (3, False, False)]
+            for number, flag_a, flag_b in [(1, False, True), (2, True, False), (3, False, False)]
         ]
         + [
-            q(
+            query_step(
                 get(
                     "many",
                     "t",
@@ -817,8 +891,8 @@ CASES = [
                     where=(
                         "bin",
                         "and",
-                        ("bin", "greater_than", f("t", "val"), p("p1", "i32")),
-                        ("paren", ("bin", "or", f("t", "a"), f("t", "b"))),
+                        ("bin", "greater_than", field_reference("t", "val"), parameter("p1", "i32")),
+                        ("paren", ("bin", "or", field_reference("t", "a"), field_reference("t", "b"))),
                     ),
                 ),
                 [[2]],
@@ -831,15 +905,19 @@ CASES = [
         "versions": SCHEMAS["param_custom"],
         "steps": [
             ("migrate", 1),
-            q(
+            query_step(
                 insert(
-                    "bananna", [("x_" + str(i), p("p" + str(i + 1), "ct:" + c)) for i, c in enumerate(CUSTOM_FIELDS)]
+                    "bananna",
+                    [
+                        ("x_" + str(i), parameter("p" + str(i + 1), "ct:" + custom_field))
+                        for i, custom_field in enumerate(CUSTOM_FIELDS)
+                    ],
                 ),
-                **{"p" + str(i + 1): v for i, v in enumerate(CUSTOM_VALUES)},
+                **{"p" + str(i + 1): value for i, value in enumerate(CUSTOM_VALUES)},
             ),
-            q(
+            query_step(
                 get("one", "bananna", *["x_" + str(i) for i in range(len(CUSTOM_FIELDS))]),
-                [[1 if v is True else v for v in CUSTOM_VALUES]],
+                [[1 if value is True else value for value in CUSTOM_VALUES]],
             ),
         ],
     },
@@ -848,8 +926,8 @@ CASES = [
         "versions": SCHEMAS["param_opt_custom"],
         "steps": [
             ("migrate", 1),
-            q(insert("bananna", [("hizat", p("p1", "ct:my_string", "opt"))]), p1="higgins"),
-            q(get("one", "bananna", "hizat"), [["higgins"]]),
+            query_step(insert("bananna", [("hizat", parameter("p1", "ct:my_string", "opt"))]), p1="higgins"),
+            query_step(get("one", "bananna", "hizat"), [["higgins"]]),
         ],
     },
     {
@@ -857,8 +935,8 @@ CASES = [
         "versions": bananna("i32"),
         "steps": [
             ("migrate", 1),
-            q(insert("bananna", [("hizat", p("p1", "i32"))]), p1=7),
-            q(
+            query_step(insert("bananna", [("hizat", parameter("p1", "i32"))]), p1=7),
+            query_step(
                 get(
                     "many",
                     "bananna",
@@ -866,8 +944,13 @@ CASES = [
                     where=(
                         "bin",
                         "in",
-                        f("bananna", "hizat"),
-                        ("subsel", sel(("grarray", "p1", ("i32", "arr")), returns=[("expr", f("", "value"))])),
+                        field_reference("bananna", "hizat"),
+                        (
+                            "subsel",
+                            inner_select(
+                                ("grarray", "p1", ("i32", "arr")), returns=[("expr", field_reference("", "value"))]
+                            ),
+                        ),
                     ),
                 ),
                 [[7]],
@@ -882,17 +965,17 @@ CASES = [
             "versions": bananna(*type_),
             "steps": [
                 ("migrate", 1),
-                q(insert("bananna", [("hizat", p("p1", *type_))]), p1=value),
-                q(get("one", "bananna", "hizat"), [[value]]),
+                query_step(insert("bananna", [("hizat", parameter("p1", *type_))]), p1=value),
+                query_step(get("one", "bananna", "hizat"), [[value]]),
             ],
         }
         for name, type_, value in [
             ("i32", ("i32",), 22),
             ("opt_i32", ("i32", "opt"), 47),
-            ("opt_utctime_ms", ("utctime_ms", "opt"), DATE_MS),
-            ("opt_utctime_s", ("utctime_s", "opt"), DATE_S),
-            ("utctime_ms", ("utctime_ms",), DATE_MS),
-            ("utctime_s", ("utctime_s",), DATE_S),
+            ("opt_utctime_ms", ("utctime_ms", "opt"), DATE_MILLISECONDS),
+            ("opt_utctime_s", ("utctime_s", "opt"), DATE_SECONDS),
+            ("utctime_ms", ("utctime_ms",), DATE_MILLISECONDS),
+            ("utctime_s", ("utctime_s",), DATE_SECONDS),
         ]
     ],
     *[
@@ -901,8 +984,8 @@ CASES = [
             "versions": bananna(*type_),
             "steps": [
                 ("migrate", 1),
-                q(insert("bananna", [("hizat", ("null", "any_null"))])),
-                q(get("one", "bananna", "hizat"), [[None]]),
+                query_step(insert("bananna", [("hizat", ("null", "any_null"))])),
+                query_step(get("one", "bananna", "hizat"), [[None]]),
             ],
         }
         for name, type_ in [
@@ -916,8 +999,11 @@ CASES = [
         "versions": SCHEMAS["base_insert"],
         "steps": [
             ("migrate", 1),
-            q(insert("bannanana", [("hizat", s("a")), ("hizat2", ai(5))])),
-            q(count("one", "bannanana", ("between", f("", "hizat2"), False, ai(1), ai(10))), [[1]]),
+            query_step(insert("bannanana", [("hizat", string("a")), ("hizat2", any_int(5))])),
+            query_step(
+                count("one", "bannanana", ("between", field_reference("", "hizat2"), False, any_int(1), any_int(10))),
+                [[1]],
+            ),
         ],
     },
     {
@@ -925,19 +1011,24 @@ CASES = [
         "versions": SCHEMAS["base_insert"],
         "steps": [
             ("migrate", 1),
-            q(insert("bannanana", [("hizat", s("a")), ("hizat2", ai(5))])),
-            q(
+            query_step(insert("bannanana", [("hizat", string("a")), ("hizat2", any_int(5))])),
+            query_step(
                 select(
                     "one",
                     ("table", "bannanana"),
                     returns=[
-                        nm(
+                        named(
                             "res",
                             (
                                 "case",
                                 None,
-                                [(("bin", "greater_than", f("", "hizat2"), ai(0)), s("positive"))],
-                                s("non-positive"),
+                                [
+                                    (
+                                        ("bin", "greater_than", field_reference("", "hizat2"), any_int(0)),
+                                        string("positive"),
+                                    )
+                                ],
+                                string("non-positive"),
                             ),
                         )
                     ],
@@ -951,13 +1042,13 @@ CASES = [
         "versions": SCHEMAS["str"],
         "steps": [
             ("migrate", 1),
-            q(insert("bananna", [("hizat", s("abc"))])),
-            q(
+            query_step(insert("bananna", [("hizat", string("abc"))])),
+            query_step(
                 select(
                     "one",
                     ("table", "bananna"),
-                    returns=[nm("x", f("", "hizat"))],
-                    where=eq(("collate", f("", "hizat"), "nocase"), s("ABC")),
+                    returns=[named("x", field_reference("", "hizat"))],
+                    where=equals(("collate", field_reference("", "hizat"), "nocase"), string("ABC")),
                 ),
                 [["abc"]],
             ),
@@ -968,20 +1059,22 @@ CASES = [
         "versions": SCHEMAS["query_correlated_subquery"],
         "steps": [
             ("migrate", 1),
-            q(insert("b", [("hizat", s("seeon"))])),
-            q(insert("snap", [("hizat", s("seeon"))])),
-            q(
+            query_step(insert("b", [("hizat", string("seeon"))])),
+            query_step(insert("snap", [("hizat", string("seeon"))])),
+            query_step(
                 delete(
                     "b",
                     where=(
                         "exists",
-                        sel(
-                            ("table", "snap"), returns=[("expr", ai(1))], where=eq(f("b", "hizat"), f("snap", "hizat"))
+                        inner_select(
+                            ("table", "snap"),
+                            returns=[("expr", any_int(1))],
+                            where=equals(field_reference("b", "hizat"), field_reference("snap", "hizat")),
                         ),
                     ),
                 )
             ),
-            q(get("maybe_one", "b", "hizat"), []),
+            query_step(get("maybe_one", "b", "hizat"), []),
         ],
     },
     {
@@ -989,23 +1082,30 @@ CASES = [
         "versions": SCHEMAS["str"],
         "steps": [
             ("migrate", 1),
-            q(insert("bananna", [("hizat", s("a"))])),
-            q(
+            query_step(insert("bananna", [("hizat", string("a"))])),
+            query_step(
                 select(
                     "one",
                     ("empty",),
                     returns=[
-                        nm(
+                        named(
                             "x",
                             (
                                 "subsel",
-                                sel(
+                                inner_select(
                                     ("table_id", "t"),
-                                    returns=[("expr", f("", "v"))],
+                                    returns=[("expr", field_reference("", "v"))],
                                     **{
                                         "with": (
                                             False,
-                                            [("t", [("v", None)], sel(("empty",), returns=[nm("v", ai(1))]), [])],
+                                            [
+                                                (
+                                                    "t",
+                                                    [("v", None)],
+                                                    inner_select(("empty",), returns=[named("v", any_int(1))]),
+                                                    [],
+                                                )
+                                            ],
                                         )
                                     },
                                 ),
@@ -1022,15 +1122,29 @@ CASES = [
         "versions": SCHEMAS["str_two"],
         "steps": [("migrate", 1)]
         + [
-            q(insert("bananna", [("hizat", p("p1", "str")), ("two", p("p2", "i32"))]), p1=hizat, p2=two)
+            query_step(
+                insert("bananna", [("hizat", parameter("p1", "str")), ("two", parameter("p2", "i32"))]),
+                p1=hizat,
+                p2=two,
+            )
             for hizat, two in [("a", 10), ("b", 20)]
         ]
         + [
-            q(
+            query_step(
                 select(
                     "one",
                     ("table", "bananna"),
-                    returns=[nm("x", ("agg", ("fn", "sum", f("", "two")), eq(f("", "hizat"), s("a")), []))],
+                    returns=[
+                        named(
+                            "x",
+                            (
+                                "agg",
+                                ("fn", "sum", field_reference("", "two")),
+                                equals(field_reference("", "hizat"), string("a")),
+                                [],
+                            ),
+                        )
+                    ],
                 ),
                 [[10]],
             )
@@ -1043,9 +1157,9 @@ CASES = [
         "versions": SCHEMAS["str"],
         "steps": [
             ("migrate", 1),
-            q(insert("bananna", [("hizat", s("hello"))])),
-            q(insert("bananna", [("hizat", s("world"))])),
-            q(count("one", "bananna", ("bin", "glob", f("", "hizat"), s("hel*"))), [[1]]),
+            query_step(insert("bananna", [("hizat", string("hello"))])),
+            query_step(insert("bananna", [("hizat", string("world"))])),
+            query_step(count("one", "bananna", ("bin", "glob", field_reference("", "hizat"), string("hel*"))), [[1]]),
         ],
     },
     {
@@ -1053,15 +1167,15 @@ CASES = [
         "versions": SCHEMAS["str_two"],
         "steps": [
             ("migrate", 1),
-            q(insert("bananna", [("hizat", s("a")), ("two", ai(10))])),
-            q(insert("bananna", [("hizat", s("b")), ("two", ai(20))])),
-            q(
+            query_step(insert("bananna", [("hizat", string("a")), ("two", any_int(10))])),
+            query_step(insert("bananna", [("hizat", string("b")), ("two", any_int(20))])),
+            query_step(
                 select(
                     "many",
                     ("table", "bananna"),
-                    returns=[nm("x", f("", "hizat"))],
-                    group=[f("", "hizat")],
-                    having=("bin", "greater_than", ("fn", "sum", f("", "two")), ai(15)),
+                    returns=[named("x", field_reference("", "hizat"))],
+                    group=[field_reference("", "hizat")],
+                    having=("bin", "greater_than", ("fn", "sum", field_reference("", "two")), any_int(15)),
                 ),
                 [["b"]],
             ),
@@ -1072,14 +1186,14 @@ CASES = [
         "versions": SCHEMAS["query_indexed_by"],
         "steps": [
             ("migrate", 1),
-            q(insert("bananna", [("hizat", s("hello"))])),
-            q(
+            query_step(insert("bananna", [("hizat", string("hello"))])),
+            query_step(
                 select(
                     "one",
                     ("table", "bananna"),
                     hint=("indexed_by", "bananna_hizat"),
-                    returns=[("expr", f("", "hizat"))],
-                    where=eq(f("", "hizat"), s("hello")),
+                    returns=[("expr", field_reference("", "hizat"))],
+                    where=equals(field_reference("", "hizat"), string("hello")),
                 ),
                 [["hello"]],
             ),
@@ -1090,9 +1204,18 @@ CASES = [
         "versions": bananna("str", "opt"),
         "steps": [
             ("migrate", 1),
-            q(insert("bananna", [("hizat", ("null", "any_null"))])),
-            q(count("one", "bananna", ("bin", "is_distinct_from", f("", "hizat"), s("abc"))), [[1]]),
-            q(count("one", "bananna", ("bin", "is_not_distinct_from", f("", "hizat"), ("null", "any_null"))), [[1]]),
+            query_step(insert("bananna", [("hizat", ("null", "any_null"))])),
+            query_step(
+                count("one", "bananna", ("bin", "is_distinct_from", field_reference("", "hizat"), string("abc"))), [[1]]
+            ),
+            query_step(
+                count(
+                    "one",
+                    "bananna",
+                    ("bin", "is_not_distinct_from", field_reference("", "hizat"), ("null", "any_null")),
+                ),
+                [[1]],
+            ),
         ],
     },
     {
@@ -1100,8 +1223,11 @@ CASES = [
         "versions": SCHEMAS["str"],
         "steps": [
             ("migrate", 1),
-            q(insert("bananna", [("hizat", s("a%b"))])),
-            q(count("one", "bananna", ("like", f("", "hizat"), s("a!%b"), s("!"), False)), [[1]]),
+            query_step(insert("bananna", [("hizat", string("a%b"))])),
+            query_step(
+                count("one", "bananna", ("like", field_reference("", "hizat"), string("a!%b"), string("!"), False)),
+                [[1]],
+            ),
         ],
     },
     {
@@ -1109,28 +1235,31 @@ CASES = [
         "versions": SCHEMAS["base_insert"],
         "steps": [
             ("migrate", 1),
-            q(insert("bannanana", [], rows=(["hizat", "hizat2"], TUPLES))),
-            q(
+            query_step(insert("bannanana", [], rows=(["hizat", "hizat2"], TUPLES))),
+            query_step(
                 select(
                     "many",
                     ("table", "bannanana"),
-                    returns=[("expr", f("", "hizat"))],
+                    returns=[("expr", field_reference("", "hizat"))],
                     where=(
                         "bin",
                         "less_than",
-                        ("array", [f("", "hizat"), f("", "hizat2")]),
-                        ("array", [s("b"), ai(3)]),
+                        ("array", [field_reference("", "hizat"), field_reference("", "hizat2")]),
+                        ("array", [string("b"), any_int(3)]),
                     ),
-                    order=[(f("", "hizat"), "asc")],
+                    order=[(field_reference("", "hizat"), "asc")],
                 ),
                 [["a"], ["b"]],
             ),
-            q(
+            query_step(
                 select(
                     "many",
                     ("table", "bannanana"),
-                    returns=[("expr", f("", "hizat"))],
-                    where=eq(("array", [f("", "hizat"), f("", "hizat2")]), ("array", [s("b"), ai(2)])),
+                    returns=[("expr", field_reference("", "hizat"))],
+                    where=equals(
+                        ("array", [field_reference("", "hizat"), field_reference("", "hizat2")]),
+                        ("array", [string("b"), any_int(2)]),
+                    ),
                 ),
                 [["b"]],
             ),
@@ -1141,19 +1270,19 @@ CASES = [
         "versions": SCHEMAS["base_insert"],
         "steps": [
             ("migrate", 1),
-            q(insert("bannanana", [], rows=(["hizat", "hizat2"], TUPLES))),
-            q(
+            query_step(insert("bannanana", [], rows=(["hizat", "hizat2"], TUPLES))),
+            query_step(
                 select(
                     "many",
                     ("table", "bannanana"),
-                    returns=[("expr", f("", "hizat"))],
+                    returns=[("expr", field_reference("", "hizat"))],
                     where=(
                         "bin",
                         "in",
-                        ("array", [f("", "hizat"), f("", "hizat2")]),
-                        ("array", [("array", [s("a"), ai(1)]), ("array", [s("c"), ai(3)])]),
+                        ("array", [field_reference("", "hizat"), field_reference("", "hizat2")]),
+                        ("array", [("array", [string("a"), any_int(1)]), ("array", [string("c"), any_int(3)])]),
                     ),
-                    order=[(f("", "hizat"), "asc")],
+                    order=[(field_reference("", "hizat"), "asc")],
                 ),
                 [["a"], ["c"]],
             ),
@@ -1163,20 +1292,23 @@ CASES = [
         "name": "query_window_frame",
         "versions": SCHEMAS["str_two"],
         "steps": [("migrate", 1)]
-        + [q(insert("bananna", [("hizat", s("key")), ("two", p("p1", "i32"))]), p1=i) for i in [1, 2, 3]]
         + [
-            q(
+            query_step(insert("bananna", [("hizat", string("key")), ("two", parameter("p1", "i32"))]), p1=i)
+            for i in [1, 2, 3]
+        ]
+        + [
+            query_step(
                 select(
                     "many",
                     ("table", "bananna"),
                     returns=[
-                        nm(
+                        named(
                             "x",
                             (
                                 "window",
-                                ("fn", "sum", f("", "two")),
+                                ("fn", "sum", field_reference("", "two")),
                                 [],
-                                [(f("", "two"), "asc")],
+                                [(field_reference("", "two"), "asc")],
                                 ("rows", ("unbounded_preceding",), ("current_row",), None),
                             ),
                         )
@@ -1191,14 +1323,17 @@ CASES = [
         "versions": SCHEMAS["repeated_param"],
         "steps": [("migrate", 1)]
         + [
-            q(
+            query_step(
                 insert(
                     "genrerank",
-                    [(c, p("repdate" if c == "date" else c, GENRE_TYPES.get(c, "i32"))) for c in GENRE],
+                    [
+                        (column, parameter("repdate" if column == "date" else column, GENRE_TYPES.get(column, "i32")))
+                        for column in GENRE
+                    ],
                     conflict=(
                         "do_update",
                         ["genre", "secondary", "sort", "track"],
-                        [("date", p("repdate", "i32")), ("rank", p("rank", "i32"))],
+                        [("date", parameter("repdate", "i32")), ("rank", parameter("rank", "i32"))],
                     ),
                 ),
                 repdate=date,
@@ -1210,7 +1345,10 @@ CASES = [
             )
             for date, rank in [(20260501, 10), (20260502, 5)]
         ]
-        + [q(get("one", "genrerank", "date"), [[20260502]]), q(get("one", "genrerank", "rank"), [[5]])],
+        + [
+            query_step(get("one", "genrerank", "date"), [[20260502]]),
+            query_step(get("one", "genrerank", "rank"), [[5]]),
+        ],
     },
     {
         "name": "returning_wildcard",
@@ -1218,12 +1356,12 @@ CASES = [
         "steps": [
             ("migrate", 1),
             # `returning *`: the macro expands it to the table's fields, by id.
-            q(
+            query_step(
                 insert(
                     "bannanana",
-                    [("hizat", s("hi"))],
+                    [("hizat", string("hi"))],
                     "one",
-                    returns=[rf("bannanana", "hizat"), rf("bannanana", "hizat2")],
+                    returns=[returned_field("bannanana", "hizat"), returned_field("bannanana", "hizat2")],
                 ),
                 [["hi", None]],
             ),
@@ -1237,11 +1375,11 @@ CASES = [
         "steps": [("migrate", 1)]
         + pairs((1, 7), (1, 99))
         + [
-            q(
+            query_step(
                 select(
                     "many",
                     ("table_id", "hibbo"),
-                    returns=[rf("hibbo", "zathi")],
+                    returns=[returned_field("hibbo", "zathi")],
                     **{
                         "with": (
                             False,
@@ -1249,7 +1387,9 @@ CASES = [
                                 (
                                     "hibbo",
                                     [("zathi", None)],
-                                    sel(("table", "bannanana"), returns=[rf("bannanana", "hizat2")]),
+                                    inner_select(
+                                        ("table", "bannanana"), returns=[returned_field("bannanana", "hizat2")]
+                                    ),
                                     [],
                                 )
                             ],
@@ -1266,12 +1406,12 @@ CASES = [
         "steps": [("migrate", 1)]
         + pairs((1, 7), (1, 99), (2, 3), (2, 10))
         + [
-            q(
+            query_step(
                 select(
                     "many",
                     ("table", "bannanana"),
-                    returns=[nm("hizat2", ("fn", "sum", f("bannanana", "hizat2")))],
-                    group=[f("bannanana", "hizat")],
+                    returns=[named("hizat2", ("fn", "sum", field_reference("bannanana", "hizat2")))],
+                    group=[field_reference("bannanana", "hizat")],
                 ),
                 [[106], [13]],
             )
@@ -1288,12 +1428,14 @@ CASES = [
         "steps": [("migrate", 1)]
         + pairs((1, 7), (2, 3))
         + [
-            q(
+            query_step(
                 select(
                     "many",
                     ("table", "bannanana"),
-                    returns=[rf("bannanana", "hizat")],
-                    junctions=[("union", sel(("table", "bannanana"), returns=[rf("bannanana", "hizat2")]))],
+                    returns=[returned_field("bannanana", "hizat")],
+                    junctions=[
+                        ("union", inner_select(("table", "bannanana"), returns=[returned_field("bannanana", "hizat2")]))
+                    ],
                 ),
                 [[1], [2], [3], [7]],
             )
@@ -1303,22 +1445,22 @@ CASES = [
         "name": "select_limit",
         "versions": SCHEMAS["bannanana_str"],
         "steps": [("migrate", 1)]
-        + [q(insert("bannanana", [("hizat", p("p1", "str"))]), p1="soy")] * 3
-        + [q(get("many", "bannanana", "hizat", limit=ai(2)), 2)],
+        + [query_step(insert("bannanana", [("hizat", parameter("p1", "str"))]), p1="soy")] * 3
+        + [query_step(get("many", "bannanana", "hizat", limit=any_int(2)), 2)],
     },
     {
         "name": "select_nested_join",
         "versions": SCHEMAS["select_nested_join"],
         "steps": [
             ("migrate", 1),
-            q(insert("nj_a", [("id", s("a1")), ("val", ai(10))])),
-            q(insert("nj_b", [("id", s("b1")), ("a_id", s("a1"))])),
-            q(insert("nj_c", [("b_id", s("b1")), ("label", s("hello"))])),
-            q(
+            query_step(insert("nj_a", [("id", string("a1")), ("val", any_int(10))])),
+            query_step(insert("nj_b", [("id", string("b1")), ("a_id", string("a1"))])),
+            query_step(insert("nj_c", [("b_id", string("b1")), ("label", string("hello"))])),
+            query_step(
                 select(
                     "one",
                     ("table", "nj_a"),
-                    returns=[rf("nj_a", "val"), rf("nj_c", "label")],
+                    returns=[returned_field("nj_a", "val"), returned_field("nj_c", "label")],
                     joins=[
                         (
                             "left",
@@ -1326,10 +1468,17 @@ CASES = [
                                 "nested",
                                 ("table", "nj_b"),
                                 None,
-                                [("inner", ("table", "nj_c"), None, eq(f("nj_b", "id"), f("nj_c", "b_id")))],
+                                [
+                                    (
+                                        "inner",
+                                        ("table", "nj_c"),
+                                        None,
+                                        equals(field_reference("nj_b", "id"), field_reference("nj_c", "b_id")),
+                                    )
+                                ],
                             ),
                             None,
-                            eq(f("nj_a", "id"), f("nj_b", "a_id")),
+                            equals(field_reference("nj_a", "id"), field_reference("nj_b", "a_id")),
                         )
                     ],
                 ),
@@ -1341,29 +1490,34 @@ CASES = [
         "name": "select_offset",
         "versions": SCHEMAS["bannanana_i32"],
         "steps": [("migrate", 1)]
-        + [q(insert("bannanana", [("hizat", p("p1", "i32"))]), p1=v) for v in range(5)]
+        + [query_step(insert("bannanana", [("hizat", parameter("p1", "i32"))]), p1=value) for value in range(5)]
         + [
-            q(
+            query_step(
                 get(
                     "many",
                     "bannanana",
                     "hizat",
-                    order=[(f("bannanana", "hizat"), "asc")],
-                    limit=ai(2),
-                    offset=p("p1", "i64"),
+                    order=[(field_reference("bannanana", "hizat"), "asc")],
+                    limit=any_int(2),
+                    offset=parameter("p1", "i64"),
                 ),
                 want,
-                p1=off,
+                p1=offset,
             )
-            for off, want in [(2, [[2], [3]]), (4, [[4]])]
+            for offset, want in [(2, [[2], [3]]), (4, [[4]])]
         ],
     },
     {
         "name": "select_order",
         "versions": SCHEMAS["bannanana_i32"],
         "steps": [("migrate", 1)]
-        + [q(insert("bannanana", [("hizat", p("p1", "i32"))]), p1=v) for v in [0, 12, 9]]
-        + [q(get("many", "bannanana", "hizat", order=[(f("bannanana", "hizat"), "asc")]), [[0], [9], [12]])],
+        + [query_step(insert("bannanana", [("hizat", parameter("p1", "i32"))]), p1=value) for value in [0, 12, 9]]
+        + [
+            query_step(
+                get("many", "bannanana", "hizat", order=[(field_reference("bannanana", "hizat"), "asc")]),
+                [[0], [9], [12]],
+            )
+        ],
     },
     {
         "name": "select_window",
@@ -1371,14 +1525,20 @@ CASES = [
         "steps": [("migrate", 1)]
         + pairs((1, 7), (1, 99), (2, 3), (2, 10))
         + [
-            q(
+            query_step(
                 select(
                     "many",
                     ("table", "bannanana"),
                     returns=[
-                        nm(
+                        named(
                             "hizat2",
-                            ("window", ("fn", "sum", f("bannanana", "hizat2")), [f("bannanana", "hizat")], [], None),
+                            (
+                                "window",
+                                ("fn", "sum", field_reference("bannanana", "hizat2")),
+                                [field_reference("bannanana", "hizat")],
+                                [],
+                                None,
+                            ),
                         )
                     ],
                 ),
@@ -1391,10 +1551,10 @@ CASES = [
         "versions": bananna("str"),
         "steps": [
             ("migrate", 1),
-            q(insert("bananna", [("hizat", s("yog"))])),
-            q(get("one", "bananna", "hizat"), [["yog"]]),
-            q(update("bananna", [("hizat", s("tep"))])),
-            q(get("one", "bananna", "hizat"), [["tep"]]),
+            query_step(insert("bananna", [("hizat", string("yog"))])),
+            query_step(get("one", "bananna", "hizat"), [["yog"]]),
+            query_step(update("bananna", [("hizat", string("tep"))])),
+            query_step(get("one", "bananna", "hizat"), [["tep"]]),
         ],
     },
     {
@@ -1402,8 +1562,10 @@ CASES = [
         "versions": SCHEMAS["delete"],
         "steps": [
             ("migrate", 1),
-            q(insert("b", [("hizat", s("yog"))])),
-            q(update("b", [("hizat", s("tep"))], "maybe_one", returns=[rf("b", "hizat")]), [["tep"]]),
+            query_step(insert("b", [("hizat", string("yog"))])),
+            query_step(
+                update("b", [("hizat", string("tep"))], "maybe_one", returns=[returned_field("b", "hizat")]), [["tep"]]
+            ),
         ],
     },
     {
@@ -1411,19 +1573,23 @@ CASES = [
         "versions": one(*table("ban", ("hizat", ("str",)))),
         "steps": [
             ("migrate", 1),
-            q(insert("ban", [("hizat", s("yog"))])),
-            q(get("one", "ban", "hizat"), [["yog"]]),
+            query_step(insert("ban", [("hizat", string("yog"))])),
+            query_step(get("one", "ban", "hizat"), [["yog"]]),
         ]
         + [
             step
             for where, want in [("yog2", "yog"), ("yog", "tep")]
             for step in [
-                q(
-                    update("ban", [("hizat", p("p1", "str"))], where=eq(f("ban", "hizat"), p("p2", "str"))),
+                query_step(
+                    update(
+                        "ban",
+                        [("hizat", parameter("p1", "str"))],
+                        where=equals(field_reference("ban", "hizat"), parameter("p2", "str")),
+                    ),
                     p1="tep",
                     p2=where,
                 ),
-                q(get("one", "ban", "hizat"), [[want]]),
+                query_step(get("one", "ban", "hizat"), [[want]]),
             ]
         ],
     },
@@ -1434,115 +1600,146 @@ CASES = [
         "versions": SCHEMAS["fixes"],
         "steps": [
             ("migrate", 1),
-            q(
+            query_step(
                 insert(
                     "t",
                     [],
                     rows=(
                         ["name", "n", "f"],
                         [
-                            [s("a"), ai(1), ("anyfloat", 1.5)],
-                            [s("b"), ai(2), ("anyfloat", 2.5)],
-                            [s("c"), ai(2), ("anyfloat", 3.5)],
+                            [string("a"), any_int(1), ("anyfloat", 1.5)],
+                            [string("b"), any_int(2), ("anyfloat", 2.5)],
+                            [string("c"), any_int(2), ("anyfloat", 3.5)],
                         ],
                     ),
                 )
             ),
-            q(
-                t_names(
+            query_step(
+                table_t_names(
                     "many",
                     where=(
                         "bin",
                         "and",
-                        ("bin", "greater_than_equal_to", f("t", "n"), p("p2", "i32")),
-                        ("bin", "less_than_equal_to", f("t", "n"), p("p1", "i32")),
+                        ("bin", "greater_than_equal_to", field_reference("t", "n"), parameter("p2", "i32")),
+                        ("bin", "less_than_equal_to", field_reference("t", "n"), parameter("p1", "i32")),
                     ),
-                    order=[(f("t", "name"), "asc")],
+                    order=[(field_reference("t", "name"), "asc")],
                 ),
                 [["a"]],
                 p1=1,
                 p2=0,
             ),
-            q(
-                t_names(
+            query_step(
+                table_t_names(
                     "many",
                     where=(
                         "bin",
                         "and",
-                        eq(f("t", "n"), p("p2", "i32")),
-                        ("bin", "not_equals", f("t", "name"), p("p1", "str")),
+                        equals(field_reference("t", "n"), parameter("p2", "i32")),
+                        ("bin", "not_equals", field_reference("t", "name"), parameter("p1", "str")),
                     ),
-                    order=[(f("t", "name"), "asc")],
+                    order=[(field_reference("t", "name"), "asc")],
                 ),
                 [["c"]],
                 p1="b",
                 p2=2,
             ),
-            q(
+            query_step(
                 insert(
                     "t",
-                    [("name", s("a")), ("n", ai(9)), ("f", ("anyfloat", 9.5))],
+                    [("name", string("a")), ("n", any_int(9)), ("f", ("anyfloat", 9.5))],
                     conflict=("do_nothing_on", ["name"]),
                 )
             ),
-            q(select("one", ("table", "t"), returns=[nm("c", ("fn", "count", f("t", "rowid")))]), [[3]]),
-            q(insert("u", [("uname", p("p1", "str")), ("t_id", p("p2", "i64", "opt"))]), p1="x", p2=1),
-            q(select("one", ("table", "t"), returns=[nm("c", ("fn", "count_distinct", f("t", "n")))]), [[2]]),
-            q(
+            query_step(
+                select("one", ("table", "t"), returns=[named("c", ("fn", "count", field_reference("t", "rowid")))]),
+                [[3]],
+            ),
+            query_step(
+                insert("u", [("uname", parameter("p1", "str")), ("t_id", parameter("p2", "i64", "opt"))]), p1="x", p2=1
+            ),
+            query_step(
+                select(
+                    "one", ("table", "t"), returns=[named("c", ("fn", "count_distinct", field_reference("t", "n")))]
+                ),
+                [[2]],
+            ),
+            query_step(
                 select(
                     "one",
                     ("empty",),
-                    returns=[nm("x", ("subsel", sel(("table", "t"), returns=T_NAME, where=eq(f("t", "n"), ai(99)))))],
+                    returns=[
+                        named(
+                            "x",
+                            (
+                                "subsel",
+                                inner_select(
+                                    ("table", "t"),
+                                    returns=TABLE_T_NAME,
+                                    where=equals(field_reference("t", "n"), any_int(99)),
+                                ),
+                            ),
+                        )
+                    ],
                 ),
                 [[None]],
             ),
-            q(
+            query_step(
                 select(
                     "many",
                     ("table", "t"),
-                    returns=[nm("h", f("t", "name"))],
-                    junctions=[("union", sel(("table", "u"), returns=[nm("h", f("u", "uname"))]))],
-                    order=[(f("", "h"), "desc")],
-                    limit=ai(2),
+                    returns=[named("h", field_reference("t", "name"))],
+                    junctions=[
+                        ("union", inner_select(("table", "u"), returns=[named("h", field_reference("u", "uname"))]))
+                    ],
+                    order=[(field_reference("", "h"), "desc")],
+                    limit=any_int(2),
                 ),
                 [["x"], ["c"]],
             ),
             # `select *` of the join: the fields of each table, by id.
-            q(
+            query_step(
                 select(
                     "many",
                     ("table", "t"),
-                    returns=[rf("t", c) for c in ["f", "n", "name", "rowid", "x"]]
-                    + [rf("u", c) for c in ["t_id", "uname"]],
-                    joins=[("inner", ("table", "u"), None, eq(f("u", "t_id"), f("t", "rowid")))],
+                    returns=[returned_field("t", column) for column in ["f", "n", "name", "rowid", "x"]]
+                    + [returned_field("u", column) for column in ["t_id", "uname"]],
+                    joins=[
+                        (
+                            "inner",
+                            ("table", "u"),
+                            None,
+                            equals(field_reference("u", "t_id"), field_reference("t", "rowid")),
+                        )
+                    ],
                 ),
                 [[1.5, 1, "a", 1, None, 1, "x"]],
             ),
             # `in ($1)` with an array parameter
-            q(
-                t_names(
+            query_step(
+                table_t_names(
                     "many",
-                    where=("bin", "in", f("t", "n"), ("array", [p("p1", "i32", "arr")])),
-                    order=[(f("t", "name"), "asc")],
+                    where=("bin", "in", field_reference("t", "n"), ("array", [parameter("p1", "i32", "arr")])),
+                    order=[(field_reference("t", "name"), "asc")],
                 ),
                 [["b"], ["c"]],
                 p1=("array", [2, 3]),
             ),
-            q(
-                t_names(
+            query_step(
+                table_t_names(
                     "many",
-                    where=("bin", "in", f("t", "name"), ("array", [p("p1", "str", "arr")])),
-                    order=[(f("t", "name"), "asc")],
+                    where=("bin", "in", field_reference("t", "name"), ("array", [parameter("p1", "str", "arr")])),
+                    order=[(field_reference("t", "name"), "asc")],
                 ),
                 [["a"], ["c"]],
                 p1=("array", ["a", "c"]),
             ),
-            q(
+            query_step(
                 select(
                     "many",
                     ("table", "t"),
                     alias="a",
-                    returns=[nm("an", f("a", "name"))],
+                    returns=[named("an", field_reference("a", "name"))],
                     joins=[
                         (
                             "inner",
@@ -1551,29 +1748,29 @@ CASES = [
                             (
                                 "bin",
                                 "and",
-                                eq(f("a", "n"), f("b", "n")),
-                                ("bin", "not_equals", f("a", "rowid"), f("b", "rowid")),
+                                equals(field_reference("a", "n"), field_reference("b", "n")),
+                                ("bin", "not_equals", field_reference("a", "rowid"), field_reference("b", "rowid")),
                             ),
                         )
                     ],
                 ),
                 2,
             ),
-            q(
+            query_step(
                 select(
                     "many",
-                    ("subsel", sel(("table", "t"), returns=T_NAME)),
+                    ("subsel", inner_select(("table", "t"), returns=TABLE_T_NAME)),
                     alias="s",
-                    returns=[nm("nm", f("s", "name"))],
-                    order=[(f("", "nm"), "asc")],
+                    returns=[named("nm", field_reference("s", "name"))],
+                    order=[(field_reference("", "nm"), "asc")],
                 ),
                 3,
             ),
-            q(
+            query_step(
                 select(
                     "many",
                     ("table_id", "c"),
-                    returns=[("expr", f("c", "n"))],
+                    returns=[("expr", field_reference("c", "n"))],
                     **{
                         "with": (
                             True,
@@ -1581,16 +1778,18 @@ CASES = [
                                 (
                                     "c",
                                     [("n", None)],
-                                    sel(
+                                    inner_select(
                                         ("empty",),
-                                        returns=[("expr", ai(1))],
+                                        returns=[("expr", any_int(1))],
                                         junctions=[
                                             (
                                                 "union_all",
-                                                sel(
+                                                inner_select(
                                                     ("table_id", "c"),
-                                                    returns=[("expr", ("bin", "plus", f("c", "n"), ai(1)))],
-                                                    where=("bin", "less_than", f("c", "n"), ai(3)),
+                                                    returns=[
+                                                        ("expr", ("bin", "plus", field_reference("c", "n"), any_int(1)))
+                                                    ],
+                                                    where=("bin", "less_than", field_reference("c", "n"), any_int(3)),
                                                 ),
                                             )
                                         ],
@@ -1603,69 +1802,93 @@ CASES = [
                 ),
                 [[1], [2], [3]],
             ),
-            q(
+            query_step(
                 select(
                     "many",
                     ("table_id", "c"),
-                    returns=[("expr", f("c", "name"))],
-                    order=[(f("c", "name"), "asc")],
-                    **{"with": (False, [("c", [("name", None)], sel(("table", "t"), returns=T_NAME), [])])},
+                    returns=[("expr", field_reference("c", "name"))],
+                    order=[(field_reference("c", "name"), "asc")],
+                    **{
+                        "with": (
+                            False,
+                            [("c", [("name", None)], inner_select(("table", "t"), returns=TABLE_T_NAME), [])],
+                        )
+                    },
                 ),
                 3,
             ),
-            q(
+            query_step(
                 select(
                     "many",
                     ("table", "t"),
                     returns=[
-                        nm("v", ("fn", "coalesce", [f("t", "x"), ai(0)])),
-                        nm("s", ("cast", f("t", "n"), ("str",))),
-                        nm("up", ("fn", "str_to_str", "upper", f("t", "name"))),
-                        nm("l", ("fn", "length", f("t", "name"))),
-                        nm("a", ("fn", "abs", ("bin", "multiply", f("t", "f"), ai(2)))),
+                        named("v", ("fn", "coalesce", [field_reference("t", "x"), any_int(0)])),
+                        named("s", ("cast", field_reference("t", "n"), ("str",))),
+                        named("up", ("fn", "str_to_str", "upper", field_reference("t", "name"))),
+                        named("l", ("fn", "length", field_reference("t", "name"))),
+                        named("a", ("fn", "abs", ("bin", "multiply", field_reference("t", "f"), any_int(2)))),
                     ],
                     where=(
                         "bin",
                         "and",
-                        ("bin", "greater_than", f("t", "f"), ("anyfloat", 1.5)),
-                        ("bin", "less_than", f("t", "f"), ai(10)),
+                        ("bin", "greater_than", field_reference("t", "f"), ("anyfloat", 1.5)),
+                        ("bin", "less_than", field_reference("t", "f"), any_int(10)),
                     ),
-                    order=[(f("t", "name"), "asc")],
+                    order=[(field_reference("t", "name"), "asc")],
                 ),
                 [[0, "2", "B", 1, 5.0], [0, "2", "C", 1, 7.0]],
             ),
-            q(
-                t_names(
-                    "many", order=[(("fn", "nullif", f("t", "n"), ai(2)), "asc_nulls_last"), (f("t", "name"), "asc")]
+            query_step(
+                table_t_names(
+                    "many",
+                    order=[
+                        (("fn", "nullif", field_reference("t", "n"), any_int(2)), "asc_nulls_last"),
+                        (field_reference("t", "name"), "asc"),
+                    ],
                 ),
                 [["a"], ["b"], ["c"]],
             ),
-            q(
-                t_names(
-                    "many", order=[(("fn", "nullif", f("t", "n"), ai(2)), "desc_nulls_first"), (f("t", "name"), "asc")]
+            query_step(
+                table_t_names(
+                    "many",
+                    order=[
+                        (("fn", "nullif", field_reference("t", "n"), any_int(2)), "desc_nulls_first"),
+                        (field_reference("t", "name"), "asc"),
+                    ],
                 ),
                 [["b"], ["c"], ["a"]],
             ),
-            q(
+            query_step(
                 select(
                     "one",
                     ("table", "t"),
                     returns=[
-                        nm(
+                        named(
                             "g",
                             (
                                 "agg",
-                                ("fn", "fixed", "group_concat", [f("t", "name"), s(",")], "str", "always"),
+                                (
+                                    "fn",
+                                    "fixed",
+                                    "group_concat",
+                                    [field_reference("t", "name"), string(",")],
+                                    "str",
+                                    "always",
+                                ),
                                 None,
-                                [(f("t", "name"), "desc")],
+                                [(field_reference("t", "name"), "desc")],
                             ),
                         )
                     ],
                 ),
                 [["c,b,a"]],
             ),
-            q(
-                t_names("many", where=("bin", "glob", f("t", "name"), s("[ab]")), order=[(f("t", "name"), "asc")]),
+            query_step(
+                table_t_names(
+                    "many",
+                    where=("bin", "glob", field_reference("t", "name"), string("[ab]")),
+                    order=[(field_reference("t", "name"), "asc")],
+                ),
                 [["a"], ["b"]],
             ),
         ],
@@ -1675,9 +1898,9 @@ CASES = [
 
 def file_of(name):
     """The module file of the case `name`."""
-    return "good-ormning-sqlite-db-" + name.replace("_", "-") + ".atz"
+    return "good_ormning_sqlite_db_" + name + ".atz"
 
 
 def registry_entries():
     """The registry entries of the cases' modules (registry.py)."""
-    return [(file_of(c["name"]), "sqlite_db_test", (c["name"],)) for c in CASES]
+    return [(file_of(case["name"]), "sqlite_db_test", (case["name"],)) for case in CASES]

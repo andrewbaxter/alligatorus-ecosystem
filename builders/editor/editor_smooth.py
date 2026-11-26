@@ -1,34 +1,35 @@
-"""editor-smooth.atz: smoothing recorded strokes into splines (llvm target; dependencies over vector-spline.atz,
+"""editor_smooth.atz: smoothing recorded strokes into splines (llvm target; dependencies over vector_spline.atz,
 typed with the ecosystem's libraries).
 
-Each recorded stroke (editor-record.atz) is fitted (editor-fit.atz `fit_spline`) with a smoothing amount (mm): the
+Each recorded stroke (editor_record.atz) is fitted (editor_fit.atz `fit_spline`) with a smoothing amount (mm): the
 stroke's own when it has one, else the layer's. The amounts are entries `{"a": amount}` of two sections of the
 document the layer registers: the layer's own amount is the one entry (id 0) of `layer_key`'s, a stroke's own is
 entry `id` of `key`'s (1 mm when neither). A stroke's fit changes
-only with its amount (a recording never changes), so `sm_amount` is what a later layer's edits of the fit are based
+only with its amount (a recording never changes), so `smooth_amount` is what a later layer's edits of the fit are based
 on.
 
-The layer is two owned records. Its state (`sm_t`: component.shared_record, a record in a cell shared by reference
-count; `sm_sref` a borrow of an owner, which the exported `sm_*` take, each holding the state's guard for the call;
-another module reads a fit through `sm.fits` under the state's reader, `sm_rguard`, as `sm_ref`, `fit_ref`) holds
-its fits, its controls' input elements and the selection; the editor's callable is shared apart from it, called by a
-control's closure with the state released. The component (`smc_t`, what `sm_new(st,
-key, layer_key, map, parent, changed)` makes and yields; `changed`, the editor's callable, owned, is called with the
-event
+The layer is two owned records. Its state (`smooth_type`: component.shared_record, a record in a cell shared by
+reference count; `smooth_shared_ref` a borrow of an owner, which the exported `smooth_*` take, each holding the state's
+guard for the call; another module reads a fit through `smooth.fits` under the state's reader, `smooth_read_guard`, as
+`smooth_ref`, `fit_ref`) holds its fits, its controls' input elements and the selection; the editor's callable is shared
+apart from it, called by a control's closure with the state released. The component (`smooth_component_type`, what
+`smooth_new(store, key, layer_key, map, parent, changed)` makes and yields; `changed`, the editor's callable, owned, is
+called with the event
 after a control changed the document) holds the controls' listeners and button and one owner of the state: every
 control's closure owns another, so the state lives while any does and none holds a bare pointer; dropping the
-component removes the listeners first, then drops the state's last owner. `map` is a vec (`ssels_t`, owned: the layer
-takes it) of
-selectors (`ssel_t`: `speed`, or a recorded stroke's field by its editor-record.atz `pchan` name) for the fit's
-channels, and the controls go into `parent`: the layer's amount, the selected stroke's amount and a button giving
-the selected stroke the layer's amount again, each handled by a closure sharing the state, which writes the document
-and then calls `changed`. `sm_select(sm, id)` is the stroke those controls are for (0: none).
+component removes the listeners first, then drops the state's last owner. `map` is a vec (`channel_selectors_type`,
+owned: the layer takes it) of
+selectors (`channel_selector_type`: `speed`, or a recorded stroke's field by its editor_record.atz `point_channel` name)
+for the fit's channels, and the controls go into `parent`: the layer's amount, the selected stroke's amount and a button
+giving the selected stroke the layer's amount again, each handled by a closure sharing the state, which writes the
+document and then calls `changed`. `smooth_select(smooth, id)` is the stroke those controls are for (0: none).
 
-`sm_sync(sm, rec)` refits the strokes whose amount changed and follows the recorder's strokes. Fits by stroke id, in
-id order (counts and positions `usize`s): `sm_has(sm, id)`, `sm_count(sm)`, `sm_nch(sm)` (the fits' channel count),
-`sm_id(sm, i)`, `sm_fit(sm, i)` (the fit record, raw: `sp` its spline and `segs` its prepared segments, valid until the
-next sync), `sm_stamp(sm, i)` (changes when the fit does), `sm_amount(sm, id)`. `sm_draw(sm, cv, alpha)` draws the fits.
-`sm_stale(sm, rec)` removes the own amounts of strokes that are gone."""
+`smooth_sync(smooth, recorder)` refits the strokes whose amount changed and follows the recorder's strokes. Fits by
+stroke id, in id order (counts and positions `usize`s): `smooth_has(smooth, id)`, `smooth_count(smooth)`,
+`smooth_channel_count(smooth)` (the fits' channel count), `smooth_id(smooth, i)`, `smooth_fit(smooth, i)` (the fit
+record, raw: `spline` its spline and `segments` its prepared segments, valid until the next sync), `smooth_stamp(smooth,
+i)` (changes when the fit does), `smooth_amount(smooth, id)`. `smooth_draw(smooth, canvas, alpha)` draws the fits.
+`smooth_stale(smooth, recorder)` removes the own amounts of strokes that are gone."""
 
 from ..collections import closure as closure_lib
 from .component import (
@@ -38,18 +39,18 @@ from .component import (
     imports,
     record,
     trap,
-    use,
+    import_names,
     vec,
     with_entry,
 )
-from ..eco_mb import p
+from ..source_builder import entry
 from .editor_json import expect, read_object, written
-from .vector_spline import draw_segs
+from .vector_spline import draw_segments
 from . import (
     component,
     editor_canvas,
     editor_json,
-    editor_mem,
+    editor_memory,
     editor_record,
     editor_state,
     editor_types,
@@ -61,161 +62,168 @@ from ..numeric import math_llvm
 from ..llvm.kit import library
 
 # The selectors of a fit's channels: the speed, or a recorded field.
-SELECTORS = ["speed"] + [editor_record.PCHAN[c] for c in editor_record.CHANNELS]
+SELECTORS = ["speed"] + [editor_record.CHANNEL_VARIANTS[channel] for channel in editor_record.CHANNELS]
 
-FILE = "editor-smooth.atz"
+FILE = "editor_smooth.atz"
 DEFAULT_AMOUNT = 1.0
 
 TEXTS = {
-    "t_amount": "Smoothing (mm)",
-    "t_own": "This stroke (mm)",
-    "t_shared": "Use the layer's smoothing",
-    "k_a": "a",
+    "text_amount": "Smoothing (mm)",
+    "text_own": "This stroke (mm)",
+    "text_shared": "Use the layer's smoothing",
+    "key_amount": "a",
 }
 UI_TYPES = [
     "node_raw",
     "node_ref",
     "event_raw",
-    "input_t",
+    "input_type",
     "input_ref",
-    "ev_cb_t",
-    "listener_t",
-    "button_t",
+    "event_callable_type",
+    "listener_type",
+    "button_type",
 ]
 # The state: the store share and section, the channel map, the fits, the controls' input elements (the layer's
 # amount, the selected stroke's), the selection and the fitting scratch.
 STATE_FIELDS = [
-    ("st", "st_t"),
-    ("sec", "sec_t"),
-    ("lsec", "sec_t"),
-    ("map", "ssels_t"),
-    ("fits", "fits_t"),
-    ("selected", "opt_i32_t"),
-    ("amount_in", "input_t"),
-    ("own_in", "input_t"),
-    ("stamp", "t_i32"),
-    ("track", "track_t"),
-    ("speeds", "f64s_t"),
+    ("store", "store_type"),
+    ("section", "section_type"),
+    ("layer_section", "section_type"),
+    ("map", "channel_selectors_type"),
+    ("fits", "fits_type"),
+    ("selected", "option_i32_type"),
+    ("amount_input", "input_type"),
+    ("own_input", "input_type"),
+    ("stamp", "type_i32"),
+    ("track", "track_type"),
+    ("speeds", "f64s_type"),
 ]
 # The component: the controls (dropped first, in order: the two amount inputs' listeners and the button giving the
 # shared amount back), the state's owner and the editor's callable (shared apart from the state: a control's closure
 # calls it with the state released, since the editor then reads the layer again).
 COMPONENT_FIELDS = [
-    ("amount_l", "listener_t"),
-    ("own_l", "listener_t"),
-    ("shared_b", "button_t"),
-    ("state", "sm_t"),
-    ("chg", "chg_t"),
+    ("amount_listener", "listener_type"),
+    ("own_listener", "listener_type"),
+    ("shared_button", "button_type"),
+    ("state", "smooth_type"),
+    ("change", "change_type"),
 ]
 
 TYPE_EXPORTS = [
-    "sm_t",
-    "sm_sref",
-    "sm_clone",
-    "sm_ref",
-    "sm_rguard",
-    "smc_t",
+    "smooth_type",
+    "smooth_shared_ref",
+    "smooth_clone",
+    "smooth_ref",
+    "smooth_read_guard",
+    "smooth_component_type",
     "fit_ref",
-    "ssel_t",
-    "ssels_t",
-    "ssels_new",
-] + ["ssel_" + s for s in SELECTORS]
+    "channel_selector_type",
+    "channel_selectors_type",
+    "channel_selectors_new",
+] + ["channel_selector_" + selector for selector in SELECTORS]
 EXPORTS = [
-    "sm_new",
-    "sm_select",
-    "sm_sync",
-    "sm_has",
-    "sm_count",
-    "sm_nch",
-    "sm_id",
-    "sm_stamp",
-    "sm_amount",
-    "sm_draw",
-    "sm_stale",
+    "smooth_new",
+    "smooth_select",
+    "smooth_sync",
+    "smooth_has",
+    "smooth_count",
+    "smooth_channel_count",
+    "smooth_id",
+    "smooth_stamp",
+    "smooth_amount",
+    "smooth_draw",
+    "smooth_stale",
 ]
 
 
-SPLINE_TYPES = [pre + "_" + f for pre in ["spline", "segs"] for f in ["t", "ref", "mut"]]
-FIT_TYPES = ["track_" + f for f in ["t", "ref", "mut"]] + ["tsample_make"]
+SPLINE_TYPES = [prefix + "_" + part for prefix in ["spline", "segments"] for part in ["type", "ref", "mut"]]
+FIT_TYPES = ["track_" + part for part in ["type", "ref", "mut"]] + ["track_sample_make"]
 
 
-def module(e):
-    k = component.StateKit(e, "sm", [n for n in EXPORTS if n != "sm_new"])
-    x = []
-    k.bind(x)
+def module(builder):
+    kit = component.StateKit(builder, "smooth", [name for name in EXPORTS if name != "smooth_new"])
+    statements = []
+    kit.bind(statements)
     imports(
-        e,
-        x,
+        builder,
+        statements,
         ("record", component.RECORD_FILE),
-        ("vec", "vec-llvm.atz"),
-        ("idmap", "idmap-llvm.atz"),
-        ("option", "option-llvm.atz"),
-        ("enum", "enum-llvm.atz"),
+        ("vec", "vec_llvm.atz"),
+        ("idmap", "idmap_llvm.atz"),
+        ("option", "option_llvm.atz"),
+        ("enum", "enum_llvm.atz"),
         ("types", editor_types.FILE),
         ("state", editor_state.FILE),
         ("ui", editor_ui.FILE),
         ("canvas", editor_canvas.FILE),
-        ("rec", editor_record.FILE),
+        ("recorder", editor_record.FILE),
         ("spline", vector_spline.FILE),
         ("fit", editor_fit.FILE),
         ("json", editor_json.FILE),
         ("math", math_llvm.FILE),
         ("closure", closure_lib.FILE),
     )
-    use(e, x, "types", editor_types.EXPORTS)
-    use(e, x, "ui", UI_TYPES)
-    use(e, x, "canvas", ["cv_sref"])
-    use(
-        e,
-        x,
-        "rec",
-        ["rc_ref", "stroke_ref", "points_ref", "pchan_t"] + ["pchan_" + s for s in SELECTORS[1:]],
+    import_names(builder, statements, "types", editor_types.EXPORTS)
+    import_names(builder, statements, "ui", UI_TYPES)
+    import_names(builder, statements, "canvas", ["canvas_shared_ref"])
+    import_names(
+        builder,
+        statements,
+        "recorder",
+        ["recorder_ref", "stroke_ref", "points_ref", "point_channel_type"]
+        + ["point_channel_" + selector for selector in SELECTORS[1:]],
     )
-    enum(e, x, "ssel", SELECTORS)
-    vec(e, x, "ssels", "ssel_t")
-    use(e, x, "state", ["st_t", "st_sref", "sec_t"])
-    use(e, x, "spline", SPLINE_TYPES)
-    use(e, x, "fit", FIT_TYPES)
+    enum(builder, statements, "channel_selector", SELECTORS)
+    vec(builder, statements, "channel_selectors", "channel_selector_type")
+    import_names(builder, statements, "state", ["store_type", "store_shared_ref", "section_type"])
+    import_names(builder, statements, "spline", SPLINE_TYPES)
+    import_names(builder, statements, "fit", FIT_TYPES)
     record(
-        e,
-        x,
+        builder,
+        statements,
         "fit",
         [
-            ("id", "t_i32"),
-            ("raw_stamp", "opt_i32_t"),
-            ("stamp", "t_i32"),
-            ("amount", "t_f64"),
-            ("sp", "spline_t"),
-            ("segs", "segs_t"),
+            ("id", "type_i32"),
+            ("raw_stamp", "option_i32_type"),
+            ("stamp", "type_i32"),
+            ("amount", "type_f64"),
+            ("spline", "spline_type"),
+            ("segments", "segments_type"),
         ],
     )
-    vec(e, x, "fits", "fit_t", lib="idmap")
-    x.append(e.let("shared", e.import_local("shared", "shared-llvm.atz")))
-    x.append(e.let("cell", e.import_local("cell", "cell-llvm.atz")))
-    x.append(e.let("mem", e.import_local("mem", editor_mem.FILE)))
-    component.shared_record(e, x, "sm", STATE_FIELDS)
-    component.shared_cell(e, x, "chg", "ev_cb_t")
-    record(e, x, "smc", COMPONENT_FIELDS)
-    # the controls as `sm_new` makes them under the state's writer
-    x.append(
-        e.let("smctl_t", e.call(e.fld(e.v("llvm"), "record"), e.rec(*[p(n, e.v(t)) for n, t in COMPONENT_FIELDS[:3]])))
+    vec(builder, statements, "fits", "fit_type", library="idmap")
+    statements.append(builder.let("shared", builder.import_local("shared", "shared_llvm.atz")))
+    statements.append(builder.let("cell", builder.import_local("cell", "cell_llvm.atz")))
+    statements.append(builder.let("memory", builder.import_local("memory", editor_memory.FILE)))
+    component.shared_record(builder, statements, "smooth", STATE_FIELDS)
+    component.shared_cell(builder, statements, "change", "event_callable_type")
+    record(builder, statements, "smooth_component", COMPONENT_FIELDS)
+    # the controls as `smooth_new` makes them under the state's writer
+    statements.append(
+        builder.let(
+            "smooth_controls_type",
+            builder.call(
+                builder.field(builder.use("llvm"), "record"),
+                builder.record(*[entry(name, builder.use(type_name)) for name, type_name in COMPONENT_FIELDS[:3]]),
+            ),
+        )
     )
     for name, text in TEXTS.items():
-        k.text(x, name, text)
-    v = e.v
-    f = k.f64
+        kit.text(statements, name, text)
+    use = builder.use
+    f64 = kit.f64
 
-    def lib(name):
-        return lambda fn, *args: k.lib(name, fn, *args)
+    def library_call(name):
+        return lambda function, *arguments: kit.library_call(name, function, *arguments)
 
-    J, S, U, C, R, SP, F, T, M = (
-        lib(n)
-        for n in [
+    json_call, state_call, ui_call, canvas_call, recorder_call, spline_call, fit_call, types_call, math_call = (
+        library_call(name)
+        for name in [
             "json",
             "state",
             "ui",
             "canvas",
-            "rec",
+            "recorder",
             "spline",
             "fit",
             "types",
@@ -223,246 +231,263 @@ def module(e):
         ]
     )
 
-    def ts(name):
-        return k.sconst(name)
+    def text_string(name):
+        return kit.string_constant(name)
 
-    def sm(name):
-        return e.fld(v("sm"), name)
+    def smooth_field(name):
+        return builder.field(use("smooth"), name)
 
     def with_fit(id_, kind, *body_):
-        """A statement running `body_` with `fa` a borrow (`kind`: ref or mut) of the fit of stroke `id_` (one the
-        order lists is in the map: a missing one traps)."""
-        return with_entry(e, k, sm("fits"), id_, "fa", kind, "fit", *body_)
+        """A statement running `body_` with `current_fit` a borrow (`kind`: ref or mut) of the fit of stroke `id_` (one
+        the order lists is in the map: a missing one traps)."""
+        return with_entry(builder, kit, smooth_field("fits"), id_, "current_fit", kind, "fit", *body_)
 
-    def at(vec_, name, i):
-        """The place of the field `name` of element `i` of the vec `vec_` (a track, a stroke's points)."""
-        return e.fld(k.m(vec_, "at", i), name)
+    def at(elements, name, i):
+        """The place of the field `name` of element `i` of the vec `elements` (a track, a stroke's points)."""
+        return builder.field(kit.call_method(elements, "at", i), name)
 
-    # The amount of entry `id` of the section `sec` (the strokes' or the layer's), none when it has none.
-    k.dep(
-        x,
-        "sm_entry_in",
-        ["sm", "sec", "id"],
-        ["sm_ref", "sec_t", "t_i32"],
-        "opt_f64_t",
-        e.match_of(
-            S("st_get", sm("st"), v("sec"), v("id")),
+    # The amount of entry `id` of the section `section` (the strokes' or the layer's), none when it has none.
+    kit.dependency(
+        statements,
+        "smooth_entry_inner",
+        ["smooth", "section", "id"],
+        ["smooth_ref", "section_type", "type_i32"],
+        "option_f64_type",
+        builder.match_of(
+            state_call("store_get", smooth_field("store"), use("section"), use("id")),
             "text",
             None,
-            p(
+            entry(
                 "some",
-                e.seq(
-                    e.let("p", J("jp_new", v("text"))),
-                    e.let("a", f(0)),
+                builder.sequence(
+                    builder.let("parser", json_call("json_parser_new", use("text"))),
+                    builder.let("amount", f64(0)),
                     *read_object(
-                        k,
-                        e,
-                        J,
-                        v("p"),
+                        kit,
+                        builder,
+                        json_call,
+                        use("parser"),
                         [
                             (
-                                ts("k_a"),
+                                text_string("key_amount"),
                                 [
                                     expect(
-                                        k,
-                                        e,
-                                        v("p"),
+                                        kit,
+                                        builder,
+                                        use("parser"),
                                         "number",
-                                        e.mb.set(v("a"), J("jr_num", v("ev"))),
+                                        builder.module_builder.set(
+                                            use("amount"), json_call("json_read_f64", use("event"))
+                                        ),
                                     )
                                 ],
                             )
                         ],
                     ),
-                    k.ret(k.call("opt_f64_some", v("a"))),
+                    kit.return_(kit.call("option_f64_some", use("amount"))),
                 ),
             ),
-            p("none", k.ret(k.call("opt_f64_none"))),
+            entry("none", kit.return_(kit.call("option_f64_none"))),
         ),
     )
     # The layer's own amount (its section's one entry), the default when it has none.
-    k.dep(
-        x,
-        "sm_layer",
-        ["sm"],
-        ["sm_ref"],
-        "t_f64",
-        e.ret(
-            e.match_of(
-                k.call("sm_entry_in", v("sm"), sm("lsec"), k.i32(0)),
+    kit.dependency(
+        statements,
+        "smooth_layer",
+        ["smooth"],
+        ["smooth_ref"],
+        "type_f64",
+        builder.return_(
+            builder.match_of(
+                kit.call("smooth_entry_inner", use("smooth"), smooth_field("layer_section"), kit.i32(0)),
                 "shared",
                 None,
-                p("some", v("shared")),
-                p("none", f(DEFAULT_AMOUNT)),
+                entry("some", use("shared")),
+                entry("none", f64(DEFAULT_AMOUNT)),
             )
         ),
     )
     # The amount stroke `id` is fitted with: its own, else the layer's.
-    k.dep(
-        x,
-        "sm_amount",
-        ["sm", "id"],
-        ["sm_ref", "t_i32"],
-        "t_f64",
-        e.ret(
-            e.match_of(
-                k.call("sm_entry_in", v("sm"), sm("sec"), v("id")),
+    kit.dependency(
+        statements,
+        "smooth_amount",
+        ["smooth", "id"],
+        ["smooth_ref", "type_i32"],
+        "type_f64",
+        builder.return_(
+            builder.match_of(
+                kit.call("smooth_entry_inner", use("smooth"), smooth_field("section"), use("id")),
                 "own",
                 None,
-                p("some", v("own")),
-                p("none", k.call("sm_layer", v("sm"))),
+                entry("some", use("own")),
+                entry("none", kit.call("smooth_layer", use("smooth"))),
             )
         ),
     )
-    k.dep(
-        x,
-        "sm_put_in",
-        ["sm", "sec", "id", "amount"],
-        ["sm_mut", "sec_t", "t_i32", "t_f64"],
-        "t_void",
-        e.seq(
-            e.let("w", J("jw_new", k.call("bytes_new", e.tup()))),
-            J("jw_object_begin", v("w")),
-            J("jw_key", v("w"), ts("k_a")),
-            J("jw_num", v("w"), v("amount")),
-            J("jw_object_end", v("w")),
-            S("st_put", sm("st"), v("sec"), v("id"), written(e, v("w"))),
+    kit.dependency(
+        statements,
+        "smooth_put_inner",
+        ["smooth", "section", "id", "amount"],
+        ["smooth_mut", "section_type", "type_i32", "type_f64"],
+        "type_void",
+        builder.sequence(
+            builder.let("writer", json_call("json_writer_new", kit.call("bytes_new", builder.tuple()))),
+            json_call("json_writer_object_begin", use("writer")),
+            json_call("json_writer_key", use("writer"), text_string("key_amount")),
+            json_call("json_writer_f64", use("writer"), use("amount")),
+            json_call("json_writer_object_end", use("writer")),
+            state_call("store_put", smooth_field("store"), use("section"), use("id"), written(builder, use("writer"))),
         ),
     )
 
-    def or0(opt):
+    def or_zero(option):
         """A recorded field's value, 0 where the device gave none."""
-        return e.match_of(opt, "__f", None, p("some", v("__f")), p("none", f(0)))
+        return builder.match_of(option, "__value", None, entry("some", use("__value")), entry("none", f64(0)))
 
-    def nch():
+    def channel_count():
         """The channel count: the map's length (the selectors the fits' channels read)."""
-        return k.num(e.fld(sm("map"), "len"), "t_usize")
+        return kit.number(builder.field(smooth_field("map"), "len"), "type_usize")
 
-    def widget_el(name):
-        """A range control's input element (`amount_in`, `own_in`) as a reference."""
-        return e.mb.as_(sm(name), k.lo("input_ref"))
+    def widget_element(name):
+        """A range control's input element (`amount_input`, `own_input`) as a reference."""
+        return builder.module_builder.as_(smooth_field(name), kit.lower_use("input_ref"))
 
     # The controls show the layer's amount and the selected stroke's.
-    k.dep(
-        x,
-        "sm_show",
-        ["sm"],
-        ["sm_ref"],
-        "t_void",
-        e.seq(
-            U("set_value", widget_el("amount_in"), k.call("sm_layer", v("sm"))),
-            e.match_of(
-                sm("selected"),
-                "s",
+    kit.dependency(
+        statements,
+        "smooth_show",
+        ["smooth"],
+        ["smooth_ref"],
+        "type_void",
+        builder.sequence(
+            ui_call("set_value", widget_element("amount_input"), kit.call("smooth_layer", use("smooth"))),
+            builder.match_of(
+                smooth_field("selected"),
+                "stroke_id",
                 None,
-                p(
+                entry(
                     "some",
-                    U(
+                    ui_call(
                         "set_value",
-                        widget_el("own_in"),
-                        k.call("sm_amount", v("sm"), v("s")),
+                        widget_element("own_input"),
+                        kit.call("smooth_amount", use("smooth"), use("stroke_id")),
                     ),
                 ),
-                p(
+                entry(
                     "none",
-                    U("set_value", widget_el("own_in"), k.call("sm_layer", v("sm"))),
+                    ui_call("set_value", widget_element("own_input"), kit.call("smooth_layer", use("smooth"))),
                 ),
             ),
         ),
     )
-    k.dep(
-        x,
-        "sm_select",
-        ["sm", "id"],
-        ["sm_mut", "opt_i32_t"],
-        "t_void",
-        e.seq(k.set(sm("selected"), v("id")), k.call("sm_show", v("sm"))),
+    kit.dependency(
+        statements,
+        "smooth_select",
+        ["smooth", "id"],
+        ["smooth_mut", "option_i32_type"],
+        "type_void",
+        builder.sequence(kit.set(smooth_field("selected"), use("id")), kit.call("smooth_show", use("smooth"))),
     )
     # The controls' handlers: the layer's amount, the selected stroke's own amount, back to the shared amount.
-    k.dep(
-        x,
-        "sm_on_amount",
-        ["sm"],
-        ["sm_mut"],
-        "t_void",
-        # the section is read before the call (as in sm_on_own): a call's arguments coexist, so `sm.lsec` beside
-        # `sm` borrowed mutably is refused
-        e.seq(
-            e.let("ls", sm("lsec")),
-            k.call(
-                "sm_put_in",
-                v("sm"),
-                v("ls"),
-                k.i32(0),
-                U("value", widget_el("amount_in")),
+    kit.dependency(
+        statements,
+        "smooth_on_amount",
+        ["smooth"],
+        ["smooth_mut"],
+        "type_void",
+        # the section is read before the call (as in smooth_on_own): a call's arguments coexist, so
+        # `smooth.layer_section` beside `smooth` borrowed mutably is refused
+        builder.sequence(
+            builder.let("layer_section", smooth_field("layer_section")),
+            kit.call(
+                "smooth_put_inner",
+                use("smooth"),
+                use("layer_section"),
+                kit.i32(0),
+                ui_call("value", widget_element("amount_input")),
             ),
         ),
     )
-    k.dep(
-        x,
-        "sm_on_own",
-        ["sm"],
-        ["sm_mut"],
-        "t_void",
-        e.match_of(
-            sm("selected"),
-            "s",
+    kit.dependency(
+        statements,
+        "smooth_on_own",
+        ["smooth"],
+        ["smooth_mut"],
+        "type_void",
+        builder.match_of(
+            smooth_field("selected"),
+            "stroke_id",
             None,
-            p(
+            entry(
                 "some",
-                e.seq(
-                    e.let("ss", sm("sec")),
-                    k.call(
-                        "sm_put_in",
-                        v("sm"),
-                        v("ss"),
-                        v("s"),
-                        U("value", widget_el("own_in")),
+                builder.sequence(
+                    builder.let("stroke_section", smooth_field("section")),
+                    kit.call(
+                        "smooth_put_inner",
+                        use("smooth"),
+                        use("stroke_section"),
+                        use("stroke_id"),
+                        ui_call("value", widget_element("own_input")),
                     ),
                 ),
             ),
-            p("none", e.seq()),
+            entry("none", builder.sequence()),
         ),
     )
-    k.dep(
-        x,
-        "sm_on_shared",
-        ["sm"],
-        ["sm_mut"],
-        "t_void",
-        e.match_of(
-            sm("selected"),
-            "s",
+    kit.dependency(
+        statements,
+        "smooth_on_shared",
+        ["smooth"],
+        ["smooth_mut"],
+        "type_void",
+        builder.match_of(
+            smooth_field("selected"),
+            "stroke_id",
             None,
-            p("some", S("st_del", sm("st"), sm("sec"), v("s"))),
-            p("none", e.seq()),
+            entry("some", state_call("store_delete", smooth_field("store"), smooth_field("section"), use("stroke_id"))),
+            entry("none", builder.sequence()),
         ),
     )
-    # The controls' closures (editor-ui's `ev_cb`): each captures the layer and the editor's callable, runs its
+    # The controls' closures (editor_ui's `event_callable`): each captures the layer and the editor's callable, runs its
     # handler (the state's writer held), then the editor's `changed` with the event (the state released: the editor
     # reads the layer again).
     for name, handler in [
-        ("amount_make", "sm_on_amount"),
-        ("own_make", "sm_on_own"),
-        ("shared_make", "sm_on_shared"),
+        ("amount_make", "smooth_on_amount"),
+        ("own_make", "smooth_on_own"),
+        ("shared_make", "smooth_on_shared"),
     ]:
-        cap = e.fld(e.v("self"), "sm")
-        chg = e.fld(e.v("self"), "chg")
-        x.append(
-            e.let(
+        capture = builder.field(builder.use("self"), "smooth")
+        change = builder.field(builder.use("self"), "change")
+        statements.append(
+            builder.let(
                 name,
-                e.fld(
-                    e.call(
-                        e.fld(e.v("closure"), "new"),
-                        e.rec(
-                            p("callable", e.v("ev_cb_t")),
-                            p("capture", e.rec(p("sm", e.v("sm_t")), p("chg", e.v("chg_t")))),
-                            p(
+                builder.field(
+                    builder.call(
+                        builder.field(builder.use("closure"), "new"),
+                        builder.record(
+                            entry("callable", builder.use("event_callable_type")),
+                            entry(
+                                "capture",
+                                builder.record(
+                                    entry("smooth", builder.use("smooth_type")),
+                                    entry("change", builder.use("change_type")),
+                                ),
+                            ),
+                            entry(
                                 "body",
-                                e.stage(
-                                    e.seq(
-                                        e.seq(*component.guarded(e, k, "sm", cap, "sm"), k.call(handler, v("sm"))),
-                                        component.notify(e, k, "chg", chg, k.m(e.v("arg"), "move", e.tup())),
+                                builder.stage(
+                                    builder.sequence(
+                                        builder.sequence(
+                                            *component.guarded(builder, kit, "smooth", capture, "smooth"),
+                                            kit.call(handler, use("smooth")),
+                                        ),
+                                        component.notify(
+                                            builder,
+                                            kit,
+                                            "change",
+                                            change,
+                                            kit.call_method(builder.use("arg"), "move", builder.tuple()),
+                                        ),
                                     )
                                 ),
                             ),
@@ -474,152 +499,163 @@ def module(e):
         )
 
     def closure(name):
-        """An owned closure owning a share of the layer's state and of the editor's callable (in `sm_new`)."""
-        return component.notifying_closure(e, k, name, "sm")
+        """An owned closure owning a share of the layer's state and of the editor's callable (in `smooth_new`)."""
+        return component.notifying_closure(builder, kit, name, "smooth")
 
-    k.dep(
-        x,
-        "sm_new",
-        ["st", "key", "layer_key", "map", "parent", "changed"],
-        ["st_sref", "str_t", "str_t", "ssels_t", "node_ref", "ev_cb_t"],
-        "smc_t",
-        e.seq(
-            e.let("sec", S("st_section", v("st"), v("key"))),
-            e.let("lsec", S("st_section", v("st"), v("layer_key"))),
+    kit.dependency(
+        statements,
+        "smooth_new",
+        ["store", "key", "layer_key", "map", "parent", "changed"],
+        ["store_shared_ref", "string_type", "string_type", "channel_selectors_type", "node_ref", "event_callable_type"],
+        "smooth_component_type",
+        builder.sequence(
+            builder.let("section", state_call("store_section", use("store"), use("key"))),
+            builder.let("layer_section", state_call("store_section", use("store"), use("layer_key"))),
             # the controls' rows and inputs (the state owns the inputs; their listeners come after the state)
             *[
-                stmt
-                for name, text in [("amount_in", "t_amount"), ("own_in", "t_own")]
-                for stmt in [
-                    e.let("row", U("row", v("parent"), ts(text))),
-                    e.let(
+                statement
+                for name, text in [("amount_input", "text_amount"), ("own_input", "text_own")]
+                for statement in [
+                    builder.let("row", ui_call("row", use("parent"), text_string(text))),
+                    builder.let(
                         name,
-                        U(
+                        ui_call(
                             "input_range",
-                            v("row"),
-                            f(0),
-                            f(10),
-                            f(0.05),
-                            f(DEFAULT_AMOUNT),
+                            use("row"),
+                            f64(0),
+                            f64(10),
+                            f64(0.05),
+                            f64(DEFAULT_AMOUNT),
                         ),
                     ),
                 ]
             ],
-            e.let("chg_o", component.shared_value(e, k, "chg", k.m(v("changed"), "move", e.tup()))),
-            e.let(
-                "sm_o",
+            builder.let(
+                "change_owner",
+                component.shared_value(
+                    builder, kit, "change", kit.call_method(use("changed"), "move", builder.tuple())
+                ),
+            ),
+            builder.let(
+                "smooth_owner",
                 component.shared_new(
-                    e,
-                    k,
-                    "sm",
+                    builder,
+                    kit,
+                    "smooth",
                     [
                         # the component is an owner of the shared store
-                        ("st", S("st_share", v("st"))),
-                        ("sec", v("sec")),
-                        ("lsec", v("lsec")),
-                        ("map", k.m(v("map"), "move", e.tup())),
-                        ("fits", k.call("fits_new", e.tup())),
-                        ("selected", k.call("opt_i32_none")),
-                        ("amount_in", k.m(v("amount_in"), "move", e.tup())),
-                        ("own_in", k.m(v("own_in"), "move", e.tup())),
-                        ("stamp", k.i32(0)),
-                        ("track", F("track_new")),
-                        ("speeds", k.call("f64s_new", e.tup())),
+                        ("store", state_call("store_share", use("store"))),
+                        ("section", use("section")),
+                        ("layer_section", use("layer_section")),
+                        ("map", kit.call_method(use("map"), "move", builder.tuple())),
+                        ("fits", kit.call("fits_new", builder.tuple())),
+                        ("selected", kit.call("option_i32_none")),
+                        ("amount_input", kit.call_method(use("amount_input"), "move", builder.tuple())),
+                        ("own_input", kit.call_method(use("own_input"), "move", builder.tuple())),
+                        ("stamp", kit.i32(0)),
+                        ("track", fit_call("track_new")),
+                        ("speeds", kit.call("f64s_new", builder.tuple())),
                     ],
                 ),
             ),
             # the controls' listeners and the button, each with a closure sharing the state (the inputs reached under
             # the state's writer, which ends with the block), then the component record once
-            e.let(
-                "ctl",
+            builder.let(
+                "controls",
                 component.made_under(
-                    e,
-                    k,
-                    "sm",
-                    v("sm_o"),
-                    "sm",
-                    "smctl_t",
-                    [n for n, _ in COMPONENT_FIELDS[:3]],
+                    builder,
+                    kit,
+                    "smooth",
+                    use("smooth_owner"),
+                    "smooth",
+                    "smooth_controls_type",
+                    [name for name, _ in COMPONENT_FIELDS[:3]],
                     *[
-                        e.let(ctl, U("listen_input", sm(name), closure(make)))
-                        for ctl, name, make in [
-                            ("amount_l", "amount_in", "amount_make"),
-                            ("own_l", "own_in", "own_make"),
+                        builder.let(control, ui_call("listen_input", smooth_field(name), closure(make)))
+                        for control, name, make in [
+                            ("amount_listener", "amount_input", "amount_make"),
+                            ("own_listener", "own_input", "own_make"),
                         ]
                     ],
-                    e.let("shared_b", U("button", v("parent"), ts("t_shared"), closure("shared_make"))),
+                    builder.let(
+                        "shared_button",
+                        ui_call("button", use("parent"), text_string("text_shared"), closure("shared_make")),
+                    ),
                 ),
             ),
-            e.ret(
-                k.call(
-                    "smc_make",
-                    e.rec(
-                        *[p(c, e.fld(v("ctl"), c)) for c in ["amount_l", "own_l", "shared_b"]],
-                        p("state", k.m(v("sm_o"), "move", e.tup())),
-                        p("chg", k.m(v("chg_o"), "move", e.tup())),
+            builder.return_(
+                kit.call(
+                    "smooth_component_make",
+                    builder.record(
+                        *[
+                            entry(field, builder.field(use("controls"), field))
+                            for field in ["amount_listener", "own_listener", "shared_button"]
+                        ],
+                        entry("state", kit.call_method(use("smooth_owner"), "move", builder.tuple())),
+                        entry("change", kit.call_method(use("change_owner"), "move", builder.tuple())),
                     ),
                 )
             ),
         ),
     )
-    k.dep(
-        x,
-        "sm_has",
-        ["sm", "id"],
-        ["sm_ref", "t_i32"],
-        "t_bool",
-        e.ret(
-            e.match_of(
-                k.m(sm("fits"), "index_of", v("id")),
+    kit.dependency(
+        statements,
+        "smooth_has",
+        ["smooth", "id"],
+        ["smooth_ref", "type_i32"],
+        "type_bool",
+        builder.return_(
+            builder.match_of(
+                kit.call_method(smooth_field("fits"), "index_of", use("id")),
                 "_",
                 None,
-                p("some", k.b(True)),
-                p("none", k.b(False)),
+                entry("some", kit.boolean(True)),
+                entry("none", kit.boolean(False)),
             )
         ),
     )
-    # The track of the stroke `s`: its time, position and, per selector of the map, the field or the speed (the
+    # The track of the stroke `stroke`: its time, position and, per selector of the map, the field or the speed (the
     # speeds come from the track once its positions and times are in).
-    k.dep(
-        x,
-        "sm_track",
-        ["sm", "s"],
-        ["sm_mut", "stroke_ref"],
-        "t_void",
-        e.seq(
-            e.let("track", k.mut(sm("track"), "track")),
-            e.let("speeds", k.mut(sm("speeds"), "f64s")),
-            e.let("points", k.ref(e.fld(v("s"), "points"), "points")),
-            k.m(v("track"), "clear", e.tup()),
-            e.let("n", k.num(e.fld(v("points"), "len"), "t_usize")),
-            k.for_(
+    kit.dependency(
+        statements,
+        "smooth_track",
+        ["smooth", "stroke"],
+        ["smooth_mut", "stroke_ref"],
+        "type_void",
+        builder.sequence(
+            builder.let("track", kit.mut(smooth_field("track"), "track")),
+            builder.let("speeds", kit.mut(smooth_field("speeds"), "f64s")),
+            builder.let("points", kit.ref(builder.field(use("stroke"), "points"), "points")),
+            kit.call_method(use("track"), "clear", builder.tuple()),
+            builder.let("sample_count", kit.number(builder.field(use("points"), "len"), "type_usize")),
+            kit.for_(
                 "j",
-                k.num(0, "t_usize"),
-                v("n"),
+                kit.number(0, "type_usize"),
+                use("sample_count"),
                 "samples",
-                e.let("cs", k.call("f64s_new", e.tup())),
-                k.for_(
-                    "c",
-                    k.num(0, "t_usize"),
-                    nch(),
-                    "chs",
-                    k.m(
-                        v("cs"),
+                builder.let("sample_channels", kit.call("f64s_new", builder.tuple())),
+                kit.for_(
+                    "channel",
+                    kit.number(0, "type_usize"),
+                    channel_count(),
+                    "channels",
+                    kit.call_method(
+                        use("sample_channels"),
                         "push",
-                        e.match_of(
-                            k.m(sm("map"), "at", v("c")),
+                        builder.match_of(
+                            kit.call_method(smooth_field("map"), "at", use("channel")),
                             "_",
                             None,
-                            p("speed", f(0)),
+                            entry("speed", f64(0)),
                             *[
-                                p(
+                                entry(
                                     name,
-                                    or0(
-                                        R(
-                                            "rec_stroke_channel",
-                                            v("s"),
-                                            constant(e, k, "pchan", name),
-                                            v("j"),
+                                    or_zero(
+                                        recorder_call(
+                                            "recorder_stroke_channel",
+                                            use("stroke"),
+                                            constant(builder, kit, "point_channel", name),
+                                            use("j"),
                                         )
                                     ),
                                 )
@@ -628,221 +664,246 @@ def module(e):
                         ),
                     ),
                 ),
-                k.m(
-                    v("track"),
+                kit.call_method(
+                    use("track"),
                     "push",
-                    k.call(
-                        "tsample_make",
-                        e.rec(
+                    kit.call(
+                        "track_sample_make",
+                        builder.record(
                             # the sample's time and position, 0 where the device gave none
-                            *[p(c, or0(at(v("points"), c, v("j")))) for c in ["t", "x", "y"]],
-                            p("c", k.m(v("cs"), "move", e.tup())),
+                            *[entry(field, or_zero(at(use("points"), field, use("j")))) for field in ["t", "x", "y"]],
+                            entry("channels", kit.call_method(use("sample_channels"), "move", builder.tuple())),
                         ),
                     ),
                 ),
             ),
-            F("fit_speeds", v("track"), v("speeds")),
-            k.for_(
+            fit_call("fit_speeds", use("track"), use("speeds")),
+            kit.for_(
                 "j",
-                k.num(0, "t_usize"),
-                v("n"),
+                kit.number(0, "type_usize"),
+                use("sample_count"),
                 "speeds",
-                k.for_(
-                    "c",
-                    k.num(0, "t_usize"),
-                    nch(),
-                    "chs",
-                    e.match_of(
-                        k.m(sm("map"), "at", v("c")),
+                kit.for_(
+                    "channel",
+                    kit.number(0, "type_usize"),
+                    channel_count(),
+                    "channels",
+                    builder.match_of(
+                        kit.call_method(smooth_field("map"), "at", use("channel")),
                         "_",
                         None,
-                        p(
+                        entry(
                             "speed",
-                            k.set(
-                                k.m(at(v("track"), "c", v("j")), "at", v("c")),
-                                k.m(v("speeds"), "at", v("j")),
+                            kit.set(
+                                kit.call_method(at(use("track"), "channels", use("j")), "at", use("channel")),
+                                kit.call_method(use("speeds"), "at", use("j")),
                             ),
                         ),
-                        *[p(name, e.seq()) for name in SELECTORS[1:]],
+                        *[entry(name, builder.sequence()) for name in SELECTORS[1:]],
                     ),
                 ),
             ),
         ),
     )
-    k.dep(
-        x,
-        "sm_sync",
-        ["sm", "rec"],
-        ["sm_mut", "rc_ref"],
-        "t_void",
-        e.seq(
-            S("st_changed_clear", sm("st"), sm("sec")),
+    kit.dependency(
+        statements,
+        "smooth_sync",
+        ["smooth", "recorder"],
+        ["smooth_mut", "recorder_ref"],
+        "type_void",
+        builder.sequence(
+            state_call("store_changed_clear", smooth_field("store"), smooth_field("section")),
             # fits of strokes no longer recorded go (from the end: the positions shift)
-            e.seq(
-                e.let("fits", k.mut(sm("fits"), "fits")),
-                e.let("i", k.num(e.fld(v("fits"), "len"), "t_usize")),
-                k.loop(
+            builder.sequence(
+                builder.let("fits", kit.mut(smooth_field("fits"), "fits")),
+                builder.let("i", kit.number(builder.field(use("fits"), "len"), "type_usize")),
+                kit.loop(
                     "gone",
-                    k.if_(k.le(v("i"), e.n(0)), k.brk("gone")),
-                    e.mb.set(v("i"), k.sub(v("i"), e.n(1))),
-                    e.let("gid", k.m(v("fits"), "id_at", v("i"))),
-                    k.if_(
-                        k.not_(R("rec_has", v("rec"), v("gid"))),
-                        e.seq(e.let("was", k.m(v("fits"), "remove", v("gid")))),
+                    kit.if_(kit.less_equal(use("i"), builder.number(0)), kit.break_("gone")),
+                    builder.module_builder.set(use("i"), kit.subtract(use("i"), builder.number(1))),
+                    builder.let("fit_id", kit.call_method(use("fits"), "id_at", use("i"))),
+                    kit.if_(
+                        kit.not_(recorder_call("recorder_has", use("recorder"), use("fit_id"))),
+                        builder.sequence(builder.let("removed", kit.call_method(use("fits"), "remove", use("fit_id")))),
                     ),
                 ),
             ),
-            k.for_(
-                "r",
-                k.num(0, "t_usize"),
-                R("rec_count", v("rec")),
+            kit.for_(
+                "stroke_index",
+                kit.number(0, "type_usize"),
+                recorder_call("recorder_count", use("recorder")),
                 "strokes",
-                e.let("id", R("rec_id", v("rec"), v("r"))),
-                e.let("amount", k.call("sm_amount", v("sm"), v("id"))),
-                k.if_(
-                    k.not_(k.call("sm_has", v("sm"), v("id"))),
-                    k.m(
-                        sm("fits"),
+                builder.let("id", recorder_call("recorder_id", use("recorder"), use("stroke_index"))),
+                builder.let("amount", kit.call("smooth_amount", use("smooth"), use("id"))),
+                kit.if_(
+                    kit.not_(kit.call("smooth_has", use("smooth"), use("id"))),
+                    kit.call_method(
+                        smooth_field("fits"),
                         "put",
-                        e.tup(
-                            v("id"),
-                            k.call(
+                        builder.tuple(
+                            use("id"),
+                            kit.call(
                                 "fit_make",
-                                e.rec(
-                                    p("id", v("id")),
-                                    p("raw_stamp", k.call("opt_i32_none")),
-                                    p("stamp", k.i32(0)),
-                                    p("amount", f(0)),
-                                    p("sp", SP("sp_new", nch())),
-                                    p("segs", SP("segs_new")),
+                                builder.record(
+                                    entry("id", use("id")),
+                                    entry("raw_stamp", kit.call("option_i32_none")),
+                                    entry("stamp", kit.i32(0)),
+                                    entry("amount", f64(0)),
+                                    entry("spline", spline_call("spline_new", channel_count())),
+                                    entry("segments", spline_call("segments_new")),
                                 ),
                             ),
                         ),
                     ),
                 ),
-                e.let("rs", R("rec_stamp", v("rec"), v("r"))),
-                # the fit is borrowed in short blocks: the track is made between them through `sm` itself
+                builder.let("recorded_stamp", recorder_call("recorder_stamp", use("recorder"), use("stroke_index"))),
+                # the fit is borrowed in short blocks: the track is made between them through `smooth` itself
                 with_fit(
-                    v("id"),
+                    use("id"),
                     "ref",
-                    e.match_of(
-                        e.fld(v("fa"), "raw_stamp"),
-                        "frs",
+                    builder.match_of(
+                        builder.field(use("current_fit"), "raw_stamp"),
+                        "fit_raw_stamp",
                         None,
-                        p(
+                        entry(
                             "some",
-                            k.if_(
-                                k.and_(
-                                    k.eq(v("frs"), v("rs")),
-                                    k.eq(e.fld(v("fa"), "amount"), v("amount")),
+                            kit.if_(
+                                kit.and_(
+                                    kit.equal(use("fit_raw_stamp"), use("recorded_stamp")),
+                                    kit.equal(builder.field(use("current_fit"), "amount"), use("amount")),
                                 ),
-                                k.cont("strokes"),
+                                kit.continue_("strokes"),
                             ),
                         ),
-                        p("none", e.seq()),
+                        entry("none", builder.sequence()),
                     ),
                 ),
-                e.match_of(
-                    k.m(e.fld(v("rec"), "strokes"), "get", v("id")),
-                    "spl",
+                builder.match_of(
+                    kit.call_method(builder.field(use("recorder"), "strokes"), "get", use("id")),
+                    "stroke_payload",
                     None,
-                    p(
+                    entry(
                         "some",
-                        k.call(
-                            "sm_track",
-                            v("sm"),
-                            k.ref(k.at(v("spl"), 0), "stroke"),
+                        kit.call(
+                            "smooth_track",
+                            use("smooth"),
+                            kit.ref(kit.at(use("stroke_payload"), 0), "stroke"),
                         ),
                     ),
-                    p("none", trap(e)),
+                    entry("none", trap(builder)),
                 ),
-                k.set(sm("stamp"), k.add(sm("stamp"), e.n(1))),
+                kit.set(smooth_field("stamp"), kit.add(smooth_field("stamp"), builder.number(1))),
                 with_fit(
-                    v("id"),
+                    use("id"),
                     "mut",
-                    k.set(e.fld(v("fa"), "raw_stamp"), k.call("opt_i32_some", v("rs"))),
-                    k.set(e.fld(v("fa"), "amount"), v("amount")),
-                    F(
-                        "fit_spline",
-                        sm("track"),
-                        nch(),
-                        v("amount"),
-                        e.fld(v("fa"), "sp"),
+                    kit.set(
+                        builder.field(use("current_fit"), "raw_stamp"),
+                        kit.call("option_i32_some", use("recorded_stamp")),
                     ),
-                    SP("sp_prepare", e.fld(v("fa"), "sp"), e.fld(v("fa"), "segs")),
-                    k.set(e.fld(v("fa"), "stamp"), sm("stamp")),
+                    kit.set(builder.field(use("current_fit"), "amount"), use("amount")),
+                    fit_call(
+                        "fit_spline",
+                        smooth_field("track"),
+                        channel_count(),
+                        use("amount"),
+                        builder.field(use("current_fit"), "spline"),
+                    ),
+                    spline_call(
+                        "spline_prepare",
+                        builder.field(use("current_fit"), "spline"),
+                        builder.field(use("current_fit"), "segments"),
+                    ),
+                    kit.set(builder.field(use("current_fit"), "stamp"), smooth_field("stamp")),
                 ),
             ),
-            k.call("sm_show", v("sm")),
+            kit.call("smooth_show", use("smooth")),
         ),
     )
-    k.dep(x, "sm_count", ["sm"], ["sm_ref"], "t_usize", e.ret(k.val(e.fld(sm("fits"), "len"), "t_usize")))
-    k.dep(x, "sm_nch", ["sm"], ["sm_ref"], "t_usize", e.ret(nch()))
-    k.dep(
-        x,
-        "sm_id",
-        ["sm", "i"],
-        ["sm_ref", "t_usize"],
-        "t_i32",
-        e.ret(k.m(sm("fits"), "id_at", v("i"))),
+    kit.dependency(
+        statements,
+        "smooth_count",
+        ["smooth"],
+        ["smooth_ref"],
+        "type_usize",
+        builder.return_(kit.value_copy(builder.field(smooth_field("fits"), "len"), "type_usize")),
     )
-    k.dep(
-        x,
-        "sm_stamp",
-        ["sm", "i"],
-        ["sm_ref", "t_usize"],
-        "t_i32",
-        with_fit(k.m(sm("fits"), "id_at", v("i")), "ref", k.ret(k.val(e.fld(v("fa"), "stamp"), "t_i32"))),
+    kit.dependency(
+        statements, "smooth_channel_count", ["smooth"], ["smooth_ref"], "type_usize", builder.return_(channel_count())
     )
-    k.dep(
-        x,
-        "sm_draw",
-        ["sm", "cv", "alpha"],
-        ["sm_ref", "cv_sref", "t_f64"],
-        "t_void",
-        e.seq(
-            C(
-                "cv_style",
-                v("cv"),
-                white(e, k, v("alpha")),
-                f(1.5),
-                constant(e, k, "cblend", "normal"),
+    kit.dependency(
+        statements,
+        "smooth_id",
+        ["smooth", "i"],
+        ["smooth_ref", "type_usize"],
+        "type_i32",
+        builder.return_(kit.call_method(smooth_field("fits"), "id_at", use("i"))),
+    )
+    kit.dependency(
+        statements,
+        "smooth_stamp",
+        ["smooth", "i"],
+        ["smooth_ref", "type_usize"],
+        "type_i32",
+        with_fit(
+            kit.call_method(smooth_field("fits"), "id_at", use("i")),
+            "ref",
+            kit.return_(kit.value_copy(builder.field(use("current_fit"), "stamp"), "type_i32")),
+        ),
+    )
+    kit.dependency(
+        statements,
+        "smooth_draw",
+        ["smooth", "canvas", "alpha"],
+        ["smooth_ref", "canvas_shared_ref", "type_f64"],
+        "type_void",
+        builder.sequence(
+            canvas_call(
+                "canvas_style",
+                use("canvas"),
+                white(builder, kit, use("alpha")),
+                f64(1.5),
+                constant(builder, kit, "canvas_blend", "normal"),
             ),
-            k.for_(
+            kit.for_(
                 "i",
-                k.num(0, "t_usize"),
-                k.call("sm_count", v("sm")),
+                kit.number(0, "type_usize"),
+                kit.call("smooth_count", use("smooth")),
                 "fits",
                 with_fit(
-                    k.m(sm("fits"), "id_at", v("i")),
+                    kit.call_method(smooth_field("fits"), "id_at", use("i")),
                     "ref",
-                    e.let("segs", k.ref(e.fld(v("fa"), "segs"), "segs")),
-                    draw_segs(e, k, SP, C, v("cv"), v("segs")),
+                    builder.let("segments", kit.ref(builder.field(use("current_fit"), "segments"), "segments")),
+                    draw_segments(builder, kit, spline_call, canvas_call, use("canvas"), use("segments")),
                 ),
-                C("cv_stroke", v("cv")),
+                canvas_call("canvas_stroke", use("canvas")),
             ),
         ),
     )
-    k.dep(
-        x,
-        "sm_stale",
-        ["sm", "rec"],
-        ["sm_mut", "rc_ref"],
-        "t_void",
-        e.seq(
-            e.let("i", k.num(0, "t_usize")),
-            k.loop(
+    kit.dependency(
+        statements,
+        "smooth_stale",
+        ["smooth", "recorder"],
+        ["smooth_mut", "recorder_ref"],
+        "type_void",
+        builder.sequence(
+            builder.let("i", kit.number(0, "type_usize")),
+            kit.loop(
                 "entries",
-                k.if_(k.ge(v("i"), S("st_count", sm("st"), sm("sec"))), k.brk("entries")),
-                e.let("id", S("st_id_at", sm("st"), sm("sec"), v("i"))),
-                k.if_(
-                    k.not_(R("rec_has", v("rec"), v("id"))),
-                    S("st_del", sm("st"), sm("sec"), v("id")),
-                    k.cont("entries"),
+                kit.if_(
+                    kit.greater_equal(
+                        use("i"), state_call("store_count", smooth_field("store"), smooth_field("section"))
+                    ),
+                    kit.break_("entries"),
                 ),
-                e.mb.set(v("i"), k.add(v("i"), e.n(1))),
+                builder.let("id", state_call("store_id_at", smooth_field("store"), smooth_field("section"), use("i"))),
+                kit.if_(
+                    kit.not_(recorder_call("recorder_has", use("recorder"), use("id"))),
+                    state_call("store_delete", smooth_field("store"), smooth_field("section"), use("id")),
+                    kit.continue_("entries"),
+                ),
+                builder.module_builder.set(use("i"), kit.add(use("i"), builder.number(1))),
             ),
         ),
     )
-    k.finish(x)
-    return library(e, x, TYPE_EXPORTS, EXPORTS)
+    kit.finish(statements)
+    return library(builder, statements, TYPE_EXPORTS, EXPORTS)

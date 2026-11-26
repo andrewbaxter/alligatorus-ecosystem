@@ -1,0 +1,13 @@
+{
+  "module": "../../code/jiff/jiff_llvm_test_now_wasm32_unknown_wasi.atz",
+  "mode": "build",
+  "files": {
+    "app": []
+  },
+  "check": [
+    "python3",
+    "jiff_now.py",
+    "wasm32-unknown-wasi"
+  ],
+  "timeout": 600000
+}

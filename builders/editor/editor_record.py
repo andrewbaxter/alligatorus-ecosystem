@@ -1,29 +1,31 @@
-"""editor-record.atz: recording stylus strokes on an editor-canvas.atz area (llvm target; dependencies, typed with the
+"""editor_record.atz: recording stylus strokes on an editor_canvas.atz area (llvm target; dependencies, typed with the
 ecosystem's libraries).
 
 A stroke is an entry of the document's section the recorder registers (id: the stroke's, in recording order):
 `{"s": [[t, x, y, pressure, tilt_x, tilt_y, twist, tangential, altitude, azimuth, width, height], ...]}`, a sample
 per pointer event (the coalesced ones included): `t` ms (the event's time), `x`, `y` world mm, then the pointer's
 fields (pressure 0..1, tilts and twist in degrees, angles in radians, contact size in CSS pixels). In memory a
-stroke is a record (`stroke_t`) of its `id`, its `stamp` and its `points`, a vec of `point` records
-with one optional f64 field per sample field (`CHANNELS`, the names; `pchan` is the enumeration of them, `t` as
+stroke is a record (`stroke_type`) of its `id`, its `stamp` and its `points`, a vec of `point` records
+with one optional f64 field per sample field (`CHANNELS`, the names; `point_channel` is the enumeration of them, `t` as
 `time`): none, and `null` in the document, where the device gave nothing (an absent angle, a mouse's pressure).
 
-The recorder is an owned record (`rc_t`): `rec_new(st, key)` makes one on the store `st`
+The recorder is an owned record (`recorder_type`): `recorder_new(store, key)` makes one on the store `store`
 (borrowed: the store outlives it) with the section `key`, yielding the owned record (with its
-strokes). `rec_pointer(rc, ptr)` takes a pointer event (`ptr`, editor-types' `pointer_t`; its `kind` a `pkind`):
-the primary button starts a stroke, moves add samples, and the release puts it in the document and is its id (an
-option; the editor commits then). `rec_sync(rc)` follows the document; `rec_clear(rc)` removes every stroke. Strokes, in
-id order (counts and positions `usize`s): `rec_count(rc)`, `rec_id(rc, i)`, `rec_stamp(rc, i)` (changes whenever
-the stroke does), `rec_has(rc, id)`; a stroke itself is borrowed through the recorder's `strokes` map
-(`rc.strokes.get(id)`, a `stroke_ref` over the place; every `rec_*` takes the recorder as `rc_ref` or `rc_mut`).
-`rec_draw(rc, cv, alpha)` draws them, and the stroke being recorded; `rec_extent(rc)` is the strokes' extent
-(editor-canvas.atz's `rect_opt_t`). `rec_stroke_channel(s, c, j)` is field `c` (a `pchan`) of sample `j` of the stroke
-`s` (an `opt_f64_t`).
+strokes). `recorder_pointer(recorder, pointer)` takes a pointer event (`pointer`, editor_types' `pointer_type`; its
+`kind` a `pointer_kind`): the primary button starts a stroke, moves add samples, and the release puts it in the document
+and is its id (an option; the editor commits then). `recorder_sync(recorder)` follows the document;
+`recorder_clear(recorder)` removes every stroke. Strokes, in id order (counts and positions `usize`s):
+`recorder_count(recorder)`, `recorder_id(recorder, i)`, `recorder_stamp(recorder, i)` (changes whenever the stroke
+does), `recorder_has(recorder, id)`; a stroke itself is borrowed through the recorder's `strokes` map
+(`recorder.strokes.get(id)`, a `stroke_ref` over the place; every `recorder_*` takes the recorder as `recorder_ref` or
+`recorder_mut`). `recorder_draw(recorder, canvas, alpha)` draws them, and the stroke being recorded;
+`recorder_extent(recorder)` is the strokes' extent (editor_canvas.atz's `rectangle_option_type`).
+`recorder_stroke_channel(stroke, channel, j)` is field `channel` (a `point_channel`) of sample `j` of the stroke
+`stroke` (an `option_f64_type`).
 """
 
-from ..eco_mb import p
-from .component import white, constant, enum, imports, record, use, vec, with_entry
+from ..source_builder import entry
+from .component import white, constant, enum, imports, record, import_names, vec, with_entry
 from .editor_json import expect, next_event, read_array, read_object, written
 from . import (
     component,
@@ -35,7 +37,7 @@ from . import (
 )
 from ..llvm.kit import Kit, library
 
-FILE = "editor-record.atz"
+FILE = "editor_record.atz"
 
 CHANNELS = [
     "t",
@@ -51,525 +53,566 @@ CHANNELS = [
     "width",
     "height",
 ]
-# The enumeration `pchan` names the fields (`t` as `time`: `pchan_t` is the type).
-PCHAN = {c: ("time" if c == "t" else c) for c in CHANNELS}
+# The enumeration `point_channel` names the fields (`t` as `time`: `point_channel_type` is the type).
+CHANNEL_VARIANTS = {channel: ("time" if channel == "t" else channel) for channel in CHANNELS}
 
 CANVAS_TYPES = [
-    "cv_sref",
-    "rect_t",
-    "rect_opt_t",
-    "rect_opt_some",
-    "rect_opt_none",
+    "canvas_shared_ref",
+    "rectangle_type",
+    "rectangle_option_type",
+    "rectangle_option_some",
+    "rectangle_option_none",
 ]
 
-TEXTS = {"k_s": "s"}
+TEXTS = {"key_samples": "s"}
 
-TYPE_EXPORTS = ["rc_t", "rc_ref", "stroke_ref", "points_ref", "pchan_t"] + ["pchan_" + PCHAN[c] for c in CHANNELS]
+TYPE_EXPORTS = ["recorder_type", "recorder_ref", "stroke_ref", "points_ref", "point_channel_type"] + [
+    "point_channel_" + CHANNEL_VARIANTS[channel] for channel in CHANNELS
+]
 EXPORTS = [
-    "rec_new",
-    "rec_pointer",
-    "rec_sync",
-    "rec_clear",
-    "rec_count",
-    "rec_id",
-    "rec_stamp",
-    "rec_has",
-    "rec_stroke_channel",
-    "rec_extent",
-    "rec_draw",
+    "recorder_new",
+    "recorder_pointer",
+    "recorder_sync",
+    "recorder_clear",
+    "recorder_count",
+    "recorder_id",
+    "recorder_stamp",
+    "recorder_has",
+    "recorder_stroke_channel",
+    "recorder_extent",
+    "recorder_draw",
 ]
 
 
-def module(e):
-    k = Kit(e)
-    x = []
-    k.bind(x)
-    x.append(e.let("libc", e.import_local("libc", "libc-core.atz")))
+def module(builder):
+    kit = Kit(builder)
+    statements = []
+    kit.bind(statements)
+    statements.append(builder.let("libc", builder.import_local("libc", "libc_core.atz")))
     imports(
-        e,
-        x,
+        builder,
+        statements,
         ("record", component.RECORD_FILE),
-        ("vec", "vec-llvm.atz"),
-        ("idmap", "idmap-llvm.atz"),
+        ("vec", "vec_llvm.atz"),
+        ("idmap", "idmap_llvm.atz"),
         ("types", editor_types.FILE),
         ("state", editor_state.FILE),
         ("ui", editor_ui.FILE),
         ("canvas", editor_canvas.FILE),
-        ("webidl", "webidl-llvm.atz"),
+        ("webidl", "webidl_llvm.atz"),
         ("json", editor_json.FILE),
-        ("enum", "enum-llvm.atz"),
+        ("enum", "enum_llvm.atz"),
     )
-    use(e, x, "types", editor_types.EXPORTS)
-    use(e, x, "canvas", CANVAS_TYPES)
-    use(e, x, "state", ["st_t", "st_sref", "sec_t"])
-    enum(e, x, "pchan", [PCHAN[c] for c in CHANNELS])
-    record(e, x, "point", [(c, "opt_f64_t") for c in CHANNELS])
-    vec(e, x, "points", "point_t")
-    record(e, x, "stroke", [("id", "t_i32"), ("stamp", "t_i32"), ("points", "points_t")])
-    vec(e, x, "strokes", "stroke_t", lib="idmap")
+    import_names(builder, statements, "types", editor_types.EXPORTS)
+    import_names(builder, statements, "canvas", CANVAS_TYPES)
+    import_names(builder, statements, "state", ["store_type", "store_shared_ref", "section_type"])
+    enum(builder, statements, "point_channel", [CHANNEL_VARIANTS[channel] for channel in CHANNELS])
+    record(builder, statements, "point", [(channel, "option_f64_type") for channel in CHANNELS])
+    vec(builder, statements, "points", "point_type")
+    record(builder, statements, "stroke", [("id", "type_i32"), ("stamp", "type_i32"), ("points", "points_type")])
+    vec(builder, statements, "strokes", "stroke_type", library="idmap")
     record(
-        e,
-        x,
-        "rc",
+        builder,
+        statements,
+        "recorder",
         [
-            ("st", "st_t"),
-            ("sec", "sec_t"),
-            ("strokes", "strokes_t"),
-            ("live", "stroke_t"),
-            ("drawing", "t_bool"),
-            ("stamp", "t_i32"),
+            ("store", "store_type"),
+            ("section", "section_type"),
+            ("strokes", "strokes_type"),
+            ("live", "stroke_type"),
+            ("drawing", "type_bool"),
+            ("stamp", "type_i32"),
         ],
     )
     for name, text in TEXTS.items():
-        k.text(x, name, text)
-    v = e.v
+        kit.text(statements, name, text)
+    use = builder.use
 
-    def J(f, *args):
-        return k.lib("json", f, *args)
+    def json_call(function, *arguments):
+        return kit.library_call("json", function, *arguments)
 
-    def S(f, *args):
-        return k.lib("state", f, *args)
+    def state_call(function, *arguments):
+        return kit.library_call("state", function, *arguments)
 
-    def T(f, *args):
-        return k.lib("types", f, *args)
+    def types_call(function, *arguments):
+        return kit.library_call("types", function, *arguments)
 
-    def C(f, *args):
-        return k.lib("canvas", f, *args)
+    def canvas_call(function, *arguments):
+        return kit.library_call("canvas", function, *arguments)
 
-    def r(name):
-        return e.fld(v("rc"), name)
+    def recorder_field(name):
+        return builder.field(use("recorder"), name)
 
-    def ts(name):
-        return k.sconst(name)
+    def text_string(name):
+        return kit.string_constant(name)
 
-    def to64(val):
-        return e.mb.as_(val, k.lo("t_f64"))
+    def to_f64(value):
+        return builder.module_builder.as_(value, kit.lower_use("type_f64"))
 
     def new_stroke(id_):
         """A new stroke record (raw) with the id `id_` and no points."""
-        return k.call(
+        return kit.call(
             "stroke_make",
-            e.rec(
-                p("id", id_),
-                p("stamp", k.i32(0)),
-                p("points", k.call("points_new", e.tup())),
+            builder.record(
+                entry("id", id_),
+                entry("stamp", kit.i32(0)),
+                entry("points", kit.call("points_new", builder.tuple())),
             ),
         )
 
-    def points(s):
-        """The points vec of the stroke `s` (a reference to the record)."""
-        return e.fld(s, "points")
+    def points(stroke):
+        """The points vec of the stroke `stroke` (a reference to the record)."""
+        return builder.field(stroke, "points")
 
-    def count(s):
-        return e.fld(points(s), "len")
+    def count(stroke):
+        return builder.field(points(stroke), "len")
 
-    def at(s, c, j):
-        """The place of the field `c` of sample `j` of the stroke `s`."""
-        return e.fld(k.m(points(s), "at", j), c)
+    def at(stroke, channel, j):
+        """The place of the field `channel` of sample `j` of the stroke `stroke`."""
+        return builder.field(kit.call_method(points(stroke), "at", j), channel)
 
-    def clear_stroke(s):
-        return k.m(points(s), "clear", e.tup())
+    def clear_stroke(stroke):
+        return kit.call_method(points(stroke), "clear", builder.tuple())
 
-    def or0(opt):
+    def or_zero(option):
         """An optional sample field's value, 0 when absent."""
-        return e.match_of(opt, "__f", None, p("some", v("__f")), p("none", k.f64(0)))
+        return builder.match_of(option, "__value", None, entry("some", use("__value")), entry("none", kit.f64(0)))
 
     def with_stroke_of(id_, *body_):
-        """A statement running `body_` with `s` a shared borrow of the stroke with the id `id_` (one the order lists
-        is in the map: a missing one traps)."""
-        return with_entry(e, k, r("strokes"), id_, "s", "ref", "stroke", *body_)
+        """A statement running `body_` with `stroke` a shared borrow of the stroke with the id `id_` (one the order
+        lists is in the map: a missing one traps)."""
+        return with_entry(builder, kit, recorder_field("strokes"), id_, "stroke", "ref", "stroke", *body_)
 
     def with_stroke(i, *body_):
         """`with_stroke_of` for the stroke at position `i`."""
-        return with_stroke_of(k.m(r("strokes"), "id_at", i), *body_)
+        return with_stroke_of(kit.call_method(recorder_field("strokes"), "id_at", i), *body_)
 
-    k.dep(
-        x,
-        "rec_new",
-        ["st", "key"],
-        ["st_sref", "str_t"],
-        "rc_t",
-        e.seq(
-            e.let("sec", S("st_section", v("st"), v("key"))),
-            e.ret(
-                k.call(
-                    "rc_make",
-                    e.rec(
+    kit.dependency(
+        statements,
+        "recorder_new",
+        ["store", "key"],
+        ["store_shared_ref", "string_type"],
+        "recorder_type",
+        builder.sequence(
+            builder.let("section", state_call("store_section", use("store"), use("key"))),
+            builder.return_(
+                kit.call(
+                    "recorder_make",
+                    builder.record(
                         # the component is an owner of the shared store
-                        p("st", S("st_share", v("st"))),
-                        p("sec", v("sec")),
-                        p("strokes", k.call("strokes_new", e.tup())),
-                        p("live", new_stroke(k.i32(0))),
-                        p("drawing", k.b(False)),
-                        p("stamp", k.i32(0)),
+                        entry("store", state_call("store_share", use("store"))),
+                        entry("section", use("section")),
+                        entry("strokes", kit.call("strokes_new", builder.tuple())),
+                        entry("live", new_stroke(kit.i32(0))),
+                        entry("drawing", kit.boolean(False)),
+                        entry("stamp", kit.i32(0)),
                     ),
                 )
             ),
         ),
     )
-    # One sample of the pointer event `ptr` appended to the live stroke.
-    k.dep(
-        x,
-        "rec_sample",
-        ["rc", "ptr"],
-        ["rc_mut", "pointer_t"],
-        "t_void",
-        e.seq(
-            e.let("live", k.mut(r("live"), "stroke")),
-            k.m(
-                points(v("live")),
+    # One sample of the pointer event `pointer` appended to the live stroke.
+    kit.dependency(
+        statements,
+        "recorder_sample",
+        ["recorder", "pointer"],
+        ["recorder_mut", "pointer_type"],
+        "type_void",
+        builder.sequence(
+            builder.let("live", kit.mut(recorder_field("live"), "stroke")),
+            kit.call_method(
+                points(use("live")),
                 "push",
-                k.call(
+                kit.call(
                     "point_make",
-                    e.rec(
+                    builder.record(
                         *[
-                            p(
-                                c,
+                            entry(
+                                channel,
                                 (
-                                    k.call("opt_f64_some", e.fld(v("ptr"), PCHAN[c]))
-                                    if c in ("t", "x", "y")
-                                    else e.fld(v("ptr"), c)
+                                    kit.call(
+                                        "option_f64_some", builder.field(use("pointer"), CHANNEL_VARIANTS[channel])
+                                    )
+                                    if channel in ("t", "x", "y")
+                                    else builder.field(use("pointer"), channel)
                                 ),
                             )
-                            for c in CHANNELS
+                            for channel in CHANNELS
                         ]
                     ),
                 ),
             ),
         ),
     )
-    k.dep(
-        x,
-        "rec_pointer",
-        ["rc", "ptr"],
-        ["rc_mut", "pointer_t"],
-        "opt_i32_t",
-        e.seq(
-            e.let("kind", e.fld(v("ptr"), "kind")),
-            k.if_(
-                k.eq(v("kind"), constant(e, k, "pkind", "down")),
-                k.if_(
-                    k.ne(e.fld(v("ptr"), "button"), e.n(0)),
-                    k.ret(k.call("opt_i32_none")),
+    kit.dependency(
+        statements,
+        "recorder_pointer",
+        ["recorder", "pointer"],
+        ["recorder_mut", "pointer_type"],
+        "option_i32_type",
+        builder.sequence(
+            builder.let("kind", builder.field(use("pointer"), "kind")),
+            kit.if_(
+                kit.equal(use("kind"), constant(builder, kit, "pointer_kind", "down")),
+                kit.if_(
+                    kit.not_equal(builder.field(use("pointer"), "button"), builder.number(0)),
+                    kit.return_(kit.call("option_i32_none")),
                 ),
-                k.set(r("drawing"), k.b(True)),
-                clear_stroke(r("live")),
-                k.call("rec_sample", v("rc"), v("ptr")),
-                k.ret(k.call("opt_i32_none")),
+                kit.set(recorder_field("drawing"), kit.boolean(True)),
+                clear_stroke(recorder_field("live")),
+                kit.call("recorder_sample", use("recorder"), use("pointer")),
+                kit.return_(kit.call("option_i32_none")),
             ),
-            k.if_(k.not_(r("drawing")), k.ret(k.call("opt_i32_none"))),
-            k.call("rec_sample", v("rc"), v("ptr")),
-            k.if_(
-                k.ne(v("kind"), constant(e, k, "pkind", "up")),
-                k.ret(k.call("opt_i32_none")),
+            kit.if_(kit.not_(recorder_field("drawing")), kit.return_(kit.call("option_i32_none"))),
+            kit.call("recorder_sample", use("recorder"), use("pointer")),
+            kit.if_(
+                kit.not_equal(use("kind"), constant(builder, kit, "pointer_kind", "up")),
+                kit.return_(kit.call("option_i32_none")),
             ),
-            k.set(r("drawing"), k.b(False)),
+            kit.set(recorder_field("drawing"), kit.boolean(False)),
             # The stroke into the document.
-            e.let("id", S("st_next_id", r("st"), r("sec"))),
+            builder.let("id", state_call("store_next_id", recorder_field("store"), recorder_field("section"))),
             # the stroke is read while its entry is written, then cleared (the borrow ends with the block)
-            e.seq(
-                e.let("live", k.ref(r("live"), "stroke")),
-                e.let("w", J("jw_new", k.call("bytes_new", e.tup()))),
-                J("jw_object_begin", v("w")),
-                J("jw_key", v("w"), ts("k_s")),
-                J("jw_array_begin", v("w")),
-                k.for_(
+            builder.sequence(
+                builder.let("live", kit.ref(recorder_field("live"), "stroke")),
+                builder.let("writer", json_call("json_writer_new", kit.call("bytes_new", builder.tuple()))),
+                json_call("json_writer_object_begin", use("writer")),
+                json_call("json_writer_key", use("writer"), text_string("key_samples")),
+                json_call("json_writer_array_begin", use("writer")),
+                kit.for_(
                     "j",
-                    k.num(0, "t_usize"),
-                    count(v("live")),
+                    kit.number(0, "type_usize"),
+                    count(use("live")),
                     "samples",
-                    J("jw_array_begin", v("w")),
+                    json_call("json_writer_array_begin", use("writer")),
                     *[
-                        e.match_of(
-                            at(v("live"), c, v("j")),
-                            "val",
+                        builder.match_of(
+                            at(use("live"), channel, use("j")),
+                            "value",
                             None,
-                            p("some", J("jw_num", v("w"), v("val"))),
-                            p("none", J("jw_null", v("w"))),
+                            entry("some", json_call("json_writer_f64", use("writer"), use("value"))),
+                            entry("none", json_call("json_writer_null", use("writer"))),
                         )
-                        for c in CHANNELS
+                        for channel in CHANNELS
                     ],
-                    J("jw_array_end", v("w")),
+                    json_call("json_writer_array_end", use("writer")),
                 ),
-                J("jw_array_end", v("w")),
-                J("jw_object_end", v("w")),
-                S("st_put", r("st"), r("sec"), v("id"), written(e, v("w"))),
+                json_call("json_writer_array_end", use("writer")),
+                json_call("json_writer_object_end", use("writer")),
+                state_call(
+                    "store_put",
+                    recorder_field("store"),
+                    recorder_field("section"),
+                    use("id"),
+                    written(builder, use("writer")),
+                ),
             ),
-            clear_stroke(r("live")),
-            e.ret(k.call("opt_i32_some", v("id"))),
+            clear_stroke(recorder_field("live")),
+            builder.return_(kit.call("option_i32_some", use("id"))),
         ),
     )
-    k.dep(
-        x,
-        "rec_has",
-        ["rc", "id"],
-        ["rc_ref", "t_i32"],
-        "t_bool",
-        e.ret(
-            e.match_of(
-                k.m(r("strokes"), "index_of", v("id")),
+    kit.dependency(
+        statements,
+        "recorder_has",
+        ["recorder", "id"],
+        ["recorder_ref", "type_i32"],
+        "type_bool",
+        builder.return_(
+            builder.match_of(
+                kit.call_method(recorder_field("strokes"), "index_of", use("id")),
                 "_",
                 None,
-                p("some", k.b(True)),
-                p("none", k.b(False)),
+                entry("some", kit.boolean(True)),
+                entry("none", kit.boolean(False)),
             )
         ),
     )
-    k.dep(
-        x,
-        "rec_sync",
-        ["rc"],
-        ["rc_mut"],
-        "t_void",
-        e.seq(
-            e.let("strokes", k.mut(r("strokes"), "strokes")),
-            k.for_(
-                "c",
-                k.num(0, "t_usize"),
-                S("st_changed_count", r("st"), r("sec")),
+    kit.dependency(
+        statements,
+        "recorder_sync",
+        ["recorder"],
+        ["recorder_mut"],
+        "type_void",
+        builder.sequence(
+            builder.let("strokes", kit.mut(recorder_field("strokes"), "strokes")),
+            kit.for_(
+                "changed_index",
+                kit.number(0, "type_usize"),
+                state_call("store_changed_count", recorder_field("store"), recorder_field("section")),
                 "changed",
-                e.let("id", S("st_changed_at", r("st"), r("sec"), v("c"))),
-                e.let("was", k.m(v("strokes"), "remove", v("id"))),
-                e.match_of(
-                    S("st_get", r("st"), r("sec"), v("id")),
+                builder.let(
+                    "id",
+                    state_call(
+                        "store_changed_at", recorder_field("store"), recorder_field("section"), use("changed_index")
+                    ),
+                ),
+                builder.let("removed", kit.call_method(use("strokes"), "remove", use("id"))),
+                builder.match_of(
+                    state_call("store_get", recorder_field("store"), recorder_field("section"), use("id")),
                     "text",
                     None,
-                    p(
+                    entry(
                         "some",
-                        e.seq(
-                            e.let("sr", new_stroke(v("id"))),
-                            e.let("p", J("jp_new", v("text"))),
-                            *[e.let("f_" + c, k.call("opt_f64_none", e.tup())) for c in CHANNELS],
+                        builder.sequence(
+                            builder.let("parsed_stroke", new_stroke(use("id"))),
+                            builder.let("parser", json_call("json_parser_new", use("text"))),
+                            *[
+                                builder.let("field_" + channel, kit.call("option_f64_none", builder.tuple()))
+                                for channel in CHANNELS
+                            ],
                             *read_object(
-                                k,
-                                e,
-                                J,
-                                v("p"),
+                                kit,
+                                builder,
+                                json_call,
+                                use("parser"),
                                 [
                                     (
-                                        ts("k_s"),
+                                        text_string("key_samples"),
                                         read_array(
-                                            k,
-                                            e,
-                                            v("p"),
+                                            kit,
+                                            builder,
+                                            use("parser"),
                                             "samples",
                                             "array_begin",
                                             # a sample: its array's values in CHANNELS order
                                             # a number, or null where the device gave nothing
                                             *[
-                                                e.match_of(
-                                                    next_event(k, e, v("p")),
-                                                    "ev",
-                                                    component.trap(e),
-                                                    p(
+                                                builder.match_of(
+                                                    next_event(kit, builder, use("parser")),
+                                                    "event",
+                                                    component.trap(builder),
+                                                    entry(
                                                         "number",
-                                                        e.mb.set(
-                                                            v("f_" + c),
-                                                            k.call(
-                                                                "opt_f64_some",
-                                                                J("jr_num", v("ev")),
+                                                        builder.module_builder.set(
+                                                            use("field_" + channel),
+                                                            kit.call(
+                                                                "option_f64_some",
+                                                                json_call("json_read_f64", use("event")),
                                                             ),
                                                         ),
                                                     ),
-                                                    p(
+                                                    entry(
                                                         "null",
-                                                        e.mb.set(
-                                                            v("f_" + c),
-                                                            k.call("opt_f64_none", e.tup()),
+                                                        builder.module_builder.set(
+                                                            use("field_" + channel),
+                                                            kit.call("option_f64_none", builder.tuple()),
                                                         ),
                                                     ),
                                                 )
-                                                for c in CHANNELS
+                                                for channel in CHANNELS
                                             ],
-                                            expect(k, e, v("p"), "array_end"),
-                                            k.m(
-                                                points(v("sr")),
+                                            expect(kit, builder, use("parser"), "array_end"),
+                                            kit.call_method(
+                                                points(use("parsed_stroke")),
                                                 "push",
-                                                k.call(
+                                                kit.call(
                                                     "point_make",
-                                                    e.rec(*[p(c, v("f_" + c)) for c in CHANNELS]),
+                                                    builder.record(
+                                                        *[
+                                                            entry(channel, use("field_" + channel))
+                                                            for channel in CHANNELS
+                                                        ]
+                                                    ),
                                                 ),
                                             ),
                                         ),
                                     )
                                 ],
                             ),
-                            k.set(r("stamp"), k.add(r("stamp"), e.n(1))),
-                            k.set(e.fld(v("sr"), "stamp"), r("stamp")),
-                            k.m(
-                                v("strokes"),
+                            kit.set(recorder_field("stamp"), kit.add(recorder_field("stamp"), builder.number(1))),
+                            kit.set(builder.field(use("parsed_stroke"), "stamp"), recorder_field("stamp")),
+                            kit.call_method(
+                                use("strokes"),
                                 "put",
-                                e.tup(v("id"), k.m(v("sr"), "move", e.tup())),
+                                builder.tuple(
+                                    use("id"), kit.call_method(use("parsed_stroke"), "move", builder.tuple())
+                                ),
                             ),
                         ),
                     ),
-                    p("none", e.seq()),
+                    entry("none", builder.sequence()),
                 ),
             ),
-            S("st_changed_clear", r("st"), r("sec")),
+            state_call("store_changed_clear", recorder_field("store"), recorder_field("section")),
         ),
     )
-    k.dep(
-        x,
-        "rec_clear",
-        ["rc"],
-        ["rc_mut"],
-        "t_void",
-        e.seq(
-            e.let("strokes", k.ref(r("strokes"), "strokes")),
-            k.for_(
+    kit.dependency(
+        statements,
+        "recorder_clear",
+        ["recorder"],
+        ["recorder_mut"],
+        "type_void",
+        builder.sequence(
+            builder.let("strokes", kit.ref(recorder_field("strokes"), "strokes")),
+            kit.for_(
                 "i",
-                k.num(0, "t_usize"),
-                e.fld(v("strokes"), "len"),
+                kit.number(0, "type_usize"),
+                builder.field(use("strokes"), "len"),
                 "all",
-                S("st_del", r("st"), r("sec"), k.m(v("strokes"), "id_at", v("i"))),
+                state_call(
+                    "store_delete",
+                    recorder_field("store"),
+                    recorder_field("section"),
+                    kit.call_method(use("strokes"), "id_at", use("i")),
+                ),
             ),
         ),
     )
-    k.dep(x, "rec_count", ["rc"], ["rc_ref"], "t_usize", e.ret(k.val(e.fld(r("strokes"), "len"), "t_usize")))
-    k.dep(
-        x,
-        "rec_id",
-        ["rc", "i"],
-        ["rc_ref", "t_usize"],
-        "t_i32",
-        e.ret(k.m(r("strokes"), "id_at", v("i"))),
+    kit.dependency(
+        statements,
+        "recorder_count",
+        ["recorder"],
+        ["recorder_ref"],
+        "type_usize",
+        builder.return_(kit.value_copy(builder.field(recorder_field("strokes"), "len"), "type_usize")),
     )
-    k.dep(
-        x,
-        "rec_stamp",
-        ["rc", "i"],
-        ["rc_ref", "t_usize"],
-        "t_i32",
-        with_stroke(v("i"), k.ret(k.val(e.fld(v("s"), "stamp"), "t_i32"))),
+    kit.dependency(
+        statements,
+        "recorder_id",
+        ["recorder", "i"],
+        ["recorder_ref", "type_usize"],
+        "type_i32",
+        builder.return_(kit.call_method(recorder_field("strokes"), "id_at", use("i"))),
     )
-    # Field `c` (a `pchan`) of sample `j` of the stroke `s` (a borrow: `rc.strokes.get(id)`'s place).
-    k.dep(
-        x,
-        "rec_stroke_channel",
-        ["s", "c", "j"],
-        ["stroke_ref", "pchan_t", "t_usize"],
-        "opt_f64_t",
-        e.ret(
-            e.match_of(
-                v("c"),
+    kit.dependency(
+        statements,
+        "recorder_stamp",
+        ["recorder", "i"],
+        ["recorder_ref", "type_usize"],
+        "type_i32",
+        with_stroke(use("i"), kit.return_(kit.value_copy(builder.field(use("stroke"), "stamp"), "type_i32"))),
+    )
+    # Field `channel` (a `point_channel`) of sample `j` of the stroke `stroke` (a borrow: `recorder.strokes.get(id)`'s
+    # place).
+    kit.dependency(
+        statements,
+        "recorder_stroke_channel",
+        ["stroke", "channel", "j"],
+        ["stroke_ref", "point_channel_type", "type_usize"],
+        "option_f64_type",
+        builder.return_(
+            builder.match_of(
+                use("channel"),
                 "_",
                 None,
-                *[p(PCHAN[name], k.val(at(v("s"), name, v("j")), "opt_f64_t")) for name in CHANNELS],
+                *[
+                    entry(CHANNEL_VARIANTS[name], kit.value_copy(at(use("stroke"), name, use("j")), "option_f64_type"))
+                    for name in CHANNELS
+                ],
             )
         ),
     )
     # The extent of what a component draws: an accumulating rectangle, none until a point joins it.
-    k.dep(
-        x,
-        "rec_extent",
-        ["rc"],
-        ["rc_ref"],
-        "rect_opt_t",
-        e.seq(
-            e.let("x0", k.f64(1e300)),
-            e.let("y0", k.f64(1e300)),
-            e.let("x1", k.f64(-1e300)),
-            e.let("y1", k.f64(-1e300)),
-            e.let("any", k.b(False)),
-            k.for_(
+    kit.dependency(
+        statements,
+        "recorder_extent",
+        ["recorder"],
+        ["recorder_ref"],
+        "rectangle_option_type",
+        builder.sequence(
+            builder.let("x0", kit.f64(1e300)),
+            builder.let("y0", kit.f64(1e300)),
+            builder.let("x1", kit.f64(-1e300)),
+            builder.let("y1", kit.f64(-1e300)),
+            builder.let("any", kit.boolean(False)),
+            kit.for_(
                 "i",
-                k.num(0, "t_usize"),
-                e.fld(r("strokes"), "len"),
+                kit.number(0, "type_usize"),
+                builder.field(recorder_field("strokes"), "len"),
                 "strokes",
                 with_stroke(
-                    v("i"),
-                    k.for_(
+                    use("i"),
+                    kit.for_(
                         "j",
-                        k.num(0, "t_usize"),
-                        count(v("s")),
+                        kit.number(0, "type_usize"),
+                        count(use("stroke")),
                         "samples",
                         # a sample without a position does not join
-                        e.match_of(
-                            at(v("s"), "x", v("j")),
-                            "xv",
+                        builder.match_of(
+                            at(use("stroke"), "x", use("j")),
+                            "x_value",
                             None,
-                            p(
+                            entry(
                                 "some",
-                                e.match_of(
-                                    at(v("s"), "y", v("j")),
-                                    "yv",
+                                builder.match_of(
+                                    at(use("stroke"), "y", use("j")),
+                                    "y_value",
                                     None,
-                                    p(
+                                    entry(
                                         "some",
-                                        e.seq(
-                                            e.mb.set(v("any"), k.b(True)),
-                                            e.mb.set(v("x0"), k.fmin(v("x0"), v("xv"))),
-                                            e.mb.set(v("x1"), k.fmax(v("x1"), v("xv"))),
-                                            e.mb.set(v("y0"), k.fmin(v("y0"), v("yv"))),
-                                            e.mb.set(v("y1"), k.fmax(v("y1"), v("yv"))),
+                                        builder.sequence(
+                                            builder.module_builder.set(use("any"), kit.boolean(True)),
+                                            builder.module_builder.set(use("x0"), kit.fmin(use("x0"), use("x_value"))),
+                                            builder.module_builder.set(use("x1"), kit.fmax(use("x1"), use("x_value"))),
+                                            builder.module_builder.set(use("y0"), kit.fmin(use("y0"), use("y_value"))),
+                                            builder.module_builder.set(use("y1"), kit.fmax(use("y1"), use("y_value"))),
                                         ),
                                     ),
-                                    p("none", e.seq()),
+                                    entry("none", builder.sequence()),
                                 ),
                             ),
-                            p("none", e.seq()),
+                            entry("none", builder.sequence()),
                         ),
                     ),
                 ),
             ),
-            e.ret(
-                k.if_else(
-                    v("any"),
-                    k.call(
-                        "rect_opt_some",
-                        k.make("rect_t", x0=v("x0"), y0=v("y0"), x1=v("x1"), y1=v("y1")),
+            builder.return_(
+                kit.if_else(
+                    use("any"),
+                    kit.call(
+                        "rectangle_option_some",
+                        kit.make("rectangle_type", x0=use("x0"), y0=use("y0"), x1=use("x1"), y1=use("y1")),
                     ),
-                    k.call("rect_opt_none", e.tup()),
+                    kit.call("rectangle_option_none", builder.tuple()),
                 )
             ),
         ),
     )
     # A stroke's samples as segments whose width follows the pressure (0.2 to 1.2 mm).
-    k.dep(
-        x,
-        "rec_draw_stroke",
-        ["s", "cv", "alpha"],
-        ["stroke_ref", "cv_sref", "t_f64"],
-        "t_void",
-        k.for_(
+    kit.dependency(
+        statements,
+        "recorder_draw_stroke",
+        ["stroke", "canvas", "alpha"],
+        ["stroke_ref", "canvas_shared_ref", "type_f64"],
+        "type_void",
+        kit.for_(
             "j",
-            k.num(1, "t_usize"),
-            count(v("s")),
-            "segs",
-            e.let("pw", k.add(e.n(0.2), or0(at(v("s"), "pressure", v("j"))))),
-            C(
-                "cv_style",
-                v("cv"),
-                white(e, k, v("alpha")),
-                k.mul(v("pw"), C("cv_scale", v("cv"))),
-                constant(e, k, "cblend", "normal"),
+            kit.number(1, "type_usize"),
+            count(use("stroke")),
+            "segments",
+            builder.let("pen_width", kit.add(builder.number(0.2), or_zero(at(use("stroke"), "pressure", use("j"))))),
+            canvas_call(
+                "canvas_style",
+                use("canvas"),
+                white(builder, kit, use("alpha")),
+                kit.multiply(use("pen_width"), canvas_call("canvas_scale", use("canvas"))),
+                constant(builder, kit, "canvas_blend", "normal"),
             ),
-            C(
-                "cv_line",
-                v("cv"),
-                or0(at(v("s"), "x", k.sub(v("j"), e.n(1)))),
-                or0(at(v("s"), "y", k.sub(v("j"), e.n(1)))),
-                or0(at(v("s"), "x", v("j"))),
-                or0(at(v("s"), "y", v("j"))),
+            canvas_call(
+                "canvas_line",
+                use("canvas"),
+                or_zero(at(use("stroke"), "x", kit.subtract(use("j"), builder.number(1)))),
+                or_zero(at(use("stroke"), "y", kit.subtract(use("j"), builder.number(1)))),
+                or_zero(at(use("stroke"), "x", use("j"))),
+                or_zero(at(use("stroke"), "y", use("j"))),
             ),
         ),
     )
-    k.dep(
-        x,
-        "rec_draw",
-        ["rc", "cv", "alpha"],
-        ["rc_ref", "cv_sref", "t_f64"],
-        "t_void",
-        e.seq(
-            k.for_(
+    kit.dependency(
+        statements,
+        "recorder_draw",
+        ["recorder", "canvas", "alpha"],
+        ["recorder_ref", "canvas_shared_ref", "type_f64"],
+        "type_void",
+        builder.sequence(
+            kit.for_(
                 "i",
-                k.num(0, "t_usize"),
-                k.call("rec_count", v("rc")),
+                kit.number(0, "type_usize"),
+                kit.call("recorder_count", use("recorder")),
                 "strokes",
-                with_stroke(v("i"), k.call("rec_draw_stroke", v("s"), v("cv"), v("alpha"))),
+                with_stroke(use("i"), kit.call("recorder_draw_stroke", use("stroke"), use("canvas"), use("alpha"))),
             ),
-            k.call("rec_draw_stroke", k.ref(r("live"), "stroke"), v("cv"), v("alpha")),
+            kit.call("recorder_draw_stroke", kit.ref(recorder_field("live"), "stroke"), use("canvas"), use("alpha")),
         ),
     )
-    return library(e, x, TYPE_EXPORTS, EXPORTS)
+    return library(builder, statements, TYPE_EXPORTS, EXPORTS)

@@ -1,4 +1,4 @@
-"""handle-llvm.atz: a newtype, a target value viewed as its own type.
+"""handle_llvm.atz: a newtype, a target value viewed as its own type.
 
 `handle.type(under)` yields `{type, of, raw}` for a constant target integer type `under`: the handle type (`type`),
 `of(x)`, a function value making the handle of an `under` value, and `raw(h)`, the `under` value of a handle. A
@@ -10,251 +10,307 @@ thing (a store's section) is told apart from every other integer, and from the h
 results (each call mints an identity)."""
 
 from ..core import values
-from ..eco_mb import p
-from ..target_mb import (
+from ..source_builder import entry
+from ..target_builder import (
     TargetLlvm,
-    lower_wrap,
+    lower_wrapper,
     retag_values,
-    a,
-    acc,
-    and_b,
-    asp_id,
+    argument,
+    aspect_call,
+    and_bool,
+    aspect_id,
     bind_empty,
-    def_empty_binding,
-    bim,
+    define_empty_binding,
+    interface_call,
     body,
     no_cast_from,
     cast_from_panic,
     cast_to_panic,
     cast_value,
-    code_seq,
+    code_sequence,
     const_eval_in,
-    cve_t,
-    const_fn,
-    cv_of,
-    cve_code,
-    cve_has,
-    cve_value,
-    def_iface,
-    def_obj,
-    err_cve,
+    code_value_type,
+    const_function,
+    code_value_of,
+    code_value_code,
+    code_value_has_value,
+    code_value_value,
+    define_interface,
+    define_object,
+    error_code_value,
     fresh_unique,
-    has,
-    in_,
+    has_aspect,
+    inner_field,
     is_equal,
     loc,
-    lookup_v,
-    lv,
-    mk,
+    aspect_of_type,
+    lower_use,
+    construct,
     no_cast_to,
-    ok_cve,
-    op,
-    op_iface,
-    op_id,
-    or_b,
+    ok_code_value,
+    operator,
+    operator_interface,
+    operator_id,
+    or_bool,
     outer,
-    ret_m,
+    return_method,
     self_type,
-    str_,
-    t,
-    as_er,
-    ty,
-    ty_desc,
+    string_type,
+    object_type,
+    as_eresult,
+    eval_type,
+    type_description,
     type_aspect,
-    unique_t,
-    unwrap_cve_m,
-    unwrap_m,
+    unique_type,
+    unwrap_code_value_method,
+    unwrap_method,
     xx,
 )
-from .vec import const_type_arg
+from .vec import const_type_argument
 
-FILE = "handle-llvm.atz"
+FILE = "handle_llvm.atz"
 
 # The conversions, by name: the types they convert from and to (`of`: the under value to the handle, `raw`: back).
-CONVERSIONS = {"of": ("under", "ht_t"), "raw": ("ht_t", "under")}
+CONVERSIONS = {"of": ("under", "handle_type"), "raw": ("handle_type", "under")}
 KINDS = list(CONVERSIONS)
 # What a handle type carries: its identity and its representation.
-FIELDS = [("id", unique_t), ("under", ty)]
+FIELDS = [("id", unique_type), ("under", eval_type)]
 # A conversion function carries its name and the types it converts from and to.
-FN_FIELDS = [("name", str_), ("from", ty), ("to", ty)]
+FUNCTION_FIELDS = [("name", string_type), ("from", eval_type), ("to", eval_type)]
 
 
-def _delegated(e, key):
+def _delegated(builder, key):
     """Whether the aspect `key` is one a handle takes from its under type: its target type, storage, size and
     alignment, hashing, equality and assignment (never the target's integer aspect: that is what lets a numeric
     literal convert and what `wrap`/`trunc` read)."""
-    ids = [e.lower(e.fld(e.v("lib"), "type_id"))]
-    ids += [e.lower(e.fld(e.v("values"), n)) for n in ["size_id", "align_id", "zero_id", "hash_id", "eq_id"]]
-    ids += [asp_id(e, n) for n in ["initial_bind", "bind", "reference"]]
-    test = e.eq(key, ids[0])
-    for i in ids[1:]:
-        test = or_b(e, test, e.eq(key, i))
+    ids = [builder.lower(builder.field(builder.use("lib"), "type_id"))]
+    ids += [
+        builder.lower(builder.field(builder.use("values"), aspect_name))
+        for aspect_name in [
+            "size_aspect_id",
+            "alignment_aspect_id",
+            "zero_aspect_id",
+            "hash_aspect_id",
+            "equal_aspect_id",
+        ]
+    ]
+    ids += [aspect_id(builder, aspect_name) for aspect_name in ["initial_bind", "bind", "reference"]]
+    test = builder.equal(key, ids[0])
+    for identifier in ids[1:]:
+        test = or_bool(builder, test, builder.equal(key, identifier))
     return test
 
 
-def _fn(e, x):
-    """`hf{name, from, to}`: `of` and `raw`, the callables converting a value of `from` to one of `to` (the under
-    value to the handle, or back)."""
-    fields = [p(f, ft(e)) for f, ft in FN_FIELDS]
-    def_empty_binding(e, x, "hebinding", "handle conversion binding")
-    def_iface(e, x, "hf_m", *fields)
-    def_obj(e, x, "hf", "handle conversion", e.rec(*fields))
-    x.append(e.impl_interface(e.v("hf"), t(e, "hf_m"), *[p(f, in_(e, f)) for f, _ in FN_FIELDS]))
+def _conversion_function(builder, statements):
+    """`conversion{name, from, to}`: `of` and `raw`, the callables converting a value of `from` to one of `to` (the
+    under value to the handle, or back)."""
+    fields = [entry(field_name, field_type(builder)) for field_name, field_type in FUNCTION_FIELDS]
+    define_empty_binding(builder, statements, "conversion_binding", "handle conversion binding")
+    define_interface(builder, statements, "conversion_interface", *fields)
+    define_object(builder, statements, "conversion", "handle conversion", builder.record(*fields))
+    statements.append(
+        builder.implement_interface(
+            builder.use("conversion"),
+            object_type(builder, "conversion_interface"),
+            *[entry(field_name, inner_field(builder, field_name)) for field_name, _ in FUNCTION_FIELDS]
+        )
+    )
     self_type(
-        e,
-        x,
-        "hf",
-        e.cat(
-            e.s("handle."),
-            in_(e, "name"),
-            e.s("("),
-            ty_desc(e, in_(e, "from")),
-            e.s(")"),
+        builder,
+        statements,
+        "conversion",
+        builder.concatenate(
+            builder.string("handle."),
+            inner_field(builder, "name"),
+            builder.string("("),
+            type_description(builder, inner_field(builder, "from")),
+            builder.string(")"),
         ),
-        e.aspect_dispatch(asp_id(e, "function"), asp_id(e, "bind")),
-        no_cast_from(e),
-        cast_from_panic(e),
-        no_cast_to(e),
-        cast_to_panic(e),
+        builder.aspect_dispatch(aspect_id(builder, "function"), aspect_id(builder, "bind")),
+        no_cast_from(builder),
+        cast_from_panic(builder),
+        no_cast_to(builder),
+        cast_to_panic(builder),
         body(
-            e,
-            e.ret(
-                and_b(
-                    e,
-                    has(e, xx(e), a(e, "other"), "hf_m"),
-                    and_b(
-                        e,
+            builder,
+            builder.return_(
+                and_bool(
+                    builder,
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "conversion_interface"),
+                    and_bool(
+                        builder,
                         is_equal(
-                            e,
-                            xx(e),
-                            in_(e, "from"),
-                            acc(e, xx(e), a(e, "other"), "hf_m", "from"),
+                            builder,
+                            xx(builder),
+                            inner_field(builder, "from"),
+                            aspect_call(
+                                builder, xx(builder), argument(builder, "other"), "conversion_interface", "from"
+                            ),
                         ),
                         is_equal(
-                            e,
-                            xx(e),
-                            in_(e, "to"),
-                            acc(e, xx(e), a(e, "other"), "hf_m", "to"),
+                            builder,
+                            xx(builder),
+                            inner_field(builder, "to"),
+                            aspect_call(builder, xx(builder), argument(builder, "other"), "conversion_interface", "to"),
                         ),
                     ),
                 )
             ),
         ),
     )
-    x.append(e.impl_interface(e.v("hf"), e.mb.eval_aspect_bind(), p("bind", bind_empty(e, "hebinding"))))
+    statements.append(
+        builder.implement_interface(
+            builder.use("conversion"),
+            builder.module_builder.eval_aspect_bind(),
+            entry("bind", bind_empty(builder, "conversion_binding")),
+        )
+    )
 
     def convert(from_, to):
         """Statements ending the call: the argument as `from_`, viewed as `to`, after the callee's own code."""
         return [
-            e.let(
-                "c",
-                unwrap_cve_m(e, cast_value(e, xx(e), loc(e), in_(e, from_), a(e, "argument"))),
+            builder.let(
+                "cast",
+                unwrap_code_value_method(
+                    builder,
+                    cast_value(
+                        builder, xx(builder), loc(builder), inner_field(builder, from_), argument(builder, "argument")
+                    ),
+                ),
             ),
-            e.let("r", retag_values(e, e.v("c"), in_(e, to))),
-            ret_m(
-                e,
-                ok_cve(
-                    e,
-                    cv_of(
-                        e,
-                        unwrap_m(
-                            e,
-                            code_seq(e, cve_code(e, a(e, "function")), cve_code(e, e.v("r"))),
-                            e.mb.types_cve(),
+            builder.let("retagged", retag_values(builder, builder.use("cast"), inner_field(builder, to))),
+            return_method(
+                builder,
+                ok_code_value(
+                    builder,
+                    code_value_of(
+                        builder,
+                        unwrap_method(
+                            builder,
+                            code_sequence(
+                                builder,
+                                code_value_code(builder, argument(builder, "function")),
+                                code_value_code(builder, builder.use("retagged")),
+                            ),
+                            builder.module_builder.types_code_value(),
                         ),
-                        cve_value(e, e.v("r")),
+                        code_value_value(builder, builder.use("retagged")),
                     ),
                 ),
             ),
         ]
 
-    x.append(
-        e.impl_interface(
-            e.v("hf"),
-            e.eval_builtin("aspect_function"),
-            p("call", body(e, *convert("from", "to"))),
-            p("exception_type", e.option_type_lowered_none()),
+    statements.append(
+        builder.implement_interface(
+            builder.use("conversion"),
+            builder.eval_builtin("aspect_function"),
+            entry("call", body(builder, *convert("from", "to"))),
+            entry("exception_type", builder.option_type_lowered_none()),
         )
     )
 
 
-def _objs(e, x):
-    _fn(e, x)
-    fields = [p(f, ft(e)) for f, ft in FIELDS]
-    def_iface(e, x, "ht_m", *fields)
-    def_obj(e, x, "ht", "handle type", e.rec(*fields))
-    x.append(e.impl_interface(e.v("ht"), t(e, "ht_m"), *[p(f, in_(e, f)) for f, _ in FIELDS]))
+def _objects(builder, statements):
+    _conversion_function(builder, statements)
+    fields = [entry(field_name, field_type(builder)) for field_name, field_type in FIELDS]
+    define_interface(builder, statements, "handle_interface", *fields)
+    define_object(builder, statements, "handle", "handle type", builder.record(*fields))
+    statements.append(
+        builder.implement_interface(
+            builder.use("handle"),
+            object_type(builder, "handle_interface"),
+            *[entry(field_name, inner_field(builder, field_name)) for field_name, _ in FIELDS]
+        )
+    )
     # ---- the type: the under type's storage aspects; only itself converts into it, it converts to nothing ----
     self_type(
-        e,
-        x,
-        "ht",
-        e.cat(e.s("handle("), ty_desc(e, in_(e, "under")), e.s(")")),
-        e.mb.if_of(
+        builder,
+        statements,
+        "handle",
+        builder.concatenate(
+            builder.string("handle("), type_description(builder, inner_field(builder, "under")), builder.string(")")
+        ),
+        builder.module_builder.if_of(
             [
                 (
-                    e.eq(a(e, "key"), lv(e, "ht_m_id")),
-                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                    builder.equal(argument(builder, "key"), lower_use(builder, "handle_interface_id")),
+                    builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 (
-                    e.eq(a(e, "key"), op_id(e, "eq")),
-                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                    builder.equal(argument(builder, "key"), operator_id(builder, "eq")),
+                    builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 (
-                    e.eq(a(e, "key"), op_id(e, "ne")),
-                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                    builder.equal(argument(builder, "key"), operator_id(builder, "ne")),
+                    builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
                 (
-                    e.eq(a(e, "key"), asp_id(e, "set")),
-                    e.opt_some(e.mb.types_aspect(), outer(e)),
+                    builder.equal(argument(builder, "key"), aspect_id(builder, "set")),
+                    builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
                 ),
             ],
-            e.if_else(
-                _delegated(e, a(e, "key")),
-                type_aspect(e, xx(e), in_(e, "under"), a(e, "key")),
-                e.opt_none(e.mb.types_aspect()),
+            builder.if_else(
+                _delegated(builder, argument(builder, "key")),
+                type_aspect(builder, xx(builder), inner_field(builder, "under"), argument(builder, "key")),
+                builder.option_none(builder.module_builder.types_aspect()),
             ),
         ),
-        body(e, e.ret(is_equal(e, xx(e), outer(e), a(e, "source_type")))),
-        body(e, e.ret(ok_cve(e, a(e, "cv")))),
-        no_cast_to(e),
-        cast_to_panic(e),
         body(
-            e,
-            e.ret(
-                and_b(
-                    e,
-                    has(e, xx(e), a(e, "other"), "ht_m"),
-                    e.eq(in_(e, "id"), acc(e, xx(e), a(e, "other"), "ht_m", "id")),
+            builder, builder.return_(is_equal(builder, xx(builder), outer(builder), argument(builder, "source_type")))
+        ),
+        body(builder, builder.return_(ok_code_value(builder, argument(builder, "cv")))),
+        no_cast_to(builder),
+        cast_to_panic(builder),
+        body(
+            builder,
+            builder.return_(
+                and_bool(
+                    builder,
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "handle_interface"),
+                    builder.equal(
+                        inner_field(builder, "id"),
+                        aspect_call(builder, xx(builder), argument(builder, "other"), "handle_interface", "id"),
+                    ),
                 )
             ),
         ),
     )
     # Assignment: the under's store of the value (only a handle of the type), viewed as the under. A delegated `set`
     # would convert the value to the under type itself, which a handle refuses.
-    x.append(
-        e.impl_interface(
-            e.v("ht"),
-            e.mb.eval_aspect_set(),
-            p(
+    statements.append(
+        builder.implement_interface(
+            builder.use("handle"),
+            builder.module_builder.eval_aspect_set(),
+            entry(
                 "set",
                 body(
-                    e,
-                    e.let(
-                        "hv",
-                        unwrap_cve_m(e, cast_value(e, xx(e), loc(e), outer(e), a(e, "value"))),
+                    builder,
+                    builder.let(
+                        "handle_value",
+                        unwrap_code_value_method(
+                            builder,
+                            cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "value")),
+                        ),
                     ),
-                    e.ret(
-                        bim(
-                            e,
-                            e.mb.eval_aspect_set(),
+                    builder.return_(
+                        interface_call(
+                            builder,
+                            builder.module_builder.eval_aspect_set(),
                             "set",
-                            lookup_v(e, xx(e), in_(e, "under"), e.mb.eval_aspect_set()),
-                            e.rec(
-                                p("xx", xx(e)),
-                                p("loc", loc(e)),
-                                p("target", a(e, "target")),
-                                p("value", retag_values(e, e.v("hv"), in_(e, "under"))),
+                            aspect_of_type(
+                                builder,
+                                xx(builder),
+                                inner_field(builder, "under"),
+                                builder.module_builder.eval_aspect_set(),
+                            ),
+                            builder.record(
+                                entry("xx", xx(builder)),
+                                entry("loc", loc(builder)),
+                                entry("target", argument(builder, "target")),
+                                entry(
+                                    "value",
+                                    retag_values(builder, builder.use("handle_value"), inner_field(builder, "under")),
+                                ),
                             ),
                         )
                     ),
@@ -263,101 +319,132 @@ def _objs(e, x):
         )
     )
     # `==` and `!=`: only another handle of the type compares (the under's comparison of the two under values).
-    for op_ in ["eq", "ne"]:
-        op(
-            e,
-            x,
-            "ht",
-            op_,
-            as_er(
-                e,
-                e.seq(
-                    e.let(
-                        "rc",
-                        unwrap_cve_m(e, cast_value(e, xx(e), loc(e), outer(e), a(e, "reference"))),
+    for operator_name in ["eq", "ne"]:
+        operator(
+            builder,
+            statements,
+            "handle",
+            operator_name,
+            as_eresult(
+                builder,
+                builder.sequence(
+                    builder.let(
+                        "reference_cast",
+                        unwrap_code_value_method(
+                            builder,
+                            cast_value(
+                                builder, xx(builder), loc(builder), outer(builder), argument(builder, "reference")
+                            ),
+                        ),
                     ),
-                    e.ret(
-                        unwrap_cve_m(
-                            e,
-                            bim(
-                                e,
-                                op_iface(e, op_),
-                                op_,
-                                lookup_v(e, xx(e), in_(e, "under"), op_iface(e, op_)),
-                                e.rec(
-                                    p("xx", xx(e)),
-                                    p("loc", loc(e)),
-                                    p(
+                    builder.return_(
+                        unwrap_code_value_method(
+                            builder,
+                            interface_call(
+                                builder,
+                                operator_interface(builder, operator_name),
+                                operator_name,
+                                aspect_of_type(
+                                    builder,
+                                    xx(builder),
+                                    inner_field(builder, "under"),
+                                    operator_interface(builder, operator_name),
+                                ),
+                                builder.record(
+                                    entry("xx", xx(builder)),
+                                    entry("loc", loc(builder)),
+                                    entry(
                                         "base",
-                                        retag_values(e, a(e, "base"), in_(e, "under")),
+                                        retag_values(builder, argument(builder, "base"), inner_field(builder, "under")),
                                     ),
-                                    p(
+                                    entry(
                                         "reference",
-                                        retag_values(e, e.v("rc"), in_(e, "under")),
+                                        retag_values(
+                                            builder, builder.use("reference_cast"), inner_field(builder, "under")
+                                        ),
                                     ),
                                 ),
                             ),
                         )
                     ),
                 ),
-                cve_t(e),
+                code_value_type(builder),
             ),
         )
 
 
-def _setup(e):
+def _setup(builder):
     """Staged in the caller's context: the handle type and the conversion functions (made in the host body,
     constants here)."""
-    out = [e.let("type", e.lower(e.v("ht_i")))]
+    out = [builder.let("type", builder.lower(builder.use("handle_object")))]
     for kind in KINDS:
-        out.append(e.let(kind, e.lower(e.v(kind + "_w"))))
-    out.append(e.ret(e.rec(p("type", e.v("type")), *[p(kind, e.v(kind)) for kind in KINDS])))
-    return e.mb.seq(out)
+        out.append(builder.let(kind, builder.lower(builder.use(kind + "_wrapper"))))
+    out.append(
+        builder.return_(
+            builder.record(entry("type", builder.use("type")), *[entry(kind, builder.use(kind)) for kind in KINDS])
+        )
+    )
+    return builder.module_builder.sequence(out)
 
 
-def module(e):
-    tg = TargetLlvm()
-    x = []
-    tg.imports(e, x)
-    x.append(e.let("values", e.import_local("values", values.FILE)))
-    x.append(e.let("d", e.define()))
-    x.append(e.option_type_let())
-    _objs(e, x)
+def module(builder):
+    target = TargetLlvm()
+    statements = []
+    target.imports(builder, statements)
+    statements.append(builder.let("values", builder.import_local("values", values.FILE)))
+    statements.append(builder.let("definer", builder.define()))
+    statements.append(builder.option_type_let())
+    _objects(builder, statements)
     parts = [
-        e.let("argv", a(e, "argument")),
-        e.if_only(
-            e.not_(cve_has(e, e.v("argv"))),
-            ret_m(e, err_cve(e, loc(e), "handle.type: argument has no value")),
+        builder.let("argument_value", argument(builder, "argument")),
+        builder.if_only(
+            builder.not_(code_value_has_value(builder, builder.use("argument_value"))),
+            return_method(builder, error_code_value(builder, loc(builder), "handle.type: argument has no value")),
         ),
-        *const_type_arg(e, "handle.type", e.v("argv"), "under"),
-        e.let("ht_i", mk(e, "ht", p("id", fresh_unique(e)), p("under", e.v("under")))),
-        e.let("ht_t", e.mb.as_(e.v("ht_i"), e.mb.eval_type())),
+        *const_type_argument(builder, "handle.type", builder.use("argument_value"), "under"),
+        builder.let(
+            "handle_object",
+            construct(builder, "handle", entry("id", fresh_unique(builder)), entry("under", builder.use("under"))),
+        ),
+        builder.let(
+            "handle_type", builder.module_builder.as_(builder.use("handle_object"), builder.module_builder.eval_type())
+        ),
         *[
-            e.let(
-                k_ + "_i",
-                mk(e, "hf", p("name", e.s(k_)), p("from", e.v(from_)), p("to", e.v(to))),
+            builder.let(
+                kind + "_conversion",
+                construct(
+                    builder,
+                    "conversion",
+                    entry("name", builder.string(kind)),
+                    entry("from", builder.use(from_)),
+                    entry("to", builder.use(to)),
+                ),
             )
-            for k_, (from_, to) in CONVERSIONS.items()
+            for kind, (from_, to) in CONVERSIONS.items()
         ],
         # The conversions' lowering wrappers, made here (host code) and lowered into the result.
-        *[e.let(k_ + "_w", lower_wrap(e, e.v(k_ + "_i"))) for k_ in KINDS],
-        e.ret(
-            e.eresult_ok(
-                e.mb.types_cve(),
-                unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(_setup(e)))),
+        *[builder.let(kind + "_wrapper", lower_wrapper(builder, builder.use(kind + "_conversion"))) for kind in KINDS],
+        builder.return_(
+            builder.eresult_ok(
+                builder.module_builder.types_code_value(),
+                unwrap_code_value_method(
+                    builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(_setup(builder)))
+                ),
             )
         ),
     ]
-    const_fn(
-        e,
-        x,
-        "handle_b",
+    const_function(
+        builder,
+        statements,
+        "handle_function",
         "handle.type",
-        body(e, *parts),
-        result=("rec", [("type", "type")] + [(k, "wrapper") for k in KINDS]),
-        arg="type",
+        body(builder, *parts),
+        result=("record", [("type", "type")] + [(kind, "wrapper") for kind in KINDS]),
+        argument_spec="type",
     )
-    x.append(e.finish(e.v("d")))
-    x.append(e.ret(e.rec(p("type", e.fld(e.v("handle_b"), "func")))))
+    statements.append(builder.finish(builder.use("definer")))
+    statements.append(
+        builder.return_(builder.record(entry("type", builder.field(builder.use("handle_function"), "func"))))
+    )
 
-    return x
+    return statements

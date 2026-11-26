@@ -1,0 +1,6 @@
+{
+  "module": "../../code/memory/landing_test_wasm32_unknown_wasi.atz",
+  "mode": "run",
+  "stdout": "",
+  "status": 0
+}

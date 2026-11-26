@@ -1,11 +1,11 @@
-"""What an llvm app on executor-uv.atz builds the same way: the imports, coroutines with their checked spawns (onto an
-explicit loop handle, which every coroutine takes as its first parameter `l` by convention), the awaits, buffers of
+"""What an llvm app on executor_uv.atz builds the same way: the imports, coroutines with their checked spawns (onto an
+explicit loop handle, which every coroutine takes as its first parameter `loop` by convention), the awaits, buffers of
 constant text and stdout writes (`Io`); and what a server over http.atz builds the same way
 (`Http`): texts as byte vecs built by vec operations (no formatting into scratch memory), the responses, the
 refusals of a head the library refuses and their statuses, the environment's numbers and the SIGPIPE disposition."""
 
-from ..eco_mb import p
-from ..target_mb import conv
+from ..source_builder import entry
+from ..target_builder import convert
 
 # the handler address that ignores a signal (SIG_IGN)
 SIG_IGN = 1
@@ -18,204 +18,266 @@ REFUSALS = {
 }
 
 
-def bind_libs(e, k, top):
-    """libc as `c` and glibc's own part as `c_linux` (signals, pipes), libuv as `uv`, the executor as `ex`, the byte
-    slice's constructing type as `ex_str_of` (after `Kit.bind` and the module `ll`)."""
-    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
-    top.append(e.let("c_linux", e.import_local("libc_linux", "libc-linux.atz")))
-    top.append(e.let("uv", e.import_local("uv", "libuv-1.52.atz")))
-    top.append(e.let("ex", e.import_local("executor", "executor-uv.atz")))
-    bind_text(e, top)
+def bind_libraries(builder, kit, top):
+    """libc as `libc` and glibc's own part as `libc_linux` (signals, pipes), libuv as `uv`, the executor as `executor`,
+    the byte slice's constructing type as `byte_slice_of` (after `Kit.bind` and the module `llvm_module`)."""
+    top.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
+    top.append(builder.let("libc_linux", builder.import_local("libc_linux", "libc_linux.atz")))
+    top.append(builder.let("uv", builder.import_local("uv", "libuv_1_52.atz")))
+    top.append(builder.let("executor", builder.import_local("executor", "executor_uv.atz")))
+    bind_text(builder, top)
 
 
-def bind_text(e, top):
-    """The byte slice's constructing type as `ex_str_of`, which `Io.text_buf` reads (after `Kit.bind`)."""
-    top.append(e.let("ex_slice", e.import_local("slice", "slice-llvm.atz")))
-    top.append(e.let("ex_str_of", e.fld(e.call(e.fld(e.v("ex_slice"), "type"), e.v("t_u8")), "of")))
-
-
-def coro(e, k, top, name, params, fn_t, body, spawned=True, local=False):
-    """The coroutine `name` (module `ll`) over its parameter names, its type binding `fn_t` and its body; when
-    `spawned`, its checked spawn as `<name>_spawn` (`ex.task`, any loop of the group: the parameters must be `send`;
-    with `local`, `ex.task_local`: the calling thread's own loop, the parameters `detach` alone)."""
+def bind_text(builder, top):
+    """The byte slice's constructing type as `byte_slice_of`, which `Io.text_buffer` reads (after `Kit.bind`)."""
+    top.append(builder.let("slice_module", builder.import_local("slice", "slice_llvm.atz")))
     top.append(
-        e.let(
+        builder.let(
+            "byte_slice_of",
+            builder.field(
+                builder.call(builder.field(builder.use("slice_module"), "type"), builder.use("type_u8")), "of"
+            ),
+        )
+    )
+
+
+def coroutine(builder, kit, top, name, parameters, function_type, body, spawned=True, local=False):
+    """The coroutine `name` (module `llvm_module`) over its parameter names, its type binding `function_type` and its
+    body; when `spawned`, its checked spawn as `<name>_spawn` (`executor.task`, any loop of the group: the parameters
+    must be `send`; with `local`, `executor.task_local`: the calling thread's own loop, the parameters `detach` alone)
+    and its frame pointer type as `<name>_frame_pointer_type`."""
+    top.append(
+        builder.let(
             name,
-            e.call(
-                k.llvm("coro_fn"),
-                e.rec(
-                    p("mod", e.v("ll")),
-                    p("name", e.s(name)),
-                    p("params", e.tup(*[e.s(pn) for pn in params])),
-                    p("ty", e.v(fn_t)),
-                    p("body", e.stage(body)),
+            builder.call(
+                kit.llvm("coroutine_function"),
+                builder.record(
+                    entry("module", builder.use("llvm_module")),
+                    entry("name", builder.string(name)),
+                    entry(
+                        "parameters", builder.tuple(*[builder.string(parameter_name) for parameter_name in parameters])
+                    ),
+                    entry("type", builder.use(function_type)),
+                    entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
     if spawned:
-        top.append(e.let(name + "_spawn", e.call(e.fld(e.v("ex"), "task_local" if local else "task"), e.v(name))))
+        top.append(
+            builder.let(
+                name + "_spawn",
+                builder.call(
+                    builder.field(builder.use("executor"), "task_local" if local else "task"), builder.use(name)
+                ),
+            )
+        )
+        top.append(
+            builder.let(
+                name + "_frame_pointer_type",
+                builder.call(kit.llvm("pointer"), builder.field(builder.use(name), "frame_type")),
+            )
+        )
 
 
-def spawn(e, k, name, loop, *args):
-    """Spawns the coroutine `name` onto the loop handle `loop` (an expression: a binding of an `ex.loop`, borrowed)
-    with `args`: its frame by value (`new`), moved into a task."""
-    return k.call(name + "_spawn", loop, e.call(k.lof(name, "new"), e.tup(*args) if len(args) != 1 else args[0]))
+def spawn(builder, kit, name, loop, *arguments):
+    """Spawns the coroutine `name` onto the loop handle `loop` (an expression: a binding of an `executor.loop`,
+    borrowed) with `arguments`: its frame made in the caller's function (`new`, a place), its address
+    (`<name>_frame_pointer_type`) given to the task, which copies the bytes into its heap block."""
+    frame = builder.call(
+        kit.lower_field(name, "new"), builder.tuple(*arguments) if len(arguments) != 1 else arguments[0]
+    )
+    return kit.call(
+        name + "_spawn",
+        loop,
+        convert(builder, kit.lower_field("llvm", "address_of"), frame, kit.lower_use(name + "_frame_pointer_type")),
+    )
 
 
-def main_body(e, k, *stmts):
-    """The body of an app's `main` on the executor: `stmts` in a block labeled `main` (left by `return_to("main",
+def main_body(builder, kit, *statements):
+    """The body of an app's `main` on the executor: `statements` in a block labeled `main` (left by `return_to("main",
     status)`, an i32), whose values are dropped when it ends (the group among them: dropping it tears the executor
     down, what libuv holds released, which the heap check counts); then the status returned."""
-    return e.seq(e.let("main_status", e.mb.labeled("main", e.seq(*stmts))), e.ret(e.v("main_status")))
+    return builder.sequence(
+        builder.let("main_status", builder.module_builder.labeled("main", builder.sequence(*statements))),
+        builder.return_(builder.use("main_status")),
+    )
 
 
 class Io:
     """Executor calls and awaits in coroutine bodies, whose loop handle is the binding `loop` (a coroutine's first
     parameter by convention: the operations that take the loop get it)."""
 
-    def __init__(self, e, k, loop="l"):
-        self.e = e
-        self.k = k
+    def __init__(self, builder, kit, loop="loop"):
+        self.builder = builder
+        self.kit = kit
         self.loop = loop
 
-    def ex(self, name, *args):
-        return self.k.lib("ex", name, *args)
+    def executor_call(self, name, *arguments):
+        return self.kit.library_call("executor", name, *arguments)
 
-    def l(self):
+    def loop_handle(self):
         """The body's loop handle."""
-        return self.e.v(self.loop)
+        return self.builder.use(self.loop)
 
     def _await(self, ready, take, pending):
-        e = self.e
-        k = self.k
-        return e.call(e.call(k.lof("llvm", "await_fn"), e.rec(p("resume", ready), p("result", take))), pending)
+        builder = self.builder
+        kit = self.kit
+        return builder.call(
+            builder.call(
+                kit.lower_field("llvm", "await_function"), builder.record(entry("resume", ready), entry("result", take))
+            ),
+            pending,
+        )
 
-    def await_op(self, op):
-        """Awaits an owned operation (an `ex.op`: `sleep`, `write`, ...; a temporary, or a binding's `.move()`): its
-        i64 result."""
-        k = self.k
-        return self._await(k.lof("ex", "op_ready"), k.lof("ex", "op_take"), op)
+    def await_operation(self, operation):
+        """Awaits an owned operation (an `executor.operation`: `sleep`, `write`, ...; a temporary, or a binding's
+        `.move()`): its i64 result."""
+        kit = self.kit
+        return self._await(
+            kit.lower_field("executor", "operation_ready"), kit.lower_field("executor", "operation_take"), operation
+        )
 
     def await_pending(self, name, pending):
         """Awaits the pending value an executor constructor `name` made (`read`, `read_within`, `accept`,
-        `event_wait`, `fs_read`, `fs_realpath`; a temporary, or a binding's `.move()`): its i64 result."""
-        k = self.k
-        return self._await(k.lof("ex", name + "_ready"), k.lof("ex", name + "_take"), pending)
+        `event_wait`, `fs_read`, `fs_realpath`, `tcp_connect`, `pipe_connect`; a temporary, or a binding's
+        `.move()`): its i64 result."""
+        kit = self.kit
+        return self._await(
+            kit.lower_field("executor", name + "_ready"), kit.lower_field("executor", name + "_take"), pending
+        )
 
-    def span(self, ptr, len_):
-        """The `len_` (usize) bytes at `ptr` (a `ptr(u8)`) as a byte slice (`ex.span`; the module binds `ex_str_of`,
-        `bind_text`)."""
-        e = self.e
-        return e.mb.as_(e.tup(ptr, len_), self.k.lo("ex_str_of"))
+    def span(self, pointer, length):
+        """The `length` (usize) bytes at `pointer` (a `pointer(u8)`) as a byte slice (`executor.span`; the module binds
+        `byte_slice_of`, `bind_text`)."""
+        builder = self.builder
+        return builder.module_builder.as_(builder.tuple(pointer, length), self.kit.lower_use("byte_slice_of"))
 
-    def append(self, buf, ptr, len_):
-        """Statement: the `len_` bytes at `ptr` pushed onto the byte vec `buf`."""
-        return self.k.m(buf, "extend", self.span(ptr, len_))
+    def append(self, buffer, pointer, length):
+        """Statement: the `length` bytes at `pointer` pushed onto the byte vec `buffer`."""
+        return self.kit.call_method(buffer, "extend", self.span(pointer, length))
 
-    def bytes_of(self, ptr, len_):
-        """A new owned byte vec (an `ex.buf`: the byte vec text is) of the `len_` (usize) bytes at `ptr` (a
-        `ptr(u8)`)."""
-        e = self.e
-        k = self.k
-        return e.mb.labeled(
-            "__tb",
-            e.seq(
-                e.let("__tb_b", self.ex("buf_new", k.num(0, "t_usize"))),
-                self.append(e.v("__tb_b"), ptr, len_),
-                e.mb.return_to("__tb", e.call(e.fld(e.v("__tb_b"), "move"), e.tup())),
+    def bytes_of(self, pointer, length):
+        """A new owned byte vec (an `executor.buffer`: the byte vec text is) of the `length` (usize) bytes at `pointer`
+        (a `pointer(u8)`)."""
+        builder = self.builder
+        kit = self.kit
+        return builder.module_builder.labeled(
+            "__text_buffer",
+            builder.sequence(
+                builder.let("__text_buffer_bytes", self.executor_call("buffer_new", kit.number(0, "type_usize"))),
+                self.append(builder.use("__text_buffer_bytes"), pointer, length),
+                builder.module_builder.return_to(
+                    "__text_buffer",
+                    builder.call(builder.field(builder.use("__text_buffer_bytes"), "move"), builder.tuple()),
+                ),
             ),
         )
 
-    def text_buf(self, text):
+    def text_buffer(self, text):
         """A new owned byte vec holding the bytes of the text dependency `text` (no NUL)."""
-        k = self.k
-        return self.bytes_of(k.cstr(text), k.clen(text))
+        kit = self.kit
+        return self.bytes_of(kit.c_string(text), kit.c_string_length(text))
 
-    def count(self, n):
-        """The outcome `n` (an i64) of a read or write that completed as a byte count, as a `usize` length
-        (`ex.count`: a negative outcome traps, so check for errors first)."""
-        return self.ex("count", n)
+    def count(self, outcome):
+        """The outcome (an i64) of a read or write that completed as a byte count, as a `usize` length
+        (`executor.count`: a negative outcome traps, so check for errors first)."""
+        return self.executor_call("count", outcome)
 
     def event_wait(self, event):
-        """Waits for `event` (an `ex.event`) to be set: 0, or `uv.e_busy` while another wait on it is pending."""
-        return self.await_pending("event_wait", self.ex("event_wait", self.l(), event))
+        """Waits for `event` (an `executor.event`) to be set: 0, or `uv.e_busy` while another wait on it is pending."""
+        return self.await_pending("event_wait", self.executor_call("event_wait", self.loop_handle(), event))
 
     def open(self, path, flags, mode):
-        """Opens `path` (a text: a byte vec, borrowed; one holding a NUL byte is `err` `uv.e_inval`): an `ex.opened`
-        union, `file` the owned file or `err` the status."""
-        k = self.k
+        """Opens `path` (a text: a byte vec, borrowed; one holding a NUL byte is `error` `uv.e_inval`): an
+        `executor.opened` union, `file` the owned file or `error` the status."""
+        kit = self.kit
         return self._await(
-            k.lof("ex", "fs_open_ready"), k.lof("ex", "fs_open_take"), self.ex("fs_open", self.l(), path, flags, mode)
+            kit.lower_field("executor", "fs_open_ready"),
+            kit.lower_field("executor", "fs_open_take"),
+            self.executor_call("fs_open", self.loop_handle(), path, flags, mode),
         )
 
-    def resolve(self, host, port, ms):
-        """Resolves `host` (a text: a byte vec, borrowed, a name or address; one holding a NUL byte is `err`
-        `uv.e_inval`) and `port` (a u16) within `ms` milliseconds: an `ex.resolved` union, `addrs` the owned address
-        list or `err` the status (`uv.e_timedout` past the deadline)."""
-        k = self.k
+    def resolve(self, host, port, milliseconds):
+        """Resolves `host` (a text: a byte vec, borrowed, a name or address; one holding a NUL byte is `error`
+        `uv.e_inval`) and `port` (a u16) within `milliseconds` milliseconds: an `executor.resolved` union, `addresses`
+        the owned address list or `error` the status (`uv.e_timedout` past the deadline)."""
+        kit = self.kit
         return self._await(
-            k.lof("ex", "resolve_ready"), k.lof("ex", "resolve_take"), self.ex("resolve", self.l(), host, port, ms)
+            kit.lower_field("executor", "resolve_ready"),
+            kit.lower_field("executor", "resolve_take"),
+            self.executor_call("resolve", self.loop_handle(), host, port, milliseconds),
         )
 
-    def tcp_connect(self, stream, addrs, i, ms):
-        """Connects the fresh TCP `stream` to address `i` of `addrs` (an `ex.addrs`) within `ms` milliseconds: 0,
-        `uv.e_timedout` or an error."""
-        return self.await_pending("tcp_connect", self.ex("tcp_connect", stream, addrs, i, ms))
+    def tcp_connect(self, stream, addresses, i, milliseconds):
+        """Connects the fresh TCP `stream` to address `i` of `addresses` (an `executor.addresses`) within `milliseconds`
+        milliseconds: 0, `uv.e_timedout` or an error."""
+        return self.await_pending("tcp_connect", self.executor_call("tcp_connect", stream, addresses, i, milliseconds))
 
-    def read(self, stream, buf, at, len_):
-        """Reads up to `len_` bytes from `stream` into `buf` (an `ex.buf`) at `at` (both usize): the byte count,
-        `uv.e_eof` or an error."""
-        return self.await_pending("read", self.ex("read", stream, buf, at, len_))
+    def pipe_connect(self, stream, path):
+        """Connects the fresh pipe `stream` to the Unix domain socket file at `path` (a text: a byte vec, borrowed; a
+        NUL byte in it `uv.e_inval`): 0 or an error."""
+        return self.await_pending("pipe_connect", self.executor_call("pipe_connect", stream, path))
 
-    def read_within(self, stream, buf, at, len_, ms):
-        """`read`, or `uv.e_timedout` after `ms` milliseconds."""
-        return self.await_pending("read_within", self.ex("read_within", stream, buf, at, len_, ms))
+    def read(self, stream, buffer, at, length):
+        """Reads up to `length` bytes from `stream` into `buffer` (an `executor.buffer`) at `at` (both usize): the byte
+        count, `uv.e_eof` or an error."""
+        return self.await_pending("read", self.executor_call("read", stream, buffer, at, length))
+
+    def read_within(self, stream, buffer, at, length, milliseconds):
+        """`read`, or `uv.e_timedout` after `milliseconds` milliseconds."""
+        return self.await_pending(
+            "read_within", self.executor_call("read_within", stream, buffer, at, length, milliseconds)
+        )
 
     def accept(self, listener, client):
         """Accepts a connection of `listener` into `client` (a fresh stream): 0 or an error."""
-        return self.await_pending("accept", self.ex("accept", listener, client))
+        return self.await_pending("accept", self.executor_call("accept", listener, client))
 
-    def fstat(self, file):
-        return self.await_op(self.ex("fs_fstat", file))
+    def file_status(self, file):
+        return self.await_operation(self.executor_call("fs_fstat", file))
 
-    def fwrite(self, file, buf, at, len_, offset):
-        """Writes `len_` bytes of `buf` (an `ex.buf`) from `at` to `file` at `offset` (awaited)."""
-        return self.await_op(self.ex("fs_write", file, buf, at, len_, offset))
+    def file_write(self, file, buffer, at, length, offset):
+        """Writes `length` bytes of `buffer` (an `executor.buffer`) from `at` to `file` at `offset` (awaited)."""
+        return self.await_operation(self.executor_call("fs_write", file, buffer, at, length, offset))
 
-    def fread(self, file, buf, at, len_, offset):
-        return self.await_pending("fs_read", self.ex("fs_read", file, buf, at, len_, offset))
+    def file_read(self, file, buffer, at, length, offset):
+        return self.await_pending("fs_read", self.executor_call("fs_read", file, buffer, at, length, offset))
 
-    def realpath(self, path, buf):
-        """The canonical form of `path` (a text: a byte vec, borrowed; a NUL byte in it `uv.e_inval`) into `buf`
+    def real_path(self, path, buffer):
+        """The canonical form of `path` (a text: a byte vec, borrowed; a NUL byte in it `uv.e_inval`) into `buffer`
         (which must hold it with its NUL): its length or an error."""
-        return self.await_pending("fs_realpath", self.ex("fs_realpath", self.l(), path, buf))
+        return self.await_pending("fs_realpath", self.executor_call("fs_realpath", self.loop_handle(), path, buffer))
 
-    def stdout(self, buf, at, len_):
-        """Writes `len_` bytes of `buf` (an `ex.buf`) from `at` to stdout (awaited)."""
-        return self.await_op(self.ex("stdout_write", self.l(), buf, at, len_))
+    def stdout_write(self, buffer, at, length):
+        """Writes `length` bytes of `buffer` (an `executor.buffer`) from `at` to stdout (awaited)."""
+        return self.await_operation(self.executor_call("stdout_write", self.loop_handle(), buffer, at, length))
 
     def print_(self, text):
         """Writes the text dependency `text` to stdout (awaited)."""
-        e = self.e
-        k = self.k
-        return e.seq(
-            e.let("__pr", self.text_buf(text)),
-            self.stdout(e.v("__pr"), k.num(0, "t_usize"), k.num(k.clen(text), "t_usize")),
+        builder = self.builder
+        kit = self.kit
+        return builder.sequence(
+            builder.let("__printed", self.text_buffer(text)),
+            self.stdout_write(
+                builder.use("__printed"),
+                kit.number(0, "type_usize"),
+                kit.number(kit.c_string_length(text), "type_usize"),
+            ),
         )
 
 
 class Http:
     """What a server app over http.atz builds the same way, in its coroutine bodies: the library's record is bound as
-    `h` and its members under their own names (`LIB_NAMES` among them), the connection served is the local `conn`
-    and the deadline of the current wait the local `dl` (a u64), the loop over a connection's requests is labeled
-    `requests`; `texts` registers the texts the responses need, `deps` the dependencies."""
+    `http_library` and its members under their own names (`LIB_NAMES` among them), the connection served is the local
+    `connection` and the deadline of the current wait the local `deadline` (a u64), the loop over a connection's
+    requests is labeled `requests`; `texts` registers the texts the responses need, `deps` the dependencies."""
 
     # the members of the library an app binds under the same names for this glue
     LIB_NAMES = [
-        "conn",
+        "connection",
         "error",
-        "t_Response",
+        "type_Response",
         "bytes",
         "bytes_ref",
         "bytes_mut",
@@ -229,196 +291,232 @@ class Http:
         "body_end",
     ]
 
-    def __init__(self, e, k, io):
-        self.e = e
-        self.k = k
+    def __init__(self, builder, kit, io):
+        self.builder = builder
+        self.kit = kit
         self.io = io
 
     def texts(self, top, reasons):
-        """Registers the response texts: `s_http11` and `s_reason_<status>` for each status of `reasons` (status to
-        reason phrase; `REFUSALS` among them)."""
-        self.k.text(top, "s_http11", "HTTP/1.1")
+        """Registers the response texts: `string_http11` and `string_reason_<status>` for each status of `reasons`
+        (status to reason phrase; `REFUSALS` among them)."""
+        self.kit.text(top, "string_http11", "HTTP/1.1")
         for status, reason in reasons.items():
-            self.k.text(top, "s_reason_%d" % status, reason)
+            self.kit.text(top, "string_reason_%d" % status, reason)
 
-    def deps(self, top):
-        """The dependencies: `push_u64(dst, n)`, the decimal digits of `n` (a u64) pushed onto the byte vec `dst`."""
-        e = self.e
-        k = self.k
-        v = e.v
-        k.dep(
+    def dependencies(self, top):
+        """The dependencies: `push_u64(destination, number)`, the decimal digits of `n` (a u64) pushed onto the byte vec
+        `destination`."""
+        builder = self.builder
+        kit = self.kit
+        use = builder.use
+        kit.dependency(
             top,
             "push_u64",
-            ["dst", "n"],
-            ["bytes_mut", "t_u64"],
-            "t_void",
-            e.let("div", k.num(1, "t_u64")),
-            k.loop(
+            ["destination", "number"],
+            ["bytes_mut", "type_u64"],
+            "type_void",
+            builder.let("divisor", kit.number(1, "type_u64")),
+            kit.loop(
                 "widen",
-                k.if_(k.lt(k.div(v("n"), v("div")), e.n(10)), k.brk("widen")),
-                k.set(v("div"), k.mul(v("div"), e.n(10))),
+                kit.if_(kit.less(kit.divide(use("number"), use("divisor")), builder.number(10)), kit.break_("widen")),
+                kit.set(use("divisor"), kit.multiply(use("divisor"), builder.number(10))),
             ),
-            k.loop(
+            kit.loop(
                 "digits",
                 self.push(
-                    v("dst"), k.add(k.wrap(k.rem(k.div(v("n"), v("div")), e.n(10)), "t_u8"), k.num(ord("0"), "t_u8"))
+                    use("destination"),
+                    kit.add(
+                        kit.wrap(
+                            kit.remainder(kit.divide(use("number"), use("divisor")), builder.number(10)), "type_u8"
+                        ),
+                        kit.number(ord("0"), "type_u8"),
+                    ),
                 ),
-                k.if_(k.eq(v("div"), e.n(1)), k.brk("digits")),
-                k.set(v("div"), k.div(v("div"), e.n(10))),
+                kit.if_(kit.equal(use("divisor"), builder.number(1)), kit.break_("digits")),
+                kit.set(use("divisor"), kit.divide(use("divisor"), builder.number(10))),
             ),
-            k.ret(),
+            kit.return_(),
         )
 
     # --- the library's calls ---
 
-    def lib(self, name, *args):
+    def library_call(self, name, *arguments):
         """A call of the library dependency `name`."""
-        e = self.e
-        return e.call(self.k.lo(name), args[0] if len(args) == 1 else e.tup(*args))
+        builder = self.builder
+        return builder.call(
+            self.kit.lower_use(name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
+        )
 
-    def awaited(self, name, *args):
+    def awaited(self, name, *arguments):
         """The library coroutine `name` awaited in place: its `call` (a borrow passed is lent for the await)."""
-        e = self.e
-        return e.call(self.k.lof(name, "call"), args[0] if len(args) == 1 else e.tup(*args))
+        builder = self.builder
+        return builder.call(
+            self.kit.lower_field(name, "call"), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
+        )
 
     # --- byte vecs ---
 
-    def blen(self, b):
-        """The length (usize) of the byte vec `b`."""
-        return self.k.num(self.e.fld(b, "len"), "t_usize")
+    def byte_length(self, bytes_):
+        """The length (usize) of the byte vec `bytes_`."""
+        return self.kit.number(self.builder.field(bytes_, "len"), "type_usize")
 
-    def bat(self, b, i):
-        """Byte `i` of the byte vec `b`, in place (bounds-checked)."""
-        return self.e.call(self.e.fld(b, "at"), i)
+    def byte_at(self, bytes_, i):
+        """Byte `i` of the byte vec `bytes_`, in place (bounds-checked)."""
+        return self.builder.call(self.builder.field(bytes_, "at"), i)
 
-    def push(self, b, byte):
-        return self.k.m(b, "push", byte)
+    def push(self, bytes_, byte):
+        return self.kit.call_method(bytes_, "push", byte)
 
-    def push_text(self, b, name):
-        """Statement: the text dependency `name`'s bytes (no NUL) pushed onto the byte vec `b`."""
-        k = self.k
-        return self.io.append(b, k.cstr(name), k.num(k.clen(name), "t_usize"))
+    def push_text(self, bytes_, name):
+        """Statement: the text dependency `name`'s bytes (no NUL) pushed onto the byte vec `bytes_`."""
+        kit = self.kit
+        return self.io.append(bytes_, kit.c_string(name), kit.number(kit.c_string_length(name), "type_usize"))
 
-    def push_u64(self, b, n):
-        """Statement: the decimal digits of `n` (a u64) pushed onto the byte vec `b`."""
-        return self.k.call("push_u64", b, n)
+    def push_u64(self, bytes_, number):
+        """Statement: the decimal digits of `number` (a u64) pushed onto the byte vec `bytes_`."""
+        return self.kit.call("push_u64", bytes_, number)
 
     def text(self, name):
         """A new owned byte vec of the text dependency `name` (no NUL)."""
-        return self.io.text_buf(name)
+        return self.io.text_buffer(name)
 
-    def decimal(self, n):
-        """A new owned byte vec of the decimal digits of `n` (a u64)."""
-        e = self.e
-        return e.mb.labeled(
-            "__dec",
-            e.seq(
-                e.let("__db", self.lib("bytes_new", e.tup())),
-                self.push_u64(e.v("__db"), n),
-                e.mb.return_to("__dec", e.call_m0(e.v("__db"), "move")),
+    def decimal(self, number):
+        """A new owned byte vec of the decimal digits of `number` (a u64)."""
+        builder = self.builder
+        return builder.module_builder.labeled(
+            "__decimal",
+            builder.sequence(
+                builder.let("__decimal_bytes", self.library_call("bytes_new", builder.tuple())),
+                self.push_u64(builder.use("__decimal_bytes"), number),
+                builder.module_builder.return_to(
+                    "__decimal", builder.call_method_no_argument(builder.use("__decimal_bytes"), "move")
+                ),
             ),
         )
 
-    def copy(self, b):
-        """A new owned byte vec holding the bytes of `b`."""
-        e = self.e
-        return e.mb.labeled(
-            "__cp",
-            e.seq(
-                e.let("__cb", self.lib("bytes_new", e.tup())),
-                self.k.m(e.v("__cb"), "extend", self.k.m(b, "slice")),
-                e.mb.return_to("__cp", e.call_m0(e.v("__cb"), "move")),
+    def copy(self, bytes_):
+        """A new owned byte vec holding the bytes of `bytes_`."""
+        builder = self.builder
+        return builder.module_builder.labeled(
+            "__copy",
+            builder.sequence(
+                builder.let("__copy_bytes", self.library_call("bytes_new", builder.tuple())),
+                self.kit.call_method(builder.use("__copy_bytes"), "extend", self.kit.call_method(bytes_, "slice")),
+                builder.module_builder.return_to(
+                    "__copy", builder.call_method_no_argument(builder.use("__copy_bytes"), "move")
+                ),
             ),
         )
 
     def texts_let(self, *names):
-        """Statements: each text dependency `s_<name>` of `names` as an owned byte vec `b_<name>` (what the library's
-        calls borrow)."""
-        return [self.e.let("b_" + name, self.text("s_" + name)) for name in names]
+        """Statements: each text dependency `string_<name>` of `names` as an owned byte vec `bytes_<name>` (what the
+        library's calls borrow)."""
+        return [self.builder.let("bytes_" + name, self.text("string_" + name)) for name in names]
 
-    def b(self, name):
-        return self.e.v("b_" + name)
+    def text_bytes(self, name):
+        return self.builder.use("bytes_" + name)
 
-    def print_(self, b):
-        """Statement: the byte vec `b` (a binding's name) written whole to stdout (awaited)."""
-        e = self.e
-        return self.io.stdout(e.v(b), self.k.num(0, "t_usize"), self.blen(e.v(b)))
+    def print_(self, bytes_name):
+        """Statement: the byte vec `bytes_name` (a binding's name) written whole to stdout (awaited)."""
+        builder = self.builder
+        return self.io.stdout_write(
+            builder.use(bytes_name), self.kit.number(0, "type_usize"), self.byte_length(builder.use(bytes_name))
+        )
 
     # --- responses ---
 
-    def push_header(self, hl, name, value):
+    def push_header(self, header_list, name, value):
         """Statement: the header `name` (a text dependency) saying `value` (an owned byte vec expression) pushed onto
-        the header list `hl`."""
-        return self.k.m(hl, "push", self.lib("header", self.text(name), value))
+        the header list `header_list`."""
+        return self.kit.call_method(header_list, "push", self.library_call("header", self.text(name), value))
 
     def headers(self, *pairs):
         """A new owned header list of the (name text, value text) `pairs`."""
-        e = self.e
-        return e.mb.labeled(
-            "__hv",
-            e.seq(
-                e.let("__hl", self.lib("headers_new", e.tup())),
-                *[self.push_header(e.v("__hl"), n, self.text(val)) for n, val in pairs],
-                e.mb.return_to("__hv", e.call_m0(e.v("__hl"), "move")),
+        builder = self.builder
+        return builder.module_builder.labeled(
+            "__headers",
+            builder.sequence(
+                builder.let("__header_list", self.library_call("headers_new", builder.tuple())),
+                *[self.push_header(builder.use("__header_list"), name, self.text(value)) for name, value in pairs],
+                builder.module_builder.return_to(
+                    "__headers", builder.call_method_no_argument(builder.use("__header_list"), "move")
+                ),
             ),
         )
 
-    def response(self, status, hl):
-        """The response `status` (its reason the text `s_reason_<status>`, `texts`) with the owned header list
-        expression `hl`."""
-        e = self.e
-        return e.mb.as_(
-            e.rec(
-                p("version", self.text("s_http11")),
-                p("status", self.k.num(status, "t_u16")),
-                p("reason", self.text("s_reason_%d" % status)),
-                p("headers", hl),
+    def response(self, status, header_list):
+        """The response `status` (its reason the text `string_reason_<status>`, `texts`) with the owned header list
+        expression `header_list`."""
+        builder = self.builder
+        return builder.module_builder.as_(
+            builder.record(
+                entry("version", self.text("string_http11")),
+                entry("status", self.kit.number(status, "type_u16")),
+                entry("reason", self.text("string_reason_%d" % status)),
+                entry("headers", header_list),
             ),
-            self.k.lo("t_Response"),
+            self.kit.lower_use("type_Response"),
         )
 
-    def send(self, status, hl, head_only):
-        """Statements: the response `status` with the owned header list expression `hl` written to `conn`."""
-        e = self.e
+    def send(self, status, header_list, head_only):
+        """Statements: the response `status` with the owned header list expression `header_list` written to
+        `connection`."""
+        builder = self.builder
         return [
-            e.let("__resp", self.response(status, hl)),
-            self.awaited("response_write", e.v("conn"), e.v("__resp"), head_only, e.v("dl")),
+            builder.let("__response", self.response(status, header_list)),
+            self.awaited(
+                "response_write",
+                builder.use("connection"),
+                builder.use("__response"),
+                head_only,
+                builder.use("deadline"),
+            ),
         ]
 
-    def refused(self, *stmts):
-        """Statements: a head the library refused answered by `stmts` (the response and its body, with `Connection:
+    def refused(self, *statements):
+        """Statements: a head the library refused answered by `statements` (the response and its body, with `Connection:
         close`), the body ended, and the connection done (left `requests`); the answer's own failure (the write's)
         ends the connection anyway."""
-        e = self.e
-        k = self.k
+        builder = self.builder
+        kit = self.kit
         return [
-            e.mb.try_catch_finally(
-                e.seq(*stmts, self.awaited("body_end", e.v("conn"), e.v("dl"))),
-                ("__e2", k.lo("error"), e.seq()),
+            builder.module_builder.try_catch_finally(
+                builder.sequence(
+                    *statements, self.awaited("body_end", builder.use("connection"), builder.use("deadline"))
+                ),
+                ("__refusal_error", kit.lower_use("error"), builder.sequence()),
                 None,
             ),
-            k.brk("requests"),
+            kit.break_("requests"),
         ]
 
     def error_arm(self, answer):
-        """The handler of a request's error `err` (the library's `error`): a head the peer sent that the library
-        refuses is answered (`answer(status)`, a statement over `refused`) 505 for a well-formed version other than
-        1.x (`malformed {version}`), 400 for anything else malformed, 501 for a transfer coding it does not decode
+        """The handler of a request's error `request_error` (the library's `error`): a head the peer sent that the
+        library refuses is answered (`answer(status)`, a statement over `refused`) 505 for a well-formed version other
+        than 1.x (`malformed {version}`), 400 for anything else malformed, 501 for a transfer coding it does not decode
         (`unsupported`), 431 for a head over the buffer (`too_large {head}`) and 400 for a chunk line or trailers
         over it; any other error (the peer gone, the deadline) ends the connection unanswered."""
-        e = self.e
-        k = self.k
-        v = e.v
-        return e.match_of(
-            v("err"),
-            "__pl",
-            k.brk("requests"),
-            p("malformed", e.match_of(e.fld(v("__pl"), "reason"), "__reason", answer(400), p("version", answer(505)))),
-            p("unsupported", answer(501)),
-            p(
+        builder = self.builder
+        kit = self.kit
+        use = builder.use
+        return builder.match_of(
+            use("request_error"),
+            "__payload",
+            kit.break_("requests"),
+            entry(
+                "malformed",
+                builder.match_of(
+                    builder.field(use("__payload"), "reason"), "__reason", answer(400), entry("version", answer(505))
+                ),
+            ),
+            entry("unsupported", answer(501)),
+            entry(
                 "too_large",
-                e.if_else(
-                    k.eq(e.fld(v("__pl"), "what"), e.call(k.lo("too_large_what_head"), e.tup())),
+                builder.if_else(
+                    kit.equal(
+                        builder.field(use("__payload"), "what"),
+                        builder.call(kit.lower_use("too_large_what_head"), builder.tuple()),
+                    ),
                     answer(431),
                     answer(400),
                 ),
@@ -430,53 +528,69 @@ class Http:
     def sigpipe_ignored(self):
         """Statement: SIGPIPE ignored (glibc's `signal`, the handler address `SIG_IGN`): a write to a peer gone is a
         failed write, not the end of the process."""
-        k = self.k
-        return k.lib(
-            "c_linux",
+        kit = self.kit
+        return kit.library_call(
+            "libc_linux",
             "signal",
-            k.lof("uv", "sig_pipe"),
-            conv(self.e, k.lof("llvm", "int_to_ptr"), k.num(SIG_IGN, "t_i64"), k.lo("t_pv")),
+            kit.lower_field("uv", "sig_pipe"),
+            convert(
+                self.builder,
+                kit.lower_field("llvm", "integer_to_pointer"),
+                kit.number(SIG_IGN, "type_i64"),
+                kit.lower_use("type_pointer_void"),
+            ),
         )
 
-    def env_u64(self, name, default, lo, hi, message):
+    def environment_u64(self, name, default, low, high, message):
         """Statements (in `main`, labeled `main`): `name` bound (a u64) to the number the environment variable named
-        by the text `s_<name>_env` holds, `default` without it; a value that is not a decimal number from `lo` to
-        `hi` prints the text `message` and leaves `main` with 1."""
-        e = self.e
-        k = self.k
-        v = e.v
-        s = name + "_s"
+        by the text `string_<name>_environment` holds, `default` without it; a value that is not a decimal number from
+        `low` to `high` prints the text `message` and leaves `main` with 1."""
+        builder = self.builder
+        kit = self.kit
+        use = builder.use
+        string_name = name + "_string"
         return [
-            e.let(s, k.lib("c", "getenv", k.cstr("s_" + name + "_env"))),
-            e.let(name, k.num(default, "t_u64")),
-            k.if_(
-                e.not_(k.is_null(v(s))),
-                e.let(name + "_b", self.io.bytes_of(v(s), k.lib("c", "strlen", v(s)))),
-                e.let(
-                    name + "_ok",
-                    e.match_of(
-                        self.lib("text_u64", v(name + "_b")),
-                        "__n",
+            builder.let(
+                string_name, kit.library_call("libc", "getenv", kit.c_string("string_" + name + "_environment"))
+            ),
+            builder.let(name, kit.number(default, "type_u64")),
+            kit.if_(
+                builder.not_(kit.is_null(use(string_name))),
+                builder.let(
+                    name + "_bytes",
+                    self.io.bytes_of(use(string_name), kit.library_call("libc", "strlen", use(string_name))),
+                ),
+                builder.let(
+                    name + "_valid",
+                    builder.match_of(
+                        self.library_call("text_u64", use(name + "_bytes")),
+                        "__number",
                         None,
                         # (a block yields through `return_to`: a sequence alone yields nothing)
-                        p(
+                        entry(
                             "some",
-                            e.mb.labeled(
-                                "__ok",
-                                e.seq(
-                                    k.set(v(name), v("__n")),
-                                    e.mb.return_to("__ok", k.and_(k.ge(v("__n"), e.n(lo)), k.le(v("__n"), e.n(hi)))),
+                            builder.module_builder.labeled(
+                                "__within_range",
+                                builder.sequence(
+                                    kit.set(use(name), use("__number")),
+                                    builder.module_builder.return_to(
+                                        "__within_range",
+                                        kit.and_(
+                                            kit.greater_equal(use("__number"), builder.number(low)),
+                                            kit.less_equal(use("__number"), builder.number(high)),
+                                        ),
+                                    ),
                                 ),
                             ),
                         ),
-                        p("none", k.b(False)),
+                        entry("none", kit.boolean(False)),
                     ),
                 ),
-                k.if_(
-                    e.not_(v(name + "_ok")),
+                kit.if_(
+                    builder.not_(use(name + "_valid")),
                     # (printf is variadic: its arguments are always a tuple)
-                    e.call(k.lof("c", "printf"), e.tup(k.cstr(message))),
-                    e.mb.return_to("main", k.num(1, "t_i32")),
+                    builder.call(kit.lower_field("libc", "printf"), builder.tuple(kit.c_string(message))),
+                    builder.module_builder.return_to("main", kit.number(1, "type_i32")),
                 ),
             ),
         ]

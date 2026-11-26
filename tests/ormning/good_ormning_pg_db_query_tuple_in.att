@@ -1,0 +1,12 @@
+{
+  "module": "../../code/ormning/good_ormning_pg_db_query_tuple_in.atz",
+  "mode": "build",
+  "files": {
+    "app": []
+  },
+  "check": [
+    "sh",
+    "../postgres/postgres_test.sh",
+    "good_ormning_pg_db_query_tuple_in"
+  ]
+}

@@ -1,12 +1,12 @@
-"""idmap-llvm.atz: maps from i32 ids to values whose ids stay in ascending order (over map-llvm.atz, vec-llvm.atz,
-record-llvm.atz and option-llvm.atz).
+"""idmap_llvm.atz: maps from i32 ids to values whose ids stay in ascending order (over map_llvm.atz, vec_llvm.atz,
+record_llvm.atz and option_llvm.atz).
 
-`idmap.type(value)` yields `{type, ref, mut, new}` for a constant value type `value` (one map-llvm.atz takes): `new()`
-yields an owned empty map (destructor.atz). An idmap is a record (record-llvm.atz's `over`, the struct
+`idmap.type(value)` yields `{type, ref, mut, new}` for a constant value type `value` (one map_llvm.atz takes): `new()`
+yields an owned empty map (destructor.atz). An idmap is a record (record_llvm.atz's `over`, the struct
 `{map, order}`) holding the owned map and the owned vec of its ids in ascending order: `new` allocates it and moves a
 new map and a new order into its fields, the methods reach them as the fields' in-place uses (mutable borrows), and
 dropping an owned idmap is the record's destroy (the map, destroying the values, and the order dropped, then the
-record freed). The idmap handle's representation is the record's struct pointer (`over(S).ptr`), viewed as the
+record freed). The idmap handle's representation is the record's struct pointer (`over(S).pointer`), viewed as the
 record handle for its fields. On an idmap value: `len` is a read-only place; `get(id)` is the map's `get` (option.atz:
 `some` of the value's place, a borrow for a value with a destructor); `put(id, v)` stores `v` under `id` (taken when it
 has a destructor), adding the id to the order when new; `remove(id)` → i1 (whether it was present) takes the id out of
@@ -15,64 +15,64 @@ position `i` (a `usize`) (traps outside the order). The methods are dependencies
 `_put`, `_remove`, `_new`, `_free`), got by a module when its code first uses them.
 """
 
-from .. import target_mb as tm
+from .. import target_builder
 from ..core import errs, values
-from ..eco_mb import p
+from ..source_builder import entry
 from ..memory import destructor, readonly
 from ..memory.destructor import (
     floor_join,
     floor_none,
     levels_dispatch,
-    levels_impl,
+    levels_implementation,
     refuse_borrow_part,
 )
-from ..target_mb import (
+from ..target_builder import (
     TargetLlvm,
-    a,
+    argument,
     bind_value_aspects,
     body,
-    const_fn,
-    conv,
-    cve_has,
-    cve_t,
-    drop_i,
-    err_cve,
-    fail_ret,
-    fn_type_of,
-    func_dep,
+    const_function,
+    convert,
+    code_value_has_value,
+    code_value_type,
+    drop_aspect,
+    error_code_value,
+    fail_return,
+    function_type_of,
+    function_dependency,
     graft,
     handle_methods,
     handle_type,
-    has_b,
-    ident_of,
-    in_,
+    has_aspect_type,
+    identifier_of,
+    inner_field,
     loc,
     owner_result,
-    ret_m,
-    self_v,
+    return_method,
+    self_value,
     tuple_elements,
-    ty,
-    ty_desc,
-    up,
+    eval_type,
+    type_description,
+    lower_times,
     xx,
 )
-from .vec import const_type_arg
+from .vec import const_type_argument
 
-FILE = "idmap-llvm.atz"
+FILE = "idmap_llvm.atz"
 
 # A dependency body made in the const function's host body: two stages below the module, one below the host's locals.
-BODY_MOD = 2
+BODY_MODULE = 2
 BODY_SETUP = 1
 FIELDS = [
     "floor",
-    "rtt",
-    "pst",
+    "storage_record",
+    "storage_pointer",
     "value",
     "i32",
-    "ro_usize",
-    "m_find",
-    "m_put",
-    "m_remove",
+    "readonly_usize",
+    "method_find",
+    "method_put",
+    "method_remove",
 ]
 METHODS = ["index_of", "put", "remove", "get", "id_at"]
 KINDS = {
@@ -84,386 +84,513 @@ KINDS = {
 }
 
 
-def _func_dep(e, name, params, ty_, body_):
-    return func_dep(
-        e,
-        e.lower(e.fld(e.v("lib"), "h_func_dep")),
-        e.cat(e.v("name"), e.s("_" + name)),
-        params,
-        ty_,
+def _function_dependency(builder, name, parameters, type_, body_):
+    return function_dependency(
+        builder,
+        builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
+        builder.concatenate(builder.use("name"), builder.string("_" + name)),
+        parameters,
+        type_,
         body_,
     )
 
 
-def _dep(e, name, *args):
-    return e.call(up(e, e.v(name), BODY_SETUP), args[0] if len(args) == 1 else e.tup(*args))
+def _call_dependency(builder, name, *arguments):
+    return builder.call(
+        lower_times(builder, builder.use(name), BODY_SETUP),
+        arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
+    )
 
 
-def _order(e):
-    """The order field of the record `m` (a dependency's parameter): the owned vec's in-place use."""
-    return e.fld(e.v("m"), "order")
+def _order(builder):
+    """The order field of the record `idmap` (a dependency's parameter): the owned vec's in-place use."""
+    return builder.field(builder.use("idmap"), "order")
 
 
-def _map(e):
-    """The map field of the record `m`: the owned map's in-place use."""
-    return e.fld(e.v("m"), "map")
+def _map(builder):
+    """The map field of the record `idmap`: the owned map's in-place use."""
+    return builder.field(builder.use("idmap"), "map")
 
 
-def _index_body(e, tg):
-    """index(m, id) -> (i1, usize): a binary search of the order: whether `id` is there, and its position or the one
+def _index_body(builder, target):
+    """index(idmap, id) -> (i1, usize): a binary search of the order: whether `id` is there, and its position or the one
     it would take."""
 
-    def at(found, pos):
-        return e.mb.as_(
-            e.tup(e.mb.as_(e.b(found), up(e, e.v("i1"), BODY_SETUP)), pos),
-            up(e, e.v("ix_t"), BODY_SETUP),
+    def at(found, position):
+        return builder.module_builder.as_(
+            builder.tuple(
+                builder.module_builder.as_(builder.boolean(found), lower_times(builder, builder.use("i1"), BODY_SETUP)),
+                position,
+            ),
+            lower_times(builder, builder.use("index_result_type"), BODY_SETUP),
         )
 
-    return e.mb.labeled(
-        "fn",
-        e.seq(
-            e.let("lo", e.mb.as_(e.n(0), up(e, e.v("usize"), BODY_SETUP))),
-            e.let("hi", e.mb.as_(e.fld(_order(e), "len"), up(e, e.v("usize"), BODY_SETUP))),
-            e.mb.labeled(
+    return builder.module_builder.labeled(
+        "index_function",
+        builder.sequence(
+            builder.let(
+                "low",
+                builder.module_builder.as_(builder.number(0), lower_times(builder, builder.use("usize"), BODY_SETUP)),
+            ),
+            builder.let(
+                "high",
+                builder.module_builder.as_(
+                    builder.field(_order(builder), "len"), lower_times(builder, builder.use("usize"), BODY_SETUP)
+                ),
+            ),
+            builder.module_builder.labeled(
                 "search",
-                e.foreach(
-                    tg.loop(e, BODY_MOD),
+                builder.foreach(
+                    target.loop(builder, BODY_MODULE),
                     "_",
-                    e.seq(
-                        e.if_only(
-                            e.not_(e.mb.operator_lt(e.v("lo"), e.v("hi"))),
-                            e.mb.return_label("search"),
+                    builder.sequence(
+                        builder.if_only(
+                            builder.not_(builder.module_builder.operator_lt(builder.use("low"), builder.use("high"))),
+                            builder.module_builder.return_label("search"),
                         ),
-                        e.let(
-                            "mid",
-                            e.mb.operator_div(e.mb.operator_add(e.v("lo"), e.v("hi")), e.n(2)),
+                        builder.let(
+                            "middle",
+                            builder.module_builder.operator_div(
+                                builder.module_builder.operator_add(builder.use("low"), builder.use("high")),
+                                builder.number(2),
+                            ),
                         ),
-                        e.let("at", e.call(e.fld(_order(e), "at"), e.v("mid"))),
-                        e.if_only(
-                            e.eq(e.v("at"), e.v("id")),
-                            e.mb.return_to("fn", at(True, e.v("mid"))),
+                        builder.let(
+                            "middle_id", builder.call(builder.field(_order(builder), "at"), builder.use("middle"))
                         ),
-                        e.if_else(
-                            e.mb.operator_lt(e.v("at"), e.v("id")),
-                            e.mb.set(e.v("lo"), e.mb.operator_add(e.v("mid"), e.n(1))),
-                            e.mb.set(e.v("hi"), e.v("mid")),
+                        builder.if_only(
+                            builder.equal(builder.use("middle_id"), builder.use("id")),
+                            builder.module_builder.return_to("index_function", at(True, builder.use("middle"))),
+                        ),
+                        builder.if_else(
+                            builder.module_builder.operator_lt(builder.use("middle_id"), builder.use("id")),
+                            builder.module_builder.set(
+                                builder.use("low"),
+                                builder.module_builder.operator_add(builder.use("middle"), builder.number(1)),
+                            ),
+                            builder.module_builder.set(builder.use("high"), builder.use("middle")),
                         ),
                     ),
                 ),
             ),
-            e.mb.return_to("fn", at(False, e.v("lo"))),
+            builder.module_builder.return_to("index_function", at(False, builder.use("low"))),
         ),
     )
 
 
-def _find_body(e, tg):
-    """find(m, id) -> option(usize): the id's position in the order, none when absent."""
-    return e.seq(
-        e.let("r", _dep(e, "m_index", e.v("m"), e.v("id"))),
-        e.ret(
-            e.if_else(
-                e.mb.field(e.v("r"), e.n(0)),
-                e.call(up(e, e.v("idx_some"), BODY_SETUP), e.mb.field(e.v("r"), e.n(1))),
-                e.call(up(e, e.v("idx_none"), BODY_SETUP), e.tup()),
+def _find_body(builder, target):
+    """find(idmap, id) -> option(usize): the id's position in the order, none when absent."""
+    return builder.sequence(
+        builder.let("lookup", _call_dependency(builder, "method_index", builder.use("idmap"), builder.use("id"))),
+        builder.return_(
+            builder.if_else(
+                builder.module_builder.field(builder.use("lookup"), builder.number(0)),
+                builder.call(
+                    lower_times(builder, builder.use("position_option_some"), BODY_SETUP),
+                    builder.module_builder.field(builder.use("lookup"), builder.number(1)),
+                ),
+                builder.call(lower_times(builder, builder.use("position_option_none"), BODY_SETUP), builder.tuple()),
             )
         ),
     )
 
 
-def _put_body(e, tg):
-    """put(m, id, v): the value into the map (taken when it has a destructor), the id into the order when new."""
-    stored = e.if_else(
-        up(e, e.v("drops"), BODY_SETUP),
-        e.call(e.fld(e.v("v"), "move"), e.tup()),
-        e.v("v"),
+def _put_body(builder, target):
+    """put(idmap, id, put_value): the value into the map (taken when it has a destructor), the id into the order when
+    new."""
+    stored = builder.if_else(
+        lower_times(builder, builder.use("drops"), BODY_SETUP),
+        builder.call(builder.field(builder.use("put_value"), "move"), builder.tuple()),
+        builder.use("put_value"),
     )
-    return e.seq(
-        e.call(e.fld(_map(e), "put"), e.tup(e.v("id"), stored)),
-        e.let("r", _dep(e, "m_index", e.v("m"), e.v("id"))),
-        e.if_only(
-            e.not_(e.mb.field(e.v("r"), e.n(0))),
-            e.call(
-                e.fld(_order(e), "insert"),
-                e.tup(e.mb.field(e.v("r"), e.n(1)), e.v("id")),
-            ),
-        ),
-    )
-
-
-def _remove_body(e, tg):
-    """remove(m, id) -> i1: the id out of the order when present, then out of the map (its result)."""
-    return e.seq(
-        e.let("r", _dep(e, "m_index", e.v("m"), e.v("id"))),
-        e.if_only(
-            e.mb.field(e.v("r"), e.n(0)),
-            e.seq(
-                e.let(
-                    "__gone",
-                    e.call(e.fld(_order(e), "remove"), e.mb.field(e.v("r"), e.n(1))),
-                )
-            ),
-        ),
-        e.ret(e.call(e.fld(_map(e), "remove"), e.v("id"))),
-    )
-
-
-def _new_body(e, tg):
-    """new() -> the record: allocated (libc), a new map and a new order moved into its fields (the caller's owning
-    constructor owns it)."""
-    return e.seq(
-        e.let("__p", tg.malloc(e, up(e, e.v("lay_size"), BODY_SETUP), BODY_MOD)),
-        e.call(
-            up(e, e.v("lay_store"), BODY_SETUP),
-            e.tup(
-                e.v("__p"),
-                e.rec(
-                    p("map", e.call(up(e, e.v("map_new"), BODY_SETUP), e.tup())),
-                    p("order", e.call(up(e, e.v("ints_new"), BODY_SETUP), e.tup())),
+    return builder.sequence(
+        builder.call(builder.field(_map(builder), "put"), builder.tuple(builder.use("id"), stored)),
+        builder.let("lookup", _call_dependency(builder, "method_index", builder.use("idmap"), builder.use("id"))),
+        builder.if_only(
+            builder.not_(builder.module_builder.field(builder.use("lookup"), builder.number(0))),
+            builder.call(
+                builder.field(_order(builder), "insert"),
+                builder.tuple(
+                    builder.module_builder.field(builder.use("lookup"), builder.number(1)), builder.use("id")
                 ),
             ),
         ),
-        e.ret(conv(e, up(e, e.v("ptr_cast"), BODY_SETUP), e.v("__p"), up(e, e.v("pst"), BODY_SETUP))),
     )
 
 
-def _setup(e, out, tg):
+def _remove_body(builder, target):
+    """remove(idmap, id) -> i1: the id out of the order when present, then out of the map (its result)."""
+    return builder.sequence(
+        builder.let("lookup", _call_dependency(builder, "method_index", builder.use("idmap"), builder.use("id"))),
+        builder.if_only(
+            builder.module_builder.field(builder.use("lookup"), builder.number(0)),
+            builder.sequence(
+                builder.let(
+                    "__gone",
+                    builder.call(
+                        builder.field(_order(builder), "remove"),
+                        builder.module_builder.field(builder.use("lookup"), builder.number(1)),
+                    ),
+                )
+            ),
+        ),
+        builder.return_(builder.call(builder.field(_map(builder), "remove"), builder.use("id"))),
+    )
+
+
+def _new_body(builder, target):
+    """new() -> the record: allocated (libc), a new map and a new order moved into its fields (the caller's owning
+    constructor owns it)."""
+    return builder.sequence(
+        builder.let(
+            "__storage_pointer",
+            target.malloc(builder, lower_times(builder, builder.use("storage_size"), BODY_SETUP), BODY_MODULE),
+        ),
+        builder.call(
+            lower_times(builder, builder.use("storage_store"), BODY_SETUP),
+            builder.tuple(
+                builder.use("__storage_pointer"),
+                builder.record(
+                    entry(
+                        "map", builder.call(lower_times(builder, builder.use("map_new"), BODY_SETUP), builder.tuple())
+                    ),
+                    entry(
+                        "order",
+                        builder.call(lower_times(builder, builder.use("order_vec_new"), BODY_SETUP), builder.tuple()),
+                    ),
+                ),
+            ),
+        ),
+        builder.return_(
+            convert(
+                builder,
+                lower_times(builder, builder.use("pointer_cast"), BODY_SETUP),
+                builder.use("__storage_pointer"),
+                lower_times(builder, builder.use("storage_pointer"), BODY_SETUP),
+            )
+        ),
+    )
+
+
+def _setup(builder, out, target):
     """In the const function's host body: the map and order types over the value (their const functions, run in the
     caller's context), the record holding both, the dependencies and the idmap types; the result constant."""
     label = "idmap.type"
-    for name in ["i32", "usize", "i1", "ix_t", "void", "ptr_cast", "ptr_to_int"]:
-        out.append(e.let(name, e.lower(e.v(name))))
-    out += tm.macros_deferred(
-        e,
+    for name in ["i32", "usize", "i1", "index_result_type", "void", "pointer_cast", "pointer_to_integer"]:
+        out.append(builder.let(name, builder.lower(builder.use(name))))
+    out += target_builder.macros_deferred(
+        builder,
         label,
         (
-            e.fld(e.v("map"), "type"),
-            e.tup(e.lower(e.v("i32")), e.lower(e.v("value"))),
+            builder.field(builder.use("map"), "type"),
+            builder.tuple(builder.lower(builder.use("i32")), builder.lower(builder.use("value"))),
             "map",
             ["type"],
             ["new"],
         ),
-        (e.fld(e.v("vec"), "type"), e.lower(e.v("i32")), "ints", ["type"], ["new"]),
-        (e.fld(e.v("readonly"), "type"), e.lower(e.v("usize")), "ro_usize", None, ()),
+        (builder.field(builder.use("vec"), "type"), builder.lower(builder.use("i32")), "order_vec", ["type"], ["new"]),
+        (
+            builder.field(builder.use("readonly"), "type"),
+            builder.lower(builder.use("usize")),
+            "readonly_usize",
+            None,
+            (),
+        ),
         # a position in the order, or none: `index_of`'s result
-        (e.fld(e.v("option"), "type"), e.lower(e.v("usize")), "idx", ["type"], ["some", "none"]),
+        (
+            builder.field(builder.use("option"), "type"),
+            builder.lower(builder.use("usize")),
+            "position_option",
+            ["type"],
+            ["some", "none"],
+        ),
     )
     # the idmap's storage: a record of the owned map and the owned order
-    out += tm.macro_types(
-        e,
+    out += target_builder.macro_types(
+        builder,
         label,
-        e.fld(e.v("record"), "over"),
-        e.call(
-            up(e, e.fld(e.v("lib"), "record"), BODY_MOD),
-            e.rec(p("map", e.lower(e.v("map_type"))), p("order", e.lower(e.v("ints_type")))),
+        builder.field(builder.use("record"), "over"),
+        builder.call(
+            lower_times(builder, builder.field(builder.use("lib"), "record"), BODY_MODULE),
+            builder.record(
+                entry("map", builder.lower(builder.use("map_type"))),
+                entry("order", builder.lower(builder.use("order_vec_type"))),
+            ),
         ),
-        "lay",
-        ["raw", "ptr"],
+        "storage",
+        ["raw", "pointer"],
         ["store", "destroy", "size"],
     )
-    out.append(e.let("rtt", e.v("lay_raw")))
-    out.append(e.let("pst", e.v("lay_ptr")))
-    lib = e.lower(e.v("lib"))
-    for name, params, fn_params, ret, fbody in [
-        ("m_index", ("m", "id"), [e.v("rtt"), e.v("i32")], e.v("ix_t"), _index_body),
-        ("m_find", ("m", "id"), [e.v("rtt"), e.v("i32")], e.v("idx_type"), _find_body),
+    out.append(builder.let("storage_record", builder.use("storage_raw")))
+    library = builder.lower(builder.use("lib"))
+    for name, parameters, function_parameter_types, return_type, body_maker in [
         (
-            "m_put",
-            ("m", "id", "v"),
-            [e.v("rtt"), e.v("i32"), e.v("value")],
-            e.v("void"),
+            "method_index",
+            ("idmap", "id"),
+            [builder.use("storage_record"), builder.use("i32")],
+            builder.use("index_result_type"),
+            _index_body,
+        ),
+        (
+            "method_find",
+            ("idmap", "id"),
+            [builder.use("storage_record"), builder.use("i32")],
+            builder.use("position_option_type"),
+            _find_body,
+        ),
+        (
+            "method_put",
+            ("idmap", "id", "put_value"),
+            [builder.use("storage_record"), builder.use("i32"), builder.use("value")],
+            builder.use("void"),
             _put_body,
         ),
-        ("m_remove", ("m", "id"), [e.v("rtt"), e.v("i32")], e.v("i1"), _remove_body),
-        ("new", (), [], e.v("pst"), _new_body),
+        (
+            "method_remove",
+            ("idmap", "id"),
+            [builder.use("storage_record"), builder.use("i32")],
+            builder.use("i1"),
+            _remove_body,
+        ),
+        ("new", (), [], builder.use("storage_pointer"), _new_body),
     ]:
         out.append(
-            e.let(
+            builder.let(
                 name,
-                _func_dep(
-                    e,
-                    name.replace("m_", ""),
-                    params,
-                    fn_type_of(e, lib, fn_params, ret),
-                    e.stage(fbody(e, tg)),
+                _function_dependency(
+                    builder,
+                    name.replace("method_", ""),
+                    parameters,
+                    function_type_of(builder, library, function_parameter_types, return_type),
+                    builder.stage(body_maker(builder, target)),
                 ),
             )
         )
     # the destroy: the record's (the owned fields dropped, then the record freed)
     out.append(
-        e.let(
+        builder.let(
             "free",
-            _func_dep(
-                e,
+            _function_dependency(
+                builder,
                 "free",
                 ("self",),
-                fn_type_of(e, lib, [e.v("rtt")], e.v("void")),
-                e.call(e.eval_builtin("expr_cell"), e.v("lay_destroy")),
+                function_type_of(builder, library, [builder.use("storage_record")], builder.use("void")),
+                builder.call(builder.eval_builtin("expr_cell"), builder.use("storage_destroy")),
             ),
         )
     )
     out.append(
-        e.let(
+        builder.let(
             "raw",
-            e.mb.as_(
-                e.call(
-                    e.lower(e.fld(e.v("it"), "new")),
-                    e.rec(*[p(f, e.v(f)) for f in FIELDS]),
+            builder.module_builder.as_(
+                builder.call(
+                    builder.lower(builder.field(builder.use("idmap_handle"), "new")),
+                    builder.record(*[entry(field_name, builder.use(field_name)) for field_name in FIELDS]),
                 ),
-                e.mb.eval_type(),
+                builder.module_builder.eval_type(),
             ),
         )
     )
     out.append(
-        e.let(
-            "owned_r",
-            e.call(
-                e.lower(e.fld(e.v("destructor"), "h_owning_elems")),
-                e.rec(
+        builder.let(
+            "owned",
+            builder.call(
+                builder.lower(builder.field(builder.use("destructor"), "host_owning_elements")),
+                builder.record(
                     # the map moves (is shared) when its values do
-                    p("elems", e.list_new(ty(e), e.v("value"))),
-                    p("under", e.v("raw")),
-                    p(
+                    entry("elements", builder.list_new(eval_type(builder), builder.use("value"))),
+                    entry("under", builder.use("raw")),
+                    entry(
                         "destroy",
-                        e.stage(
-                            e.call(
-                                e.lower(e.v("free")),
-                                e.mb.as_(e.mb.as_(e.v("self"), e.lower(e.v("pst"))), e.lower(e.v("rtt"))),
+                        builder.stage(
+                            builder.call(
+                                builder.lower(builder.use("free")),
+                                builder.module_builder.as_(
+                                    builder.module_builder.as_(
+                                        builder.use("self"), builder.lower(builder.use("storage_pointer"))
+                                    ),
+                                    builder.lower(builder.use("storage_record")),
+                                ),
                             )
                         ),
                     ),
-                    p("new", e.v("new")),
+                    entry("new", builder.use("new")),
                 ),
             ),
         )
     )
-    out.append(tm.const_result(e, *[(f, e.fld(e.v("owned_r"), f)) for f in ["type", "ref", "mut", "new"]]))
+    out.append(
+        target_builder.const_result(
+            builder,
+            *[
+                (field_name, builder.field(builder.use("owned"), field_name))
+                for field_name in ["type", "ref", "mut", "new"]
+            ]
+        )
+    )
 
 
-def _it(e, x):
-    """The unowned idmap handle type: over the record's struct pointer (`pst`, the one representation a container's
-    layout stores, so an idmap is an element or field like any pointer handle), viewed as the record handle (`rtt`)
-    for the fields; it carries the value type, the map and order types and the method dependencies."""
-    # The method dependencies (`m_*`) are lowering wrappers.
+def _idmap_handle_type(builder, statements):
+    """The unowned idmap handle type: over the record's struct pointer (`storage_pointer`, the one representation a
+    container's layout stores, so an idmap is an element or field like any pointer handle), viewed as the record handle
+    (`storage_record`) for the fields; it carries the value type, the map and order types and the method dependencies.
+    """
+    # The method dependencies (`method_*`) are lowering wrappers.
     fields = [
-        p(
-            f,
+        entry(
+            field_name,
             (
-                e.fld(e.v("destructor"), "floor_t")
-                if f == "floor"
-                else e.mb.eval_value() if f.startswith("m_") else ty(e)
+                builder.field(builder.use("destructor"), "floor_type")
+                if field_name == "floor"
+                else builder.module_builder.eval_value() if field_name.startswith("method_") else eval_type(builder)
             ),
         )
-        for f in FIELDS
+        for field_name in FIELDS
     ]
 
     places = {
-        "len": lambda self_as: e.mb.as_(
-            e.fld(e.mb.as_(self_as("pst"), e.lower(in_(e, "rtt"))), "order", "len"), e.lower(in_(e, "ro_usize"))
+        "len": lambda self_as: builder.module_builder.as_(
+            builder.field(
+                builder.module_builder.as_(
+                    self_as("storage_pointer"), builder.lower(inner_field(builder, "storage_record"))
+                ),
+                "order",
+                "len",
+            ),
+            builder.lower(inner_field(builder, "readonly_usize")),
         ),
     }
     handle_type(
-        e,
-        x,
-        "it",
-        "it_m",
+        builder,
+        statements,
+        "idmap_handle",
+        "idmap_handle_interface",
         "idmap",
         fields,
         places,
         METHODS,
-        under="pst",
-        desc_expr=e.cat(e.s("idmap("), ty_desc(e, in_(e, "value")), e.s(")")),
+        under="storage_pointer",
+        description_expression=builder.concatenate(
+            builder.string("idmap("), type_description(builder, inner_field(builder, "value")), builder.string(")")
+        ),
         identity="value",
         kinds=KINDS,
-        extra_dispatch=[levels_dispatch(e)],
+        extra_dispatch=[levels_dispatch(builder)],
     )
-    levels_impl(e, x, "it")
+    levels_implementation(builder, statements, "idmap_handle")
 
-    def dep(kind):
-        return e.lower(e.v("m_" + kind))
+    def dependency(kind):
+        return builder.lower(builder.use("method_" + kind))
 
-    def rec_v():
+    def receiver_record():
         """The receiver as the record handle (from its representation, the struct's pointer)."""
-        return e.mb.as_(self_v(e, "pst"), e.lower(e.v("rtt")))
+        return builder.module_builder.as_(
+            self_value(builder, "storage_pointer"), builder.lower(builder.use("storage_record"))
+        )
 
     def self_part(field):
         """The record field `field` of the receiver: the owned map's or order's in-place use."""
-        return e.fld(rec_v(), field)
+        return builder.field(receiver_record(), field)
 
     def method_body(kind):
         if kind == "index_of":
-            return e.call(dep("find"), e.tup(rec_v(), graft(e, a(e, "argument"))))
+            return builder.call(
+                dependency("find"), builder.tuple(receiver_record(), graft(builder, argument(builder, "argument")))
+            )
         if kind == "put":
-            return e.call(
-                dep("put"),
-                e.tup(
-                    rec_v(),
-                    graft(e, e.call_m(e.v("__put"), "get", e.int_of(0))),
-                    graft(e, e.call_m(e.v("__put"), "get", e.int_of(1))),
+            return builder.call(
+                dependency("put"),
+                builder.tuple(
+                    receiver_record(),
+                    graft(builder, builder.call_method(builder.use("__put_arguments"), "get", builder.int_of(0))),
+                    graft(builder, builder.call_method(builder.use("__put_arguments"), "get", builder.int_of(1))),
                 ),
             )
         if kind == "remove":
-            return e.call(dep("remove"), e.tup(rec_v(), graft(e, a(e, "argument"))))
+            return builder.call(
+                dependency("remove"), builder.tuple(receiver_record(), graft(builder, argument(builder, "argument")))
+            )
         if kind == "get":
-            return e.call(e.fld(self_part("map"), "get"), graft(e, a(e, "argument")))
+            return builder.call(builder.field(self_part("map"), "get"), graft(builder, argument(builder, "argument")))
         if kind == "id_at":
-            return e.call(e.fld(self_part("order"), "at"), graft(e, a(e, "argument")))
+            return builder.call(builder.field(self_part("order"), "at"), graft(builder, argument(builder, "argument")))
         raise AssertionError(kind)
 
     handle_methods(
-        e,
-        x,
-        "it",
-        "it_m",
+        builder,
+        statements,
+        "idmap_handle",
+        "idmap_handle_interface",
         fields,
         METHODS,
         method_body,
-        method_prelude={"put": tuple_elements(e, "idmap: put takes (id, value)", a(e, "argument"), "__put", 2)},
+        method_prelude={
+            "put": tuple_elements(
+                builder, "idmap: put takes (id, value)", argument(builder, "argument"), "__put_arguments", 2
+            )
+        },
     )
 
 
-def module(e):
-    tg = TargetLlvm()
-    x = []
-    tg.imports(e, x, heap=True, libs=("map", "vec", "option", "record"))
-    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
-    x.append(e.let("readonly", e.import_local("readonly", readonly.FILE)))
-    x.append(e.let("values", e.import_local("values", values.FILE)))
-    bind_value_aspects(e, x)
-    x.append(e.let("errs", e.import_local("errs", errs.FILE)))
-    x.append(e.let("d", e.define()))
-    x.append(e.option_type_let())
-    x.append(e.let("i32", e.fld(e.v("lib"), "i32")))
-    x.append(e.let("usize", e.fld(e.v("lib"), "usize")))
-    x.append(e.let("i1", e.fld(e.v("lib"), "i1")))
+def module(builder):
+    target = TargetLlvm()
+    statements = []
+    target.imports(builder, statements, heap=True, libraries=("map", "vec", "option", "record"))
+    statements.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
+    statements.append(builder.let("readonly", builder.import_local("readonly", readonly.FILE)))
+    statements.append(builder.let("values", builder.import_local("values", values.FILE)))
+    bind_value_aspects(builder, statements)
+    statements.append(builder.let("errs", builder.import_local("errs", errs.FILE)))
+    statements.append(builder.let("definer", builder.define()))
+    statements.append(builder.option_type_let())
+    statements.append(builder.let("i32", builder.field(builder.use("lib"), "i32")))
+    statements.append(builder.let("usize", builder.field(builder.use("lib"), "usize")))
+    statements.append(builder.let("i1", builder.field(builder.use("lib"), "i1")))
     # index's result: whether the id is in the order, and a position
-    x.append(e.let("ix_t", e.call(e.fld(e.v("lib"), "tuple"), e.tup(e.v("i1"), e.v("usize")))))
-    x.append(e.let("void", e.fld(e.v("lib"), "void")))
-    for name in ["ptr_cast", "ptr_to_int"]:
-        x.append(e.let(name, e.fld(e.v("lib"), name)))
-    _it(e, x)
-    parts = [
-        e.let("argv", a(e, "argument")),
-        e.if_only(
-            e.not_(cve_has(e, e.v("argv"))),
-            ret_m(e, err_cve(e, loc(e), "idmap.type: argument has no value")),
-        ),
-        *const_type_arg(e, "idmap.type", e.v("argv"), "value"),
-        refuse_borrow_part(e, "idmap.type", e.s("the value type"), e.v("value"), fail_ret(e)),
-        e.let("floor", floor_join(e, floor_none(e), e.v("value"), cve_t(e))),
-        e.let("name", e.cat(e.s("idmap_"), ident_of(e, ty_desc(e, e.v("value"))))),
-        e.let("drops", has_b(e, xx(e), e.v("value"), drop_i(e))),
-    ]
-    _setup(e, parts, tg)
-    const_fn(
-        e,
-        x,
-        "idmap_b",
-        "idmap.type",
-        body(e, *parts),
-        result=owner_result(("new", "wrapper")),
-        arg="type",
+    statements.append(
+        builder.let(
+            "index_result_type",
+            builder.call(
+                builder.field(builder.use("lib"), "tuple"), builder.tuple(builder.use("i1"), builder.use("usize"))
+            ),
+        )
     )
-    x.append(e.finish(e.v("d")))
-    x.append(e.ret(e.rec(p("type", e.fld(e.v("idmap_b"), "func")))))
+    statements.append(builder.let("void", builder.field(builder.use("lib"), "void")))
+    for name in ["pointer_cast", "pointer_to_integer"]:
+        statements.append(builder.let(name, builder.field(builder.use("lib"), name)))
+    _idmap_handle_type(builder, statements)
+    parts = [
+        builder.let("argument_value", argument(builder, "argument")),
+        builder.if_only(
+            builder.not_(code_value_has_value(builder, builder.use("argument_value"))),
+            return_method(builder, error_code_value(builder, loc(builder), "idmap.type: argument has no value")),
+        ),
+        *const_type_argument(builder, "idmap.type", builder.use("argument_value"), "value"),
+        refuse_borrow_part(
+            builder, "idmap.type", builder.string("the value type"), builder.use("value"), fail_return(builder)
+        ),
+        builder.let("floor", floor_join(builder, floor_none(builder), builder.use("value"), code_value_type(builder))),
+        builder.let(
+            "name",
+            builder.concatenate(
+                builder.string("idmap_"), identifier_of(builder, type_description(builder, builder.use("value")))
+            ),
+        ),
+        builder.let("drops", has_aspect_type(builder, xx(builder), builder.use("value"), drop_aspect(builder))),
+    ]
+    _setup(builder, parts, target)
+    const_function(
+        builder,
+        statements,
+        "idmap_function",
+        "idmap.type",
+        body(builder, *parts),
+        result=owner_result(("new", "wrapper")),
+        argument_spec="type",
+    )
+    statements.append(builder.finish(builder.use("definer")))
+    statements.append(
+        builder.return_(builder.record(entry("type", builder.field(builder.use("idmap_function"), "func"))))
+    )
 
-    return x
+    return statements

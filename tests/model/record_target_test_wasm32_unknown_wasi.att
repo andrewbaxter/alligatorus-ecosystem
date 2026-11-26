@@ -1,0 +1,6 @@
+{
+  "module": "../../code/model/record_target_test_wasm32_unknown_wasi.atz",
+  "mode": "run",
+  "stdout": "",
+  "status": 0
+}

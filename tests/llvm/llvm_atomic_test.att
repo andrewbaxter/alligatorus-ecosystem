@@ -1,0 +1,5 @@
+{
+  "module": "../../code/llvm/llvm_atomic_test.atz",
+  "mode": "run",
+  "stdout": "1000 1000 7 11\n"
+}

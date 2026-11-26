@@ -1,47 +1,49 @@
-"""vec-trap.atz: an llvm app that indexes an empty vec, which must trap (the process ends with a non-zero status). It
+"""vec_trap.atz: an llvm app that indexes an empty vec, which must trap (the process ends with a non-zero status). It
 prints nothing, since buffered stdout is lost in the trap."""
 
 from ..root_mode import APP, root_mode_finish
-from ..llvm.app import llvm_setup, llvm_top
+from ..llvm.app import llvm_setup, llvm_top_start
 
 
-def module(e):
+def module(builder):
     setup = []
-    llvm_setup(e, setup)
+    llvm_setup(builder, setup)
     setup.append(
-        e.let(
-            "main_fn_t",
-            e.call(
-                e.fld(e.v("llvm"), "fn"),
-                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))),
+        builder.let(
+            "main_function_type",
+            builder.call(
+                builder.field(builder.use("llvm"), "function"),
+                builder.record(
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
+                ),
             ),
         )
     )
 
     top = []
-    llvm_top(e, top, setup)
-    top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
-    top.append(e.let("ints", e.call(e.fld(e.v("vec"), "type"), e.v("t_i32"))))
-    for f in ["type", "new"]:
-        top.append(e.let("ints_" + f, e.fld(e.v("ints"), f)))
-    body = e.seq(
-        e.let("v", e.call(e.lower(e.v("ints_new")), e.tup())),
-        e.let("x", e.call(e.fld(e.v("v"), "at"), e.n(0))),
-        e.ret(e.v("x")),
+    llvm_top_start(builder, top, setup)
+    top.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
+    top.append(builder.let("ints", builder.call(builder.field(builder.use("vec"), "type"), builder.use("type_i32"))))
+    for member in ["type", "new"]:
+        top.append(builder.let("ints_" + member, builder.field(builder.use("ints"), member)))
+    body = builder.sequence(
+        builder.let("empty", builder.call(builder.lower(builder.use("ints_new")), builder.tuple())),
+        builder.let("element", builder.call(builder.field(builder.use("empty"), "at"), builder.number(0))),
+        builder.return_(builder.use("element")),
     )
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    e.p("mod", e.v("ll")),
-                    e.p("params", e.tup()),
-                    e.p("ty", e.v("main_fn_t")),
-                    e.p("body", e.stage(body)),
+            builder.call(
+                builder.field(builder.use("platform"), "main_function"),
+                builder.record(
+                    builder.entry("module", builder.use("llvm_module")),
+                    builder.entry("parameters", builder.tuple()),
+                    builder.entry("type", builder.use("main_function_type")),
+                    builder.entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

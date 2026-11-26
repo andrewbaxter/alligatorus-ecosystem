@@ -1,0 +1,4 @@
+{
+  "module": "../../code/llvm/llvm_exception_test_error_thrown_use.atz",
+  "mode": "build_fail"
+}

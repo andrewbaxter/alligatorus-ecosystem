@@ -1,0 +1,4 @@
+{
+  "module": "../../code/jvm/jvm_assembler_fail_limit.atz",
+  "mode": "build_fail"
+}

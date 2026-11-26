@@ -9,7 +9,7 @@ its `i32` day.
 the enum `date_with_year_setting` (`jiff(i16)`, `era_year(era_year)`), `month` an option of i8 and `day` an option
 of the enum `date_with_day_setting` (`of_month(i8)`, `of_year(i16)`, `of_year_no_leap(i16)`)."""
 
-from .spec import Case, enum, fn, option, struct, struct_named
+from .spec import Case, enum, function, option, struct, struct_named
 
 DATE = struct("date", ("year", "i16"), ("month", "i8"), ("day", "i8"))
 
@@ -27,157 +27,236 @@ ISO_WEEK_DATE = struct("iso_week_date", ("year", "i16"), ("week", "i8"), ("weekd
 
 DATE_WITH_YEAR = enum("date_with_year_setting", ("jiff", "i16"), ("era_year", ERA_YEAR))
 DATE_WITH_DAY = enum("date_with_day_setting", ("of_month", "i8"), ("of_year", "i16"), ("of_year_no_leap", "i16"))
-O_YEAR, O_DAY, O_I8 = option(DATE_WITH_YEAR), option(DATE_WITH_DAY), option("i8")
-DATE_WITH = struct("date_with_builder", ("original", DATE), ("year", O_YEAR), ("month", O_I8), ("day", O_DAY))
+OPTION_YEAR, OPTION_DAY, OPTION_I8 = option(DATE_WITH_YEAR), option(DATE_WITH_DAY), option("i8")
+DATE_WITH = struct(
+    "date_with_builder", ("original", DATE), ("year", OPTION_YEAR), ("month", OPTION_I8), ("day", OPTION_DAY)
+)
 
 YEAR_MAX = 9999
 I32_MIN = -(2**31)
 
 # Neri-Schneider's shift: s = 82 (K = 719468 + 146097 * s, L = 400 * s)
-NS_S = 82
-NS_K = 719468 + 146097 * NS_S
-NS_L = 400 * NS_S
+NERI_SCHNEIDER_SHIFT = 82
+NERI_SCHNEIDER_K = 719468 + 146097 * NERI_SCHNEIDER_SHIFT
+NERI_SCHNEIDER_L = 400 * NERI_SCHNEIDER_SHIFT
 
 
-def i64_of(c, v):
-    return c.wrap(v, "i64")
+def i64_of(context, value):
+    return context.wrap(value, "i64")
 
 
-def K(c, prim):
-    """The constant maker of the prim `prim`."""
-    return lambda n: c.k(n, prim)
+def constant_of(context, primitive):
+    """The constant maker of the prim `primitive`."""
+    return lambda value: context.constant(value, primitive)
 
 
-def rem_euclid(c, name, m, prim):
-    """Sets the `prim` local `name` to its `rem_euclid(m)` (`m` > 0)."""
-    k = K(c, prim)
-    return c.seq(
-        c.set(c.v(name), c.rem(c.v(name), k(m))),
-        c.if_(c.lt(c.v(name), k(0)), c.set(c.v(name), c.add(c.v(name), k(m)))),
+def rem_euclid(context, name, modulus, primitive):
+    """Sets the `primitive` local `name` to its `rem_euclid(modulus)` (`modulus` > 0)."""
+    constant = constant_of(context, primitive)
+    return context.sequence(
+        context.set(context.use(name), context.remainder(context.use(name), constant(modulus))),
+        context.if_(
+            context.less(context.use(name), constant(0)),
+            context.set(context.use(name), context.add(context.use(name), constant(modulus))),
+        ),
     )
 
 
-def is_variant(c, value, variants, want):
+def is_variant(context, value, variants, want):
     """A bool: the enum value `value` is one of the variants `want`."""
-    return c.match(value, [(v, c.k(v in want, "bool")) for v in variants])
+    return context.match(value, [(variant, context.constant(variant in want, "bool")) for variant in variants])
 
 
-@fn("is_leap_year", [("year", "i16")], "bool")
-def is_leap_year(c):
-    d = c.if_(c.ne(c.rem(c.p("year"), c.k(25, "i16")), c.k(0, "i16")), c.k(4, "i16"), c.k(16, "i16"))
-    return c.ret(c.eq(c.rem(c.p("year"), d), c.k(0, "i16")))
+@function("is_leap_year", [("year", "i16")], "bool")
+def is_leap_year(context):
+    divisor = context.if_(
+        context.not_equal(
+            context.remainder(context.parameter("year"), context.constant(25, "i16")), context.constant(0, "i16")
+        ),
+        context.constant(4, "i16"),
+        context.constant(16, "i16"),
+    )
+    return context.return_(
+        context.equal(context.remainder(context.parameter("year"), divisor), context.constant(0, "i16"))
+    )
 
 
-@fn("days_in_year", [("year", "i16")], "i16", calls=["is_leap_year"])
-def days_in_year(c):
-    return c.ret(c.if_(c.call("is_leap_year", c.p("year")), c.k(366, "i16"), c.k(365, "i16")))
+@function("days_in_year", [("year", "i16")], "i16", calls=["is_leap_year"])
+def days_in_year(context):
+    return context.return_(
+        context.if_(
+            context.call("is_leap_year", context.parameter("year")),
+            context.constant(366, "i16"),
+            context.constant(365, "i16"),
+        )
+    )
 
 
-@fn("days_in_month", [("year", "i16"), ("month", "i8")], "i8", calls=["is_leap_year"])
-def days_in_month(c):
-    feb = c.if_(c.call("is_leap_year", c.p("year")), c.k(29, "i8"), c.k(28, "i8"))
-    other = c.or_(c.k(30, "i8"), c.xor(c.p("month"), c.shr(c.p("month"), c.k(3, "i8"))))
-    return c.ret(c.if_(c.eq(c.p("month"), c.k(2, "i8")), feb, other))
+@function("days_in_month", [("year", "i16"), ("month", "i8")], "i8", calls=["is_leap_year"])
+def days_in_month(context):
+    february = context.if_(
+        context.call("is_leap_year", context.parameter("year")), context.constant(29, "i8"), context.constant(28, "i8")
+    )
+    other = context.or_(
+        context.constant(30, "i8"),
+        context.xor(
+            context.parameter("month"), context.shift_right(context.parameter("month"), context.constant(3, "i8"))
+        ),
+    )
+    return context.return_(
+        context.if_(context.equal(context.parameter("month"), context.constant(2, "i8")), february, other)
+    )
 
 
-def _ymd_checks(c):
+def _year_month_day_checks(context):
     """The statements failing unless the parameters `year` and `month` lie within their bounds and `day` is at
     least 1 (jiff-core's `Date::new` and `Date::new_constrain` share them)."""
     return [
-        c.let("y", i64_of(c, c.p("year"))),
-        c.check("y", "year"),
-        c.let("m", i64_of(c, c.p("month"))),
-        c.check("m", "month"),
-        c.if_(c.lt(c.p("day"), c.k(1, "i8")), c.fail_bounds("day")),
+        context.let("year_i64", i64_of(context, context.parameter("year"))),
+        context.check("year_i64", "year"),
+        context.let("month_i64", i64_of(context, context.parameter("month"))),
+        context.check("month_i64", "month"),
+        context.if_(context.less(context.parameter("day"), context.constant(1, "i8")), context.fail_bounds("day")),
     ]
 
 
-@fn("date_new", [("year", "i16"), ("month", "i8"), ("day", "i8")], DATE, fallible=True, calls=["days_in_month"])
-def date_new(c):
-    year, month, day = (lambda: c.p("year")), (lambda: c.p("month")), (lambda: c.p("day"))
-    return c.seq(
-        *_ymd_checks(c),
-        c.if_(
-            c.gt(day(), c.k(28, "i8")),
-            c.if_(
-                c.gt(day(), c.call("days_in_month", year(), month())),
-                c.fail("date_invalid_day", c.new("date_ym", year=year(), month=month())),
+@function("date_new", [("year", "i16"), ("month", "i8"), ("day", "i8")], DATE, fallible=True, calls=["days_in_month"])
+def date_new(context):
+    year, month, day = (
+        (lambda: context.parameter("year")),
+        (lambda: context.parameter("month")),
+        (lambda: context.parameter("day")),
+    )
+    return context.sequence(
+        *_year_month_day_checks(context),
+        context.if_(
+            context.greater(day(), context.constant(28, "i8")),
+            context.if_(
+                context.greater(day(), context.call("days_in_month", year(), month())),
+                context.fail("date_invalid_day", context.new("date_year_month", year=year(), month=month())),
             ),
         ),
-        c.ret(c.new(DATE, year=year(), month=month(), day=day())),
+        context.return_(context.new(DATE, year=year(), month=month(), day=day())),
     )
 
 
-@fn(
+@function(
     "date_new_constrain",
     [("year", "i16"), ("month", "i8"), ("day", "i8")],
     DATE,
     fallible=True,
     calls=["days_in_month"],
 )
-def date_new_constrain(c):
+def date_new_constrain(context):
     """jiff-core's `Date::new_constrain`: a day past the end of the month is its last day."""
-    year, month, day = (lambda: c.p("year")), (lambda: c.p("month")), (lambda: c.p("day"))
-    return c.seq(
-        *_ymd_checks(c),
-        c.let("d", day()),
-        c.if_(
-            c.gt(day(), c.k(28, "i8")),
-            c.seq(
-                c.let("dim", c.call("days_in_month", year(), month())),
-                c.if_(c.gt(day(), c.v("dim")), c.set(c.v("d"), c.v("dim"))),
+    year, month, day = (
+        (lambda: context.parameter("year")),
+        (lambda: context.parameter("month")),
+        (lambda: context.parameter("day")),
+    )
+    return context.sequence(
+        *_year_month_day_checks(context),
+        context.let("constrained_day", day()),
+        context.if_(
+            context.greater(day(), context.constant(28, "i8")),
+            context.sequence(
+                context.let("month_length", context.call("days_in_month", year(), month())),
+                context.if_(
+                    context.greater(day(), context.use("month_length")),
+                    context.set(context.use("constrained_day"), context.use("month_length")),
+                ),
             ),
         ),
-        c.ret(c.new(DATE, year=year(), month=month(), day=c.v("d"))),
+        context.return_(context.new(DATE, year=year(), month=month(), day=context.use("constrained_day"))),
     )
 
 
-@fn("date_to_unix_epoch_day", [("date", DATE)], "i32")
-def date_to_unix_epoch_day(c):
-    k = K(c, "i64")
-    return c.seq(
-        c.let("year", i64_of(c, c.get(c.p("date"), "year"))),
-        c.let("month", i64_of(c, c.get(c.p("date"), "month"))),
-        c.let("day", i64_of(c, c.get(c.p("date"), "day"))),
-        c.let("j", c.le(c.v("month"), k(2))),
-        c.let("yy", c.if_(c.v("j"), c.sub(c.add(c.v("year"), k(NS_L)), k(1)), c.add(c.v("year"), k(NS_L)))),
-        c.let("mm", c.if_(c.v("j"), c.add(c.v("month"), k(12)), c.v("month"))),
-        c.let("cc", c.div(c.v("yy"), k(100))),
-        c.let(
-            "y_star",
-            c.add(c.sub(c.div(c.mul(k(1461), c.v("yy")), k(4)), c.v("cc")), c.div(c.v("cc"), k(4))),
+@function("date_to_unix_epoch_day", [("date", DATE)], "i32")
+def date_to_unix_epoch_day(context):
+    constant = constant_of(context, "i64")
+    return context.sequence(
+        context.let("year", i64_of(context, context.get(context.parameter("date"), "year"))),
+        context.let("month", i64_of(context, context.get(context.parameter("date"), "month"))),
+        context.let("day", i64_of(context, context.get(context.parameter("date"), "day"))),
+        context.let("j", context.less_or_equal(context.use("month"), constant(2))),
+        context.let(
+            "yy",
+            context.if_(
+                context.use("j"),
+                context.subtract(context.add(context.use("year"), constant(NERI_SCHNEIDER_L)), constant(1)),
+                context.add(context.use("year"), constant(NERI_SCHNEIDER_L)),
+            ),
         ),
-        c.let("m_star", c.div(c.sub(c.mul(k(979), c.v("mm")), k(2919)), k(32))),
-        c.let("n", c.add(c.add(c.v("y_star"), c.v("m_star")), c.sub(c.v("day"), k(1)))),
-        c.ret(c.wrap(c.sub(c.v("n"), k(NS_K)), "i32")),
+        context.let(
+            "mm", context.if_(context.use("j"), context.add(context.use("month"), constant(12)), context.use("month"))
+        ),
+        context.let("cc", context.divide(context.use("yy"), constant(100))),
+        context.let(
+            "y_star",
+            context.add(
+                context.subtract(
+                    context.divide(context.multiply(constant(1461), context.use("yy")), constant(4)), context.use("cc")
+                ),
+                context.divide(context.use("cc"), constant(4)),
+            ),
+        ),
+        context.let(
+            "m_star",
+            context.divide(
+                context.subtract(context.multiply(constant(979), context.use("mm")), constant(2919)), constant(32)
+            ),
+        ),
+        context.let(
+            "n",
+            context.add(
+                context.add(context.use("y_star"), context.use("m_star")),
+                context.subtract(context.use("day"), constant(1)),
+            ),
+        ),
+        context.return_(context.wrap(context.subtract(context.use("n"), constant(NERI_SCHNEIDER_K)), "i32")),
     )
 
 
-@fn("date_from_unix_epoch_day", [("day", "i32")], DATE)
-def date_from_unix_epoch_day(c):
-    k = K(c, "i64")
-    return c.seq(
-        c.let("n", c.add(i64_of(c, c.p("day")), k(NS_K))),
-        c.let("n1", c.add(c.mul(k(4), c.v("n")), k(3))),
-        c.let("cc", c.div(c.v("n1"), k(146097))),
-        c.let("nc", c.div(c.rem(c.v("n1"), k(146097)), k(4))),
-        c.let("n2", c.add(c.mul(k(4), c.v("nc")), k(3))),
-        c.let("p2", c.mul(k(2939745), c.v("n2"))),
-        c.let("z", c.div(c.v("p2"), k(4294967296))),
-        c.let("ny", c.div(c.div(c.rem(c.v("p2"), k(4294967296)), k(2939745)), k(4))),
-        c.let("yy", c.add(c.mul(k(100), c.v("cc")), c.v("z"))),
-        c.let("n3", c.add(c.mul(k(2141), c.v("ny")), k(197913))),
-        c.let("mm", c.div(c.v("n3"), k(65536))),
-        c.let("dd", c.div(c.rem(c.v("n3"), k(65536)), k(2141))),
-        c.let("j", c.ge(c.v("ny"), k(306))),
-        c.let("year", c.if_(c.v("j"), c.add(c.sub(c.v("yy"), k(NS_L)), k(1)), c.sub(c.v("yy"), k(NS_L)))),
-        c.let("month", c.if_(c.v("j"), c.sub(c.v("mm"), k(12)), c.v("mm"))),
-        c.ret(
-            c.new(
+@function("date_from_unix_epoch_day", [("day", "i32")], DATE)
+def date_from_unix_epoch_day(context):
+    constant = constant_of(context, "i64")
+    return context.sequence(
+        context.let("n", context.add(i64_of(context, context.parameter("day")), constant(NERI_SCHNEIDER_K))),
+        context.let("n1", context.add(context.multiply(constant(4), context.use("n")), constant(3))),
+        context.let("cc", context.divide(context.use("n1"), constant(146097))),
+        context.let("nc", context.divide(context.remainder(context.use("n1"), constant(146097)), constant(4))),
+        context.let("n2", context.add(context.multiply(constant(4), context.use("nc")), constant(3))),
+        context.let("p2", context.multiply(constant(2939745), context.use("n2"))),
+        context.let("z", context.divide(context.use("p2"), constant(4294967296))),
+        context.let(
+            "ny",
+            context.divide(
+                context.divide(context.remainder(context.use("p2"), constant(4294967296)), constant(2939745)),
+                constant(4),
+            ),
+        ),
+        context.let("yy", context.add(context.multiply(constant(100), context.use("cc")), context.use("z"))),
+        context.let("n3", context.add(context.multiply(constant(2141), context.use("ny")), constant(197913))),
+        context.let("mm", context.divide(context.use("n3"), constant(65536))),
+        context.let("dd", context.divide(context.remainder(context.use("n3"), constant(65536)), constant(2141))),
+        context.let("j", context.greater_or_equal(context.use("ny"), constant(306))),
+        context.let(
+            "year",
+            context.if_(
+                context.use("j"),
+                context.add(context.subtract(context.use("yy"), constant(NERI_SCHNEIDER_L)), constant(1)),
+                context.subtract(context.use("yy"), constant(NERI_SCHNEIDER_L)),
+            ),
+        ),
+        context.let(
+            "month", context.if_(context.use("j"), context.subtract(context.use("mm"), constant(12)), context.use("mm"))
+        ),
+        context.return_(
+            context.new(
                 DATE,
-                year=c.wrap(c.v("year"), "i16"),
-                month=c.wrap(c.v("month"), "i8"),
-                day=c.wrap(c.add(c.v("dd"), k(1)), "i8"),
+                year=context.wrap(context.use("year"), "i16"),
+                month=context.wrap(context.use("month"), "i8"),
+                day=context.wrap(context.add(context.use("dd"), constant(1)), "i8"),
             )
         ),
     )
@@ -186,127 +265,180 @@ def date_from_unix_epoch_day(c):
 # --- weekdays ---
 
 
-def weekday_of(c, n):
-    """The weekday of the Monday-one offset `n()` (a thunk; an i8 in 1..=7)."""
-    out = c.enum(WEEKDAY, WEEKDAYS[6])
+def weekday_of(context, offset):
+    """The weekday of the Monday-one offset `offset()` (a thunk; an i8 in 1..=7)."""
+    out = context.enum(WEEKDAY, WEEKDAYS[6])
     for i in range(5, -1, -1):
-        out = c.if_(c.eq(n(), c.k(i + 1, "i8")), c.enum(WEEKDAY, WEEKDAYS[i]), out)
+        out = context.if_(
+            context.equal(offset(), context.constant(i + 1, "i8")), context.enum(WEEKDAY, WEEKDAYS[i]), out
+        )
     return out
 
 
-# (offset name, its bound, its Monday-one offset from the local `n` (an i8 within the bound), the offset of the
-# Monday-one offset `mo` (a thunk))
+# (offset name, its bound, its Monday-one offset from the local `given_offset` (an i8 within the bound), the offset
+# of the Monday-one offset `monday_one` (a thunk))
 OFFSETS = [
-    ("monday_zero", lambda c: c.add(c.v("n"), c.k(1, "i8")), lambda c, mo: c.sub(mo(), c.k(1, "i8"))),
-    ("monday_one", lambda c: c.v("n"), lambda c, mo: mo()),
+    (
+        "monday_zero",
+        lambda context: context.add(context.use("given_offset"), context.constant(1, "i8")),
+        lambda context, monday_one: context.subtract(monday_one(), context.constant(1, "i8")),
+    ),
+    ("monday_one", lambda context: context.use("given_offset"), lambda context, monday_one: monday_one()),
     (
         "sunday_zero",
-        lambda c: c.if_(c.eq(c.v("n"), c.k(0, "i8")), c.k(7, "i8"), c.v("n")),
-        lambda c, mo: c.if_(c.eq(mo(), c.k(7, "i8")), c.k(0, "i8"), mo()),
+        lambda context: context.if_(
+            context.equal(context.use("given_offset"), context.constant(0, "i8")),
+            context.constant(7, "i8"),
+            context.use("given_offset"),
+        ),
+        lambda context, monday_one: context.if_(
+            context.equal(monday_one(), context.constant(7, "i8")), context.constant(0, "i8"), monday_one()
+        ),
     ),
     (
         "sunday_one",
-        lambda c: c.if_(c.eq(c.v("n"), c.k(1, "i8")), c.k(7, "i8"), c.sub(c.v("n"), c.k(1, "i8"))),
-        lambda c, mo: c.add(c.if_(c.eq(mo(), c.k(7, "i8")), c.k(0, "i8"), mo()), c.k(1, "i8")),
+        lambda context: context.if_(
+            context.equal(context.use("given_offset"), context.constant(1, "i8")),
+            context.constant(7, "i8"),
+            context.subtract(context.use("given_offset"), context.constant(1, "i8")),
+        ),
+        lambda context, monday_one: context.add(
+            context.if_(
+                context.equal(monday_one(), context.constant(7, "i8")), context.constant(0, "i8"), monday_one()
+            ),
+            context.constant(1, "i8"),
+        ),
     ),
 ]
 
 
-def _monday_one(c, weekday):
-    return c.match(weekday, [(w, c.k(i + 1, "i8")) for i, w in enumerate(WEEKDAYS)])
+def _monday_one(context, weekday):
+    return context.match(
+        weekday, [(weekday_name, context.constant(i + 1, "i8")) for i, weekday_name in enumerate(WEEKDAYS)]
+    )
 
 
-def _offset_fns(name, to_monday_one, from_monday_one):
-    @fn("weekday_from_" + name, [("offset", "i8")], WEEKDAY, fallible=True)
-    def from_offset(c):
-        return c.seq(
-            c.let("o", i64_of(c, c.p("offset"))),
-            c.check("o", "weekday_" + name),
-            c.let("n", c.p("offset")),
-            c.let("mo", to_monday_one(c)),
-            c.ret(weekday_of(c, lambda: c.v("mo"))),
+def _offset_functions(name, to_monday_one, from_monday_one):
+    @function("weekday_from_" + name, [("offset", "i8")], WEEKDAY, fallible=True)
+    def from_offset(context):
+        return context.sequence(
+            context.let("offset_i64", i64_of(context, context.parameter("offset"))),
+            context.check("offset_i64", "weekday_" + name),
+            context.let("given_offset", context.parameter("offset")),
+            context.let("monday_one", to_monday_one(context)),
+            context.return_(weekday_of(context, lambda: context.use("monday_one"))),
         )
 
-    @fn("weekday_to_" + name, [("weekday", WEEKDAY)], "i8")
-    def to_offset(c):
-        return c.seq(c.let("mo", _monday_one(c, c.p("weekday"))), c.ret(from_monday_one(c, lambda: c.v("mo"))))
+    @function("weekday_to_" + name, [("weekday", WEEKDAY)], "i8")
+    def to_offset(context):
+        return context.sequence(
+            context.let("monday_one", _monday_one(context, context.parameter("weekday"))),
+            context.return_(from_monday_one(context, lambda: context.use("monday_one"))),
+        )
 
 
 for _name, _to, _from in OFFSETS:
-    _offset_fns(_name, _to, _from)
+    _offset_functions(_name, _to, _from)
 
 
-@fn("weekday_wrapping_add", [("weekday", WEEKDAY), ("days", "i64")], WEEKDAY, calls=["weekday_to_monday_zero"])
-def weekday_wrapping_add(c):
-    return c.seq(
-        c.let("r", c.p("days")),
-        rem_euclid(c, "r", 7, "i64"),
-        c.let(
-            "end", c.rem(c.add(i64_of(c, c.call("weekday_to_monday_zero", c.p("weekday"))), c.v("r")), c.k(7, "i64"))
+@function("weekday_wrapping_add", [("weekday", WEEKDAY), ("days", "i64")], WEEKDAY, calls=["weekday_to_monday_zero"])
+def weekday_wrapping_add(context):
+    return context.sequence(
+        context.let("days_modulo", context.parameter("days")),
+        rem_euclid(context, "days_modulo", 7, "i64"),
+        context.let(
+            "end",
+            context.remainder(
+                context.add(
+                    i64_of(context, context.call("weekday_to_monday_zero", context.parameter("weekday"))),
+                    context.use("days_modulo"),
+                ),
+                context.constant(7, "i64"),
+            ),
         ),
-        c.let("mo", c.wrap(c.add(c.v("end"), c.k(1, "i64")), "i8")),
-        c.ret(weekday_of(c, lambda: c.v("mo"))),
+        context.let("monday_one", context.wrap(context.add(context.use("end"), context.constant(1, "i64")), "i8")),
+        context.return_(weekday_of(context, lambda: context.use("monday_one"))),
     )
 
 
-@fn("weekday_wrapping_sub", [("weekday", WEEKDAY), ("days", "i64")], WEEKDAY, calls=["weekday_wrapping_add"])
-def weekday_wrapping_sub(c):
+@function("weekday_wrapping_sub", [("weekday", WEEKDAY), ("days", "i64")], WEEKDAY, calls=["weekday_wrapping_add"])
+def weekday_wrapping_sub(context):
     """jiff-core adds `-days` (`-6` for `i64::MIN`, whose negation overflows): `-(days % 7)` is congruent to both
     and never overflows."""
-    return c.ret(c.call("weekday_wrapping_add", c.p("weekday"), c.neg(c.rem(c.p("days"), c.k(7, "i64")))))
-
-
-@fn("weekday_next", [("weekday", WEEKDAY)], WEEKDAY, calls=["weekday_wrapping_add"])
-def weekday_next(c):
-    return c.ret(c.call("weekday_wrapping_add", c.p("weekday"), c.k(1, "i64")))
-
-
-@fn("weekday_previous", [("weekday", WEEKDAY)], WEEKDAY, calls=["weekday_wrapping_sub"])
-def weekday_previous(c):
-    return c.ret(c.call("weekday_wrapping_sub", c.p("weekday"), c.k(1, "i64")))
-
-
-@fn("weekday_since", [("weekday", WEEKDAY), ("other", WEEKDAY)], "i8", calls=["weekday_to_monday_zero"])
-def weekday_since(c):
-    mz = lambda name: c.call("weekday_to_monday_zero", c.p(name))  # noqa: E731
-    return c.seq(c.let("d", c.sub(mz("weekday"), mz("other"))), rem_euclid(c, "d", 7, "i8"), c.ret(c.v("d")))
-
-
-@fn("weekday_until", [("weekday", WEEKDAY), ("other", WEEKDAY)], "i8", calls=["weekday_since"])
-def weekday_until(c):
-    return c.ret(c.call("weekday_since", c.p("other"), c.p("weekday")))
-
-
-@fn("unix_epoch_day_weekday", [("day", "i32")], WEEKDAY)
-def unix_epoch_day_weekday(c):
-    """The weekday of a Unix epoch day (the epoch was a Thursday)."""
-    k = K(c, "i64")
-    return c.seq(
-        c.let("r", c.add(i64_of(c, c.p("day")), k(3))),
-        rem_euclid(c, "r", 7, "i64"),
-        c.let("n", c.wrap(c.add(c.v("r"), k(1)), "i8")),
-        c.ret(weekday_of(c, lambda: c.v("n"))),
+    return context.return_(
+        context.call(
+            "weekday_wrapping_add",
+            context.parameter("weekday"),
+            context.negate(context.remainder(context.parameter("days"), context.constant(7, "i64"))),
+        )
     )
 
 
-@fn("date_weekday", [("date", DATE)], WEEKDAY, calls=["date_to_unix_epoch_day", "unix_epoch_day_weekday"])
-def date_weekday(c):
-    return c.ret(c.call("unix_epoch_day_weekday", c.call("date_to_unix_epoch_day", c.p("date"))))
+@function("weekday_next", [("weekday", WEEKDAY)], WEEKDAY, calls=["weekday_wrapping_add"])
+def weekday_next(context):
+    return context.return_(
+        context.call("weekday_wrapping_add", context.parameter("weekday"), context.constant(1, "i64"))
+    )
+
+
+@function("weekday_previous", [("weekday", WEEKDAY)], WEEKDAY, calls=["weekday_wrapping_sub"])
+def weekday_previous(context):
+    return context.return_(
+        context.call("weekday_wrapping_sub", context.parameter("weekday"), context.constant(1, "i64"))
+    )
+
+
+@function("weekday_since", [("weekday", WEEKDAY), ("other", WEEKDAY)], "i8", calls=["weekday_to_monday_zero"])
+def weekday_since(context):
+    def monday_zero(name):
+        return context.call("weekday_to_monday_zero", context.parameter(name))
+
+    return context.sequence(
+        context.let("difference", context.subtract(monday_zero("weekday"), monday_zero("other"))),
+        rem_euclid(context, "difference", 7, "i8"),
+        context.return_(context.use("difference")),
+    )
+
+
+@function("weekday_until", [("weekday", WEEKDAY), ("other", WEEKDAY)], "i8", calls=["weekday_since"])
+def weekday_until(context):
+    return context.return_(context.call("weekday_since", context.parameter("other"), context.parameter("weekday")))
+
+
+@function("unix_epoch_day_weekday", [("day", "i32")], WEEKDAY)
+def unix_epoch_day_weekday(context):
+    """The weekday of a Unix epoch day (the epoch was a Thursday)."""
+    constant = constant_of(context, "i64")
+    return context.sequence(
+        context.let("monday_zero", context.add(i64_of(context, context.parameter("day")), constant(3))),
+        rem_euclid(context, "monday_zero", 7, "i64"),
+        context.let("monday_one", context.wrap(context.add(context.use("monday_zero"), constant(1)), "i8")),
+        context.return_(weekday_of(context, lambda: context.use("monday_one"))),
+    )
+
+
+@function("date_weekday", [("date", DATE)], WEEKDAY, calls=["date_to_unix_epoch_day", "unix_epoch_day_weekday"])
+def date_weekday(context):
+    return context.return_(
+        context.call("unix_epoch_day_weekday", context.call("date_to_unix_epoch_day", context.parameter("date")))
+    )
 
 
 # --- Unix epoch day arithmetic (jiff-core's UnixEpochDay) ---
 
 
-@fn("unix_epoch_day_checked_add", [("day", "i32"), ("days", "i32")], "i32", fallible=True)
-def unix_epoch_day_checked_add(c):
-    return c.seq(
-        c.let("sum", c.add(i64_of(c, c.p("day")), i64_of(c, c.p("days")))),
-        c.check("sum", "unix_epoch_days"),
-        c.ret(c.wrap(c.v("sum"), "i32")),
+@function("unix_epoch_day_checked_add", [("day", "i32"), ("days", "i32")], "i32", fallible=True)
+def unix_epoch_day_checked_add(context):
+    return context.sequence(
+        context.let(
+            "sum", context.add(i64_of(context, context.parameter("day")), i64_of(context, context.parameter("days")))
+        ),
+        context.check("sum", "unix_epoch_days"),
+        context.return_(context.wrap(context.use("sum"), "i32")),
     )
 
 
-@fn(
+@function(
     "unix_epoch_day_nth_weekday",
     [("day", "i32"), ("nth", "i32"), ("weekday", WEEKDAY)],
     DATE,
@@ -320,28 +452,64 @@ def unix_epoch_day_checked_add(c):
         "date_from_unix_epoch_day",
     ],
 )
-def unix_epoch_day_nth_weekday(c):
-    k = K(c, "i64")
-    wd = lambda: c.call("unix_epoch_day_weekday", c.p("day"))  # noqa: E731
+def unix_epoch_day_nth_weekday(context):
+    constant = constant_of(context, "i64")
+
+    def weekday():
+        return context.call("unix_epoch_day_weekday", context.parameter("day"))
 
     def end(diff):
-        return c.ret(c.call("date_from_unix_epoch_day", c.call("unix_epoch_day_checked_add", c.p("day"), diff)))
+        return context.return_(
+            context.call(
+                "date_from_unix_epoch_day", context.call("unix_epoch_day_checked_add", context.parameter("day"), diff)
+            )
+        )
 
-    return c.seq(
-        c.let("nth", i64_of(c, c.p("nth"))),
-        c.check("nth", "nth_weekday"),
-        c.if_(c.eq(c.v("nth"), k(0)), c.fail_bounds("nth_weekday")),
-        c.if_(
-            c.gt(c.v("nth"), k(0)),
-            c.seq(
-                c.let("wdiff", i64_of(c, c.call("weekday_since", c.p("weekday"), c.call("weekday_next", wd())))),
-                c.let("diff", c.add(c.mul(c.sub(c.v("nth"), k(1)), k(7)), c.v("wdiff"))),
-                end(c.wrap(c.add(c.v("diff"), k(1)), "i32")),
+    return context.sequence(
+        context.let("nth", i64_of(context, context.parameter("nth"))),
+        context.check("nth", "nth_weekday"),
+        context.if_(context.equal(context.use("nth"), constant(0)), context.fail_bounds("nth_weekday")),
+        context.if_(
+            context.greater(context.use("nth"), constant(0)),
+            context.sequence(
+                context.let(
+                    "weekday_diff",
+                    i64_of(
+                        context,
+                        context.call(
+                            "weekday_since", context.parameter("weekday"), context.call("weekday_next", weekday())
+                        ),
+                    ),
+                ),
+                context.let(
+                    "diff",
+                    context.add(
+                        context.multiply(context.subtract(context.use("nth"), constant(1)), constant(7)),
+                        context.use("weekday_diff"),
+                    ),
+                ),
+                end(context.wrap(context.add(context.use("diff"), constant(1)), "i32")),
             ),
         ),
-        c.let("pwdiff", i64_of(c, c.call("weekday_since", c.call("weekday_previous", wd()), c.p("weekday")))),
-        c.let("pdiff", c.neg(c.add(c.mul(c.sub(c.neg(c.v("nth")), k(1)), k(7)), c.v("pwdiff")))),
-        end(c.wrap(c.sub(c.v("pdiff"), k(1)), "i32")),
+        context.let(
+            "backward_weekday_diff",
+            i64_of(
+                context,
+                context.call(
+                    "weekday_since", context.call("weekday_previous", weekday()), context.parameter("weekday")
+                ),
+            ),
+        ),
+        context.let(
+            "backward_diff",
+            context.negate(
+                context.add(
+                    context.multiply(context.subtract(context.negate(context.use("nth")), constant(1)), constant(7)),
+                    context.use("backward_weekday_diff"),
+                )
+            ),
+        ),
+        end(context.wrap(context.subtract(context.use("backward_diff"), constant(1)), "i32")),
     )
 
 
@@ -351,247 +519,351 @@ def unix_epoch_day_nth_weekday(c):
 DATE_CONSTANTS = [("date_min", -9999, 1, 1), ("date_max", 9999, 12, 31), ("date_zero", 0, 1, 1)]
 
 
-def _date_constant(name, y, m, d):
-    @fn(name, [], DATE)
-    def constant(c):
-        return c.ret(c.new(DATE, year=c.k(y, "i16"), month=c.k(m, "i8"), day=c.k(d, "i8")))
+def _date_constant(name, year, month, day):
+    @function(name, [], DATE)
+    def constant(context):
+        return context.return_(
+            context.new(
+                DATE,
+                year=context.constant(year, "i16"),
+                month=context.constant(month, "i8"),
+                day=context.constant(day, "i8"),
+            )
+        )
 
 
-for _c in DATE_CONSTANTS:
-    _date_constant(*_c)
+for _constant in DATE_CONSTANTS:
+    _date_constant(*_constant)
 
 
-@fn(
+@function(
     "date_from_day_of_year",
     [("year", "i16"), ("day", "i16")],
     DATE,
     fallible=True,
     calls=["date_to_unix_epoch_day", "date_from_unix_epoch_day"],
 )
-def date_from_day_of_year(c):
+def date_from_day_of_year(context):
     """jiff-core's `Date::from_day_of_year`."""
-    year = lambda: c.p("year")  # noqa: E731
-    invalid = lambda: c.fail("date_invalid_day_of_year", year())  # noqa: E731
-    first = c.new(DATE, year=year(), month=c.k(1, "i8"), day=c.k(1, "i8"))
-    return c.seq(
-        c.let("y", i64_of(c, year())),
-        c.check("y", "year"),
-        c.let("d", i64_of(c, c.p("day"))),
-        c.check("d", "day_of_year"),
-        c.let("end", c.add(i64_of(c, c.call("date_to_unix_epoch_day", first)), c.sub(c.v("d"), c.k(1, "i64")))),
-        c.if_(c.not_(c.in_bounds(lambda: c.v("end"), "unix_epoch_days")), invalid()),
-        c.let("date", c.call("date_from_unix_epoch_day", c.wrap(c.v("end"), "i32"))),
-        c.if_(c.ne(c.get(c.v("date"), "year"), year()), invalid()),
-        c.ret(c.v("date")),
+
+    def year():
+        return context.parameter("year")
+
+    def invalid():
+        return context.fail("date_invalid_day_of_year", year())
+
+    first = context.new(DATE, year=year(), month=context.constant(1, "i8"), day=context.constant(1, "i8"))
+    return context.sequence(
+        context.let("year_i64", i64_of(context, year())),
+        context.check("year_i64", "year"),
+        context.let("day_i64", i64_of(context, context.parameter("day"))),
+        context.check("day_i64", "day_of_year"),
+        context.let(
+            "end",
+            context.add(
+                i64_of(context, context.call("date_to_unix_epoch_day", first)),
+                context.subtract(context.use("day_i64"), context.constant(1, "i64")),
+            ),
+        ),
+        context.if_(context.not_(context.in_bounds(lambda: context.use("end"), "unix_epoch_days")), invalid()),
+        context.let("date", context.call("date_from_unix_epoch_day", context.wrap(context.use("end"), "i32"))),
+        context.if_(context.not_equal(context.get(context.use("date"), "year"), year()), invalid()),
+        context.return_(context.use("date")),
     )
 
 
-@fn(
+@function(
     "date_from_day_of_year_no_leap",
     [("year", "i16"), ("day", "i16")],
     DATE,
     fallible=True,
     calls=["is_leap_year", "date_from_day_of_year"],
 )
-def date_from_day_of_year_no_leap(c):
+def date_from_day_of_year_no_leap(context):
     """jiff-core's `Date::from_day_of_year_no_leap`."""
-    return c.seq(
-        c.let("y", i64_of(c, c.p("year"))),
-        c.check("y", "year"),
-        c.let("d", i64_of(c, c.p("day"))),
-        c.check("d", "day_of_year_no_leap"),
-        c.let("day", c.p("day")),
-        c.if_(
-            c.and_(c.ge(c.v("day"), c.k(60, "i16")), c.call("is_leap_year", c.p("year"))),
-            c.set(c.v("day"), c.add(c.v("day"), c.k(1, "i16"))),
+    return context.sequence(
+        context.let("year_i64", i64_of(context, context.parameter("year"))),
+        context.check("year_i64", "year"),
+        context.let("day_i64", i64_of(context, context.parameter("day"))),
+        context.check("day_i64", "day_of_year_no_leap"),
+        context.let("day", context.parameter("day")),
+        context.if_(
+            context.and_(
+                context.greater_or_equal(context.use("day"), context.constant(60, "i16")),
+                context.call("is_leap_year", context.parameter("year")),
+            ),
+            context.set(context.use("day"), context.add(context.use("day"), context.constant(1, "i16"))),
         ),
-        c.ret(c.call("date_from_day_of_year", c.p("year"), c.v("day"))),
+        context.return_(context.call("date_from_day_of_year", context.parameter("year"), context.use("day"))),
     )
 
 
-@fn("date_era_year", [("date", DATE)], ERA_YEAR)
-def date_era_year(c):
-    year = lambda: c.get(c.p("date"), "year")  # noqa: E731
-    ce = c.new(ERA_YEAR, year=year(), era=c.enum(ERA, "ce"))
-    bce = c.new(ERA_YEAR, year=c.add(c.neg(year()), c.k(1, "i16")), era=c.enum(ERA, "bce"))
-    return c.ret(c.if_(c.ge(year(), c.k(1, "i16")), ce, bce))
+@function("date_era_year", [("date", DATE)], ERA_YEAR)
+def date_era_year(context):
+    def year():
+        return context.get(context.parameter("date"), "year")
+
+    ce = context.new(ERA_YEAR, year=year(), era=context.enum(ERA, "ce"))
+    bce = context.new(
+        ERA_YEAR, year=context.add(context.negate(year()), context.constant(1, "i16")), era=context.enum(ERA, "bce")
+    )
+    return context.return_(context.if_(context.greater_or_equal(year(), context.constant(1, "i16")), ce, bce))
 
 
 # days before each month (index 1..=12) in a year without a leap day
 DAYS_BEFORE_MONTH = [0, 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
 
 
-@fn("date_day_of_year", [("date", DATE)], "i16", calls=["is_leap_year"])
-def date_day_of_year(c):
+@function("date_day_of_year", [("date", DATE)], "i16", calls=["is_leap_year"])
+def date_day_of_year(context):
     """jiff-core's tables: the leap table is the other's plus one from March on."""
-    month = lambda: c.get(c.p("date"), "month")  # noqa: E731
-    before = c.k(DAYS_BEFORE_MONTH[12], "i16")
-    for m in range(11, 0, -1):
-        before = c.if_(c.eq(month(), c.k(m, "i8")), c.k(DAYS_BEFORE_MONTH[m], "i16"), before)
-    leap = c.and_(c.call("is_leap_year", c.get(c.p("date"), "year")), c.gt(month(), c.k(2, "i8")))
-    return c.seq(
-        c.let("days", c.add(before, c.wrap(c.get(c.p("date"), "day"), "i16"))),
-        c.if_(leap, c.set(c.v("days"), c.add(c.v("days"), c.k(1, "i16")))),
-        c.ret(c.v("days")),
+
+    def month():
+        return context.get(context.parameter("date"), "month")
+
+    before = context.constant(DAYS_BEFORE_MONTH[12], "i16")
+    for month_number in range(11, 0, -1):
+        before = context.if_(
+            context.equal(month(), context.constant(month_number, "i8")),
+            context.constant(DAYS_BEFORE_MONTH[month_number], "i16"),
+            before,
+        )
+    leap = context.and_(
+        context.call("is_leap_year", context.get(context.parameter("date"), "year")),
+        context.greater(month(), context.constant(2, "i8")),
+    )
+    return context.sequence(
+        context.let("days", context.add(before, context.wrap(context.get(context.parameter("date"), "day"), "i16"))),
+        context.if_(
+            leap, context.set(context.use("days"), context.add(context.use("days"), context.constant(1, "i16")))
+        ),
+        context.return_(context.use("days")),
     )
 
 
-def _date_with(c, month=None, day=None):
+def _date_with(context, month=None, day=None):
     """The date parameter `date` with its month and day replaced (expressions; None keeps it)."""
-    d = lambda field: c.get(c.p("date"), field)  # noqa: E731
-    return c.new(
-        DATE, year=d("year"), month=d("month") if month is None else month, day=d("day") if day is None else day
+
+    def date_field(field):
+        return context.get(context.parameter("date"), field)
+
+    return context.new(
+        DATE,
+        year=date_field("year"),
+        month=date_field("month") if month is None else month,
+        day=date_field("day") if day is None else day,
     )
 
 
-@fn("date_first_of_month", [("date", DATE)], DATE)
-def date_first_of_month(c):
-    return c.ret(_date_with(c, day=c.k(1, "i8")))
+@function("date_first_of_month", [("date", DATE)], DATE)
+def date_first_of_month(context):
+    return context.return_(_date_with(context, day=context.constant(1, "i8")))
 
 
-@fn("date_last_of_month", [("date", DATE)], DATE, calls=["date_days_in_month"])
-def date_last_of_month(c):
-    return c.ret(_date_with(c, day=c.call("date_days_in_month", c.p("date"))))
+@function("date_last_of_month", [("date", DATE)], DATE, calls=["date_days_in_month"])
+def date_last_of_month(context):
+    return context.return_(_date_with(context, day=context.call("date_days_in_month", context.parameter("date"))))
 
 
-@fn("date_days_in_month", [("date", DATE)], "i8", calls=["days_in_month"])
-def date_days_in_month(c):
-    return c.ret(c.call("days_in_month", c.get(c.p("date"), "year"), c.get(c.p("date"), "month")))
+@function("date_days_in_month", [("date", DATE)], "i8", calls=["days_in_month"])
+def date_days_in_month(context):
+    return context.return_(
+        context.call(
+            "days_in_month",
+            context.get(context.parameter("date"), "year"),
+            context.get(context.parameter("date"), "month"),
+        )
+    )
 
 
-@fn("date_first_of_year", [("date", DATE)], DATE)
-def date_first_of_year(c):
-    return c.ret(_date_with(c, month=c.k(1, "i8"), day=c.k(1, "i8")))
+@function("date_first_of_year", [("date", DATE)], DATE)
+def date_first_of_year(context):
+    return context.return_(_date_with(context, month=context.constant(1, "i8"), day=context.constant(1, "i8")))
 
 
-@fn("date_last_of_year", [("date", DATE)], DATE)
-def date_last_of_year(c):
-    return c.ret(_date_with(c, month=c.k(12, "i8"), day=c.k(31, "i8")))
+@function("date_last_of_year", [("date", DATE)], DATE)
+def date_last_of_year(context):
+    return context.return_(_date_with(context, month=context.constant(12, "i8"), day=context.constant(31, "i8")))
 
 
-@fn("date_days_in_year", [("date", DATE)], "i16", calls=["days_in_year"])
-def date_days_in_year(c):
-    return c.ret(c.call("days_in_year", c.get(c.p("date"), "year")))
+@function("date_days_in_year", [("date", DATE)], "i16", calls=["days_in_year"])
+def date_days_in_year(context):
+    return context.return_(context.call("days_in_year", context.get(context.parameter("date"), "year")))
 
 
-@fn("date_day_of_year_no_leap", [("date", DATE)], option("i16"), calls=["date_day_of_year", "date_in_leap_year"])
-def date_day_of_year_no_leap(c):
+@function("date_day_of_year_no_leap", [("date", DATE)], option("i16"), calls=["date_day_of_year", "date_in_leap_year"])
+def date_day_of_year_no_leap(context):
     """The day of the year counting no Feb 29 (none on Feb 29 itself)."""
-    o = option("i16")
-    return c.seq(
-        c.let("days", c.call("date_day_of_year", c.p("date"))),
-        c.if_(
-            c.call("date_in_leap_year", c.p("date")),
-            c.seq(
-                c.if_(c.eq(c.v("days"), c.k(60, "i16")), c.ret(c.none(o))),
-                c.if_(c.gt(c.v("days"), c.k(60, "i16")), c.set(c.v("days"), c.sub(c.v("days"), c.k(1, "i16")))),
+    option_type = option("i16")
+    return context.sequence(
+        context.let("days", context.call("date_day_of_year", context.parameter("date"))),
+        context.if_(
+            context.call("date_in_leap_year", context.parameter("date")),
+            context.sequence(
+                context.if_(
+                    context.equal(context.use("days"), context.constant(60, "i16")),
+                    context.return_(context.none(option_type)),
+                ),
+                context.if_(
+                    context.greater(context.use("days"), context.constant(60, "i16")),
+                    context.set(context.use("days"), context.subtract(context.use("days"), context.constant(1, "i16"))),
+                ),
             ),
         ),
-        c.ret(c.some(o, c.v("days"))),
+        context.return_(context.some(option_type, context.use("days"))),
     )
 
 
-@fn("date_in_leap_year", [("date", DATE)], "bool", calls=["is_leap_year"])
-def date_in_leap_year(c):
-    return c.ret(c.call("is_leap_year", c.get(c.p("date"), "year")))
+@function("date_in_leap_year", [("date", DATE)], "bool", calls=["is_leap_year"])
+def date_in_leap_year(context):
+    return context.return_(context.call("is_leap_year", context.get(context.parameter("date"), "year")))
 
 
-def _year_step(c, step):
+def _year_step(context, step):
     """Statements binding the local `year`: the date's year plus `step`, failing with the year bound outside it (a
     sequence scopes its bindings, so these are spliced into the caller's)."""
     return [
-        c.let("y", c.add(i64_of(c, c.get(c.p("date"), "year")), c.k(step, "i64"))),
-        c.check("y", "year"),
-        c.let("year", c.wrap(c.v("y"), "i16")),
+        context.let(
+            "year_i64",
+            context.add(i64_of(context, context.get(context.parameter("date"), "year")), context.constant(step, "i64")),
+        ),
+        context.check("year_i64", "year"),
+        context.let("year", context.wrap(context.use("year_i64"), "i16")),
     ]
 
 
-@fn("date_yesterday", [("date", DATE)], DATE, fallible=True, calls=["days_in_month"])
-def date_yesterday(c):
-    d = lambda field: c.get(c.p("date"), field)  # noqa: E731
-    k = K(c, "i8")
-    return c.seq(
-        c.if_(
-            c.eq(d("day"), k(1)),
-            c.seq(
-                c.if_(
-                    c.eq(d("month"), k(1)),
-                    c.seq(*_year_step(c, -1), c.ret(c.new(DATE, year=c.v("year"), month=k(12), day=k(31)))),
+@function("date_yesterday", [("date", DATE)], DATE, fallible=True, calls=["days_in_month"])
+def date_yesterday(context):
+    def date_field(field):
+        return context.get(context.parameter("date"), field)
+
+    constant = constant_of(context, "i8")
+    return context.sequence(
+        context.if_(
+            context.equal(date_field("day"), constant(1)),
+            context.sequence(
+                context.if_(
+                    context.equal(date_field("month"), constant(1)),
+                    context.sequence(
+                        *_year_step(context, -1),
+                        context.return_(
+                            context.new(DATE, year=context.use("year"), month=constant(12), day=constant(31))
+                        ),
+                    ),
                 ),
-                c.let("month", c.sub(d("month"), k(1))),
-                c.ret(_date_with(c, month=c.v("month"), day=c.call("days_in_month", d("year"), c.v("month")))),
+                context.let("month", context.subtract(date_field("month"), constant(1))),
+                context.return_(
+                    _date_with(
+                        context,
+                        month=context.use("month"),
+                        day=context.call("days_in_month", date_field("year"), context.use("month")),
+                    )
+                ),
             ),
         ),
-        c.ret(_date_with(c, day=c.sub(d("day"), k(1)))),
+        context.return_(_date_with(context, day=context.subtract(date_field("day"), constant(1)))),
     )
 
 
-@fn("date_tomorrow", [("date", DATE)], DATE, fallible=True, calls=["date_days_in_month"])
-def date_tomorrow(c):
-    d = lambda field: c.get(c.p("date"), field)  # noqa: E731
-    k = K(c, "i8")
-    return c.seq(
-        c.if_(
-            c.and_(c.ge(d("day"), k(28)), c.eq(d("day"), c.call("date_days_in_month", c.p("date")))),
-            c.seq(
-                c.if_(
-                    c.eq(d("month"), k(12)),
-                    c.seq(*_year_step(c, 1), c.ret(c.new(DATE, year=c.v("year"), month=k(1), day=k(1)))),
+@function("date_tomorrow", [("date", DATE)], DATE, fallible=True, calls=["date_days_in_month"])
+def date_tomorrow(context):
+    def date_field(field):
+        return context.get(context.parameter("date"), field)
+
+    constant = constant_of(context, "i8")
+    return context.sequence(
+        context.if_(
+            context.and_(
+                context.greater_or_equal(date_field("day"), constant(28)),
+                context.equal(date_field("day"), context.call("date_days_in_month", context.parameter("date"))),
+            ),
+            context.sequence(
+                context.if_(
+                    context.equal(date_field("month"), constant(12)),
+                    context.sequence(
+                        *_year_step(context, 1),
+                        context.return_(
+                            context.new(DATE, year=context.use("year"), month=constant(1), day=constant(1))
+                        ),
+                    ),
                 ),
-                c.ret(_date_with(c, month=c.add(d("month"), k(1)), day=k(1))),
+                context.return_(
+                    _date_with(context, month=context.add(date_field("month"), constant(1)), day=constant(1))
+                ),
             ),
         ),
-        c.ret(_date_with(c, day=c.add(d("day"), k(1)))),
+        context.return_(_date_with(context, day=context.add(date_field("day"), constant(1)))),
     )
 
 
-@fn(
+@function(
     "date_nth_weekday_of_month",
     [("date", DATE), ("nth", "i8"), ("weekday", WEEKDAY)],
     DATE,
     fallible=True,
     calls=["date_first_of_month", "date_last_of_month", "date_weekday", "weekday_since", "date_new"],
 )
-def date_nth_weekday_of_month(c):
-    k = K(c, "i8")
-    nth = lambda: c.p("nth")  # noqa: E731
-    d = lambda field: c.get(c.p("date"), field)  # noqa: E731
-    first_weekday = c.call("date_weekday", c.call("date_first_of_month", c.p("date")))
-    return c.seq(
-        c.let("n", i64_of(c, nth())),
-        c.check("n", "nth_weekday_of_month"),
-        c.if_(c.eq(nth(), k(0)), c.fail_bounds("nth_weekday_of_month")),
-        c.if_(
-            c.gt(nth(), k(0)),
-            c.seq(
-                c.let("diff", c.call("weekday_since", c.p("weekday"), first_weekday)),
-                c.let("day", c.add(c.add(c.v("diff"), k(1)), c.mul(c.sub(nth(), k(1)), k(7)))),
-                c.ret(c.call("date_new", d("year"), d("month"), c.v("day"))),
+def date_nth_weekday_of_month(context):
+    constant = constant_of(context, "i8")
+
+    def nth():
+        return context.parameter("nth")
+
+    def date_field(field):
+        return context.get(context.parameter("date"), field)
+
+    first_weekday = context.call("date_weekday", context.call("date_first_of_month", context.parameter("date")))
+    return context.sequence(
+        context.let("nth_i64", i64_of(context, nth())),
+        context.check("nth_i64", "nth_weekday_of_month"),
+        context.if_(context.equal(nth(), constant(0)), context.fail_bounds("nth_weekday_of_month")),
+        context.if_(
+            context.greater(nth(), constant(0)),
+            context.sequence(
+                context.let("diff", context.call("weekday_since", context.parameter("weekday"), first_weekday)),
+                context.let(
+                    "day",
+                    context.add(
+                        context.add(context.use("diff"), constant(1)),
+                        context.multiply(context.subtract(nth(), constant(1)), constant(7)),
+                    ),
+                ),
+                context.return_(context.call("date_new", date_field("year"), date_field("month"), context.use("day"))),
             ),
         ),
-        c.let("last", c.call("date_last_of_month", c.p("date"))),
-        c.let("ldiff", c.call("weekday_since", c.call("date_weekday", c.v("last")), c.p("weekday"))),
-        c.let(
-            "lday",
-            c.sub(c.sub(c.get(c.v("last"), "day"), c.v("ldiff")), c.mul(c.sub(c.neg(nth()), k(1)), k(7))),
+        context.let("last", context.call("date_last_of_month", context.parameter("date"))),
+        context.let(
+            "last_diff",
+            context.call(
+                "weekday_since", context.call("date_weekday", context.use("last")), context.parameter("weekday")
+            ),
         ),
-        c.ret(c.call("date_new", d("year"), d("month"), c.v("lday"))),
+        context.let(
+            "last_day",
+            context.subtract(
+                context.subtract(context.get(context.use("last"), "day"), context.use("last_diff")),
+                context.multiply(context.subtract(context.negate(nth()), constant(1)), constant(7)),
+            ),
+        ),
+        context.return_(context.call("date_new", date_field("year"), date_field("month"), context.use("last_day"))),
     )
 
 
-@fn(
+@function(
     "date_nth_weekday",
     [("date", DATE), ("nth", "i32"), ("weekday", WEEKDAY)],
     DATE,
     fallible=True,
     calls=["date_to_unix_epoch_day", "unix_epoch_day_nth_weekday"],
 )
-def date_nth_weekday(c):
-    day = c.call("date_to_unix_epoch_day", c.p("date"))
-    return c.ret(c.call("unix_epoch_day_nth_weekday", day, c.p("nth"), c.p("weekday")))
+def date_nth_weekday(context):
+    day = context.call("date_to_unix_epoch_day", context.parameter("date"))
+    return context.return_(
+        context.call("unix_epoch_day_nth_weekday", day, context.parameter("nth"), context.parameter("weekday"))
+    )
 
 
-@fn(
+@function(
     "date_checked_add_days",
     [("date", DATE), ("days", "i32")],
     DATE,
@@ -604,168 +876,262 @@ def date_nth_weekday(c):
         "date_from_unix_epoch_day",
     ],
 )
-def date_checked_add_days(c):
+def date_checked_add_days(context):
     """jiff-core's `Date::checked_add` (days)."""
-    k = K(c, "i32")
-    days = lambda: c.p("days")  # noqa: E731
-    day = c.call("unix_epoch_day_checked_add", c.call("date_to_unix_epoch_day", c.p("date")), days())
-    return c.seq(
-        c.if_(c.eq(days(), k(0)), c.ret(c.p("date"))),
-        c.if_(c.eq(days(), k(-1)), c.ret(c.call("date_yesterday", c.p("date")))),
-        c.if_(c.eq(days(), k(1)), c.ret(c.call("date_tomorrow", c.p("date")))),
-        c.ret(c.call("date_from_unix_epoch_day", day)),
+    constant = constant_of(context, "i32")
+
+    def days():
+        return context.parameter("days")
+
+    day = context.call(
+        "unix_epoch_day_checked_add", context.call("date_to_unix_epoch_day", context.parameter("date")), days()
+    )
+    return context.sequence(
+        context.if_(context.equal(days(), constant(0)), context.return_(context.parameter("date"))),
+        context.if_(
+            context.equal(days(), constant(-1)),
+            context.return_(context.call("date_yesterday", context.parameter("date"))),
+        ),
+        context.if_(
+            context.equal(days(), constant(1)),
+            context.return_(context.call("date_tomorrow", context.parameter("date"))),
+        ),
+        context.return_(context.call("date_from_unix_epoch_day", day)),
     )
 
 
-@fn("date_checked_sub_days", [("date", DATE), ("days", "i32")], DATE, fallible=True, calls=["date_checked_add_days"])
-def date_checked_sub_days(c):
+@function(
+    "date_checked_sub_days", [("date", DATE), ("days", "i32")], DATE, fallible=True, calls=["date_checked_add_days"]
+)
+def date_checked_sub_days(context):
     """jiff-core's `Date::checked_sub` (days)."""
-    return c.seq(
-        c.if_(c.eq(c.p("days"), c.k(I32_MIN, "i32")), c.fail_bounds("unix_epoch_days")),
-        c.ret(c.call("date_checked_add_days", c.p("date"), c.neg(c.p("days")))),
+    return context.sequence(
+        context.if_(
+            context.equal(context.parameter("days"), context.constant(I32_MIN, "i32")),
+            context.fail_bounds("unix_epoch_days"),
+        ),
+        context.return_(
+            context.call("date_checked_add_days", context.parameter("date"), context.negate(context.parameter("days")))
+        ),
     )
 
 
-@fn("date_since_days", [("date", DATE), ("other", DATE)], "i32", calls=["date_day_of_year", "date_to_unix_epoch_day"])
-def date_since_days(c):
+@function(
+    "date_since_days", [("date", DATE), ("other", DATE)], "i32", calls=["date_day_of_year", "date_to_unix_epoch_day"]
+)
+def date_since_days(context):
     """jiff-core's `Date::since`: the days from `other` to `date`."""
-    a = lambda field: c.get(c.p("date"), field)  # noqa: E731
-    b = lambda field: c.get(c.p("other"), field)  # noqa: E731
-    doy = lambda name: c.wrap(c.call("date_day_of_year", c.p(name)), "i32")  # noqa: E731
-    ued = lambda name: c.call("date_to_unix_epoch_day", c.p(name))  # noqa: E731
-    return c.seq(
-        c.if_(
-            c.eq(a("year"), b("year")),
-            c.seq(
-                c.if_(c.eq(a("month"), b("month")), c.ret(c.wrap(c.sub(a("day"), b("day")), "i32"))),
-                c.ret(c.sub(doy("date"), doy("other"))),
+
+    def date_field(field):
+        return context.get(context.parameter("date"), field)
+
+    def other_field(field):
+        return context.get(context.parameter("other"), field)
+
+    def day_of_year(name):
+        return context.wrap(context.call("date_day_of_year", context.parameter(name)), "i32")
+
+    def unix_epoch_day(name):
+        return context.call("date_to_unix_epoch_day", context.parameter(name))
+
+    return context.sequence(
+        context.if_(
+            context.equal(date_field("year"), other_field("year")),
+            context.sequence(
+                context.if_(
+                    context.equal(date_field("month"), other_field("month")),
+                    context.return_(context.wrap(context.subtract(date_field("day"), other_field("day")), "i32")),
+                ),
+                context.return_(context.subtract(day_of_year("date"), day_of_year("other"))),
             ),
         ),
-        c.ret(c.sub(ued("date"), ued("other"))),
+        context.return_(context.subtract(unix_epoch_day("date"), unix_epoch_day("other"))),
     )
 
 
-@fn("date_until_days", [("date", DATE), ("other", DATE)], "i32", calls=["date_since_days"])
-def date_until_days(c):
+@function("date_until_days", [("date", DATE), ("other", DATE)], "i32", calls=["date_since_days"])
+def date_until_days(context):
     """jiff-core's `Date::until`: the days from `date` to `other`."""
-    return c.ret(c.neg(c.call("date_since_days", c.p("date"), c.p("other"))))
+    return context.return_(
+        context.negate(context.call("date_since_days", context.parameter("date"), context.parameter("other")))
+    )
 
 
 # --- ISO 8601 week dates ---
 
 
-@fn("is_long_iso_week_year", [("year", "i16")], "bool", calls=["date_weekday", "is_leap_year"])
-def is_long_iso_week_year(c):
-    last = c.new(DATE, year=c.p("year"), month=c.k(12, "i8"), day=c.k(31, "i8"))
-    return c.seq(
-        c.let("w", c.call("date_weekday", last)),
-        c.let("leap", c.call("is_leap_year", c.p("year"))),
-        c.ret(
-            c.match(
-                c.v("w"),
-                [(w, c.k(w == "thursday", "bool") if w != "friday" else c.v("leap")) for w in WEEKDAYS],
+@function("is_long_iso_week_year", [("year", "i16")], "bool", calls=["date_weekday", "is_leap_year"])
+def is_long_iso_week_year(context):
+    last = context.new(
+        DATE, year=context.parameter("year"), month=context.constant(12, "i8"), day=context.constant(31, "i8")
+    )
+    return context.sequence(
+        context.let("last_weekday", context.call("date_weekday", last)),
+        context.let("leap", context.call("is_leap_year", context.parameter("year"))),
+        context.return_(
+            context.match(
+                context.use("last_weekday"),
+                [
+                    (
+                        weekday_name,
+                        (
+                            context.constant(weekday_name == "thursday", "bool")
+                            if weekday_name != "friday"
+                            else context.use("leap")
+                        ),
+                    )
+                    for weekday_name in WEEKDAYS
+                ],
             )
         ),
     )
 
 
-@fn("weeks_in_iso_week_year", [("year", "i16")], "i8", calls=["is_long_iso_week_year"])
-def weeks_in_iso_week_year(c):
-    return c.ret(c.if_(c.call("is_long_iso_week_year", c.p("year")), c.k(53, "i8"), c.k(52, "i8")))
+@function("weeks_in_iso_week_year", [("year", "i16")], "i8", calls=["is_long_iso_week_year"])
+def weeks_in_iso_week_year(context):
+    return context.return_(
+        context.if_(
+            context.call("is_long_iso_week_year", context.parameter("year")),
+            context.constant(53, "i8"),
+            context.constant(52, "i8"),
+        )
+    )
 
 
-@fn(
+@function(
     "iso_week_start_from_year",
     [("year", "i16")],
     "i32",
     calls=["date_to_unix_epoch_day", "unix_epoch_day_weekday", "weekday_since"],
 )
-def iso_week_start_from_year(c):
+def iso_week_start_from_year(context):
     """The Unix epoch day of the Monday starting the ISO week year `year` (the week holding January 4)."""
-    jan4 = c.new(DATE, year=c.p("year"), month=c.k(1, "i8"), day=c.k(4, "i8"))
-    return c.seq(
-        c.let("day", c.call("date_to_unix_epoch_day", jan4)),
-        c.let("diff", c.call("weekday_since", c.call("unix_epoch_day_weekday", c.v("day")), c.enum(WEEKDAY, "monday"))),
-        c.ret(c.sub(c.v("day"), c.wrap(c.v("diff"), "i32"))),
+    january_fourth = context.new(
+        DATE, year=context.parameter("year"), month=context.constant(1, "i8"), day=context.constant(4, "i8")
+    )
+    return context.sequence(
+        context.let("day", context.call("date_to_unix_epoch_day", january_fourth)),
+        context.let(
+            "diff",
+            context.call(
+                "weekday_since",
+                context.call("unix_epoch_day_weekday", context.use("day")),
+                context.enum(WEEKDAY, "monday"),
+            ),
+        ),
+        context.return_(context.subtract(context.use("day"), context.wrap(context.use("diff"), "i32"))),
     )
 
 
-@fn(
+@function(
     "date_iso_week_date",
     [("date", DATE)],
     ISO_WEEK_DATE,
     calls=["date_to_unix_epoch_day", "iso_week_start_from_year", "unix_epoch_day_weekday"],
 )
-def date_iso_week_date(c):
-    d = lambda field: c.get(c.p("date"), field)  # noqa: E731
-    k16 = K(c, "i16")
-    return c.seq(
-        c.let("day", c.call("date_to_unix_epoch_day", c.p("date"))),
-        c.let("year", d("year")),
-        c.let("start", c.call("iso_week_start_from_year", c.v("year"))),
-        c.if_(
-            c.lt(c.v("day"), c.v("start")),
-            c.seq(
-                c.set(c.v("year"), c.sub(c.v("year"), k16(1))),
-                c.set(c.v("start"), c.call("iso_week_start_from_year", c.v("year"))),
+def date_iso_week_date(context):
+    def date_field(field):
+        return context.get(context.parameter("date"), field)
+
+    constant_i16 = constant_of(context, "i16")
+    return context.sequence(
+        context.let("day", context.call("date_to_unix_epoch_day", context.parameter("date"))),
+        context.let("year", date_field("year")),
+        context.let("start", context.call("iso_week_start_from_year", context.use("year"))),
+        context.if_(
+            context.less(context.use("day"), context.use("start")),
+            context.sequence(
+                context.set(context.use("year"), context.subtract(context.use("year"), constant_i16(1))),
+                context.set(context.use("start"), context.call("iso_week_start_from_year", context.use("year"))),
             ),
-            c.if_(
-                c.and_(
-                    c.and_(c.eq(d("month"), c.k(12, "i8")), c.ge(d("day"), c.k(29, "i8"))),
-                    c.lt(c.v("year"), k16(YEAR_MAX)),
+            context.if_(
+                context.and_(
+                    context.and_(
+                        context.equal(date_field("month"), context.constant(12, "i8")),
+                        context.greater_or_equal(date_field("day"), context.constant(29, "i8")),
+                    ),
+                    context.less(context.use("year"), constant_i16(YEAR_MAX)),
                 ),
-                c.seq(
-                    c.let("next", c.call("iso_week_start_from_year", c.add(c.v("year"), k16(1)))),
-                    c.if_(
-                        c.ge(c.v("day"), c.v("next")),
-                        c.seq(c.set(c.v("start"), c.v("next")), c.set(c.v("year"), c.add(c.v("year"), k16(1)))),
+                context.sequence(
+                    context.let(
+                        "next",
+                        context.call("iso_week_start_from_year", context.add(context.use("year"), constant_i16(1))),
+                    ),
+                    context.if_(
+                        context.greater_or_equal(context.use("day"), context.use("next")),
+                        context.sequence(
+                            context.set(context.use("start"), context.use("next")),
+                            context.set(context.use("year"), context.add(context.use("year"), constant_i16(1))),
+                        ),
                     ),
                 ),
             ),
         ),
-        c.let("week", c.wrap(c.add(c.div(c.sub(c.v("day"), c.v("start")), c.k(7, "i32")), c.k(1, "i32")), "i8")),
-        c.ret(
-            c.new(
+        context.let(
+            "week",
+            context.wrap(
+                context.add(
+                    context.divide(
+                        context.subtract(context.use("day"), context.use("start")), context.constant(7, "i32")
+                    ),
+                    context.constant(1, "i32"),
+                ),
+                "i8",
+            ),
+        ),
+        context.return_(
+            context.new(
                 ISO_WEEK_DATE,
-                year=c.v("year"),
-                week=c.v("week"),
-                weekday=c.call("unix_epoch_day_weekday", c.v("day")),
+                year=context.use("year"),
+                week=context.use("week"),
+                weekday=context.call("unix_epoch_day_weekday", context.use("day")),
             )
         ),
     )
 
 
-@fn(
+@function(
     "iso_week_date_to_unix_epoch_day",
-    [("iso", ISO_WEEK_DATE)],
+    [("iso_week_date", ISO_WEEK_DATE)],
     "i32",
     calls=["iso_week_start_from_year", "weekday_to_monday_zero"],
 )
-def iso_week_date_to_unix_epoch_day(c):
-    i = lambda field: c.get(c.p("iso"), field)  # noqa: E731
-    week = c.mul(c.sub(c.wrap(i("week"), "i32"), c.k(1, "i32")), c.k(7, "i32"))
-    weekday = c.wrap(c.call("weekday_to_monday_zero", i("weekday")), "i32")
-    return c.ret(c.add(c.call("iso_week_start_from_year", i("year")), c.add(week, weekday)))
+def iso_week_date_to_unix_epoch_day(context):
+    def iso_field(field):
+        return context.get(context.parameter("iso_week_date"), field)
+
+    week = context.multiply(
+        context.subtract(context.wrap(iso_field("week"), "i32"), context.constant(1, "i32")), context.constant(7, "i32")
+    )
+    weekday = context.wrap(context.call("weekday_to_monday_zero", iso_field("weekday")), "i32")
+    return context.return_(
+        context.add(context.call("iso_week_start_from_year", iso_field("year")), context.add(week, weekday))
+    )
 
 
-@fn(
+@function(
     "date_from_iso_week_date",
-    [("iso", ISO_WEEK_DATE)],
+    [("iso_week_date", ISO_WEEK_DATE)],
     DATE,
     calls=["iso_week_date_to_unix_epoch_day", "date_from_unix_epoch_day"],
 )
-def date_from_iso_week_date(c):
-    return c.ret(c.call("date_from_unix_epoch_day", c.call("iso_week_date_to_unix_epoch_day", c.p("iso"))))
+def date_from_iso_week_date(context):
+    return context.return_(
+        context.call(
+            "date_from_unix_epoch_day",
+            context.call("iso_week_date_to_unix_epoch_day", context.parameter("iso_week_date")),
+        )
+    )
 
 
-@fn("iso_week_date_date", [("iso", ISO_WEEK_DATE)], DATE, calls=["date_from_iso_week_date"])
-def iso_week_date_date(c):
-    return c.ret(c.call("date_from_iso_week_date", c.p("iso")))
+@function("iso_week_date_date", [("iso_week_date", ISO_WEEK_DATE)], DATE, calls=["date_from_iso_week_date"])
+def iso_week_date_date(context):
+    return context.return_(context.call("date_from_iso_week_date", context.parameter("iso_week_date")))
 
 
-@fn("iso_week_date_from_date", [("date", DATE)], ISO_WEEK_DATE, calls=["date_iso_week_date"])
-def iso_week_date_from_date(c):
-    return c.ret(c.call("date_iso_week_date", c.p("date")))
+@function("iso_week_date_from_date", [("date", DATE)], ISO_WEEK_DATE, calls=["date_iso_week_date"])
+def iso_week_date_from_date(context):
+    return context.return_(context.call("date_iso_week_date", context.parameter("date")))
 
 
 # (name, year, week, weekday) of the constant ISO week dates
@@ -776,276 +1142,401 @@ ISO_WEEK_DATE_CONSTANTS = [
 ]
 
 
-def _iso_week_date_constant(name, y, w, wd):
-    @fn(name, [], ISO_WEEK_DATE)
-    def constant(c):
-        return c.ret(c.new(ISO_WEEK_DATE, year=c.k(y, "i16"), week=c.k(w, "i8"), weekday=c.enum(WEEKDAY, wd)))
+def _iso_week_date_constant(name, year, week, weekday):
+    @function(name, [], ISO_WEEK_DATE)
+    def constant(context):
+        return context.return_(
+            context.new(
+                ISO_WEEK_DATE,
+                year=context.constant(year, "i16"),
+                week=context.constant(week, "i8"),
+                weekday=context.enum(WEEKDAY, weekday),
+            )
+        )
 
 
-for _c in ISO_WEEK_DATE_CONSTANTS:
-    _iso_week_date_constant(*_c)
+for _constant in ISO_WEEK_DATE_CONSTANTS:
+    _iso_week_date_constant(*_constant)
 
 
-@fn(
+@function(
     "iso_week_date_new",
     [("year", "i16"), ("week", "i8"), ("weekday", WEEKDAY)],
     ISO_WEEK_DATE,
     fallible=True,
     calls=["is_long_iso_week_year", "weekday_to_monday_zero"],
 )
-def iso_week_date_new(c):
-    year, week = (lambda: c.p("year")), (lambda: c.p("week"))
-    return c.seq(
-        c.let("y", i64_of(c, year())),
-        c.check("y", "iso_year"),
-        c.let("w", i64_of(c, week())),
-        c.check("w", "iso_week"),
-        c.if_(
-            c.and_(c.eq(week(), c.k(53, "i8")), c.not_(c.call("is_long_iso_week_year", year()))),
-            c.fail_bounds("iso_week"),
-        ),
-        c.if_(
-            c.and_(
-                c.and_(c.eq(year(), c.k(YEAR_MAX, "i16")), c.eq(week(), c.k(52, "i8"))),
-                c.gt(c.call("weekday_to_monday_zero", c.p("weekday")), c.k(4, "i8")),
+def iso_week_date_new(context):
+    year, week = (lambda: context.parameter("year")), (lambda: context.parameter("week"))
+    return context.sequence(
+        context.let("year_i64", i64_of(context, year())),
+        context.check("year_i64", "iso_year"),
+        context.let("week_i64", i64_of(context, week())),
+        context.check("week_i64", "iso_week"),
+        context.if_(
+            context.and_(
+                context.equal(week(), context.constant(53, "i8")),
+                context.not_(context.call("is_long_iso_week_year", year())),
             ),
-            c.fail_bounds("weekday_monday_one"),
+            context.fail_bounds("iso_week"),
         ),
-        c.ret(c.new(ISO_WEEK_DATE, year=year(), week=week(), weekday=c.p("weekday"))),
+        context.if_(
+            context.and_(
+                context.and_(
+                    context.equal(year(), context.constant(YEAR_MAX, "i16")),
+                    context.equal(week(), context.constant(52, "i8")),
+                ),
+                context.greater(
+                    context.call("weekday_to_monday_zero", context.parameter("weekday")), context.constant(4, "i8")
+                ),
+            ),
+            context.fail_bounds("weekday_monday_one"),
+        ),
+        context.return_(context.new(ISO_WEEK_DATE, year=year(), week=week(), weekday=context.parameter("weekday"))),
     )
 
 
-def _iso_with(c, week=None, weekday=None, year=None):
-    """The ISO week date parameter `iso` with fields replaced (expressions; None keeps it)."""
-    i = lambda field: c.get(c.p("iso"), field)  # noqa: E731
+def _iso_with(context, week=None, weekday=None, year=None):
+    """The ISO week date parameter `iso_week_date` with fields replaced (expressions; None keeps it)."""
+
+    def iso_field(field):
+        return context.get(context.parameter("iso_week_date"), field)
+
     given = {"year": year, "week": week, "weekday": weekday}
-    return c.new(ISO_WEEK_DATE, **{n: i(n) if x is None else x for n, x in given.items()})
+    return context.new(
+        ISO_WEEK_DATE, **{name: iso_field(name) if value is None else value for name, value in given.items()}
+    )
 
 
-@fn("iso_week_date_first_of_week", [("iso", ISO_WEEK_DATE)], ISO_WEEK_DATE, fallible=True)
-def iso_week_date_first_of_week(c):
-    return c.ret(_iso_with(c, weekday=c.enum(WEEKDAY, "monday")))
+@function("iso_week_date_first_of_week", [("iso_week_date", ISO_WEEK_DATE)], ISO_WEEK_DATE, fallible=True)
+def iso_week_date_first_of_week(context):
+    return context.return_(_iso_with(context, weekday=context.enum(WEEKDAY, "monday")))
 
 
-@fn("iso_week_date_last_of_week", [("iso", ISO_WEEK_DATE)], ISO_WEEK_DATE, fallible=True, calls=["iso_week_date_new"])
-def iso_week_date_last_of_week(c):
-    i = lambda field: c.get(c.p("iso"), field)  # noqa: E731
-    return c.ret(c.call("iso_week_date_new", i("year"), i("week"), c.enum(WEEKDAY, "sunday")))
+@function(
+    "iso_week_date_last_of_week",
+    [("iso_week_date", ISO_WEEK_DATE)],
+    ISO_WEEK_DATE,
+    fallible=True,
+    calls=["iso_week_date_new"],
+)
+def iso_week_date_last_of_week(context):
+    def iso_field(field):
+        return context.get(context.parameter("iso_week_date"), field)
+
+    return context.return_(
+        context.call("iso_week_date_new", iso_field("year"), iso_field("week"), context.enum(WEEKDAY, "sunday"))
+    )
 
 
-@fn("iso_week_date_first_of_year", [("iso", ISO_WEEK_DATE)], ISO_WEEK_DATE, fallible=True)
-def iso_week_date_first_of_year(c):
-    return c.ret(_iso_with(c, week=c.k(1, "i8"), weekday=c.enum(WEEKDAY, "monday")))
+@function("iso_week_date_first_of_year", [("iso_week_date", ISO_WEEK_DATE)], ISO_WEEK_DATE, fallible=True)
+def iso_week_date_first_of_year(context):
+    return context.return_(_iso_with(context, week=context.constant(1, "i8"), weekday=context.enum(WEEKDAY, "monday")))
 
 
-@fn(
+@function(
     "iso_week_date_last_of_year",
-    [("iso", ISO_WEEK_DATE)],
+    [("iso_week_date", ISO_WEEK_DATE)],
     ISO_WEEK_DATE,
     fallible=True,
     calls=["iso_week_date_new", "weeks_in_iso_week_year"],
 )
-def iso_week_date_last_of_year(c):
-    year = lambda: c.get(c.p("iso"), "year")  # noqa: E731
-    weeks = c.call("weeks_in_iso_week_year", year())
-    return c.ret(c.call("iso_week_date_new", year(), weeks, c.enum(WEEKDAY, "sunday")))
+def iso_week_date_last_of_year(context):
+    def year():
+        return context.get(context.parameter("iso_week_date"), "year")
+
+    weeks = context.call("weeks_in_iso_week_year", year())
+    return context.return_(context.call("iso_week_date_new", year(), weeks, context.enum(WEEKDAY, "sunday")))
 
 
-@fn("iso_week_date_days_in_year", [("iso", ISO_WEEK_DATE)], "i16", calls=["is_long_iso_week_year"])
-def iso_week_date_days_in_year(c):
-    long = c.call("is_long_iso_week_year", c.get(c.p("iso"), "year"))
-    return c.ret(c.if_(long, c.k(371, "i16"), c.k(364, "i16")))
+@function("iso_week_date_days_in_year", [("iso_week_date", ISO_WEEK_DATE)], "i16", calls=["is_long_iso_week_year"])
+def iso_week_date_days_in_year(context):
+    long = context.call("is_long_iso_week_year", context.get(context.parameter("iso_week_date"), "year"))
+    return context.return_(context.if_(long, context.constant(371, "i16"), context.constant(364, "i16")))
 
 
-@fn("iso_week_date_weeks_in_year", [("iso", ISO_WEEK_DATE)], "i8", calls=["weeks_in_iso_week_year"])
-def iso_week_date_weeks_in_year(c):
-    return c.ret(c.call("weeks_in_iso_week_year", c.get(c.p("iso"), "year")))
+@function("iso_week_date_weeks_in_year", [("iso_week_date", ISO_WEEK_DATE)], "i8", calls=["weeks_in_iso_week_year"])
+def iso_week_date_weeks_in_year(context):
+    return context.return_(
+        context.call("weeks_in_iso_week_year", context.get(context.parameter("iso_week_date"), "year"))
+    )
 
 
-@fn("iso_week_date_in_long_year", [("iso", ISO_WEEK_DATE)], "bool", calls=["is_long_iso_week_year"])
-def iso_week_date_in_long_year(c):
-    return c.ret(c.call("is_long_iso_week_year", c.get(c.p("iso"), "year")))
+@function("iso_week_date_in_long_year", [("iso_week_date", ISO_WEEK_DATE)], "bool", calls=["is_long_iso_week_year"])
+def iso_week_date_in_long_year(context):
+    return context.return_(
+        context.call("is_long_iso_week_year", context.get(context.parameter("iso_week_date"), "year"))
+    )
 
 
-@fn(
+@function(
     "iso_week_date_tomorrow",
-    [("iso", ISO_WEEK_DATE)],
+    [("iso_week_date", ISO_WEEK_DATE)],
     ISO_WEEK_DATE,
     fallible=True,
     calls=["weeks_in_iso_week_year", "weekday_next"],
 )
-def iso_week_date_tomorrow(c):
-    i = lambda field: c.get(c.p("iso"), field)  # noqa: E731
-    weekday_is = lambda w: is_variant(c, i("weekday"), WEEKDAYS, [w])  # noqa: E731
-    k8 = K(c, "i8")
-    at_max = c.and_(c.and_(c.eq(i("year"), c.k(YEAR_MAX, "i16")), c.eq(i("week"), k8(52))), weekday_is("friday"))
-    monday = lambda: c.enum(WEEKDAY, "monday")  # noqa: E731
-    return c.seq(
-        c.if_(at_max, c.fail_bounds("iso_year")),
-        c.if_(
+def iso_week_date_tomorrow(context):
+    def iso_field(field):
+        return context.get(context.parameter("iso_week_date"), field)
+
+    def weekday_is(weekday_name):
+        return is_variant(context, iso_field("weekday"), WEEKDAYS, [weekday_name])
+
+    constant_i8 = constant_of(context, "i8")
+    at_max = context.and_(
+        context.and_(
+            context.equal(iso_field("year"), context.constant(YEAR_MAX, "i16")),
+            context.equal(iso_field("week"), constant_i8(52)),
+        ),
+        weekday_is("friday"),
+    )
+
+    def monday():
+        return context.enum(WEEKDAY, "monday")
+
+    return context.sequence(
+        context.if_(at_max, context.fail_bounds("iso_year")),
+        context.if_(
             weekday_is("sunday"),
-            c.seq(
-                c.if_(
-                    c.and_(c.ge(i("week"), k8(52)), c.eq(i("week"), c.call("weeks_in_iso_week_year", i("year")))),
-                    c.ret(_iso_with(c, year=c.add(i("year"), c.k(1, "i16")), week=k8(1), weekday=monday())),
+            context.sequence(
+                context.if_(
+                    context.and_(
+                        context.greater_or_equal(iso_field("week"), constant_i8(52)),
+                        context.equal(iso_field("week"), context.call("weeks_in_iso_week_year", iso_field("year"))),
+                    ),
+                    context.return_(
+                        _iso_with(
+                            context,
+                            year=context.add(iso_field("year"), context.constant(1, "i16")),
+                            week=constant_i8(1),
+                            weekday=monday(),
+                        )
+                    ),
                 ),
-                c.ret(_iso_with(c, week=c.add(i("week"), k8(1)), weekday=monday())),
+                context.return_(
+                    _iso_with(context, week=context.add(iso_field("week"), constant_i8(1)), weekday=monday())
+                ),
             ),
         ),
-        c.ret(_iso_with(c, weekday=c.call("weekday_next", i("weekday")))),
+        context.return_(_iso_with(context, weekday=context.call("weekday_next", iso_field("weekday")))),
     )
 
 
-@fn(
+@function(
     "iso_week_date_yesterday",
-    [("iso", ISO_WEEK_DATE)],
+    [("iso_week_date", ISO_WEEK_DATE)],
     ISO_WEEK_DATE,
     fallible=True,
     calls=["weeks_in_iso_week_year", "weekday_previous"],
 )
-def iso_week_date_yesterday(c):
-    i = lambda field: c.get(c.p("iso"), field)  # noqa: E731
-    k8 = K(c, "i8")
-    sunday = lambda: c.enum(WEEKDAY, "sunday")  # noqa: E731
-    return c.seq(
-        c.if_(
-            is_variant(c, i("weekday"), WEEKDAYS, ["monday"]),
-            c.seq(
-                c.if_(
-                    c.eq(i("week"), k8(1)),
-                    c.seq(
-                        c.let("y", c.sub(i64_of(c, i("year")), c.k(1, "i64"))),
-                        c.check("y", "iso_year"),
-                        c.let("year", c.wrap(c.v("y"), "i16")),
-                        c.ret(
-                            c.new(
+def iso_week_date_yesterday(context):
+    def iso_field(field):
+        return context.get(context.parameter("iso_week_date"), field)
+
+    constant_i8 = constant_of(context, "i8")
+
+    def sunday():
+        return context.enum(WEEKDAY, "sunday")
+
+    return context.sequence(
+        context.if_(
+            is_variant(context, iso_field("weekday"), WEEKDAYS, ["monday"]),
+            context.sequence(
+                context.if_(
+                    context.equal(iso_field("week"), constant_i8(1)),
+                    context.sequence(
+                        context.let(
+                            "year_i64", context.subtract(i64_of(context, iso_field("year")), context.constant(1, "i64"))
+                        ),
+                        context.check("year_i64", "iso_year"),
+                        context.let("year", context.wrap(context.use("year_i64"), "i16")),
+                        context.return_(
+                            context.new(
                                 ISO_WEEK_DATE,
-                                year=c.v("year"),
-                                week=c.call("weeks_in_iso_week_year", c.v("year")),
+                                year=context.use("year"),
+                                week=context.call("weeks_in_iso_week_year", context.use("year")),
                                 weekday=sunday(),
                             )
                         ),
                     ),
                 ),
-                c.ret(_iso_with(c, week=c.sub(i("week"), k8(1)), weekday=sunday())),
+                context.return_(
+                    _iso_with(context, week=context.subtract(iso_field("week"), constant_i8(1)), weekday=sunday())
+                ),
             ),
         ),
-        c.ret(_iso_with(c, weekday=c.call("weekday_previous", i("weekday")))),
+        context.return_(_iso_with(context, weekday=context.call("weekday_previous", iso_field("weekday")))),
     )
 
 
 # --- DateWith (jiff's `Date::with()` builder) ---
 
 
-def _date_with_builder(c, original, **fields):
+def _date_with_builder(context, original, **fields):
     """A `date_with_builder` from `original` (an expression) with fields given (expressions) or reset."""
-    out = {"year": lambda: c.none(O_YEAR), "month": lambda: c.none(O_I8), "day": lambda: c.none(O_DAY)}
+    out = {
+        "year": lambda: context.none(OPTION_YEAR),
+        "month": lambda: context.none(OPTION_I8),
+        "day": lambda: context.none(OPTION_DAY),
+    }
     values = {name: fields[name] if name in fields else make() for name, make in out.items()}
-    return c.new(DATE_WITH, original=original, **values)
+    return context.new(DATE_WITH, original=original, **values)
 
 
-def builder_keep(c, struct_name, param, **fields):
+def builder_keep(context, struct_name, param, **fields):
     """The builder parameter `param` (of the struct `struct_name`) with fields replaced (expressions)."""
-    s = struct_named(struct_name)
-    return c.new(struct_name, **{n: fields[n] if n in fields else c.get(c.p(param), n) for n, _ in s.fields})
+    struct_declaration = struct_named(struct_name)
+    return context.new(
+        struct_name,
+        **{
+            name: fields[name] if name in fields else context.get(context.parameter(param), name)
+            for name, _ in struct_declaration.fields
+        },
+    )
 
 
-@fn("date_with", [("date", DATE)], DATE_WITH)
-def date_with(c):
-    return c.ret(_date_with_builder(c, c.p("date")))
+@function("date_with", [("date", DATE)], DATE_WITH)
+def date_with(context):
+    return context.return_(_date_with_builder(context, context.parameter("date")))
 
 
-def _day(c, kind, value):
-    return c.some(O_DAY, c.enum(DATE_WITH_DAY, kind, value))
+def _day(context, kind, value):
+    return context.some(OPTION_DAY, context.enum(DATE_WITH_DAY, kind, value))
 
 
 # (setter name, its parameters (name, ty), the builder's fields it sets from them (field: thunk over c))
 DATE_WITH_SETTERS = [
-    ("year", [("year", "i16")], {"year": lambda c: c.some(O_YEAR, c.enum(DATE_WITH_YEAR, "jiff", c.p("year")))}),
+    (
+        "year",
+        [("year", "i16")],
+        {
+            "year": lambda context: context.some(
+                OPTION_YEAR, context.enum(DATE_WITH_YEAR, "jiff", context.parameter("year"))
+            )
+        },
+    ),
     (
         "era_year",
         [("year", "i16"), ("era", ERA)],
         {
-            "year": lambda c: c.some(
-                O_YEAR, c.enum(DATE_WITH_YEAR, "era_year", c.new(ERA_YEAR, year=c.p("year"), era=c.p("era")))
+            "year": lambda context: context.some(
+                OPTION_YEAR,
+                context.enum(
+                    DATE_WITH_YEAR,
+                    "era_year",
+                    context.new(ERA_YEAR, year=context.parameter("year"), era=context.parameter("era")),
+                ),
             )
         },
     ),
-    ("month", [("month", "i8")], {"month": lambda c: c.some(O_I8, c.p("month"))}),
-    ("day", [("day", "i8")], {"day": lambda c: _day(c, "of_month", c.p("day"))}),
-    ("day_of_year", [("day", "i16")], {"day": lambda c: _day(c, "of_year", c.p("day"))}),
-    ("day_of_year_no_leap", [("day", "i16")], {"day": lambda c: _day(c, "of_year_no_leap", c.p("day"))}),
+    ("month", [("month", "i8")], {"month": lambda context: context.some(OPTION_I8, context.parameter("month"))}),
+    ("day", [("day", "i8")], {"day": lambda context: _day(context, "of_month", context.parameter("day"))}),
+    ("day_of_year", [("day", "i16")], {"day": lambda context: _day(context, "of_year", context.parameter("day"))}),
+    (
+        "day_of_year_no_leap",
+        [("day", "i16")],
+        {"day": lambda context: _day(context, "of_year_no_leap", context.parameter("day"))},
+    ),
 ]
 
 
 def builder_setter(name, struct_name, params, fields, calls=()):
     """Registers the setter `name` of the builder struct `struct_name` (its parameter `builder`, then `params`)."""
 
-    @fn(name, [("builder", struct_name)] + params, struct_name, calls=calls)
-    def setter(c):
-        return c.ret(builder_keep(c, struct_name, "builder", **{n: make(c) for n, make in fields.items()}))
+    @function(name, [("builder", struct_name)] + params, struct_name, calls=calls)
+    def setter(context):
+        return context.return_(
+            builder_keep(context, struct_name, "builder", **{name: make(context) for name, make in fields.items()})
+        )
 
 
 for _name, _params, _fields in DATE_WITH_SETTERS:
     builder_setter("date_with_" + _name, DATE_WITH, _params, _fields)
 
 
-@fn(
+@function(
     "date_with_build",
     [("builder", DATE_WITH)],
     DATE,
     fallible=True,
     calls=["date_from_day_of_year", "date_from_day_of_year_no_leap", "date_new"],
 )
-def date_with_build(c):
-    w = lambda field: c.get(c.p("builder"), field)  # noqa: E731
-    o = lambda field: c.get(c.p("builder"), "original", field)  # noqa: E731
+def date_with_build(context):
+    def builder_field(field):
+        return context.get(context.parameter("builder"), field)
+
+    def original_field(field):
+        return context.get(context.parameter("builder"), "original", field)
 
     def set_year(bound, value):
-        """Checks the i64 local `y` (the given year) against `bound`, then sets `year` to `value`."""
-        return c.seq(c.check("y", bound), c.set(c.v("year"), value))
+        """Checks the i64 local `year_i64` (the given year) against `bound`, then sets `year` to `value`."""
+        return context.sequence(context.check("year_i64", bound), context.set(context.use("year"), value))
 
     def era_year():
-        """The year of the era year bound as `yv` (BCE 1 is year 0)."""
-        given = lambda: c.get(c.v("yv"), "year")  # noqa: E731
-        return c.seq(
-            c.let("y", i64_of(c, given())),
-            c.match(
-                c.get(c.v("yv"), "era"),
+        """The year of the era year bound as `year_value` (BCE 1 is year 0)."""
+
+        def given():
+            return context.get(context.use("year_value"), "year")
+
+        return context.sequence(
+            context.let("year_i64", i64_of(context, given())),
+            context.match(
+                context.get(context.use("year_value"), "era"),
                 [
                     ("ce", set_year("year_ce", given())),
-                    ("bce", set_year("year_bce", c.add(c.neg(given()), c.k(1, "i16")))),
+                    ("bce", set_year("year_bce", context.add(context.negate(given()), context.constant(1, "i16")))),
                 ],
             ),
         )
 
-    year = c.match(
-        c.v("yo"),
+    year = context.match(
+        context.use("year_setting"),
         [
-            ("jiff", c.seq(c.let("y", i64_of(c, c.v("yv"))), set_year("year", c.v("yv")))),
+            (
+                "jiff",
+                context.sequence(
+                    context.let("year_i64", i64_of(context, context.use("year_value"))),
+                    set_year("year", context.use("year_value")),
+                ),
+            ),
             ("era_year", era_year()),
         ],
-        bind="yv",
+        bind="year_value",
     )
-    day_of_year = lambda name: c.ret(c.call(name, c.v("year"), c.v("dv")))  # noqa: E731
-    day = c.match(
-        c.v("dop"),
+
+    def day_of_year(name):
+        return context.return_(context.call(name, context.use("year"), context.use("day_value")))
+
+    day = context.match(
+        context.use("day_setting"),
         [
-            ("of_month", c.seq(c.let("d", i64_of(c, c.v("dv"))), c.check("d", "day"), c.set(c.v("day"), c.v("dv")))),
+            (
+                "of_month",
+                context.sequence(
+                    context.let("day_i64", i64_of(context, context.use("day_value"))),
+                    context.check("day_i64", "day"),
+                    context.set(context.use("day"), context.use("day_value")),
+                ),
+            ),
             ("of_year", day_of_year("date_from_day_of_year")),
             ("of_year_no_leap", day_of_year("date_from_day_of_year_no_leap")),
         ],
-        bind="dv",
+        bind="day_value",
     )
-    month = c.seq(c.let("m", i64_of(c, c.v("mo"))), c.check("m", "month"), c.set(c.v("month"), c.v("mo")))
-    return c.seq(
-        c.let("year", o("year")),
-        c.match(w("year"), [("some", year), ("none", c.seq())], bind="yo"),
-        c.let("month", o("month")),
-        c.match(w("month"), [("some", month), ("none", c.seq())], bind="mo"),
-        c.let("day", o("day")),
-        c.match(w("day"), [("some", day), ("none", c.seq())], bind="dop"),
-        c.ret(c.call("date_new", c.v("year"), c.v("month"), c.v("day"))),
+    month = context.sequence(
+        context.let("month_i64", i64_of(context, context.use("month_value"))),
+        context.check("month_i64", "month"),
+        context.set(context.use("month"), context.use("month_value")),
+    )
+    return context.sequence(
+        context.let("year", original_field("year")),
+        context.match(builder_field("year"), [("some", year), ("none", context.sequence())], bind="year_setting"),
+        context.let("month", original_field("month")),
+        context.match(builder_field("month"), [("some", month), ("none", context.sequence())], bind="month_value"),
+        context.let("day", original_field("day")),
+        context.match(builder_field("day"), [("some", day), ("none", context.sequence())], bind="day_setting"),
+        context.return_(context.call("date_new", context.use("year"), context.use("month"), context.use("day"))),
     )
 
 
@@ -1054,16 +1545,16 @@ def date_with_build(c):
 CASES = []
 
 
-def case(fn, *args):
-    CASES.append(Case(fn, list(args)))
+def case(function_name, *args):
+    CASES.append(Case(function_name, list(args)))
 
 
-def date(y, m, d):
-    return {"year": y, "month": m, "day": d}
+def date(year, month, day):
+    return {"year": year, "month": month, "day": day}
 
 
-def iso(y, w, wd):
-    return {"year": y, "week": w, "weekday": wd}
+def iso(year, week, weekday):
+    return {"year": year, "week": week, "weekday": weekday}
 
 
 # an option's JSON value `None`
@@ -1089,12 +1580,12 @@ def date_with_value(original, **set_):
 LEAPS = [-400, -104, -4, 0, 1904, 2000, 2004, 2024]
 NOT_LEAPS = [-401, -100, -1, 1900, 1999, 2001, 2002, 2003]
 
-for y in LEAPS + NOT_LEAPS + [-9999, 9999]:
-    case("is_leap_year", y)
-    case("days_in_year", y)
-for y in [2001, 2024, 1900, 2000, -9999]:
-    for m in range(1, 13):
-        case("days_in_month", y, m)
+for year in LEAPS + NOT_LEAPS + [-9999, 9999]:
+    case("is_leap_year", year)
+    case("days_in_year", year)
+for year in [2001, 2024, 1900, 2000, -9999]:
+    for month in range(1, 13):
+        case("days_in_month", year, month)
 
 for args in [
     (2024, 2, 29),
@@ -1150,11 +1641,11 @@ EDGE_DATES = [
     date(9999, 12, 30),
     date(-9999, 1, 2),
 ]
-for d in DATES:
-    case("date_to_unix_epoch_day", d)
-    case("date_weekday", d)
-for d in DATES + EDGE_DATES:
-    for f in [
+for case_date in DATES:
+    case("date_to_unix_epoch_day", case_date)
+    case("date_weekday", case_date)
+for case_date in DATES + EDGE_DATES:
+    for function_name in [
         "date_era_year",
         "date_day_of_year",
         "date_day_of_year_no_leap",
@@ -1170,55 +1661,87 @@ for d in DATES + EDGE_DATES:
         "date_iso_week_date",
         "iso_week_date_from_date",
     ]:
-        case(f, d)
+        case(function_name, case_date)
 for name, _, _, _ in DATE_CONSTANTS + ISO_WEEK_DATE_CONSTANTS:
     case(name)
 
 for day in [0, -1, 1, 19782, -4371587, 2932896, 2932897 - 1, -719528, 11016, -141427, 60, 365, 366, -366]:
     case("date_from_unix_epoch_day", day)
     case("unix_epoch_day_weekday", day)
-UED = (-4371587, 2932896)  # the Unix epoch days bound
-for day, days in [(0, 1), (0, -1), (UED[1], 1), (UED[0], -1), (UED[0], 2**31 - 1), (UED[1], -(2**31)), (5, -10)]:
+UNIX_EPOCH_DAY_BOUND = (-4371587, 2932896)  # the Unix epoch days bound
+for day, days in [
+    (0, 1),
+    (0, -1),
+    (UNIX_EPOCH_DAY_BOUND[1], 1),
+    (UNIX_EPOCH_DAY_BOUND[0], -1),
+    (UNIX_EPOCH_DAY_BOUND[0], 2**31 - 1),
+    (UNIX_EPOCH_DAY_BOUND[1], -(2**31)),
+    (5, -10),
+]:
     case("unix_epoch_day_checked_add", day, days)
-for day, nth, w in [(0, 1, "thursday"), (0, 1, "friday"), (0, -1, "thursday"), (0, -1, "wednesday"), (0, 0, "monday")]:
-    case("unix_epoch_day_nth_weekday", day, nth, w)
-for day, nth, w in [
-    (UED[1], 1, "saturday"),
-    (UED[0], -1, "sunday"),
+for day, nth, weekday in [
+    (0, 1, "thursday"),
+    (0, 1, "friday"),
+    (0, -1, "thursday"),
+    (0, -1, "wednesday"),
+    (0, 0, "monday"),
+]:
+    case("unix_epoch_day_nth_weekday", day, nth, weekday)
+for day, nth, weekday in [
+    (UNIX_EPOCH_DAY_BOUND[1], 1, "saturday"),
+    (UNIX_EPOCH_DAY_BOUND[0], -1, "sunday"),
     (100, 1043497, "monday"),
     (100, 1043498, "monday"),
 ]:
-    case("unix_epoch_day_nth_weekday", day, nth, w)
+    case("unix_epoch_day_nth_weekday", day, nth, weekday)
 
-for y, d in [(2023, 1), (2023, 365), (2023, 366), (2024, 366), (2024, 60), (9999, 365), (9999, 366), (-9999, 1)]:
-    case("date_from_day_of_year", y, d)
-for y, d in [(10000, 1), (2023, 0), (2023, 367), (0, 366), (-1, 366), (-10000, 400)]:
-    case("date_from_day_of_year", y, d)
-for y, d in [(2024, 59), (2024, 60), (2024, 365), (2023, 60), (2023, 365), (2023, 366), (2023, 0), (-10000, 1)]:
-    case("date_from_day_of_year_no_leap", y, d)
+for year, day_of_year in [
+    (2023, 1),
+    (2023, 365),
+    (2023, 366),
+    (2024, 366),
+    (2024, 60),
+    (9999, 365),
+    (9999, 366),
+    (-9999, 1),
+]:
+    case("date_from_day_of_year", year, day_of_year)
+for year, day_of_year in [(10000, 1), (2023, 0), (2023, 367), (0, 366), (-1, 366), (-10000, 400)]:
+    case("date_from_day_of_year", year, day_of_year)
+for year, day_of_year in [
+    (2024, 59),
+    (2024, 60),
+    (2024, 365),
+    (2023, 60),
+    (2023, 365),
+    (2023, 366),
+    (2023, 0),
+    (-10000, 1),
+]:
+    case("date_from_day_of_year_no_leap", year, day_of_year)
 case("date_from_day_of_year_no_leap", 9999, 365)
 
-for n in range(-1, 9):
+for offset in range(-1, 9):
     for name, _, _ in OFFSETS:
-        case("weekday_from_" + name, n)
-for w in WEEKDAYS:
+        case("weekday_from_" + name, offset)
+for weekday in WEEKDAYS:
     for name, _, _ in OFFSETS:
-        case("weekday_to_" + name, w)
-    case("weekday_next", w)
-    case("weekday_previous", w)
+        case("weekday_to_" + name, weekday)
+    case("weekday_next", weekday)
+    case("weekday_previous", weekday)
     for other in ["monday", "thursday", "sunday"]:
-        case("weekday_since", w, other)
-        case("weekday_until", w, other)
-for w in ["monday", "thursday", "sunday"]:
+        case("weekday_since", weekday, other)
+        case("weekday_until", weekday, other)
+for weekday in ["monday", "thursday", "sunday"]:
     for days in [0, 1, -1, 6, 7, 8, -7, -8, 13, -13, 2**53, -(2**53), 1000000007]:
-        case("weekday_wrapping_add", w, days)
-        case("weekday_wrapping_sub", w, days)
+        case("weekday_wrapping_add", weekday, days)
+        case("weekday_wrapping_sub", weekday, days)
 
-for d in [date(2024, 3, 15), date(2024, 2, 1)]:
+for case_date in [date(2024, 3, 15), date(2024, 2, 1)]:
     for nth in [-6, -5, -4, -1, 0, 1, 4, 5, 6]:
-        for w in ["monday", "thursday", "friday", "sunday"]:
-            case("date_nth_weekday_of_month", d, nth, w)
-for d, nth, w in [
+        for weekday in ["monday", "thursday", "friday", "sunday"]:
+            case("date_nth_weekday_of_month", case_date, nth, weekday)
+for case_date, nth, weekday in [
     (date(2024, 3, 15), -2, "monday"),
     (date(2024, 3, 15), -1, "friday"),
     (date(2024, 3, 15), 1, "friday"),
@@ -1235,32 +1758,37 @@ for d, nth, w in [
     (date(-9999, 1, 5), -1, "monday"),
     (date(-9999, 1, 5), -2, "monday"),
 ]:
-    case("date_nth_weekday", d, nth, w)
+    case("date_nth_weekday", case_date, nth, weekday)
 
 for days in [0, 1, -1, 2, -2, 365, -365, 1000000, -1000000, 3000000, -3000000, -(2**31), 2**31 - 1]:
     case("date_checked_add_days", date(2024, 2, 28), days)
-for d, days in [(date(9999, 12, 31), 1), (date(9999, 12, 31), 2), (date(-9999, 1, 1), -1), (date(-9999, 1, 1), -2)]:
-    case("date_checked_add_days", d, days)
+for case_date, days in [
+    (date(9999, 12, 31), 1),
+    (date(9999, 12, 31), 2),
+    (date(-9999, 1, 1), -1),
+    (date(-9999, 1, 1), -2),
+]:
+    case("date_checked_add_days", case_date, days)
 for days in [0, 1, -1, 2, -(2**31), 2**31 - 1, 3000000]:
     case("date_checked_sub_days", date(2024, 2, 28), days)
-for a, b in [
+for first, second in [
     (date(2024, 3, 15), date(2024, 3, 1)),
     (date(2024, 3, 15), date(2024, 1, 1)),
     (date(2024, 3, 15), date(2023, 3, 15)),
     (date(-9999, 1, 1), date(9999, 12, 31)),
     (date(2024, 3, 15), date(2024, 3, 15)),
 ]:
-    case("date_since_days", a, b)
-    case("date_since_days", b, a)
-    case("date_until_days", a, b)
+    case("date_since_days", first, second)
+    case("date_since_days", second, first)
+    case("date_until_days", first, second)
 
 ISO_YEARS = [2004, 2009, 2015, 2020, 2021, 2023, 2026, -9999, 9999, 0, 1, -1]
-for y in ISO_YEARS:
-    case("is_long_iso_week_year", y)
-    case("weeks_in_iso_week_year", y)
-    case("iso_week_start_from_year", y)
+for year in ISO_YEARS:
+    case("is_long_iso_week_year", year)
+    case("weeks_in_iso_week_year", year)
+    case("iso_week_start_from_year", year)
 
-ISOS = [
+ISO_WEEK_DATES = [
     iso(2020, 53, "sunday"),
     iso(2020, 53, "thursday"),
     iso(2021, 1, "monday"),
@@ -1275,8 +1803,8 @@ ISOS = [
     iso(0, 1, "monday"),
     iso(1970, 1, "thursday"),
 ]
-for i in ISOS:
-    for f in [
+for iso_week_date in ISO_WEEK_DATES:
+    for function_name in [
         "iso_week_date_to_unix_epoch_day",
         "date_from_iso_week_date",
         "iso_week_date_date",
@@ -1290,7 +1818,7 @@ for i in ISOS:
         "iso_week_date_tomorrow",
         "iso_week_date_yesterday",
     ]:
-        case(f, i)
+        case(function_name, iso_week_date)
 for args in [
     (2020, 53, "thursday"),
     (2021, 53, "monday"),
@@ -1306,9 +1834,9 @@ for args in [
 ]:
     case("iso_week_date_new", *args)
 
-DW_BASE = date(2024, 3, 15)
-for d in [DW_BASE, date(-9999, 1, 1), date(2023, 2, 28)]:
-    case("date_with", d)
+DATE_WITH_BASE = date(2024, 3, 15)
+for case_date in [DATE_WITH_BASE, date(-9999, 1, 1), date(2023, 2, 28)]:
+    case("date_with", case_date)
 for name, args in [
     ("year", [2023]),
     ("era_year", [5, "bce"]),
@@ -1318,9 +1846,9 @@ for name, args in [
     ("day_of_year", [100]),
     ("day_of_year_no_leap", [100]),
 ]:
-    case("date_with_" + name, date_with_value(DW_BASE), *args)
-case("date_with_year", date_with_value(DW_BASE, era_year=(5, "bce")), 7)
-case("date_with_day", date_with_value(DW_BASE, day_of_year=40), 7)
+    case("date_with_" + name, date_with_value(DATE_WITH_BASE), *args)
+case("date_with_year", date_with_value(DATE_WITH_BASE, era_year=(5, "bce")), 7)
+case("date_with_day", date_with_value(DATE_WITH_BASE, day_of_year=40), 7)
 for set_ in [
     {},
     {"year": 2023},
@@ -1345,7 +1873,7 @@ for set_ in [
     {"year": 10000, "day_of_year": 1},
     {"month": 13, "day_of_year": 1},
 ]:
-    case("date_with_build", date_with_value(DW_BASE, **set_))
+    case("date_with_build", date_with_value(DATE_WITH_BASE, **set_))
 case("date_with_build", date_with_value(date(2024, 2, 29), year=2023))
 case("date_with_build", date_with_value(date(2024, 1, 31), month=2))
 
@@ -1353,38 +1881,40 @@ case("date_with_build", date_with_value(date(2024, 1, 31), month=2))
 # --- the oracle: each function as a Rust expression over the case's arguments (oracle.py) ---
 
 
-def jiff_date(a):
-    return "jiff::civil::Date::new({a[year]}, {a[month]}, {a[day]}).unwrap()".format(a=a)
+def jiff_date(argument):
+    return "jiff::civil::Date::new({a[year]}, {a[month]}, {a[day]}).unwrap()".format(a=argument)
 
 
-def _jiff_iso(a):
-    w = a["weekday"].capitalize()
-    return "jiff::civil::ISOWeekDate::new({}, {}, jiff::civil::Weekday::{}).unwrap()".format(a["year"], a["week"], w)
+def _jiff_iso(argument):
+    weekday = argument["weekday"].capitalize()
+    return "jiff::civil::ISOWeekDate::new({}, {}, jiff::civil::Weekday::{}).unwrap()".format(
+        argument["year"], argument["week"], weekday
+    )
 
 
 def _era(era):
     return "jiff::civil::Era::" + era.upper()
 
 
-def date_with_setters(w):
-    """The Rust `DateWith` setter calls of the `date_with_builder` JSON value `w`."""
+def date_with_setters(builder_value):
+    """The Rust `DateWith` setter calls of the `date_with_builder` JSON value `builder_value`."""
     out = ""
-    if "some" in w["year"]:
-        ((kind, value),) = w["year"]["some"].items()
+    if "some" in builder_value["year"]:
+        ((kind, value),) = builder_value["year"]["some"].items()
         if kind == "jiff":
             out += ".year({})".format(value)
         else:
             out += ".era_year({}, {})".format(value["year"], _era(value["era"]))
-    if "some" in w["month"]:
-        out += ".month({})".format(w["month"]["some"])
-    if "some" in w["day"]:
-        ((kind, value),) = w["day"]["some"].items()
+    if "some" in builder_value["month"]:
+        out += ".month({})".format(builder_value["month"]["some"])
+    if "some" in builder_value["day"]:
+        ((kind, value),) = builder_value["day"]["some"].items()
         out += "." + {"of_month": "day"}.get(kind, "day_" + kind) + "({})".format(value)
     return out
 
 
-def _jiff_date_with(w):
-    return jiff_date(w["original"]) + ".with()" + date_with_setters(w)
+def _jiff_date_with(builder_value):
+    return jiff_date(builder_value["original"]) + ".with()" + date_with_setters(builder_value)
 
 
 ORACLE = {
@@ -1478,7 +2008,7 @@ ORACLE_ARGS = {
 
 # Enum arguments as Rust variant names: (field prefix, {variant: Rust name}).
 ORACLE_ENUM_ARGS = {
-    WEEKDAY: ("W", {w: w.capitalize() for w in WEEKDAYS}),
+    WEEKDAY: ("W", {weekday_name: weekday_name.capitalize() for weekday_name in WEEKDAYS}),
     ERA: ("E", {"bce": "BCE", "ce": "CE"}),
 }
 

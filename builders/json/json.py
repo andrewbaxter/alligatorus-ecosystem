@@ -2,7 +2,7 @@
 
 Every export is a const function: called from inside a target function body with a record of ops, values of the
 caller's target, it stages the json code over those ops in the caller's context, so the code it produces belongs
-to whatever target the caller builds for. json-llvm.atz calls them once per module, inside the
+to whatever target the caller builds for. json_llvm.atz calls them once per module, inside the
 functions they define, so an app gets one parser and one writer function per reader or sink; nothing here is
 staged per use.
 
@@ -11,20 +11,23 @@ reader and yields the event for it. The ops:
 
     int                        the target's int type
     size                       the target's size type: the lengths of and indices into byte buffers
-    read                       (ctx) -> int: the next byte of input, or a negative int at its end
+    read                       (context) -> int: the next byte of input, or a negative int at its end
     event                      the event constructors (per-target union): end, error, null, bool, number,
                                string, key, object_begin, object_end, array_begin, array_end
-    p                          the parser's state, a value whose fields are the places below (a value without
+    parser                     the parser's state, a value whose fields are the places below (a value without
                                code of its own: it is spliced wherever the state is touched)
 
-    p.ctx                      the value passed to every read
-    p.c                        the lookahead byte, assignable; UNREAD before the first read
-    p.state, p.fresh, p.err, p.is_key, p.cp, p.lo, p.h, p.i, p.flag     the registers, assignable ints
-    p.data                     a byte buffer (below): the current token's content
-    p.stack                    a byte buffer: one byte per open container (1 object, 0 array)
+    parser.context             the value passed to every read
+    parser.lookahead           the lookahead byte, assignable; UNREAD before the first read
+    parser.state, parser.fresh, parser.error, parser.is_key, parser.code_point, parser.low_surrogate,
+    parser.hex_digit, parser.digit_count, parser.flag
+                               the registers, assignable ints
+    parser.data                a byte buffer (below): the current token's content
+    parser.stack               a byte buffer: one byte per open container (1 object, 0 array)
 
-A byte buffer is a value with the methods `push(b)` (b an int), `clear()`, `pop()`, `len() -> size`,
-`at(i) -> int` (i a size) and `slice()`, the buffer's bytes as the target's payload for `number`, `string` and `key`.
+A byte buffer is a value with the methods `push(byte)` (byte an int), `clear()`, `pop()`, `length() -> size`,
+`at(index) -> int` (index a size) and `slice()`, the buffer's bytes as the target's payload for `number`, `string`
+and `key`.
 
 `next` returns `end` once the document is complete (and at every call after), `error(code)` when the document is
 malformed (and at every call after; the codes are 1 unexpected byte, 2 unexpected end of input, 4 data after the
@@ -32,51 +35,51 @@ document, 5 bad escape), `number`, `string` and `key` with the token's bytes as 
 the next call), `bool` with the target's boolean, and the container events. There is no depth limit: the stack
 grows.
 
-The `write_*` functions each stage one piece of json over `write` ((ctx, b) -> (), a byte of output) and `w`,
-the writer's state, a value (without code of its own) whose fields are `ctx`, passed to every write, and
+The `write_*` functions each stage one piece of json over `write` ((ctx, byte) -> (), a byte of output) and `writer`,
+the writer's state, a value (without code of its own) whose fields are `context`, passed to every write, and
 `pending`, an assignable int place that is 1 when a comma is due before the next value (zeroed before the first
 value and never touched again by the caller):
 
-    write_null          {write, w}
-    write_bool          {write, w, value}       value: the target's boolean
-    write_int           {write, w, int, value}  int: the target's int type
-    write_number        {write, w, int, size, s}  s: the raw bytes of a number (a byte view: len() -> size and
-                                                  at(i: size) -> int)
-    write_string        {write, w, int, size, s}  s: utf-8 bytes, escaped as json needs
-    write_key           {write, w, int, size, s}  an object key, with its colon
-    write_object_begin, write_object_end, write_array_begin, write_array_end   {write, w}
+    write_null          {write, writer}
+    write_bool          {write, writer, value}       value: the target's boolean
+    write_int           {write, writer, int, value}  int: the target's int type
+    write_number        {write, writer, int, size, bytes}  bytes: the raw bytes of a number (a byte view:
+                                                           length() -> size and at(index: size) -> int)
+    write_string        {write, writer, int, size, bytes}  bytes: utf-8 bytes, escaped as json needs
+    write_key           {write, writer, int, size, bytes}  an object key, with its colon
+    write_object_begin, write_object_end, write_array_begin, write_array_end   {write, writer}
 """
 
-from ..target_mb import (
-    a,
-    asp_iface,
-    bim,
+from ..target_builder import (
+    argument,
+    aspect_interface,
+    interface_call,
     body,
     const_eval_in,
-    const_fn,
+    const_function,
     code_none,
-    code_t,
-    cv_no,
-    cv_of,
-    cve_code,
-    cve_has,
-    cve_t,
-    cve_type,
-    cve_value,
+    code_type,
+    code_value_no_value,
+    code_value_of,
+    code_value_code,
+    code_value_has_value,
+    code_value_type,
+    code_value_value_type,
+    code_value_value,
     fail_gathered,
-    fail_ret,
+    fail_return,
     gather_let,
-    part_opt,
+    part_option,
     part_value,
     unwrap_or,
-    err_cve,
+    error_code_value,
     graft,
     loc,
-    lookup,
-    ok_cve,
-    ret_m,
-    unwrap_cve_m,
-    unwrap_m,
+    aspect_lookup,
+    ok_code_value,
+    return_method,
+    unwrap_code_value_method,
+    unwrap_method,
     xx,
 )
 
@@ -97,7 +100,18 @@ WANT_KEY = 2
 DONE = 3
 FAILED = 4
 
-REGISTERS = ["c", "state", "fresh", "err", "is_key", "cp", "lo", "h", "i", "flag"]
+REGISTERS = [
+    "lookahead",
+    "state",
+    "fresh",
+    "error",
+    "is_key",
+    "code_point",
+    "low_surrogate",
+    "hex_digit",
+    "digit_count",
+    "flag",
+]
 
 EVENTS = [
     "end",
@@ -113,391 +127,491 @@ EVENTS = [
     "array_end",
 ]
 
-NEXT_OPS = ["int", "size", "read", "event", "p"]
+NEXT_OPS = ["int", "size", "read", "event", "parser"]
 
-WRITE_OPS = ["write", "w"]
+WRITE_OPS = ["write", "writer"]
 
 
-def _op(e, name):
+def _operation(builder, name):
     """The caller's op (a value in the caller's context), grafted into the generated code."""
-    return graft(e, e.v("op_" + name))
+    return graft(builder, builder.use("operation_" + name))
 
 
-def _stmt(e, call):
+def _statement(builder, call):
     """A call as a statement: whatever it yields is dropped, so an op may return a value even where a value would
     be an error, such as an `if` without an `else`."""
-    return e.seq(call, e.seq())
+    return builder.sequence(call, builder.sequence())
 
 
-def take_fields(e, out, cv, names, prefix, codes=None):
-    """Binds `<prefix><name>` to the code value of each named field of the record code value `cv`. With `codes` (the
-    name of a code list), each field's code is pushed there and the field bound code-free: a field grafted into a
+def take_fields(builder, out, code_value, names, prefix, codes=None):
+    """Binds `<prefix><name>` to the code value of each named field of the record code value `code_value`. With `codes`
+    (the name of a code list), each field's code is pushed there and the field bound code-free: a field grafted into a
     body wherever it is read must carry no code (a target literal's first component carries the parts' code, see
-    llvm's h_compose), the caller runs `codes` once."""
-    out.append(e.let(prefix + "_rk", lookup(e, xx(e), cve_type(e, cv), asp_iface(e, "record"))))
+    llvm's host_compose), the caller runs `codes` once."""
     out.append(
-        e.if_only(
-            e.not_(e.fld(e.v(prefix + "_rk"), "is_some")),
-            ret_m(
-                e,
-                err_cve(
-                    e,
-                    loc(e),
+        builder.let(
+            prefix + "_record_aspect",
+            aspect_lookup(
+                builder, xx(builder), code_value_value_type(builder, code_value), aspect_interface(builder, "record")
+            ),
+        )
+    )
+    out.append(
+        builder.if_only(
+            builder.not_(builder.field(builder.use(prefix + "_record_aspect"), "is_some")),
+            return_method(
+                builder,
+                error_code_value(
+                    builder,
+                    loc(builder),
                     "json: the " + prefix.rstrip("_") + " argument must be a record",
                 ),
             ),
         )
     )
     out.append(
-        e.let(
+        builder.let(
             prefix + "_fields",
-            bim(
-                e,
-                asp_iface(e, "record"),
+            interface_call(
+                builder,
+                aspect_interface(builder, "record"),
                 "take_fields",
-                e.fld(e.v(prefix + "_rk"), "value"),
-                e.rec(e.p("xx", xx(e)), e.p("loc", loc(e)), e.p("value", cve_value(e, cv))),
+                builder.field(builder.use(prefix + "_record_aspect"), "value"),
+                builder.record(
+                    builder.entry("xx", xx(builder)),
+                    builder.entry("loc", loc(builder)),
+                    builder.entry("value", code_value_value(builder, code_value)),
+                ),
             ),
         )
     )
     # every field is taken before any failure leaves: the errors of all of them are the call's
-    c = prefix + "_ec"
-    out.append(gather_let(e, c))
+    errors_name = prefix + "_error_collector"
+    out.append(gather_let(builder, errors_name))
     for name in names:
         out.append(
-            part_opt(
-                e,
-                c,
+            part_option(
+                builder,
+                errors_name,
                 prefix + name,
-                cve_t(e),
+                code_value_type(builder),
                 lambda fail, name=name: [
-                    e.let(prefix + name, unwrap_or(e, e.call_m(e.v(prefix + "_fields"), "get", e.s(name)), fail))
+                    builder.let(
+                        prefix + name,
+                        unwrap_or(
+                            builder,
+                            builder.call_method(builder.use(prefix + "_fields"), "get", builder.string(name)),
+                            fail,
+                        ),
+                    )
                 ],
             )
         )
-    out.append(fail_gathered(e, c, fail_ret(e)))
+    out.append(fail_gathered(builder, errors_name, fail_return(builder)))
     if codes is None:
-        out.extend(part_value(e, prefix + name) for name in names)
+        out.extend(part_value(builder, prefix + name) for name in names)
         return
     for name in names:
-        taken = e.fld(e.v(prefix + name + "_o"), "value")
-        out.append(e.push(e.v(codes), cve_code(e, taken)))
-        out.append(e.let(prefix + name, cv_of(e, code_none(e, loc(e)), cve_value(e, taken))))
+        taken = builder.field(builder.use(prefix + name + "_option"), "value")
+        out.append(builder.push(builder.use(codes), code_value_code(builder, taken)))
+        out.append(
+            builder.let(
+                prefix + name,
+                code_value_of(builder, code_none(builder, loc(builder)), code_value_value(builder, taken)),
+            )
+        )
 
 
-def take_argument(e, out, names):
-    """Binds `op_<name>` to the code value of each named field of the argument record, code-free; the argument's
-    code and the fields' are gathered in `__opc` (`ops_module` runs them before the staged body's)."""
-    out.append(e.let("__opc", e.list_new(code_t(e))))
-    out.append(e.let("argv", a(e, "argument")))
+def take_argument(builder, out, names):
+    """Binds `operation_<name>` to the code value of each named field of the argument record, code-free; the argument's
+    code and the fields' are gathered in `__operation_codes` (`ops_module` runs them before the staged body's)."""
+    out.append(builder.let("__operation_codes", builder.list_new(code_type(builder))))
+    out.append(builder.let("argument_value", argument(builder, "argument")))
     out.append(
-        e.if_only(
-            e.not_(cve_has(e, e.v("argv"))),
-            ret_m(e, err_cve(e, loc(e), "json: the argument has no value")),
+        builder.if_only(
+            builder.not_(code_value_has_value(builder, builder.use("argument_value"))),
+            return_method(builder, error_code_value(builder, loc(builder), "json: the argument has no value")),
         )
     )
-    out.append(e.push(e.v("__opc"), cve_code(e, e.v("argv"))))
-    take_fields(e, out, e.v("argv"), names, "op_", "__opc")
+    out.append(builder.push(builder.use("__operation_codes"), code_value_code(builder, builder.use("argument_value"))))
+    take_fields(builder, out, builder.use("argument_value"), names, "operation_", "__operation_codes")
 
 
-def ops_module(e, qual, entries, extra=None):
+def ops_module(builder, qualifier, entries, extra=None):
     """A module of const functions staging code over a record of ops (json.atz's pattern, shared by matrix.atz and
-    jiff.atz): `entries` are (name, op names, code thunk); each const function `<qual>.<name>` binds `op_<op>` to its
-    argument's fields, then the statements `extra[name]()` makes for an entry `extra` names (json's `next` binds its
+    jiff.atz): `entries` are (name, op names, code thunk); each const function `<qual>.<name>` binds `operation_<op>` to
+    its argument's fields, then the statements `extra[name]()` makes for an entry `extra` names (json's `next` binds its
     event fields), and stages `code()` in the caller's context. The module yields them by name."""
     extra = {} if extra is None else extra
-    top = [e.let("d", e.define()), e.option_type_let()]
+    top = [builder.let("definer", builder.define()), builder.option_type_let()]
     for name, ops, code in entries:
         prelude = []
-        take_argument(e, prelude, ops)
+        take_argument(builder, prelude, ops)
         if name in extra:
             prelude.extend(extra[name]())
         staged_code = code()
-        staged = const_eval_in(e, xx(e), loc(e), e.stage(staged_code))
-        # the argument's and the ops' code (`__opc`, take_argument) runs before the staged body's
-        const_fn(
-            e,
+        staged = const_eval_in(builder, xx(builder), loc(builder), builder.stage(staged_code))
+        # the argument's and the ops' code (`__operation_codes`, take_argument) runs before the staged body's
+        const_function(
+            builder,
             top,
-            name + "_b",
-            qual + "." + name,
+            name + "_definition",
+            qualifier + "." + name,
             body(
-                e,
+                builder,
                 *prelude,
-                e.let("__r", unwrap_cve_m(e, staged)),
-                e.push(e.v("__opc"), cve_code(e, e.v("__r"))),
-                e.let(
-                    "__c",
-                    unwrap_m(
-                        e,
-                        bim(
-                            e,
-                            e.mb.eval_target(),
+                builder.let("__result", unwrap_code_value_method(builder, staged)),
+                builder.push(builder.use("__operation_codes"), code_value_code(builder, builder.use("__result"))),
+                builder.let(
+                    "__code",
+                    unwrap_method(
+                        builder,
+                        interface_call(
+                            builder,
+                            builder.module_builder.eval_target(),
                             "seq",
-                            e.fld(xx(e), "target"),
-                            e.rec(e.p("loc", loc(e)), e.p("entries", e.v("__opc"))),
+                            builder.field(xx(builder), "target"),
+                            builder.record(
+                                builder.entry("loc", loc(builder)),
+                                builder.entry("entries", builder.use("__operation_codes")),
+                            ),
                         ),
-                        e.mb.types_cve(),
+                        builder.module_builder.types_code_value(),
                     ),
                 ),
-                ret_m(
-                    e,
-                    ok_cve(
-                        e,
-                        e.if_else(
-                            cve_has(e, e.v("__r")),
-                            cv_of(e, e.v("__c"), cve_value(e, e.v("__r"))),
-                            cv_no(e, e.v("__c")),
+                return_method(
+                    builder,
+                    ok_code_value(
+                        builder,
+                        builder.if_else(
+                            code_value_has_value(builder, builder.use("__result")),
+                            code_value_of(
+                                builder, builder.use("__code"), code_value_value(builder, builder.use("__result"))
+                            ),
+                            code_value_no_value(builder, builder.use("__code")),
                         ),
                     ),
                 ),
             ),
         )
-    top.append(e.finish(e.v("d")))
-    top.append(e.ret(e.rec(*[e.p(name, e.fld(e.v(name + "_b"), "func")) for name, _, _ in entries])))
+    top.append(builder.finish(builder.use("definer")))
+    top.append(
+        builder.return_(
+            builder.record(
+                *[
+                    builder.entry(name, builder.field(builder.use(name + "_definition"), "func"))
+                    for name, _, _ in entries
+                ]
+            )
+        )
+    )
     return top
 
 
 # --- generated code helpers ---
 
 
-def _reg(e, name):
+def _register(builder, name):
     """A field of the parser's state: a register, the reader's argument or a vec."""
-    return e.fld(_op(e, "p"), name)
+    return builder.field(_operation(builder, "parser"), name)
 
 
-def _c(e):
-    return _reg(e, "c")
+def _current_byte(builder):
+    return _register(builder, "lookahead")
 
 
-def _is(e, byte):
-    return e.eq(_c(e), e.n(ord(byte)))
+def _is_byte(builder, byte):
+    return builder.equal(_current_byte(builder), builder.number(ord(byte)))
 
 
-def _isnt(e, byte):
-    return e.mb.operator_ne(_c(e), e.n(ord(byte)))
+def _is_not_byte(builder, byte):
+    return builder.module_builder.operator_ne(_current_byte(builder), builder.number(ord(byte)))
 
 
-def _between(e, value, low, high, then):
+def _between(builder, value, low, high, then):
     """`then` when low <= value <= high."""
-    return e.if_only(
-        e.mb.operator_ge(value, e.n(low)),
-        e.if_only(e.mb.operator_le(value, e.n(high)), then),
+    return builder.if_only(
+        builder.module_builder.operator_ge(value, builder.number(low)),
+        builder.if_only(builder.module_builder.operator_le(value, builder.number(high)), then),
     )
 
 
-def _set(e, name, value):
-    return e.mb.set(_reg(e, name), value)
+def _set_register(builder, name, value):
+    return builder.module_builder.set(_register(builder, name), value)
 
 
-def _next(e):
+def _next(builder):
     """Advances the lookahead byte."""
-    return _set(e, "c", e.call(_op(e, "read"), _reg(e, "ctx")))
+    return _set_register(builder, "lookahead", builder.call(_operation(builder, "read"), _register(builder, "context")))
 
 
-def _loop(e, label, *stmts):
-    return e.mb.labeled(label, e.mb.loop(e.seq(*stmts)))
+def _loop(builder, label, *statements):
+    return builder.module_builder.labeled(label, builder.module_builder.loop(builder.sequence(*statements)))
 
 
-def _break(e, label):
-    return e.mb.return_label(label)
+def _break(builder, label):
+    return builder.module_builder.return_label(label)
 
 
-def _ev(e, name, *args):
+def _event(builder, name, *arguments):
     """An event, made through the caller's constructor."""
-    return e.call(graft(e, e.v("ev_" + name)), args[0] if len(args) == 1 else e.tup(*args))
+    return builder.call(
+        graft(builder, builder.use("event_" + name)), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
+    )
 
 
-def _yield(e, name, *args):
+def _yield(builder, name, *arguments):
     """Ends `next` with the event."""
-    return e.mb.return_to("next", _ev(e, name, *args))
+    return builder.module_builder.return_to("next", _event(builder, name, *arguments))
 
 
-def _fail(e, code=None):
+def _fail(builder, code=None):
     """Reports an error (an unexpected byte or end of input unless `code` is given) and stops parsing."""
     if code is None:
-        report = e.if_else(
-            e.mb.operator_lt(_c(e), e.n(0)),
-            _set(e, "err", e.n(ERR_END)),
-            _set(e, "err", e.n(ERR_BYTE)),
+        report = builder.if_else(
+            builder.module_builder.operator_lt(_current_byte(builder), builder.number(0)),
+            _set_register(builder, "error", builder.number(ERR_END)),
+            _set_register(builder, "error", builder.number(ERR_BYTE)),
         )
     else:
-        report = _set(e, "err", e.n(code))
-    return e.seq(report, _set(e, "state", e.n(FAILED)), _yield(e, "error", _reg(e, "err")))
-
-
-def _vec(e, name, method, *args):
-    """A call of the vec method as a statement."""
-    return _stmt(
-        e,
-        e.call(e.fld(_reg(e, name), method), args[0] if len(args) == 1 else e.tup(*args)),
+        report = _set_register(builder, "error", builder.number(code))
+    return builder.sequence(
+        report,
+        _set_register(builder, "state", builder.number(FAILED)),
+        _yield(builder, "error", _register(builder, "error")),
     )
 
 
-def _push(e, b):
-    """Appends `b` (an int) to the data."""
-    return _vec(e, "data", "push", b)
+def _vec_call(builder, name, method, *arguments):
+    """A call of the vec method as a statement."""
+    return _statement(
+        builder,
+        builder.call(
+            builder.field(_register(builder, name), method),
+            arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
+        ),
+    )
 
 
-def _stack_len(e):
-    return e.call(e.fld(_reg(e, "stack"), "len"), e.tup())
+def _push(builder, byte):
+    """Appends `byte` (an int) to the data."""
+    return _vec_call(builder, "data", "push", byte)
 
 
-def _stack_top(e):
+def _stack_length(builder):
+    return builder.call(builder.field(_register(builder, "stack"), "length"), builder.tuple())
+
+
+def _stack_top(builder):
     """The kind of the innermost container."""
-    return e.call(e.fld(_reg(e, "stack"), "at"), e.mb.operator_sub(_stack_len(e), _size(e, 1)))
+    return builder.call(
+        builder.field(_register(builder, "stack"), "at"),
+        builder.module_builder.operator_sub(_stack_length(builder), _size(builder, 1)),
+    )
 
 
-def _stack_pop(e):
-    return _vec(e, "stack", "pop", e.tup())
+def _stack_pop(builder):
+    return _vec_call(builder, "stack", "pop", builder.tuple())
 
 
-def _data_slice(e):
-    return e.call(e.fld(_reg(e, "data"), "slice"), e.tup())
+def _data_slice(builder):
+    return builder.call(builder.field(_register(builder, "data"), "slice"), builder.tuple())
 
 
-def _skip_ws(e):
+def _skip_whitespace(builder):
     checks = []
-    for ws in " \t\n\r":
-        checks.append((_is(e, ws), _next(e)))
-    return _loop(e, "ws", e.mb.if_of(checks, _break(e, "ws")))
+    for whitespace in " \t\n\r":
+        checks.append((_is_byte(builder, whitespace), _next(builder)))
+    return _loop(builder, "whitespace", builder.module_builder.if_of(checks, _break(builder, "whitespace")))
 
 
-def _expect_literal(e, text, then):
+def _expect_literal(builder, text, then):
     """The rest of a literal whose first byte is the lookahead, then `then` with the lookahead past it."""
-    stmts = []
-    for ch in text[1:]:
-        stmts.append(_next(e))
-        stmts.append(e.if_only(e.mb.operator_ne(_c(e), e.n(ord(ch))), _fail(e)))
-    stmts.append(_next(e))
-    stmts.append(_set(e, "state", e.n(AFTER_VALUE)))
-    stmts.append(then)
-    return e.seq(*stmts)
+    statements = []
+    for character in text[1:]:
+        statements.append(_next(builder))
+        statements.append(
+            builder.if_only(
+                builder.module_builder.operator_ne(_current_byte(builder), builder.number(ord(character))),
+                _fail(builder),
+            )
+        )
+    statements.append(_next(builder))
+    statements.append(_set_register(builder, "state", builder.number(AFTER_VALUE)))
+    statements.append(then)
+    return builder.sequence(*statements)
 
 
-def _digits(e, label):
+def _digits(builder, label):
     """Collects digits while the lookahead is one."""
     return _loop(
-        e,
+        builder,
         label,
-        e.if_only(e.mb.operator_lt(_c(e), e.n(ord("0"))), _break(e, label)),
-        e.if_only(e.mb.operator_gt(_c(e), e.n(ord("9"))), _break(e, label)),
-        _push(e, _c(e)),
-        _next(e),
+        builder.if_only(
+            builder.module_builder.operator_lt(_current_byte(builder), builder.number(ord("0"))), _break(builder, label)
+        ),
+        builder.if_only(
+            builder.module_builder.operator_gt(_current_byte(builder), builder.number(ord("9"))), _break(builder, label)
+        ),
+        _push(builder, _current_byte(builder)),
+        _next(builder),
     )
 
 
-def _require_digit(e):
-    return e.seq(
-        e.if_only(e.mb.operator_lt(_c(e), e.n(ord("0"))), _fail(e)),
-        e.if_only(e.mb.operator_gt(_c(e), e.n(ord("9"))), _fail(e)),
+def _require_digit(builder):
+    return builder.sequence(
+        builder.if_only(
+            builder.module_builder.operator_lt(_current_byte(builder), builder.number(ord("0"))), _fail(builder)
+        ),
+        builder.if_only(
+            builder.module_builder.operator_gt(_current_byte(builder), builder.number(ord("9"))), _fail(builder)
+        ),
     )
 
 
-def _number(e):
-    return e.seq(
-        _vec(e, "data", "clear", e.tup()),
-        e.if_only(_is(e, "-"), e.seq(_push(e, _c(e)), _next(e))),
-        _require_digit(e),
-        e.if_else(
-            _is(e, "0"),
-            e.seq(_push(e, _c(e)), _next(e)),
-            _digits(e, "int_digits"),
+def _number(builder):
+    return builder.sequence(
+        _vec_call(builder, "data", "clear", builder.tuple()),
+        builder.if_only(
+            _is_byte(builder, "-"), builder.sequence(_push(builder, _current_byte(builder)), _next(builder))
         ),
-        e.if_only(
-            _is(e, "."),
-            e.seq(_push(e, _c(e)), _next(e), _require_digit(e), _digits(e, "frac_digits")),
+        _require_digit(builder),
+        builder.if_else(
+            _is_byte(builder, "0"),
+            builder.sequence(_push(builder, _current_byte(builder)), _next(builder)),
+            _digits(builder, "integer_digits"),
         ),
-        _set(e, "flag", e.n(0)),
-        e.if_only(_is(e, "e"), _set(e, "flag", e.n(1))),
-        e.if_only(_is(e, "E"), _set(e, "flag", e.n(1))),
-        e.if_only(
-            e.eq(_reg(e, "flag"), e.n(1)),
-            e.seq(
-                _push(e, _c(e)),
-                _next(e),
-                _set(e, "flag", e.n(0)),
-                e.if_only(_is(e, "+"), _set(e, "flag", e.n(1))),
-                e.if_only(_is(e, "-"), _set(e, "flag", e.n(1))),
-                e.if_only(e.eq(_reg(e, "flag"), e.n(1)), e.seq(_push(e, _c(e)), _next(e))),
-                _require_digit(e),
-                _digits(e, "exp_digits"),
+        builder.if_only(
+            _is_byte(builder, "."),
+            builder.sequence(
+                _push(builder, _current_byte(builder)),
+                _next(builder),
+                _require_digit(builder),
+                _digits(builder, "fraction_digits"),
             ),
         ),
-        _set(e, "state", e.n(AFTER_VALUE)),
-        _yield(e, "number", _data_slice(e)),
+        _set_register(builder, "flag", builder.number(0)),
+        builder.if_only(_is_byte(builder, "e"), _set_register(builder, "flag", builder.number(1))),
+        builder.if_only(_is_byte(builder, "E"), _set_register(builder, "flag", builder.number(1))),
+        builder.if_only(
+            builder.equal(_register(builder, "flag"), builder.number(1)),
+            builder.sequence(
+                _push(builder, _current_byte(builder)),
+                _next(builder),
+                _set_register(builder, "flag", builder.number(0)),
+                builder.if_only(_is_byte(builder, "+"), _set_register(builder, "flag", builder.number(1))),
+                builder.if_only(_is_byte(builder, "-"), _set_register(builder, "flag", builder.number(1))),
+                builder.if_only(
+                    builder.equal(_register(builder, "flag"), builder.number(1)),
+                    builder.sequence(_push(builder, _current_byte(builder)), _next(builder)),
+                ),
+                _require_digit(builder),
+                _digits(builder, "exponent_digits"),
+            ),
+        ),
+        _set_register(builder, "state", builder.number(AFTER_VALUE)),
+        _yield(builder, "number", _data_slice(builder)),
     )
 
 
-def _hex4(e, label, into):
+def _hex4(builder, label, into):
     """Reads four hex digits into `into`."""
-    return e.seq(
-        _set(e, into, e.n(0)),
-        _set(e, "i", e.n(0)),
+    return builder.sequence(
+        _set_register(builder, into, builder.number(0)),
+        _set_register(builder, "digit_count", builder.number(0)),
         _loop(
-            e,
+            builder,
             label,
-            e.if_only(e.mb.operator_ge(_reg(e, "i"), e.n(4)), _break(e, label)),
-            _next(e),
-            _set(e, "h", e.n(-1)),
+            builder.if_only(
+                builder.module_builder.operator_ge(_register(builder, "digit_count"), builder.number(4)),
+                _break(builder, label),
+            ),
+            _next(builder),
+            _set_register(builder, "hex_digit", builder.number(-1)),
             _between(
-                e,
-                _c(e),
+                builder,
+                _current_byte(builder),
                 ord("0"),
                 ord("9"),
-                _set(e, "h", e.mb.operator_sub(_c(e), _int(e, ord("0")))),
+                _set_register(
+                    builder,
+                    "hex_digit",
+                    builder.module_builder.operator_sub(_current_byte(builder), _integer(builder, ord("0"))),
+                ),
             ),
             _between(
-                e,
-                _c(e),
+                builder,
+                _current_byte(builder),
                 ord("a"),
                 ord("f"),
-                _set(e, "h", e.mb.operator_sub(_c(e), _int(e, ord("a") - 10))),
+                _set_register(
+                    builder,
+                    "hex_digit",
+                    builder.module_builder.operator_sub(_current_byte(builder), _integer(builder, ord("a") - 10)),
+                ),
             ),
             _between(
-                e,
-                _c(e),
+                builder,
+                _current_byte(builder),
                 ord("A"),
                 ord("F"),
-                _set(e, "h", e.mb.operator_sub(_c(e), _int(e, ord("A") - 10))),
+                _set_register(
+                    builder,
+                    "hex_digit",
+                    builder.module_builder.operator_sub(_current_byte(builder), _integer(builder, ord("A") - 10)),
+                ),
             ),
-            e.if_only(e.mb.operator_lt(_reg(e, "h"), e.n(0)), _fail(e, ERR_ESCAPE)),
-            _set(
-                e,
+            builder.if_only(
+                builder.module_builder.operator_lt(_register(builder, "hex_digit"), builder.number(0)),
+                _fail(builder, ERR_ESCAPE),
+            ),
+            _set_register(
+                builder,
                 into,
-                e.mb.operator_add(e.mb.operator_mul(_reg(e, into), _int(e, 16)), _reg(e, "h")),
+                builder.module_builder.operator_add(
+                    builder.module_builder.operator_mul(_register(builder, into), _integer(builder, 16)),
+                    _register(builder, "hex_digit"),
+                ),
             ),
-            _set(e, "i", e.mb.operator_add(_reg(e, "i"), _int(e, 1))),
+            _set_register(
+                builder,
+                "digit_count",
+                builder.module_builder.operator_add(_register(builder, "digit_count"), _integer(builder, 1)),
+            ),
         ),
     )
 
 
-def _utf8(e):
+def _utf8(builder):
     """Appends the utf-8 encoding of code point `cp` to the data."""
-    cp = _reg(e, "cp")
+    code_point = _register(builder, "code_point")
 
     def part(shift, mask, add):
         # the bits by shift and mask: the int ops every target has with integer meaning (js's `/` divides as floats)
         return _push(
-            e,
-            e.mb.operator_add(
-                _int(e, add),
-                e.mb.operator_and(e.mb.operator_shr(cp, _int(e, shift)), _int(e, mask - 1)),
+            builder,
+            builder.module_builder.operator_add(
+                _integer(builder, add),
+                builder.module_builder.operator_and(
+                    builder.module_builder.operator_shr(code_point, _integer(builder, shift)),
+                    _integer(builder, mask - 1),
+                ),
             ),
         )
 
-    return e.mb.if_of(
+    return builder.module_builder.if_of(
         [
-            (e.mb.operator_lt(cp, e.n(0x80)), _push(e, cp)),
+            (builder.module_builder.operator_lt(code_point, builder.number(0x80)), _push(builder, code_point)),
             (
-                e.mb.operator_lt(cp, e.n(0x800)),
-                e.seq(part(6, 0x20, 0xC0), part(0, 0x40, 0x80)),
+                builder.module_builder.operator_lt(code_point, builder.number(0x800)),
+                builder.sequence(part(6, 0x20, 0xC0), part(0, 0x40, 0x80)),
             ),
             (
-                e.mb.operator_lt(cp, e.n(0x10000)),
-                e.seq(part(12, 0x10, 0xE0), part(6, 0x40, 0x80), part(0, 0x40, 0x80)),
+                builder.module_builder.operator_lt(code_point, builder.number(0x10000)),
+                builder.sequence(part(12, 0x10, 0xE0), part(6, 0x40, 0x80), part(0, 0x40, 0x80)),
             ),
         ],
-        e.seq(
+        builder.sequence(
             part(18, 0x08, 0xF0),
             part(12, 0x40, 0x80),
             part(6, 0x40, 0x80),
@@ -506,10 +620,10 @@ def _utf8(e):
     )
 
 
-def _escape(e):
+def _escape(builder):
     """An escape sequence; the lookahead is the byte after the backslash."""
     simple = []
-    for ch, out in [
+    for character, out in [
         ('"', '"'),
         ("\\", "\\"),
         ("/", "/"),
@@ -519,187 +633,235 @@ def _escape(e):
         ("r", "\r"),
         ("t", "\t"),
     ]:
-        simple.append((_is(e, ch), _push(e, e.n(ord(out)))))
-    unicode = e.seq(
-        _hex4(e, "hex_hi", "cp"),
-        _between(e, _reg(e, "cp"), 0xDC00, 0xDFFF, _fail(e, ERR_ESCAPE)),
+        simple.append((_is_byte(builder, character), _push(builder, builder.number(ord(out)))))
+    unicode = builder.sequence(
+        _hex4(builder, "hex_high", "code_point"),
+        _between(builder, _register(builder, "code_point"), 0xDC00, 0xDFFF, _fail(builder, ERR_ESCAPE)),
         _between(
-            e,
-            _reg(e, "cp"),
+            builder,
+            _register(builder, "code_point"),
             0xD800,
             0xDBFF,
-            e.seq(
-                _next(e),
-                e.if_only(_isnt(e, "\\"), _fail(e, ERR_ESCAPE)),
-                _next(e),
-                e.if_only(_isnt(e, "u"), _fail(e, ERR_ESCAPE)),
-                _hex4(e, "hex_lo", "lo"),
-                e.if_only(e.mb.operator_lt(_reg(e, "lo"), e.n(0xDC00)), _fail(e, ERR_ESCAPE)),
-                e.if_only(e.mb.operator_gt(_reg(e, "lo"), e.n(0xDFFF)), _fail(e, ERR_ESCAPE)),
-                _set(
-                    e,
-                    "cp",
-                    e.mb.operator_add(
-                        _int(e, 0x10000),
-                        e.mb.operator_add(
-                            e.mb.operator_mul(
-                                e.mb.operator_sub(_reg(e, "cp"), _int(e, 0xD800)),
-                                _int(e, 0x400),
+            builder.sequence(
+                _next(builder),
+                builder.if_only(_is_not_byte(builder, "\\"), _fail(builder, ERR_ESCAPE)),
+                _next(builder),
+                builder.if_only(_is_not_byte(builder, "u"), _fail(builder, ERR_ESCAPE)),
+                _hex4(builder, "hex_low", "low_surrogate"),
+                builder.if_only(
+                    builder.module_builder.operator_lt(_register(builder, "low_surrogate"), builder.number(0xDC00)),
+                    _fail(builder, ERR_ESCAPE),
+                ),
+                builder.if_only(
+                    builder.module_builder.operator_gt(_register(builder, "low_surrogate"), builder.number(0xDFFF)),
+                    _fail(builder, ERR_ESCAPE),
+                ),
+                _set_register(
+                    builder,
+                    "code_point",
+                    builder.module_builder.operator_add(
+                        _integer(builder, 0x10000),
+                        builder.module_builder.operator_add(
+                            builder.module_builder.operator_mul(
+                                builder.module_builder.operator_sub(
+                                    _register(builder, "code_point"), _integer(builder, 0xD800)
+                                ),
+                                _integer(builder, 0x400),
                             ),
-                            e.mb.operator_sub(_reg(e, "lo"), _int(e, 0xDC00)),
+                            builder.module_builder.operator_sub(
+                                _register(builder, "low_surrogate"), _integer(builder, 0xDC00)
+                            ),
                         ),
                     ),
                 ),
             ),
         ),
-        _utf8(e),
+        _utf8(builder),
     )
-    return e.mb.if_of(simple + [(_is(e, "u"), unicode)], _fail(e, ERR_ESCAPE))
+    return builder.module_builder.if_of(simple + [(_is_byte(builder, "u"), unicode)], _fail(builder, ERR_ESCAPE))
 
 
-def _string(e):
+def _string(builder):
     """A string whose opening quote is the lookahead; `is_key` says whether it is an object key."""
-    return e.seq(
-        _vec(e, "data", "clear", e.tup()),
+    return builder.sequence(
+        _vec_call(builder, "data", "clear", builder.tuple()),
         _loop(
-            e,
-            "str",
-            _next(e),
-            e.if_only(e.mb.operator_lt(_c(e), e.n(0)), _fail(e)),
-            e.if_only(_is(e, '"'), _break(e, "str")),
-            e.mb.if_of(
+            builder,
+            "string_content",
+            _next(builder),
+            builder.if_only(
+                builder.module_builder.operator_lt(_current_byte(builder), builder.number(0)), _fail(builder)
+            ),
+            builder.if_only(_is_byte(builder, '"'), _break(builder, "string_content")),
+            builder.module_builder.if_of(
                 [
-                    (_is(e, "\\"), e.seq(_next(e), _escape(e))),
-                    (e.mb.operator_lt(_c(e), e.n(0x20)), _fail(e)),
+                    (_is_byte(builder, "\\"), builder.sequence(_next(builder), _escape(builder))),
+                    (builder.module_builder.operator_lt(_current_byte(builder), builder.number(0x20)), _fail(builder)),
                 ],
-                _push(e, _c(e)),
+                _push(builder, _current_byte(builder)),
             ),
         ),
-        _next(e),
-        e.if_else(
-            e.eq(_reg(e, "is_key"), e.n(1)),
-            e.seq(
-                _skip_ws(e),
-                e.if_only(_isnt(e, ":"), _fail(e)),
-                _next(e),
-                _set(e, "state", e.n(WANT_VALUE)),
-                _yield(e, "key", _data_slice(e)),
+        _next(builder),
+        builder.if_else(
+            builder.equal(_register(builder, "is_key"), builder.number(1)),
+            builder.sequence(
+                _skip_whitespace(builder),
+                builder.if_only(_is_not_byte(builder, ":"), _fail(builder)),
+                _next(builder),
+                _set_register(builder, "state", builder.number(WANT_VALUE)),
+                _yield(builder, "key", _data_slice(builder)),
             ),
-            e.seq(_set(e, "state", e.n(AFTER_VALUE)), _yield(e, "string", _data_slice(e))),
+            builder.sequence(
+                _set_register(builder, "state", builder.number(AFTER_VALUE)),
+                _yield(builder, "string", _data_slice(builder)),
+            ),
         ),
     )
 
 
-def _open(e, kind, state, begin):
+def _open(builder, kind, state, begin):
     """Enters an object (kind 1) or array (kind 0) whose opening bracket is the lookahead."""
-    return e.seq(
-        _vec(e, "stack", "push", e.n(kind)),
-        _next(e),
-        _set(e, "state", e.n(state)),
-        _set(e, "fresh", e.n(1)),
-        _yield(e, begin),
+    return builder.sequence(
+        _vec_call(builder, "stack", "push", builder.number(kind)),
+        _next(builder),
+        _set_register(builder, "state", builder.number(state)),
+        _set_register(builder, "fresh", builder.number(1)),
+        _yield(builder, begin),
     )
 
 
-def _close(e, end):
+def _close(builder, end):
     """Leaves the innermost container, whose closing bracket is the lookahead."""
-    return e.seq(_stack_pop(e), _next(e), _set(e, "state", e.n(AFTER_VALUE)), _yield(e, end))
+    return builder.sequence(
+        _stack_pop(builder),
+        _next(builder),
+        _set_register(builder, "state", builder.number(AFTER_VALUE)),
+        _yield(builder, end),
+    )
 
 
-def _value(e):
+def _value(builder):
     """A value whose first byte is the lookahead (a key when the state wants one), or the end of a container just
     opened."""
-    return e.seq(
-        _set(e, "is_key", e.if_else(e.eq(_reg(e, "state"), e.n(WANT_KEY)), _int(e, 1), _int(e, 0))),
-        e.if_only(
-            e.eq(_reg(e, "fresh"), e.n(1)),
-            e.seq(
-                _set(e, "fresh", e.n(0)),
-                e.if_only(
-                    e.eq(_reg(e, "is_key"), e.n(1)),
-                    e.if_only(_is(e, "}"), _close(e, "object_end")),
+    return builder.sequence(
+        _set_register(
+            builder,
+            "is_key",
+            builder.if_else(
+                builder.equal(_register(builder, "state"), builder.number(WANT_KEY)),
+                _integer(builder, 1),
+                _integer(builder, 0),
+            ),
+        ),
+        builder.if_only(
+            builder.equal(_register(builder, "fresh"), builder.number(1)),
+            builder.sequence(
+                _set_register(builder, "fresh", builder.number(0)),
+                builder.if_only(
+                    builder.equal(_register(builder, "is_key"), builder.number(1)),
+                    builder.if_only(_is_byte(builder, "}"), _close(builder, "object_end")),
                 ),
-                e.if_only(
-                    e.eq(_reg(e, "is_key"), e.n(0)),
-                    e.if_only(_is(e, "]"), _close(e, "array_end")),
+                builder.if_only(
+                    builder.equal(_register(builder, "is_key"), builder.number(0)),
+                    builder.if_only(_is_byte(builder, "]"), _close(builder, "array_end")),
                 ),
             ),
         ),
-        e.if_only(e.eq(_reg(e, "is_key"), e.n(1)), e.if_only(_isnt(e, '"'), _fail(e))),
-        e.mb.if_of(
+        builder.if_only(
+            builder.equal(_register(builder, "is_key"), builder.number(1)),
+            builder.if_only(_is_not_byte(builder, '"'), _fail(builder)),
+        ),
+        builder.module_builder.if_of(
             [
-                (_is(e, '"'), _string(e)),
-                (_is(e, "{"), _open(e, 1, WANT_KEY, "object_begin")),
-                (_is(e, "["), _open(e, 0, WANT_VALUE, "array_begin")),
-                (_is(e, "t"), _expect_literal(e, "true", _yield(e, "bool", e.b(True)))),
+                (_is_byte(builder, '"'), _string(builder)),
+                (_is_byte(builder, "{"), _open(builder, 1, WANT_KEY, "object_begin")),
+                (_is_byte(builder, "["), _open(builder, 0, WANT_VALUE, "array_begin")),
                 (
-                    _is(e, "f"),
-                    _expect_literal(e, "false", _yield(e, "bool", e.b(False))),
+                    _is_byte(builder, "t"),
+                    _expect_literal(builder, "true", _yield(builder, "bool", builder.boolean(True))),
                 ),
-                (_is(e, "n"), _expect_literal(e, "null", _yield(e, "null"))),
-                (_is(e, "-"), _number(e)),
+                (
+                    _is_byte(builder, "f"),
+                    _expect_literal(builder, "false", _yield(builder, "bool", builder.boolean(False))),
+                ),
+                (_is_byte(builder, "n"), _expect_literal(builder, "null", _yield(builder, "null"))),
+                (_is_byte(builder, "-"), _number(builder)),
             ],
-            e.seq(_require_digit(e), _number(e)),
+            builder.sequence(_require_digit(builder), _number(builder)),
         ),
     )
 
 
-def _after_value(e):
+def _after_value(builder):
     """A comma (then the next value), the end of the enclosing container, or the end of the document."""
-    return e.seq(
-        e.if_only(
-            e.eq(_stack_len(e), e.n(0)),
-            e.seq(
-                e.if_only(e.mb.operator_ge(_c(e), e.n(0)), _fail(e, ERR_TRAILING)),
-                _set(e, "state", e.n(DONE)),
-                _yield(e, "end"),
+    return builder.sequence(
+        builder.if_only(
+            builder.equal(_stack_length(builder), builder.number(0)),
+            builder.sequence(
+                builder.if_only(
+                    builder.module_builder.operator_ge(_current_byte(builder), builder.number(0)),
+                    _fail(builder, ERR_TRAILING),
+                ),
+                _set_register(builder, "state", builder.number(DONE)),
+                _yield(builder, "end"),
             ),
         ),
-        e.mb.if_of(
+        builder.module_builder.if_of(
             [
                 (
-                    _is(e, ","),
-                    e.seq(
-                        _next(e),
-                        _set(
-                            e,
+                    _is_byte(builder, ","),
+                    builder.sequence(
+                        _next(builder),
+                        _set_register(
+                            builder,
                             "state",
-                            e.mb.operator_mul(_stack_top(e), _int(e, WANT_KEY)),
+                            builder.module_builder.operator_mul(_stack_top(builder), _integer(builder, WANT_KEY)),
                         ),
                     ),
                 ),
                 (
-                    _is(e, "}"),
-                    e.seq(
-                        e.if_only(e.mb.operator_ne(_stack_top(e), e.n(1)), _fail(e)),
-                        _close(e, "object_end"),
+                    _is_byte(builder, "}"),
+                    builder.sequence(
+                        builder.if_only(
+                            builder.module_builder.operator_ne(_stack_top(builder), builder.number(1)), _fail(builder)
+                        ),
+                        _close(builder, "object_end"),
                     ),
                 ),
                 (
-                    _is(e, "]"),
-                    e.seq(
-                        e.if_only(e.mb.operator_ne(_stack_top(e), e.n(0)), _fail(e)),
-                        _close(e, "array_end"),
+                    _is_byte(builder, "]"),
+                    builder.sequence(
+                        builder.if_only(
+                            builder.module_builder.operator_ne(_stack_top(builder), builder.number(0)), _fail(builder)
+                        ),
+                        _close(builder, "array_end"),
                     ),
                 ),
             ],
-            _fail(e),
+            _fail(builder),
         ),
     )
 
 
-def _next_body(e):
-    return e.mb.labeled(
+def _next_body(builder):
+    return builder.module_builder.labeled(
         "next",
-        e.seq(
-            e.if_only(e.eq(_reg(e, "state"), e.n(FAILED)), _yield(e, "error", _reg(e, "err"))),
-            e.if_only(e.eq(_reg(e, "state"), e.n(DONE)), _yield(e, "end")),
-            e.if_only(e.eq(_c(e), e.n(UNREAD)), _next(e)),
+        builder.sequence(
+            builder.if_only(
+                builder.equal(_register(builder, "state"), builder.number(FAILED)),
+                _yield(builder, "error", _register(builder, "error")),
+            ),
+            builder.if_only(builder.equal(_register(builder, "state"), builder.number(DONE)), _yield(builder, "end")),
+            builder.if_only(builder.equal(_current_byte(builder), builder.number(UNREAD)), _next(builder)),
             _loop(
-                e,
+                builder,
                 "main",
-                _skip_ws(e),
-                e.if_else(e.eq(_reg(e, "state"), e.n(AFTER_VALUE)), _after_value(e), _value(e)),
+                _skip_whitespace(builder),
+                builder.if_else(
+                    builder.equal(_register(builder, "state"), builder.number(AFTER_VALUE)),
+                    _after_value(builder),
+                    _value(builder),
+                ),
             ),
         ),
     )
@@ -708,103 +870,128 @@ def _next_body(e):
 # --- serializer ---
 
 
-def _wf(e, name):
+def _writer_field(builder, name):
     """A field of the writer's state."""
-    return e.fld(_op(e, "w"), name)
+    return builder.field(_operation(builder, "writer"), name)
 
 
-def _w(e, byte):
-    return _stmt(e, e.call(_op(e, "write"), e.tup(_wf(e, "ctx"), e.n(ord(byte)))))
-
-
-def _wv(e, value):
-    """Writes `value`, an int."""
-    return _stmt(e, e.call(_op(e, "write"), e.tup(_wf(e, "ctx"), value)))
-
-
-def _w_text(e, text):
-    return e.seq(*[_w(e, ch) for ch in text])
-
-
-def _sep(e):
-    """A comma when a value precedes the one being written."""
-    return e.if_only(e.eq(_wf(e, "pending"), e.n(1)), _w(e, ","))
-
-
-def _pending(e, value):
-    return e.mb.set(_wf(e, "pending"), e.n(value))
-
-
-def _write_literal(e, text):
-    return e.seq(_sep(e), _w_text(e, text), _pending(e, 1))
-
-
-def _write_bool(e):
-    return e.seq(
-        _sep(e),
-        e.if_else(_op(e, "value"), _w_text(e, "true"), _w_text(e, "false")),
-        _pending(e, 1),
+def _write_byte(builder, byte):
+    return _statement(
+        builder,
+        builder.call(
+            _operation(builder, "write"), builder.tuple(_writer_field(builder, "context"), builder.number(ord(byte)))
+        ),
     )
 
 
-def _int(e, value):
+def _write_value(builder, value):
+    """Writes `value`, an int."""
+    return _statement(
+        builder, builder.call(_operation(builder, "write"), builder.tuple(_writer_field(builder, "context"), value))
+    )
+
+
+def _write_text(builder, text):
+    return builder.sequence(*[_write_byte(builder, character) for character in text])
+
+
+def _separator(builder):
+    """A comma when a value precedes the one being written."""
+    return builder.if_only(
+        builder.equal(_writer_field(builder, "pending"), builder.number(1)), _write_byte(builder, ",")
+    )
+
+
+def _pending(builder, value):
+    return builder.module_builder.set(_writer_field(builder, "pending"), builder.number(value))
+
+
+def _write_literal(builder, text):
+    return builder.sequence(_separator(builder), _write_text(builder, text), _pending(builder, 1))
+
+
+def _write_boolean(builder):
+    return builder.sequence(
+        _separator(builder),
+        builder.if_else(_operation(builder, "value"), _write_text(builder, "true"), _write_text(builder, "false")),
+        _pending(builder, 1),
+    )
+
+
+def _integer(builder, value):
     """A number literal as the target's int."""
-    return e.mb.as_(e.n(value), _op(e, "int"))
+    return builder.module_builder.as_(builder.number(value), _operation(builder, "int"))
 
 
-def _size(e, value):
+def _size(builder, value):
     """A number literal as the target's size."""
-    return e.mb.as_(e.n(value), _op(e, "size"))
+    return builder.module_builder.as_(builder.number(value), _operation(builder, "size"))
 
 
-def _write_int(e):
+def _write_int(builder):
     """The decimal digits of `value`, most significant first, found by a power of ten below it: by integer division,
     so for a target whose int divides as integers (a js number does not: a js writer writes its numbers' own text)."""
-    return e.seq(
-        _sep(e),
-        e.let("v", _op(e, "value")),
-        e.if_only(
-            e.mb.operator_lt(e.v("v"), e.n(0)),
-            e.seq(_w(e, "-"), e.mb.set(e.v("v"), e.mb.operator_sub(_int(e, 0), e.v("v")))),
-        ),
-        e.let("p", _int(e, 1)),
-        _loop(
-            e,
-            "scale",
-            e.if_only(
-                e.mb.operator_gt(e.v("p"), e.mb.operator_div(e.v("v"), _int(e, 10))),
-                _break(e, "scale"),
-            ),
-            e.mb.set(e.v("p"), e.mb.operator_mul(e.v("p"), _int(e, 10))),
-        ),
-        _loop(
-            e,
-            "digits",
-            e.if_only(e.eq(e.v("p"), e.n(0)), _break(e, "digits")),
-            _wv(
-                e,
-                e.mb.operator_add(
-                    _int(e, ord("0")),
-                    e.mb.operator_mod(e.mb.operator_div(e.v("v"), e.v("p")), _int(e, 10)),
+    return builder.sequence(
+        _separator(builder),
+        builder.let("magnitude", _operation(builder, "value")),
+        builder.if_only(
+            builder.module_builder.operator_lt(builder.use("magnitude"), builder.number(0)),
+            builder.sequence(
+                _write_byte(builder, "-"),
+                builder.module_builder.set(
+                    builder.use("magnitude"),
+                    builder.module_builder.operator_sub(_integer(builder, 0), builder.use("magnitude")),
                 ),
             ),
-            e.mb.set(e.v("p"), e.mb.operator_div(e.v("p"), _int(e, 10))),
         ),
-        _pending(e, 1),
+        builder.let("power", _integer(builder, 1)),
+        _loop(
+            builder,
+            "scale",
+            builder.if_only(
+                builder.module_builder.operator_gt(
+                    builder.use("power"),
+                    builder.module_builder.operator_div(builder.use("magnitude"), _integer(builder, 10)),
+                ),
+                _break(builder, "scale"),
+            ),
+            builder.module_builder.set(
+                builder.use("power"), builder.module_builder.operator_mul(builder.use("power"), _integer(builder, 10))
+            ),
+        ),
+        _loop(
+            builder,
+            "digits",
+            builder.if_only(builder.equal(builder.use("power"), builder.number(0)), _break(builder, "digits")),
+            _write_value(
+                builder,
+                builder.module_builder.operator_add(
+                    _integer(builder, ord("0")),
+                    builder.module_builder.operator_mod(
+                        builder.module_builder.operator_div(builder.use("magnitude"), builder.use("power")),
+                        _integer(builder, 10),
+                    ),
+                ),
+            ),
+            builder.module_builder.set(
+                builder.use("power"), builder.module_builder.operator_div(builder.use("power"), _integer(builder, 10))
+            ),
+        ),
+        _pending(builder, 1),
     )
 
 
-def _hex_digit(e, value):
-    return e.if_else(
-        e.mb.operator_lt(value, e.n(10)),
-        e.mb.operator_add(value, _int(e, ord("0"))),
-        e.mb.operator_add(value, _int(e, ord("a") - 10)),
+def _hex_digit(builder, value):
+    return builder.if_else(
+        builder.module_builder.operator_lt(value, builder.number(10)),
+        builder.module_builder.operator_add(value, _integer(builder, ord("0"))),
+        builder.module_builder.operator_add(value, _integer(builder, ord("a") - 10)),
     )
 
 
-def _escaped_byte(e, b):
+def _escaped_byte(builder, byte):
     simple = []
-    for ch, out in [
+    for character, out in [
         ('"', '\\"'),
         ("\\", "\\\\"),
         ("\n", "\\n"),
@@ -813,64 +1000,83 @@ def _escaped_byte(e, b):
         ("\b", "\\b"),
         ("\f", "\\f"),
     ]:
-        simple.append((e.eq(b, e.n(ord(ch))), _w_text(e, out)))
-    control = e.seq(
-        _w_text(e, "\\u00"),
-        _wv(e, _hex_digit(e, e.mb.operator_shr(b, _int(e, 4)))),
-        _wv(e, _hex_digit(e, e.mb.operator_and(b, _int(e, 15)))),
+        simple.append((builder.equal(byte, builder.number(ord(character))), _write_text(builder, out)))
+    control = builder.sequence(
+        _write_text(builder, "\\u00"),
+        _write_value(builder, _hex_digit(builder, builder.module_builder.operator_shr(byte, _integer(builder, 4)))),
+        _write_value(builder, _hex_digit(builder, builder.module_builder.operator_and(byte, _integer(builder, 15)))),
     )
-    return e.mb.if_of(simple + [(e.mb.operator_lt(b, e.n(0x20)), control)], _wv(e, b))
+    return builder.module_builder.if_of(
+        simple + [(builder.module_builder.operator_lt(byte, builder.number(0x20)), control)],
+        _write_value(builder, byte),
+    )
 
 
-def _each_byte(e, label, then):
-    """`then` for each byte `b` of the slice `s`."""
-    return e.seq(
-        e.let("n", e.call(e.fld(_op(e, "s"), "len"), e.tup())),
-        e.let("i", _size(e, 0)),
+def _each_byte(builder, label, then):
+    """`then` for each byte `byte` of the slice `bytes`."""
+    return builder.sequence(
+        builder.let("length", builder.call(builder.field(_operation(builder, "bytes"), "length"), builder.tuple())),
+        builder.let("i", _size(builder, 0)),
         _loop(
-            e,
+            builder,
             label,
-            e.if_only(e.mb.operator_ge(e.v("i"), e.v("n")), _break(e, label)),
-            e.let("b", e.call(e.fld(_op(e, "s"), "at"), e.v("i"))),
+            builder.if_only(
+                builder.module_builder.operator_ge(builder.use("i"), builder.use("length")), _break(builder, label)
+            ),
+            builder.let("byte", builder.call(builder.field(_operation(builder, "bytes"), "at"), builder.use("i"))),
             then,
-            e.mb.set(e.v("i"), e.mb.operator_add(e.v("i"), _size(e, 1))),
+            builder.module_builder.set(
+                builder.use("i"), builder.module_builder.operator_add(builder.use("i"), _size(builder, 1))
+            ),
         ),
     )
 
 
-def _write_number(e):
-    return e.seq(_sep(e), _each_byte(e, "raw", _wv(e, e.v("b"))), _pending(e, 1))
-
-
-def _write_string(e, is_key):
-    return e.seq(
-        _sep(e),
-        _w(e, '"'),
-        _each_byte(e, "esc", _escaped_byte(e, e.v("b"))),
-        _w(e, '"'),
-        e.seq(_w(e, ":"), _pending(e, 0)) if is_key else _pending(e, 1),
+def _write_number(builder):
+    return builder.sequence(
+        _separator(builder),
+        _each_byte(builder, "raw", _write_value(builder, builder.use("byte"))),
+        _pending(builder, 1),
     )
 
 
-def _next_event_fields(e):
-    """`next`'s event constructors: `ev_<event>` for each field of the `event` op."""
+def _write_string(builder, is_key):
+    return builder.sequence(
+        _separator(builder),
+        _write_byte(builder, '"'),
+        _each_byte(builder, "escaped", _escaped_byte(builder, builder.use("byte"))),
+        _write_byte(builder, '"'),
+        builder.sequence(_write_byte(builder, ":"), _pending(builder, 0)) if is_key else _pending(builder, 1),
+    )
+
+
+def _next_event_fields(builder):
+    """`next`'s event constructors: `event_<event>` for each field of the `event` op."""
     out = []
-    take_fields(e, out, e.v("op_event"), EVENTS, "ev_")
+    take_fields(builder, out, builder.use("operation_event"), EVENTS, "event_")
     return out
 
 
-def module(e):
+def module(builder):
     entries = [
-        ("next", NEXT_OPS, lambda: _next_body(e)),
-        ("write_null", WRITE_OPS, lambda: _write_literal(e, "null")),
-        ("write_bool", WRITE_OPS + ["value"], lambda: _write_bool(e)),
-        ("write_int", WRITE_OPS + ["int", "value"], lambda: _write_int(e)),
-        ("write_number", WRITE_OPS + ["int", "size", "s"], lambda: _write_number(e)),
-        ("write_string", WRITE_OPS + ["int", "size", "s"], lambda: _write_string(e, False)),
-        ("write_key", WRITE_OPS + ["int", "size", "s"], lambda: _write_string(e, True)),
-        ("write_object_begin", WRITE_OPS, lambda: e.seq(_sep(e), _w(e, "{"), _pending(e, 0))),
-        ("write_object_end", WRITE_OPS, lambda: e.seq(_w(e, "}"), _pending(e, 1))),
-        ("write_array_begin", WRITE_OPS, lambda: e.seq(_sep(e), _w(e, "["), _pending(e, 0))),
-        ("write_array_end", WRITE_OPS, lambda: e.seq(_w(e, "]"), _pending(e, 1))),
+        ("next", NEXT_OPS, lambda: _next_body(builder)),
+        ("write_null", WRITE_OPS, lambda: _write_literal(builder, "null")),
+        ("write_bool", WRITE_OPS + ["value"], lambda: _write_boolean(builder)),
+        ("write_int", WRITE_OPS + ["int", "value"], lambda: _write_int(builder)),
+        ("write_number", WRITE_OPS + ["int", "size", "bytes"], lambda: _write_number(builder)),
+        ("write_string", WRITE_OPS + ["int", "size", "bytes"], lambda: _write_string(builder, False)),
+        ("write_key", WRITE_OPS + ["int", "size", "bytes"], lambda: _write_string(builder, True)),
+        (
+            "write_object_begin",
+            WRITE_OPS,
+            lambda: builder.sequence(_separator(builder), _write_byte(builder, "{"), _pending(builder, 0)),
+        ),
+        ("write_object_end", WRITE_OPS, lambda: builder.sequence(_write_byte(builder, "}"), _pending(builder, 1))),
+        (
+            "write_array_begin",
+            WRITE_OPS,
+            lambda: builder.sequence(_separator(builder), _write_byte(builder, "["), _pending(builder, 0)),
+        ),
+        ("write_array_end", WRITE_OPS, lambda: builder.sequence(_write_byte(builder, "]"), _pending(builder, 1))),
     ]
-    return ops_module(e, "json", entries, extra={"next": lambda: _next_event_fields(e)})
+    return ops_module(builder, "json", entries, extra={"next": lambda: _next_event_fields(builder)})

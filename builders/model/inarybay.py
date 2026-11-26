@@ -22,7 +22,7 @@ is generated for it, named by `prefix`, unique); `procedure({schema, id})` a pro
 reader and writer, invoked from any scope (itself too: recursion) by `call`; values enter it only through
 parameters, `param({scope, name, type})` -> port (a themodel ref; it produces the value inside the procedure).
 
-Serial nodes, created in stream order (`s` a scope; ids are unique in a scope and the scopes sharing values with
+Serial nodes, created in stream order (`scope` a scope; ids are unique in a scope and the scopes sharing values with
 it, and hold no double underscore):
 - `fixed_range({scope, id, bytes})` -> range: the next `bytes` bytes. `range_port(range)` -> a port over all of it,
   `range_sub({range, bytes, bits})` -> a port over the next `bytes` bytes and `bits` bits of the range (whole
@@ -43,7 +43,7 @@ it, and hold no double underscore):
   connected to `tag` (an int, a bool, text or bytes); `variant({enum_, id, variant, tag})` -> scope (the variant's
   payload is the scope's root), `variant_unit({enum_, variant, tag})` (a variant carrying nothing),
   `default({enum_, id, variant})` -> {scope, tag}: the variant for any other tag, `tag` a port of the tag's value
-  inside it (connect it so the tag is written back); tags are `tag_int(long)`, `tag_bool(bool)`, `tag_str(text)`,
+  inside it (connect it so the tag is written back); tags are `tag_int(long)`, `tag_bool(bool)`, `tag_string(text)`,
   `tag_bytes(bytes)`; every variant of the union must be covered;
 - `option({scope, id})` -> {present, output, element}: the element read when the bool on `present` is true,
   yielding an option (present derived from the value when writing);
@@ -91,13 +91,14 @@ order their code runs in a pass (each after its dependencies, serial nodes in st
 possible); `assign_mode((port, write))` what a producing port does (1 stores, 0 nothing: a higher priority producer
 wins, 2 checks against the stored value); `owner(net)` the scope holding a net's value; `nested(node)` a node's
 nested scopes; `is_stream_root(scope)`, `stream_root(scope)`, `needs_seek(scope)`, `seeks_from_end(scope)` the
-streams; `inputs_of(node)`/`contexts_of(node)` a custom node's inputs; `resolved_type(port)`, `ptype_ref(ptype)`,
-`ptype_text(ptype)` types; `schema_text(schema)` a description, one line per scope and an indented one per node.
+streams; `inputs_of(node)`/`contexts_of(node)` a custom node's inputs; `resolved_type(port)`,
+`port_type_ref(port_type)`, `port_type_text(port_type)` types; `schema_text(schema)` a description, one line per
+scope and an indented one per node.
 """
 
-from ..eco_mb import p
+from ..source_builder import entry
 from . import inarybay_graph, inarybay_nodes, inarybay_plan, themodel
-from .iby import Lib
+from .inarybay_shorthands import Library
 
 FILE = "inarybay.atz"
 
@@ -118,8 +119,8 @@ ANALYSIS = [
     "resolved_type",
     "port_type",
     "root_port",
-    "ptype_ref",
-    "ptype_text",
+    "port_type_ref",
+    "port_type_text",
     "net_of",
     "port_named",
     "port_full_name",
@@ -133,27 +134,40 @@ ANALYSIS = [
     "schema_text",
 ]
 
-TYPES = ["schema", "scope", "node", "port", "net", "range", "variant", "default", "sub", "objfield", "param", "parent"]
+TYPES = [
+    "schema",
+    "scope",
+    "node",
+    "port",
+    "net",
+    "range",
+    "variant",
+    "default",
+    "sub_range",
+    "object_field",
+    "param",
+    "parent",
+]
 
 
-def module(e):
-    L = Lib(e, "inarybay", "inarybay")
+def module(builder):
+    library = Library(builder, "inarybay", "inarybay")
     top = []
-    top.append(e.let("tm", e.import_local("tm", themodel.FILE)))
-    top.append(e.let("d", e.define()))
-    top.append(e.option_type_let())
-    inarybay_graph.records(e, L, top)
-    inarybay_plan.plan_record(e, L, top)
+    top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
+    top.append(builder.let("definer", builder.define()))
+    top.append(builder.option_type_let())
+    inarybay_graph.records(builder, library, top)
+    inarybay_plan.plan_record(builder, library, top)
     # every function is declared before any body (bodies capture the functions they lower when defined)
     names = inarybay_graph.FUNCTIONS + inarybay_nodes.FUNCTIONS + inarybay_plan.FUNCTIONS
-    assert len(names) == len(set(names)), [n for n in names if names.count(n) > 1]
+    assert len(names) == len(set(names)), [duplicate for duplicate in names if names.count(duplicate) > 1]
     for name in names:
-        L.declare(top, name)
-    inarybay_graph.functions(e, L, top)
-    inarybay_nodes.functions(e, L, top)
-    inarybay_plan.functions(e, L, top)
-    top.append(e.finish(e.v("d")))
-    exports = [p(name, e.v(name)) for name in inarybay_nodes.EXPORTED + ANALYSIS]
-    exports.append(p("types", e.rec(*[p(name, L.T(name)) for name in TYPES])))
-    top.append(e.ret(e.rec(*exports)))
+        library.declare(top, name)
+    inarybay_graph.functions(builder, library, top)
+    inarybay_nodes.functions(builder, library, top)
+    inarybay_plan.functions(builder, library, top)
+    top.append(builder.finish(builder.use("definer")))
+    exports = [entry(name, builder.use(name)) for name in inarybay_nodes.EXPORTED + ANALYSIS]
+    exports.append(entry("types", builder.record(*[entry(name, library.record_type(name)) for name in TYPES])))
+    top.append(builder.return_(builder.record(*exports)))
     return top

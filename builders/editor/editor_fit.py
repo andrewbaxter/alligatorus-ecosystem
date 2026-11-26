@@ -1,389 +1,470 @@
-"""editor-fit.atz: fitting a recorded track into a spline (llvm target; dependencies over vector-spline.atz), for
-editor-smooth.atz.
+"""editor_fit.atz: fitting a recorded track into a spline (llvm target; dependencies over vector_spline.atz), for
+editor_smooth.atz.
 
-A recorded track is a vec (`track_t`; `track_new()`) of `tsample` records (`tsample_make`): the time `t` (ms), `x`,
-`y` (mm) and the channel values `c` (an `f64s`; `track_channel_at`). `fit_speeds(track, out)` gives the track's speeds
-(mm/s) per sample, for its speed channel. `fit_spline(track, nch, amount, out)` smooths the track by a Gaussian over
-the distance along it (`amount`, mm, its sigma), keeps the samples a Ramer-Douglas-Peucker pass over the smoothed
-points selects (a quarter of the amount, at least 0.05 mm) as Catmull-Rom nodes of `out` (cleared first, its channel
-count `nch`, a `usize`; each node's `t` and channels the smoothed values) and sets the nodes' handles from the
-Catmull-Rom segments."""
+A recorded track is a vec (`track_type`; `track_new()`) of `track_sample` records (`track_sample_make`): the time `t`
+(ms), `x`, `y` (mm) and the channel values `channels` (an `f64s`; `track_channel_at`). `fit_speeds(track, out)` gives
+the track's speeds (mm/s) per sample, for its speed channel. `fit_spline(track, channel_count, amount, out)` smooths the
+track by a Gaussian over the distance along it (`amount`, mm, its sigma), keeps the samples a Ramer-Douglas-Peucker pass
+over the smoothed points selects (a quarter of the amount, at least 0.05 mm) as Catmull-Rom nodes of `out` (cleared
+first, its channel count `channel_count`, a `usize`; each node's `t` and channels the smoothed values) and sets the
+nodes' handles from the Catmull-Rom segments."""
 
-from .component import imports, record, use
+from .component import imports, record, import_names
 from . import component, editor_types, vector_spline
-from .vector_spline import channel_at, interp_at, node_at, sample_channel_at
+from .vector_spline import channel_at, interpolation_at, node_at, sample_channel_at
 from ..numeric import math_llvm
 from ..llvm.kit import Kit, library
 
-FILE = "editor-fit.atz"
+FILE = "editor_fit.atz"
 
-TYPE_EXPORTS = ["track_" + f for f in ["t", "ref", "mut"]] + ["tsample_make"]
+TYPE_EXPORTS = ["track_" + part for part in ["type", "ref", "mut"]] + ["track_sample_make"]
 EXPORTS = ["track_new", "fit_speeds", "fit_spline"]
 
 track_channel_at = sample_channel_at
 
 
-def module(e):
-    k = Kit(e)
-    x = []
-    k.bind(x)
+def module(builder):
+    kit = Kit(builder)
+    statements = []
+    kit.bind(statements)
     imports(
-        e,
-        x,
+        builder,
+        statements,
         ("record", component.RECORD_FILE),
-        ("vec", "vec-llvm.atz"),
+        ("vec", "vec_llvm.atz"),
         ("types", editor_types.FILE),
         ("math", math_llvm.FILE),
-        ("libc", "libc-core.atz"),
+        ("libc", "libc_core.atz"),
         ("spline", vector_spline.FILE),
     )
-    use(e, x, "types", editor_types.EXPORTS)
-    use(
-        e,
-        x,
+    import_names(builder, statements, "types", editor_types.EXPORTS)
+    import_names(
+        builder,
+        statements,
         "spline",
-        ["spline_mut", "node_mut", "geom", "interp"] + ["segs_" + f for f in ["t", "mut"]],
+        ["spline_mut", "node_mut", "geometry", "interpolation"] + ["segments_" + part for part in ["type", "mut"]],
     )
-    record(e, x, "tsample", [(c, "t_f64") for c in ["t", "x", "y"]] + [("c", "f64s_t")])
-    # the track vec (its constructor is the `track_new` dependency, so the vec's own is `_vnew`)
-    x.append(e.let("track_r", e.call(e.fld(e.v("vec"), "type"), e.v("tsample_t"))))
-    for f_ in ["t", "ref", "mut"]:
-        x.append(e.let("track_" + f_, e.fld(e.v("track_r"), "type" if f_ == "t" else f_)))
-    x.append(e.let("track_vnew", e.fld(e.v("track_r"), "new")))
-    v = e.v
-    f = k.f64
+    record(
+        builder,
+        statements,
+        "track_sample",
+        [(column, "type_f64") for column in ["t", "x", "y"]] + [("channels", "f64s_type")],
+    )
+    # the track vec (its constructor is the `track_new` dependency, so the vec's own is `_vec_new`)
+    statements.append(
+        builder.let(
+            "track_definition",
+            builder.call(builder.field(builder.use("vec"), "type"), builder.use("track_sample_type")),
+        )
+    )
+    for part in ["type", "ref", "mut"]:
+        statements.append(
+            builder.let(
+                "track_" + part, builder.field(builder.use("track_definition"), "type" if part == "type" else part)
+            )
+        )
+    statements.append(builder.let("track_vec_new", builder.field(builder.use("track_definition"), "new")))
+    use = builder.use
+    f64 = kit.f64
 
-    def M(fn, *args):
-        return k.lib("math", fn, *args)
+    def math_call(function, *arguments):
+        return kit.library_call("math", function, *arguments)
 
-    def SP(fn, *args):
-        return k.lib("spline", fn, *args)
+    def spline_call(function, *arguments):
+        return kit.library_call("spline", function, *arguments)
 
-    def setv(name, val):
-        return e.mb.set(v(name), val)
+    def assign(name, value):
+        return builder.module_builder.set(use(name), value)
 
-    def col(rec, name):
-        return e.fld(rec, name)
+    def field_of(record_value, name):
+        return builder.field(record_value, name)
 
-    def at(vec_, name, i):
-        """The place of the field `name` of element `i` of the vec `vec_` (segments, track samples)."""
-        return e.fld(k.m(vec_, "at", i), name)
+    def element_field(elements, name, i):
+        """The place of the field `name` of element `i` of the vec `elements` (segments, track samples)."""
+        return builder.field(kit.call_method(elements, "at", i), name)
 
-    def nat(sp, name, i):
-        """The place of the field `name` of node `i` of the spline `sp`."""
-        return e.fld(node_at(k, e, sp, i), name)
+    def node_field(spline, name, i):
+        """The place of the field `name` of node `i` of the spline `spline`."""
+        return builder.field(node_at(kit, builder, spline, i), name)
 
-    def nx(sp, i):
-        return nat(sp, "x", i)
+    def node_x(spline, i):
+        return node_field(spline, "x", i)
 
-    def ny(sp, i):
-        return nat(sp, "y", i)
+    def node_y(spline, i):
+        return node_field(spline, "y", i)
 
-    def chan(sp, i, c):
-        return channel_at(k, e, sp, i, c)
+    def channel_place(spline, i, channel):
+        return channel_at(kit, builder, spline, i, channel)
 
-    def chani(sp, i, c):
-        return interp_at(k, e, sp, i, c)
+    def interpolation_place(spline, i, channel):
+        return interpolation_at(kit, builder, spline, i, channel)
 
-    def gc(name):
+    def geometry_constant(name):
         """The geometry constant `name`."""
-        return e.call(e.lower(e.call_m(e.fld(e.v("geom"), "make"), "get", e.s(name))), e.tup())
+        return builder.call(
+            builder.lower(
+                builder.call_method(builder.field(builder.use("geometry"), "make"), "get", builder.string(name))
+            ),
+            builder.tuple(),
+        )
 
-    def ic(name):
+    def interpolation_constant(name):
         """The interpolation constant `name`."""
-        return e.call(e.lower(e.call_m(e.fld(e.v("interp"), "make"), "get", e.s(name))), e.tup())
+        return builder.call(
+            builder.lower(
+                builder.call_method(builder.field(builder.use("interpolation"), "make"), "get", builder.string(name))
+            ),
+            builder.tuple(),
+        )
 
-    def zeros(name, n):
-        """Statements binding `name` to a new owned `f64s` of `n` zeros (the fit's scratch)."""
-        return [e.let(name, k.call("f64s_new", e.tup())), k.m(v(name), "zeroed", n)]
+    def zeros(name, count):
+        """Statements binding `name` to a new owned `f64s` of `count` zeros (the fit's scratch)."""
+        return [builder.let(name, kit.call("f64s_new", builder.tuple())), kit.call_method(use(name), "zeroed", count)]
 
     def scratch(name, j):
         """The fit's scratch column `name` at `j`."""
-        return k.m(v(name), "at", j)
+        return kit.call_method(use(name), "at", j)
 
-    k.dep(x, "track_new", [], [], "track_t", e.ret(k.call("track_vnew", e.tup())))
+    kit.dependency(
+        statements, "track_new", [], [], "track_type", builder.return_(kit.call("track_vec_new", builder.tuple()))
+    )
 
-    def tc(j, c):
-        return sample_channel_at(k, e, v("track"), j, c)
+    def track_channel(j, channel):
+        return sample_channel_at(kit, builder, use("track"), j, channel)
 
-    def izeros(name, n):
-        """Statements binding `name` to a new owned `ints` of `n` zeros."""
-        return [e.let(name, k.call("ints_new", e.tup())), k.m(v(name), "zeroed", n)]
+    def integer_zeros(name, count):
+        """Statements binding `name` to a new owned `integers` of `count` zeros."""
+        return [
+            builder.let(name, kit.call("integers_new", builder.tuple())),
+            kit.call_method(use(name), "zeroed", count),
+        ]
 
     # The speed (mm/s) at each sample of the track into `out`: the distance from the sample before over the time (at
     # least a millisecond); the first sample's is its successor's.
-    k.dep(
-        x,
+    kit.dependency(
+        statements,
         "fit_speeds",
         ["track", "out"],
         ["track_ref", "f64s_mut"],
-        "t_void",
-        e.seq(
-            k.m(v("out"), "clear", e.tup()),
-            e.let("n", k.num(e.fld(v("track"), "len"), "t_usize")),
-            k.for_(
+        "type_void",
+        builder.sequence(
+            kit.call_method(use("out"), "clear", builder.tuple()),
+            builder.let("sample_count", kit.number(builder.field(use("track"), "len"), "type_usize")),
+            kit.for_(
                 "j",
-                k.num(0, "t_usize"),
-                v("n"),
+                kit.number(0, "type_usize"),
+                use("sample_count"),
                 "speeds",
-                k.if_else(
-                    k.eq(v("j"), e.n(0)),
-                    k.m(v("out"), "push", f(0)),
-                    e.seq(
-                        e.let("jp", k.sub(v("j"), e.n(1))),
-                        e.let(
-                            "dd",
-                            M(
-                                "m_hypot",
-                                k.sub(
-                                    at(v("track"), "x", v("j")),
-                                    at(v("track"), "x", v("jp")),
+                kit.if_else(
+                    kit.equal(use("j"), builder.number(0)),
+                    kit.call_method(use("out"), "push", f64(0)),
+                    builder.sequence(
+                        builder.let("previous_index", kit.subtract(use("j"), builder.number(1))),
+                        builder.let(
+                            "step_distance",
+                            math_call(
+                                "math_hypot",
+                                kit.subtract(
+                                    element_field(use("track"), "x", use("j")),
+                                    element_field(use("track"), "x", use("previous_index")),
                                 ),
-                                k.sub(
-                                    at(v("track"), "y", v("j")),
-                                    at(v("track"), "y", v("jp")),
+                                kit.subtract(
+                                    element_field(use("track"), "y", use("j")),
+                                    element_field(use("track"), "y", use("previous_index")),
                                 ),
                             ),
                         ),
-                        e.let(
-                            "dt",
-                            k.fmax(
-                                k.sub(
-                                    at(v("track"), "t", v("j")),
-                                    at(v("track"), "t", v("jp")),
+                        builder.let(
+                            "step_duration",
+                            kit.fmax(
+                                kit.subtract(
+                                    element_field(use("track"), "t", use("j")),
+                                    element_field(use("track"), "t", use("previous_index")),
                                 ),
-                                e.n(1e-3),
+                                builder.number(1e-3),
                             ),
                         ),
-                        k.m(v("out"), "push", k.div(k.mul(v("dd"), e.n(1000)), v("dt"))),
+                        kit.call_method(
+                            use("out"),
+                            "push",
+                            kit.divide(kit.multiply(use("step_distance"), builder.number(1000)), use("step_duration")),
+                        ),
                     ),
                 ),
             ),
-            k.if_(
-                k.gt(v("n"), e.n(1)),
-                k.set(k.m(v("out"), "at", e.n(0)), k.m(v("out"), "at", e.n(1))),
+            kit.if_(
+                kit.greater(use("sample_count"), builder.number(1)),
+                kit.set(
+                    kit.call_method(use("out"), "at", builder.number(0)),
+                    kit.call_method(use("out"), "at", builder.number(1)),
+                ),
             ),
         ),
     )
-    k.dep(
-        x,
+    kit.dependency(
+        statements,
         "fit_spline",
-        ["track", "nch", "amount", "out"],
-        ["track_ref", "t_usize", "t_f64", "spline_mut"],
-        "t_void",
-        e.seq(
-            SP("sp_clear", v("out")),
-            k.set(col(v("out"), "nch"), v("nch")),
-            e.let("n", k.num(e.fld(v("track"), "len"), "t_usize")),
-            k.if_(k.eq(v("n"), e.n(0)), k.ret()),
+        ["track", "channel_count", "amount", "out"],
+        ["track_ref", "type_usize", "type_f64", "spline_mut"],
+        "type_void",
+        builder.sequence(
+            spline_call("spline_clear", use("out")),
+            kit.set(field_of(use("out"), "channel_count"), use("channel_count")),
+            builder.let("sample_count", kit.number(builder.field(use("track"), "len"), "type_usize")),
+            kit.if_(kit.equal(use("sample_count"), builder.number(0)), kit.return_()),
             # per sample: distance along the track, then the smoothed x, y, t and channels
-            *zeros("dist", v("n")),
-            *zeros("sx", v("n")),
-            *zeros("sy", v("n")),
-            *zeros("st", v("n")),
-            *zeros("sc", k.mul(v("n"), v("nch"))),
-            e.let("acc", f(0)),
-            k.for_(
+            *zeros("distance", use("sample_count")),
+            *zeros("smoothed_x", use("sample_count")),
+            *zeros("smoothed_y", use("sample_count")),
+            *zeros("smoothed_time", use("sample_count")),
+            *zeros("smoothed_channels", kit.multiply(use("sample_count"), use("channel_count"))),
+            builder.let("accumulated", f64(0)),
+            kit.for_(
                 "j",
-                k.num(0, "t_usize"),
-                v("n"),
-                "dists",
-                k.if_(
-                    k.gt(v("j"), e.n(0)),
-                    e.let("jp", k.sub(v("j"), e.n(1))),
-                    e.let(
-                        "dd",
-                        M(
-                            "m_hypot",
-                            k.sub(
-                                at(v("track"), "x", v("j")),
-                                at(v("track"), "x", v("jp")),
+                kit.number(0, "type_usize"),
+                use("sample_count"),
+                "distances",
+                kit.if_(
+                    kit.greater(use("j"), builder.number(0)),
+                    builder.let("previous_index", kit.subtract(use("j"), builder.number(1))),
+                    builder.let(
+                        "step_distance",
+                        math_call(
+                            "math_hypot",
+                            kit.subtract(
+                                element_field(use("track"), "x", use("j")),
+                                element_field(use("track"), "x", use("previous_index")),
                             ),
-                            k.sub(
-                                at(v("track"), "y", v("j")),
-                                at(v("track"), "y", v("jp")),
+                            kit.subtract(
+                                element_field(use("track"), "y", use("j")),
+                                element_field(use("track"), "y", use("previous_index")),
                             ),
                         ),
                     ),
-                    setv("acc", k.add(v("acc"), v("dd"))),
+                    assign("accumulated", kit.add(use("accumulated"), use("step_distance"))),
                 ),
-                k.set(scratch("dist", v("j")), v("acc")),
+                kit.set(scratch("distance", use("j")), use("accumulated")),
             ),
-            e.let("sigma", k.fmax(v("amount"), e.n(1e-6))),
-            e.let("reach", k.mul(v("sigma"), e.n(3))),
-            e.let("lo", k.num(0, "t_usize")),
-            k.for_(
+            builder.let("sigma", kit.fmax(use("amount"), builder.number(1e-6))),
+            builder.let("reach", kit.multiply(use("sigma"), builder.number(3))),
+            builder.let("window_start", kit.number(0, "type_usize")),
+            kit.for_(
                 "j",
-                k.num(0, "t_usize"),
-                v("n"),
+                kit.number(0, "type_usize"),
+                use("sample_count"),
                 "smooth",
-                e.let("dj", scratch("dist", v("j"))),
-                k.loop(
+                builder.let("center_distance", scratch("distance", use("j"))),
+                kit.loop(
                     "advance",
-                    k.if_(
-                        k.ge(k.sub(v("dj"), scratch("dist", v("lo"))), v("reach")),
-                        setv("lo", k.add(v("lo"), e.n(1))),
-                        k.cont("advance"),
+                    kit.if_(
+                        kit.greater_equal(
+                            kit.subtract(use("center_distance"), scratch("distance", use("window_start"))), use("reach")
+                        ),
+                        assign("window_start", kit.add(use("window_start"), builder.number(1))),
+                        kit.continue_("advance"),
                     ),
-                    k.brk("advance"),
+                    kit.break_("advance"),
                 ),
-                e.let("wsum", f(0)),
-                e.let("ax", f(0)),
-                e.let("ay", f(0)),
-                e.let("atime", f(0)),
-                k.for_(
-                    "m",
-                    v("lo"),
-                    v("n"),
+                builder.let("weight_sum", f64(0)),
+                builder.let("weighted_x", f64(0)),
+                builder.let("weighted_y", f64(0)),
+                builder.let("weighted_time", f64(0)),
+                kit.for_(
+                    "neighbor",
+                    use("window_start"),
+                    use("sample_count"),
                     "window",
-                    e.let("dm", scratch("dist", v("m"))),
-                    k.if_(k.gt(k.sub(v("dm"), v("dj")), v("reach")), k.brk("window")),
-                    e.let("q", k.div(k.sub(v("dm"), v("dj")), v("sigma"))),
-                    e.let("w", M("m_exp", k.mul(k.mul(v("q"), v("q")), e.n(-0.5)))),
-                    setv("wsum", k.add(v("wsum"), v("w"))),
-                    setv("ax", k.add(v("ax"), k.mul(v("w"), at(v("track"), "x", v("m"))))),
-                    setv("ay", k.add(v("ay"), k.mul(v("w"), at(v("track"), "y", v("m"))))),
-                    setv(
-                        "atime",
-                        k.add(v("atime"), k.mul(v("w"), at(v("track"), "t", v("m")))),
+                    builder.let("neighbor_distance", scratch("distance", use("neighbor"))),
+                    kit.if_(
+                        kit.greater(kit.subtract(use("neighbor_distance"), use("center_distance")), use("reach")),
+                        kit.break_("window"),
                     ),
-                    k.for_(
-                        "c",
-                        k.num(0, "t_usize"),
-                        v("nch"),
-                        "chs",
-                        e.let("slot", k.add(k.mul(v("j"), v("nch")), v("c"))),
-                        k.set(
-                            scratch("sc", v("slot")),
-                            k.add(
-                                scratch("sc", v("slot")),
-                                k.mul(v("w"), tc(v("m"), v("c"))),
+                    builder.let(
+                        "normalized",
+                        kit.divide(kit.subtract(use("neighbor_distance"), use("center_distance")), use("sigma")),
+                    ),
+                    builder.let(
+                        "weight",
+                        math_call(
+                            "math_exp",
+                            kit.multiply(kit.multiply(use("normalized"), use("normalized")), builder.number(-0.5)),
+                        ),
+                    ),
+                    assign("weight_sum", kit.add(use("weight_sum"), use("weight"))),
+                    assign(
+                        "weighted_x",
+                        kit.add(
+                            use("weighted_x"),
+                            kit.multiply(use("weight"), element_field(use("track"), "x", use("neighbor"))),
+                        ),
+                    ),
+                    assign(
+                        "weighted_y",
+                        kit.add(
+                            use("weighted_y"),
+                            kit.multiply(use("weight"), element_field(use("track"), "y", use("neighbor"))),
+                        ),
+                    ),
+                    assign(
+                        "weighted_time",
+                        kit.add(
+                            use("weighted_time"),
+                            kit.multiply(use("weight"), element_field(use("track"), "t", use("neighbor"))),
+                        ),
+                    ),
+                    kit.for_(
+                        "channel",
+                        kit.number(0, "type_usize"),
+                        use("channel_count"),
+                        "channels",
+                        builder.let("slot", kit.add(kit.multiply(use("j"), use("channel_count")), use("channel"))),
+                        kit.set(
+                            scratch("smoothed_channels", use("slot")),
+                            kit.add(
+                                scratch("smoothed_channels", use("slot")),
+                                kit.multiply(use("weight"), track_channel(use("neighbor"), use("channel"))),
                             ),
                         ),
                     ),
                 ),
-                k.set(scratch("sx", v("j")), k.div(v("ax"), v("wsum"))),
-                k.set(scratch("sy", v("j")), k.div(v("ay"), v("wsum"))),
-                k.set(scratch("st", v("j")), k.div(v("atime"), v("wsum"))),
-                k.for_(
-                    "c",
-                    k.num(0, "t_usize"),
-                    v("nch"),
-                    "norm",
-                    e.let("slot", k.add(k.mul(v("j"), v("nch")), v("c"))),
-                    k.set(
-                        scratch("sc", v("slot")),
-                        k.div(scratch("sc", v("slot")), v("wsum")),
+                kit.set(scratch("smoothed_x", use("j")), kit.divide(use("weighted_x"), use("weight_sum"))),
+                kit.set(scratch("smoothed_y", use("j")), kit.divide(use("weighted_y"), use("weight_sum"))),
+                kit.set(scratch("smoothed_time", use("j")), kit.divide(use("weighted_time"), use("weight_sum"))),
+                kit.for_(
+                    "channel",
+                    kit.number(0, "type_usize"),
+                    use("channel_count"),
+                    "normalize",
+                    builder.let("slot", kit.add(kit.multiply(use("j"), use("channel_count")), use("channel"))),
+                    kit.set(
+                        scratch("smoothed_channels", use("slot")),
+                        kit.divide(scratch("smoothed_channels", use("slot")), use("weight_sum")),
                     ),
                 ),
             ),
             # simplification: Ramer-Douglas-Peucker over the smoothed points, marking kept samples
-            *izeros("keep", v("n")),
-            e.let("stack", k.call("usizes_new", e.tup())),
-            k.set(scratch("keep", e.n(0)), k.i32(1)),
-            k.set(scratch("keep", k.sub(v("n"), e.n(1))), k.i32(1)),
-            e.let("tol", k.fmax(k.mul(v("amount"), e.n(0.25)), e.n(0.05))),
-            k.m(v("stack"), "push", k.num(0, "t_usize")),
-            k.m(v("stack"), "push", k.sub(v("n"), e.n(1))),
-            k.loop(
-                "rdp",
-                k.if_(k.eq(e.fld(v("stack"), "len"), e.n(0)), k.brk("rdp")),
-                e.let("ib", scratch("stack", k.sub(e.fld(v("stack"), "len"), e.n(1)))),
-                e.let("ia", scratch("stack", k.sub(e.fld(v("stack"), "len"), e.n(2)))),
-                e.seq(e.let("gone1", k.m(v("stack"), "pop", e.tup()))),
-                e.seq(e.let("gone2", k.m(v("stack"), "pop", e.tup()))),
-                k.if_(k.le(k.sub(v("ib"), v("ia")), e.n(1)), k.cont("rdp")),
-                e.let("px", scratch("sx", v("ia"))),
-                e.let("py", scratch("sy", v("ia"))),
-                e.let("bx", k.sub(scratch("sx", v("ib")), v("px"))),
-                e.let("by", k.sub(scratch("sy", v("ib")), v("py"))),
-                e.let("bl", M("m_hypot", v("bx"), v("by"))),
-                e.let("best", f(0)),
-                e.let("bi", k.add(v("ia"), e.n(1))),
-                k.for_(
-                    "m",
-                    k.add(v("ia"), e.n(1)),
-                    v("ib"),
-                    "far",
-                    e.let("mx", k.sub(scratch("sx", v("m")), v("px"))),
-                    e.let("my", k.sub(scratch("sy", v("m")), v("py"))),
-                    e.let(
-                        "dmb",
-                        k.if_else(
-                            k.gt(v("bl"), e.n(1e-9)),
-                            k.div(
-                                k.fabs(k.sub(k.mul(v("mx"), v("by")), k.mul(v("my"), v("bx")))),
-                                v("bl"),
+            *integer_zeros("keep", use("sample_count")),
+            builder.let("stack", kit.call("usizes_new", builder.tuple())),
+            kit.set(scratch("keep", builder.number(0)), kit.i32(1)),
+            kit.set(scratch("keep", kit.subtract(use("sample_count"), builder.number(1))), kit.i32(1)),
+            builder.let("tolerance", kit.fmax(kit.multiply(use("amount"), builder.number(0.25)), builder.number(0.05))),
+            kit.call_method(use("stack"), "push", kit.number(0, "type_usize")),
+            kit.call_method(use("stack"), "push", kit.subtract(use("sample_count"), builder.number(1))),
+            kit.loop(
+                "simplify",
+                kit.if_(kit.equal(builder.field(use("stack"), "len"), builder.number(0)), kit.break_("simplify")),
+                builder.let(
+                    "end_index", scratch("stack", kit.subtract(builder.field(use("stack"), "len"), builder.number(1)))
+                ),
+                builder.let(
+                    "start_index", scratch("stack", kit.subtract(builder.field(use("stack"), "len"), builder.number(2)))
+                ),
+                builder.sequence(builder.let("removed_end", kit.call_method(use("stack"), "pop", builder.tuple()))),
+                builder.sequence(builder.let("removed_start", kit.call_method(use("stack"), "pop", builder.tuple()))),
+                kit.if_(
+                    kit.less_equal(kit.subtract(use("end_index"), use("start_index")), builder.number(1)),
+                    kit.continue_("simplify"),
+                ),
+                builder.let("start_x", scratch("smoothed_x", use("start_index"))),
+                builder.let("start_y", scratch("smoothed_y", use("start_index"))),
+                builder.let("chord_x", kit.subtract(scratch("smoothed_x", use("end_index")), use("start_x"))),
+                builder.let("chord_y", kit.subtract(scratch("smoothed_y", use("end_index")), use("start_y"))),
+                builder.let("chord_length", math_call("math_hypot", use("chord_x"), use("chord_y"))),
+                builder.let("best", f64(0)),
+                builder.let("best_index", kit.add(use("start_index"), builder.number(1))),
+                kit.for_(
+                    "candidate",
+                    kit.add(use("start_index"), builder.number(1)),
+                    use("end_index"),
+                    "farthest",
+                    builder.let("offset_x", kit.subtract(scratch("smoothed_x", use("candidate")), use("start_x"))),
+                    builder.let("offset_y", kit.subtract(scratch("smoothed_y", use("candidate")), use("start_y"))),
+                    builder.let(
+                        "deviation",
+                        kit.if_else(
+                            kit.greater(use("chord_length"), builder.number(1e-9)),
+                            kit.divide(
+                                kit.fabs(
+                                    kit.subtract(
+                                        kit.multiply(use("offset_x"), use("chord_y")),
+                                        kit.multiply(use("offset_y"), use("chord_x")),
+                                    )
+                                ),
+                                use("chord_length"),
                             ),
-                            M("m_hypot", v("mx"), v("my")),
+                            math_call("math_hypot", use("offset_x"), use("offset_y")),
                         ),
                     ),
-                    k.if_(
-                        k.gt(v("dmb"), v("best")),
-                        setv("best", v("dmb")),
-                        setv("bi", v("m")),
+                    kit.if_(
+                        kit.greater(use("deviation"), use("best")),
+                        assign("best", use("deviation")),
+                        assign("best_index", use("candidate")),
                     ),
                 ),
-                k.if_(
-                    k.gt(v("best"), v("tol")),
-                    k.set(scratch("keep", v("bi")), k.i32(1)),
-                    k.m(v("stack"), "push", v("ia")),
-                    k.m(v("stack"), "push", v("bi")),
-                    k.m(v("stack"), "push", v("bi")),
-                    k.m(v("stack"), "push", v("ib")),
+                kit.if_(
+                    kit.greater(use("best"), use("tolerance")),
+                    kit.set(scratch("keep", use("best_index")), kit.i32(1)),
+                    kit.call_method(use("stack"), "push", use("start_index")),
+                    kit.call_method(use("stack"), "push", use("best_index")),
+                    kit.call_method(use("stack"), "push", use("best_index")),
+                    kit.call_method(use("stack"), "push", use("end_index")),
                 ),
             ),
             # the kept samples become the nodes
-            k.for_(
+            kit.for_(
                 "j",
-                k.num(0, "t_usize"),
-                v("n"),
+                kit.number(0, "type_usize"),
+                use("sample_count"),
                 "nodes",
-                k.if_(k.eq(scratch("keep", v("j")), e.n(0)), k.cont("nodes")),
-                e.let("i", SP("sp_push", v("out"))),
-                k.set(nat(v("out"), "x", v("i")), scratch("sx", v("j"))),
-                k.set(nat(v("out"), "y", v("i")), scratch("sy", v("j"))),
-                k.set(nat(v("out"), "t", v("i")), scratch("st", v("j"))),
-                k.set(nat(v("out"), "geom", v("i")), gc("catmull")),
-                k.for_(
-                    "c",
-                    k.num(0, "t_usize"),
-                    v("nch"),
-                    "chs",
-                    k.set(
-                        chan(v("out"), v("i"), v("c")),
-                        scratch("sc", k.add(k.mul(v("j"), v("nch")), v("c"))),
+                kit.if_(kit.equal(scratch("keep", use("j")), builder.number(0)), kit.continue_("nodes")),
+                builder.let("i", spline_call("spline_push", use("out"))),
+                kit.set(node_field(use("out"), "x", use("i")), scratch("smoothed_x", use("j"))),
+                kit.set(node_field(use("out"), "y", use("i")), scratch("smoothed_y", use("j"))),
+                kit.set(node_field(use("out"), "t", use("i")), scratch("smoothed_time", use("j"))),
+                kit.set(node_field(use("out"), "geometry", use("i")), geometry_constant("catmull")),
+                kit.for_(
+                    "channel",
+                    kit.number(0, "type_usize"),
+                    use("channel_count"),
+                    "channels",
+                    kit.set(
+                        channel_place(use("out"), use("i"), use("channel")),
+                        scratch(
+                            "smoothed_channels", kit.add(kit.multiply(use("j"), use("channel_count")), use("channel"))
+                        ),
                     ),
-                    k.set(chani(v("out"), v("i"), v("c")), ic("linear")),
+                    kit.set(
+                        interpolation_place(use("out"), use("i"), use("channel")), interpolation_constant("linear")
+                    ),
                 ),
             ),
             # handles: the Catmull-Rom segments' Bézier controls, relative to their nodes
-            e.let("segs", SP("segs_new")),
-            SP("sp_prepare", v("out"), v("segs")),
-            k.for_(
+            builder.let("segments", spline_call("segments_new")),
+            spline_call("spline_prepare", use("out"), use("segments")),
+            kit.for_(
                 "i",
-                k.num(0, "t_usize"),
-                e.fld(v("segs"), "len"),
+                kit.number(0, "type_usize"),
+                builder.field(use("segments"), "len"),
                 "handles",
-                e.let("ib", k.add(v("i"), e.n(1))),
-                k.set(
-                    nat(v("out"), "hox", v("i")),
-                    k.sub(at(v("segs"), "x1", v("i")), nx(v("out"), v("i"))),
+                builder.let("end_index", kit.add(use("i"), builder.number(1))),
+                kit.set(
+                    node_field(use("out"), "handle_out_x", use("i")),
+                    kit.subtract(element_field(use("segments"), "x1", use("i")), node_x(use("out"), use("i"))),
                 ),
-                k.set(
-                    nat(v("out"), "hoy", v("i")),
-                    k.sub(at(v("segs"), "y1", v("i")), ny(v("out"), v("i"))),
+                kit.set(
+                    node_field(use("out"), "handle_out_y", use("i")),
+                    kit.subtract(element_field(use("segments"), "y1", use("i")), node_y(use("out"), use("i"))),
                 ),
-                k.set(
-                    nat(v("out"), "hix", v("ib")),
-                    k.sub(at(v("segs"), "x2", v("i")), nx(v("out"), v("ib"))),
+                kit.set(
+                    node_field(use("out"), "handle_in_x", use("end_index")),
+                    kit.subtract(element_field(use("segments"), "x2", use("i")), node_x(use("out"), use("end_index"))),
                 ),
-                k.set(
-                    nat(v("out"), "hiy", v("ib")),
-                    k.sub(at(v("segs"), "y2", v("i")), ny(v("out"), v("ib"))),
+                kit.set(
+                    node_field(use("out"), "handle_in_y", use("end_index")),
+                    kit.subtract(element_field(use("segments"), "y2", use("i")), node_y(use("out"), use("end_index"))),
                 ),
             ),
         ),
     )
 
-    return library(e, x, TYPE_EXPORTS, EXPORTS)
+    return library(builder, statements, TYPE_EXPORTS, EXPORTS)

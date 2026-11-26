@@ -1,0 +1,21 @@
+jar: META-INF/ META-INF/MANIFEST.MF fixture/ fixture/Hello.class fixture.properties
+  META-INF/: method 0 0 -> 0 bytes, stored same, decoded same
+  META-INF/MANIFEST.MF: method 8 82 -> 81 bytes, stored same, decoded same
+  fixture/: method 0 0 -> 0 bytes, stored same, decoded same
+  fixture/Hello.class: method 8 569 -> 1039 bytes, stored same, decoded same
+  fixture.properties: method 8 34 -> 32 bytes, stored same, decoded same
+zip: a.txt b.txt
+  a.txt: method 0 12 -> 12 bytes, stored same, decoded same
+  b.txt: method 8 89 -> 5800 bytes, stored same, decoded same
+crc: fails as expected
+method: fails as expected
+encrypted: fails as expected
+size: fails as expected
+truncated: fails as expected
+signature: fails as expected
+inflate: fails as expected
+zip64: fails as expected
+split: fails as expected
+no_end_record: fails as expected
+name_twice: fails as expected
+name_bytes: fails as expected

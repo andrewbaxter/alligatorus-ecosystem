@@ -1,0 +1,5 @@
+{
+  "module": "../../code/collections/interface_test_wasm32_unknown_wasi.atz",
+  "mode": "run",
+  "stdout": ""
+}

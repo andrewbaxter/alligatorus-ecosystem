@@ -1,491 +1,661 @@
-"""themodel-dynamic.atz: a model's data structures on the dynamic target, the one `builtins.define` builds for, so
+"""themodel_dynamic.atz: a model's data structures on the dynamic target, the one `builtins.define` builds for, so
 the model's data exists on the host at compile time.
 
 `build(model)` (a host function over a finished themodel.atz model) yields a graph, the model with a target type per
-declared type: structs are declared record types of one definition set (`d.record`, so they may refer to each
+declared type: structs are declared record types of one definition set (`definer.record`, so they may refer to each
 other), unions declared unions whose variants carry the payload type (an empty record for a variant carrying
-nothing); the set is finished before `build` returns. On a graph `g`:
-- `g.model(())` is the model; `g.type(handle)` the target type of a declared type (a struct value is made by casting
-  a record literal to it, `{x: 1.5 as double, y: 2.5 as double} as T`; its fields are places; a union value is
+nothing); the set is finished before `build` returns. On a graph `graph`:
+- `graph.model(())` is the model; `graph.type(handle)` the target type of a declared type (a struct value is made by
+  casting a record literal to it, `{x: 1.5 as double, y: 2.5 as double} as T`; its fields are places; a union value is
   read with `match` over the variant names);
-- `g.type_of(ref)` the target type of any ref: `bool`, `byte`..`long` and `ubyte`..`ulong` for ints by signedness
+- `graph.type_of(ref)` the target type of any ref: `bool`, `byte`..`long` and `ubyte`..`ulong` for ints by signedness
   and width, `float`/`double`, `string`, `list(ubyte)` for bytes, `list(T)`, `option(T)`, and for maps
   `map((K, V))` with K and V boxed where primitive (`types.int_box` and kin: what the dynamic target's maps hold),
   so a map's values are unboxed by `as` when read;
-- `g.boxed(ref)` the boxed form of a ref's type (the type itself when it is not a primitive);
-- `g.ctor(variant)` the constructor of a union variant, a value (`eval.value`) a generator calls through its
-  function aspect; `g.union_of(variant)` the variant's union type.
+- `graph.boxed(ref)` the boxed form of a ref's type (the type itself when it is not a primitive);
+- `graph.constructor(variant)` the constructor of a union variant, a value (`eval.value`) a generator calls through its
+  function aspect; `graph.union_of(variant)` the variant's union type.
 
 `typeof(x)` is the constant function yielding the type of the value `x` (for naming a builtin object's type, which
-no type expression names); `make((g, variant, payload))` is the constant function making a union value: `g` and
+no type expression names); `make((graph, variant, payload))` is the constant function making a union value: `graph` and
 `variant` are constants (a graph and a variant handle lowered into the caller's code), `payload` the payload value (`()`
 for a variant without one); the result is typed by the variant's union.
 """
 
-from .. import target_mb as tm
-from ..eco_mb import p
-from ..target_mb import (
-    errs_t,
-    a,
-    asp_iface,
-    bim,
+from .. import target_builder
+from ..source_builder import entry
+from ..target_builder import (
+    errors_type,
+    argument,
+    aspect_interface,
+    interface_call,
     body,
     cast_value,
     code_none,
-    const_arg,
-    const_fn,
-    cv_of,
+    const_argument,
+    const_function,
+    code_value_of,
     loc,
-    lookup,
-    lt,
-    ok_cve,
-    ret_m,
-    set_func,
-    t,
+    aspect_lookup,
+    lowered_object_type,
+    ok_code_value,
+    return_method,
+    set_function,
+    object_type,
     tuple_elements,
-    unwrap_cve_m,
+    unwrap_code_value_method,
     value_type,
     xx,
 )
 from . import gen, themodel
 
-FILE = "themodel-dynamic.atz"
+FILE = "themodel_dynamic.atz"
 
 INT_TYPES = {(True, 8): "byte", (True, 16): "short", (True, 32): "int", (True, 64): "long"}
 INT_TYPES.update({(False, 8): "ubyte", (False, 16): "ushort", (False, 32): "uint", (False, 64): "ulong"})
 FLOAT_TYPES = {32: "float", 64: "double"}
 
 
-def _in(e, *fields):
-    return e.fld(e.v("inner"), *fields)
+def _inner(builder, *fields):
+    return builder.field(builder.use("inner"), *fields)
 
 
-def _ty(e, name):
-    """A builtin type as a run-time type value (so differing arms of an `if` or `match` merge)."""
-    return e.mb.as_(e.mb.builtin("types", name), e.mb.eval_type())
+def _builtin_type(builder, name):
+    """A builtin type as a dynamic type value (so differing arms of an `if` or `match` merge)."""
+    return builder.module_builder.as_(builder.module_builder.builtin("types", name), builder.module_builder.eval_type())
 
 
-def _key(e, unique):
-    return e.mb.as_(unique, e.mb.types_constkey())
+def _key(builder, unique):
+    return builder.module_builder.as_(unique, builder.module_builder.types_constkey())
 
 
-def _panic(e, *parts):
-    return e.mb.panic(e.cat(e.s("themodel-dynamic: "), *parts))
+def _panic(builder, *parts):
+    return builder.module_builder.panic(builder.concatenate(builder.string("themodel_dynamic: "), *parts))
 
 
-def _method(e, out, obj, name, arg_type, ret, body_):
-    ret_type = e.option_type_some(ret) if ret is not None else e.option_type_none()
-    out.append(e.method_impl(e.v(obj), name, arg_type, ret_type, e.mb.opt_none_type(), e.stage(body_)))
+def _method(builder, out, object_name, name, argument_type, result_type, body_):
+    return_type = builder.option_type_some(result_type) if result_type is not None else builder.option_type_none()
+    out.append(
+        builder.method_implementation(
+            builder.use(object_name),
+            name,
+            argument_type,
+            return_type,
+            builder.module_builder.option_none_type(),
+            builder.stage(body_),
+        )
+    )
 
 
-def _func(e, out, name, arg_type, ret, body_, exc=None):
-    """A function of the set, bound as `name` (its value) from `name_b`; `ret` is None for one yielding nothing,
-    `exc` its exception type."""
-    set_func(e, out, "themodel_dynamic", name, arg_type, ret, body_, exc)
+def _function(builder, out, name, argument_type, result_type, body_, exception=None):
+    """A function of the set, bound as `name` (its value) from `name_definition`; `result_type` is None for one yielding
+    nothing, `exception` its exception type."""
+    set_function(builder, out, "themodel_dynamic", name, argument_type, result_type, body_, exception)
 
 
-def _tm(e, *path):
-    return e.fld(e.v("tm"), *path)
+def _themodel(builder, *path):
+    return builder.field(builder.use("themodel"), *path)
 
 
-def _type_map_t(e):
-    return e.map_type(e.mb.types_constkey(), e.mb.eval_type())
+def _type_map_type(builder):
+    return builder.map_type(builder.module_builder.types_constkey(), builder.module_builder.eval_type())
 
 
-def _value_map_t(e):
-    return e.map_type(e.mb.types_constkey(), e.mb.eval_value())
+def _value_map_type(builder):
+    return builder.map_type(builder.module_builder.types_constkey(), builder.module_builder.eval_value())
 
 
-def _graph_obj(e, top):
-    top.append(e.let("graph", e.def_object(e.v("d"), "themodel dynamic graph")))
+def _graph_object(builder, top):
+    top.append(builder.let("graph", builder.define_object(builder.use("definer"), "themodel dynamic graph")))
     top.append(
-        e.object_impl(
-            e.v("graph"),
-            e.rec(
-                p("model", _tm(e, "model", "type")),
-                p("types", _type_map_t(e)),
-                p("ctors", _value_map_t(e)),
-                p("unions", _type_map_t(e)),
+        builder.object_implementation(
+            builder.use("graph"),
+            builder.record(
+                entry("model", _themodel(builder, "model", "type")),
+                entry("types", _type_map_type(builder)),
+                entry("constructors", _value_map_type(builder)),
+                entry("unions", _type_map_type(builder)),
             ),
         )
     )
-    _method(e, top, "graph", "model", e.tup(), _tm(e, "model", "type"), e.seq(e.ret(_in(e, "model"))))
+    _method(
+        builder,
+        top,
+        "graph",
+        "model",
+        builder.tuple(),
+        _themodel(builder, "model", "type"),
+        builder.sequence(builder.return_(_inner(builder, "model"))),
+    )
 
     def lookup_in(map_name, key, what):
-        return gen.map_lookup(e, _in(e, map_name), key, _panic(e, e.s(what + " is not of this graph's model")))
+        return gen.map_lookup(
+            builder,
+            _inner(builder, map_name),
+            key,
+            _panic(builder, builder.string(what + " is not of this graph's model")),
+        )
 
     _method(
-        e,
+        builder,
         top,
         "graph",
         "type",
-        _tm(e, "handle", "type"),
-        e.mb.eval_type(),
-        lookup_in("types", e.call_m0(e.v("arg"), "id"), "the type"),
+        _themodel(builder, "handle", "type"),
+        builder.module_builder.eval_type(),
+        lookup_in("types", builder.call_method_no_argument(builder.use("arg"), "id"), "the type"),
     )
     _method(
-        e,
+        builder,
         top,
         "graph",
-        "ctor",
-        _tm(e, "variant", "type"),
-        e.mb.eval_value(),
-        lookup_in("ctors", e.call_m0(e.v("arg"), "id"), "the variant"),
+        "constructor",
+        _themodel(builder, "variant", "type"),
+        builder.module_builder.eval_value(),
+        lookup_in("constructors", builder.call_method_no_argument(builder.use("arg"), "id"), "the variant"),
     )
     _method(
-        e,
+        builder,
         top,
         "graph",
         "union_of",
-        _tm(e, "variant", "type"),
-        e.mb.eval_type(),
-        lookup_in("unions", e.call_m0(e.v("arg"), "id"), "the variant"),
+        _themodel(builder, "variant", "type"),
+        builder.module_builder.eval_type(),
+        lookup_in("unions", builder.call_method_no_argument(builder.use("arg"), "id"), "the variant"),
     )
 
-    def of(ref):
-        return e.call_m(e.v("outer"), "type_of", ref)
+    def type_of(ref):
+        return builder.call_method(builder.use("outer"), "type_of", ref)
 
     def boxed(ref):
-        return e.call_m(e.v("outer"), "boxed", ref)
+        return builder.call_method(builder.use("outer"), "boxed", ref)
 
     def int_type(table, prefix):
-        """Nested ifs over the payload `__r` picking the builtin type."""
-        out = _panic(e, e.s("no " + prefix + " type has that width"))
+        """Nested ifs over the payload `__view` picking the builtin type."""
+        out = _panic(builder, builder.string("no " + prefix + " type has that width"))
         for (signed, bits), name in reversed(list(table.items())):
-            cond = e.mb.if_of(
+            condition = builder.module_builder.if_of(
                 [
                     (
-                        e.eq(e.fld(e.v("__r"), "bits"), e.int_of(bits)),
-                        e.fld(e.v("__r"), "signed") if signed else e.not_(e.fld(e.v("__r"), "signed")),
+                        builder.equal(builder.field(builder.use("__view"), "bits"), builder.int_of(bits)),
+                        (
+                            builder.field(builder.use("__view"), "signed")
+                            if signed
+                            else builder.not_(builder.field(builder.use("__view"), "signed"))
+                        ),
                     )
                 ],
-                e.mb.as_(e.b(False), e.mb.types_bool()),
+                builder.module_builder.as_(builder.boolean(False), builder.module_builder.types_bool()),
             )
-            out = e.if_else(cond, _ty(e, name + prefix), out)
+            out = builder.if_else(condition, _builtin_type(builder, name + prefix), out)
         return out
 
     def float_type(suffix):
-        out = _panic(e, e.s("no float type has that width"))
+        out = _panic(builder, builder.string("no float type has that width"))
         for bits, name in reversed(list(FLOAT_TYPES.items())):
-            out = e.if_else(e.eq(e.fld(e.v("__r"), "bits"), e.int_of(bits)), _ty(e, name + suffix), out)
+            out = builder.if_else(
+                builder.equal(builder.field(builder.use("__view"), "bits"), builder.int_of(bits)),
+                _builtin_type(builder, name + suffix),
+                out,
+            )
         return out
 
     _method(
-        e,
+        builder,
         top,
         "graph",
         "type_of",
-        _tm(e, "ref", "type"),
-        e.mb.eval_type(),
-        e.seq(
-            e.ret(
-                e.match_of(
-                    e.call_m0(e.v("arg"), "view"),
-                    "__r",
+        _themodel(builder, "ref", "type"),
+        builder.module_builder.eval_type(),
+        builder.sequence(
+            builder.return_(
+                builder.match_of(
+                    builder.call_method_no_argument(builder.use("arg"), "view"),
+                    "__view",
                     None,
-                    p("bool", _ty(e, "bool")),
-                    p("int", int_type(INT_TYPES, "")),
-                    p("float", float_type("")),
-                    p("string", _ty(e, "string")),
-                    p("bytes", e.mb.as_(e.list_type(e.mb.builtin("types", "ubyte")), e.mb.eval_type())),
-                    p("list", e.mb.as_(e.list_type(of(e.fld(e.v("__r"), "elem"))), e.mb.eval_type())),
-                    p(
-                        "option",
-                        e.mb.as_(e.call(e.mb.types_option(), of(e.fld(e.v("__r"), "elem"))), e.mb.eval_type()),
-                    ),
-                    p(
-                        "map",
-                        e.mb.as_(
-                            e.map_type(boxed(e.fld(e.v("__r"), "key")), boxed(e.fld(e.v("__r"), "value"))),
-                            e.mb.eval_type(),
+                    entry("bool", _builtin_type(builder, "bool")),
+                    entry("int", int_type(INT_TYPES, "")),
+                    entry("float", float_type("")),
+                    entry("string", _builtin_type(builder, "string")),
+                    entry(
+                        "bytes",
+                        builder.module_builder.as_(
+                            builder.list_type(builder.module_builder.builtin("types", "ubyte")),
+                            builder.module_builder.eval_type(),
                         ),
                     ),
-                    p("named", e.call_m(e.v("outer"), "type", e.fld(e.v("__r"), "handle"))),
+                    entry(
+                        "list",
+                        builder.module_builder.as_(
+                            builder.list_type(type_of(builder.field(builder.use("__view"), "element"))),
+                            builder.module_builder.eval_type(),
+                        ),
+                    ),
+                    entry(
+                        "option",
+                        builder.module_builder.as_(
+                            builder.call(
+                                builder.module_builder.types_option(),
+                                type_of(builder.field(builder.use("__view"), "element")),
+                            ),
+                            builder.module_builder.eval_type(),
+                        ),
+                    ),
+                    entry(
+                        "map",
+                        builder.module_builder.as_(
+                            builder.map_type(
+                                boxed(builder.field(builder.use("__view"), "key")),
+                                boxed(builder.field(builder.use("__view"), "value")),
+                            ),
+                            builder.module_builder.eval_type(),
+                        ),
+                    ),
+                    entry(
+                        "named",
+                        builder.call_method(
+                            builder.use("outer"), "type", builder.field(builder.use("__view"), "handle")
+                        ),
+                    ),
                 )
             )
         ),
     )
     _method(
-        e,
+        builder,
         top,
         "graph",
         "boxed",
-        _tm(e, "ref", "type"),
-        e.mb.eval_type(),
-        e.seq(
-            e.ret(
-                e.match_of(
-                    e.call_m0(e.v("arg"), "view"),
-                    "__r",
-                    of(e.v("arg")),
-                    p("bool", _ty(e, "bool_box")),
-                    p("int", int_type(INT_TYPES, "_box")),
-                    p("float", float_type("_box")),
+        _themodel(builder, "ref", "type"),
+        builder.module_builder.eval_type(),
+        builder.sequence(
+            builder.return_(
+                builder.match_of(
+                    builder.call_method_no_argument(builder.use("arg"), "view"),
+                    "__view",
+                    type_of(builder.use("arg")),
+                    entry("bool", _builtin_type(builder, "bool_box")),
+                    entry("int", int_type(INT_TYPES, "_box")),
+                    entry("float", float_type("_box")),
                 )
             )
         ),
     )
 
 
-def _build(e, top):
-    handle_t = e.lower(_tm(e, "handle", "type"))
-    typeof = e.lower(e.fld(e.v("typeof_b"), "func"))
+def _build(builder, top):
+    handle_type = builder.lower(_themodel(builder, "handle", "type"))
+    typeof_value = builder.lower(builder.field(builder.use("typeof_definition"), "func"))
 
     def handles_of(kind):
-        return e.v(kind + "hs")
+        return builder.use(kind + "_handles")
 
     def builders_of(kind):
-        return e.v(kind + "bs")
+        return builder.use(kind + "_builders")
 
     def empty_fields():
-        return e.call(e.mb.builtin("types", "record"), e.map_new(e.mb.types_constkey(), e.mb.eval_type()))
+        return builder.call(
+            builder.module_builder.builtin("types", "record"),
+            builder.map_new(builder.module_builder.types_constkey(), builder.module_builder.eval_type()),
+        )
 
-    _func(
-        e,
+    _function(
+        builder,
         top,
         "build",
-        _tm(e, "model", "type"),
-        t(e, "graph"),
-        e.seq(
-            e.if_only(e.not_(e.call_m0(e.v("arg"), "finished")), _panic(e, e.s("the model is not finished"))),
+        _themodel(builder, "model", "type"),
+        object_type(builder, "graph"),
+        builder.sequence(
+            builder.if_only(
+                builder.not_(builder.call_method_no_argument(builder.use("arg"), "finished")),
+                _panic(builder, builder.string("the model is not finished")),
+            ),
             # the builders' types, from a throwaway set: lists of builders need them
-            e.let("d0", e.define()),
-            e.let("rb_t", e.call(typeof, e.call_m(e.v("d0"), "record", e.s("themodel-dynamic probe")))),
-            e.let("ub_t", e.call(typeof, e.call_m0(e.v("d0"), "union"))),
-            e.let("d2", e.define()),
-            e.let("types", e.map_new(e.mb.types_constkey(), e.mb.eval_type())),
-            e.let("ctors", e.map_new(e.mb.types_constkey(), e.mb.eval_value())),
-            e.let("unions", e.map_new(e.mb.types_constkey(), e.mb.eval_type())),
-            e.let("rhs", e.list_new(handle_t)),
-            e.let("rbs", e.list_new(e.v("rb_t"))),
-            e.let("uhs", e.list_new(handle_t)),
-            e.let("ubs", e.list_new(e.v("ub_t"))),
-            # pass 1: every declared type gets its target type, so fields may name any of them
-            e.foreach(
-                e.call_m0(e.v("arg"), "handles"),
-                "h",
-                e.match_of(
-                    e.call_m0(e.v("h"), "kind"),
-                    "__k",
-                    None,
-                    p(
-                        "struct",
-                        e.seq(
-                            e.let("rb", e.call_m(e.v("d2"), "record", e.call_m0(e.v("h"), "name"))),
-                            e.call_m(
-                                e.v("types"), "put", e.tup(_key(e, e.call_m0(e.v("h"), "id")), e.fld(e.v("rb"), "type"))
-                            ),
-                            e.push(handles_of("r"), e.v("h")),
-                            e.push(builders_of("r"), e.v("rb")),
-                        ),
+            builder.let("probe_definitions", builder.define()),
+            builder.let(
+                "record_builder_type",
+                builder.call(
+                    typeof_value,
+                    builder.call_method(
+                        builder.use("probe_definitions"), "record", builder.string("themodel_dynamic probe")
                     ),
-                    p(
-                        "union",
-                        e.seq(
-                            e.let("ub", e.call_m0(e.v("d2"), "union")),
-                            e.call_m(
-                                e.v("types"), "put", e.tup(_key(e, e.call_m0(e.v("h"), "id")), e.fld(e.v("ub"), "type"))
-                            ),
-                            e.push(handles_of("u"), e.v("h")),
-                            e.push(builders_of("u"), e.v("ub")),
-                        ),
-                    ),
-                    p("undefined", _panic(e, e.s("type "), e.call_m0(e.v("h"), "name"), e.s(" is not defined"))),
                 ),
             ),
-            e.let(
-                "g",
-                e.call(
-                    e.lower(e.fld(e.v("graph"), "new")),
-                    e.rec(
-                        p("model", e.v("arg")),
-                        p("types", e.v("types")),
-                        p("ctors", e.v("ctors")),
-                        p("unions", e.v("unions")),
+            builder.let(
+                "union_builder_type",
+                builder.call(typeof_value, builder.call_method_no_argument(builder.use("probe_definitions"), "union")),
+            ),
+            builder.let("graph_definitions", builder.define()),
+            builder.let(
+                "types", builder.map_new(builder.module_builder.types_constkey(), builder.module_builder.eval_type())
+            ),
+            builder.let(
+                "constructors",
+                builder.map_new(builder.module_builder.types_constkey(), builder.module_builder.eval_value()),
+            ),
+            builder.let(
+                "unions", builder.map_new(builder.module_builder.types_constkey(), builder.module_builder.eval_type())
+            ),
+            builder.let("struct_handles", builder.list_new(handle_type)),
+            builder.let("struct_builders", builder.list_new(builder.use("record_builder_type"))),
+            builder.let("union_handles", builder.list_new(handle_type)),
+            builder.let("union_builders", builder.list_new(builder.use("union_builder_type"))),
+            # pass 1: every declared type gets its target type, so fields may name any of them
+            builder.foreach(
+                builder.call_method_no_argument(builder.use("arg"), "handles"),
+                "handle",
+                builder.match_of(
+                    builder.call_method_no_argument(builder.use("handle"), "kind"),
+                    "__kind_case",
+                    None,
+                    entry(
+                        "struct",
+                        builder.sequence(
+                            builder.let(
+                                "record_builder",
+                                builder.call_method(
+                                    builder.use("graph_definitions"),
+                                    "record",
+                                    builder.call_method_no_argument(builder.use("handle"), "name"),
+                                ),
+                            ),
+                            builder.call_method(
+                                builder.use("types"),
+                                "put",
+                                builder.tuple(
+                                    _key(builder, builder.call_method_no_argument(builder.use("handle"), "id")),
+                                    builder.field(builder.use("record_builder"), "type"),
+                                ),
+                            ),
+                            builder.push(handles_of("struct"), builder.use("handle")),
+                            builder.push(builders_of("struct"), builder.use("record_builder")),
+                        ),
+                    ),
+                    entry(
+                        "union",
+                        builder.sequence(
+                            builder.let(
+                                "union_builder",
+                                builder.call_method_no_argument(builder.use("graph_definitions"), "union"),
+                            ),
+                            builder.call_method(
+                                builder.use("types"),
+                                "put",
+                                builder.tuple(
+                                    _key(builder, builder.call_method_no_argument(builder.use("handle"), "id")),
+                                    builder.field(builder.use("union_builder"), "type"),
+                                ),
+                            ),
+                            builder.push(handles_of("union"), builder.use("handle")),
+                            builder.push(builders_of("union"), builder.use("union_builder")),
+                        ),
+                    ),
+                    entry(
+                        "undefined",
+                        _panic(
+                            builder,
+                            builder.string("type "),
+                            builder.call_method_no_argument(builder.use("handle"), "name"),
+                            builder.string(" is not defined"),
+                        ),
+                    ),
+                ),
+            ),
+            builder.let(
+                "built_graph",
+                builder.call(
+                    builder.lower(builder.field(builder.use("graph"), "new")),
+                    builder.record(
+                        entry("model", builder.use("arg")),
+                        entry("types", builder.use("types")),
+                        entry("constructors", builder.use("constructors")),
+                        entry("unions", builder.use("unions")),
                     ),
                 ),
             ),
             # pass 2: structs get their fields, unions their variants
-            e.let("i", e.int_of(0)),
-            e.foreach(
-                handles_of("r"),
-                "h",
-                e.seq(
-                    e.let("rb", e.call_m(builders_of("r"), "get", e.v("i"))),
-                    e.let("fields", e.map_new(e.mb.types_constkey(), e.mb.eval_type())),
-                    e.foreach(
-                        e.call_m0(e.v("h"), "fields"),
-                        "f",
-                        e.call_m(
-                            e.v("fields"),
+            builder.let("i", builder.int_of(0)),
+            builder.foreach(
+                handles_of("struct"),
+                "handle",
+                builder.sequence(
+                    builder.let("record_builder", builder.call_method(builders_of("struct"), "get", builder.use("i"))),
+                    builder.let(
+                        "fields",
+                        builder.map_new(builder.module_builder.types_constkey(), builder.module_builder.eval_type()),
+                    ),
+                    builder.foreach(
+                        builder.call_method_no_argument(builder.use("handle"), "fields"),
+                        "field",
+                        builder.call_method(
+                            builder.use("fields"),
                             "put",
-                            e.tup(
-                                e.mb.as_(e.call_m0(e.v("f"), "name"), e.mb.types_constkey()),
-                                e.call_m(e.v("g"), "type_of", e.call_m0(e.v("f"), "type")),
+                            builder.tuple(
+                                builder.module_builder.as_(
+                                    builder.call_method_no_argument(builder.use("field"), "name"),
+                                    builder.module_builder.types_constkey(),
+                                ),
+                                builder.call_method(
+                                    builder.use("built_graph"),
+                                    "type_of",
+                                    builder.call_method_no_argument(builder.use("field"), "type"),
+                                ),
                             ),
                         ),
                     ),
-                    e.call_m(e.v("rb"), "impl", e.call(e.mb.builtin("types", "record"), e.v("fields"))),
-                    e.incr(e.v("i")),
+                    builder.call_method(
+                        builder.use("record_builder"),
+                        "impl",
+                        builder.call(builder.module_builder.builtin("types", "record"), builder.use("fields")),
+                    ),
+                    builder.increment(builder.use("i")),
                 ),
             ),
-            e.mb.set(e.v("i"), e.int_of(0)),
-            e.foreach(
-                handles_of("u"),
-                "h",
-                e.seq(
-                    e.let("ub", e.call_m(builders_of("u"), "get", e.v("i"))),
-                    e.foreach(
-                        e.call_m0(e.v("h"), "variants"),
-                        "v",
-                        e.seq(
-                            e.let(
-                                "pt",
-                                e.match_of(
-                                    e.call_m0(e.v("v"), "payload"),
-                                    "__pl",
+            builder.module_builder.set(builder.use("i"), builder.int_of(0)),
+            builder.foreach(
+                handles_of("union"),
+                "handle",
+                builder.sequence(
+                    builder.let("union_builder", builder.call_method(builders_of("union"), "get", builder.use("i"))),
+                    builder.foreach(
+                        builder.call_method_no_argument(builder.use("handle"), "variants"),
+                        "variant",
+                        builder.sequence(
+                            builder.let(
+                                "payload_type",
+                                builder.match_of(
+                                    builder.call_method_no_argument(builder.use("variant"), "payload"),
+                                    "__payload",
                                     None,
-                                    p("some", e.call_m(e.v("g"), "type_of", e.v("__pl"))),
-                                    p("none", e.mb.as_(empty_fields(), e.mb.eval_type())),
-                                ),
-                            ),
-                            e.let(
-                                "ctor",
-                                e.call_m(
-                                    e.v("ub"),
-                                    "variant",
-                                    e.rec(
-                                        p("tag", e.mb.as_(e.call_m0(e.v("v"), "name"), e.mb.types_constkey())),
-                                        p("type_ref", e.v("pt")),
+                                    entry(
+                                        "some",
+                                        builder.call_method(
+                                            builder.use("built_graph"), "type_of", builder.use("__payload")
+                                        ),
+                                    ),
+                                    entry(
+                                        "none",
+                                        builder.module_builder.as_(empty_fields(), builder.module_builder.eval_type()),
                                     ),
                                 ),
                             ),
-                            e.call_m(e.v("ctors"), "put", e.tup(_key(e, e.call_m0(e.v("v"), "id")), e.v("ctor"))),
-                            e.call_m(
-                                e.v("unions"),
+                            builder.let(
+                                "constructor",
+                                builder.call_method(
+                                    builder.use("union_builder"),
+                                    "variant",
+                                    builder.record(
+                                        entry(
+                                            "tag",
+                                            builder.module_builder.as_(
+                                                builder.call_method_no_argument(builder.use("variant"), "name"),
+                                                builder.module_builder.types_constkey(),
+                                            ),
+                                        ),
+                                        entry("type_ref", builder.use("payload_type")),
+                                    ),
+                                ),
+                            ),
+                            builder.call_method(
+                                builder.use("constructors"),
                                 "put",
-                                e.tup(_key(e, e.call_m0(e.v("v"), "id")), e.fld(e.v("ub"), "type")),
+                                builder.tuple(
+                                    _key(builder, builder.call_method_no_argument(builder.use("variant"), "id")),
+                                    builder.use("constructor"),
+                                ),
+                            ),
+                            builder.call_method(
+                                builder.use("unions"),
+                                "put",
+                                builder.tuple(
+                                    _key(builder, builder.call_method_no_argument(builder.use("variant"), "id")),
+                                    builder.field(builder.use("union_builder"), "type"),
+                                ),
                             ),
                         ),
                     ),
-                    e.incr(e.v("i")),
+                    builder.increment(builder.use("i")),
                 ),
             ),
-            e.finish(e.v("d2")),
-            e.ret(e.v("g")),
+            builder.finish(builder.use("graph_definitions")),
+            builder.return_(builder.use("built_graph")),
         ),
         # a definition function (its set's `finish` throws the set's compile errors to module code)
-        exc=errs_t(e),
+        exception=errors_type(builder),
     )
 
 
-def union_stmts(e, g, variant, payload, bind):
+def union_statements(builder, graph, variant, payload, bind):
     """Host statements (in a constant function, `arg` its `{xx, loc, ...}`) binding `bind` to the code value of the
-    union value of the variant `variant` (a variant handle) of the graph `g` over the payload code value `payload`:
+    union value of the variant `variant` (a variant handle) of the graph `graph` over the payload code value `payload`:
     the variant's constructor called through its function aspect, the result cast to the variant's union type."""
     return [
-        e.let(bind + "_ctor", e.call_m(g, "ctor", variant)),
-        e.let(bind + "_fa", lookup(e, xx(e), value_type(e, e.v(bind + "_ctor")), asp_iface(e, "function"))),
-        e.if_only(
-            e.not_(e.fld(e.v(bind + "_fa"), "is_some")),
-            e.mb.panic(e.s("themodel-dynamic: a variant constructor is not callable")),
+        builder.let(bind + "_constructor", builder.call_method(graph, "constructor", variant)),
+        builder.let(
+            bind + "_function_aspect",
+            aspect_lookup(
+                builder,
+                xx(builder),
+                value_type(builder, builder.use(bind + "_constructor")),
+                aspect_interface(builder, "function"),
+            ),
         ),
-        e.let(
-            bind + "_r",
-            unwrap_cve_m(
-                e,
-                bim(
-                    e,
-                    asp_iface(e, "function"),
+        builder.if_only(
+            builder.not_(builder.field(builder.use(bind + "_function_aspect"), "is_some")),
+            builder.module_builder.panic(builder.string("themodel_dynamic: a variant constructor is not callable")),
+        ),
+        builder.let(
+            bind + "_result",
+            unwrap_code_value_method(
+                builder,
+                interface_call(
+                    builder,
+                    aspect_interface(builder, "function"),
                     "call",
-                    e.fld(e.v(bind + "_fa"), "value"),
-                    e.rec(
-                        p("xx", xx(e)),
-                        p("loc", loc(e)),
-                        p("function", cv_of(e, code_none(e, loc(e)), e.v(bind + "_ctor"))),
-                        p("argument", payload),
+                    builder.field(builder.use(bind + "_function_aspect"), "value"),
+                    builder.record(
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry(
+                            "function",
+                            code_value_of(
+                                builder, code_none(builder, loc(builder)), builder.use(bind + "_constructor")
+                            ),
+                        ),
+                        entry("argument", payload),
                     ),
                 ),
             ),
         ),
-        e.let(
+        builder.let(
             bind,
-            unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.call_m(g, "union_of", variant), e.v(bind + "_r"))),
+            unwrap_code_value_method(
+                builder,
+                cast_value(
+                    builder,
+                    xx(builder),
+                    loc(builder),
+                    builder.call_method(graph, "union_of", variant),
+                    builder.use(bind + "_result"),
+                ),
+            ),
         ),
     ]
 
 
-def tuple_args(e, label, shape, specs):
+def tuple_arguments(builder, label, shape, specs):
     """Host statements binding the constant function's tuple argument (`shape`: the error when it is no tuple of as
     many parts as `specs`): `specs` are (bind, spec, shown) triples, a
-    spec `None` taking the code value as it is (a run-time value), else a `const_arg` spec (`shown` names the part
+    spec `None` taking the code value as it is (a dynamic value), else a `const_argument` spec (`shown` names the part
     in its errors). Every constant part is read before any failure leaves: the errors of all of them are the
     call's."""
-    out = tuple_elements(e, shape, a(e, "argument"), "__t", len(specs))
-    out.append(tm.gather_let(e, "__tac"))
+    out = tuple_elements(builder, shape, argument(builder, "argument"), "__tuple", len(specs))
+    out.append(target_builder.gather_let(builder, "__tuple_collector"))
     for i, (bind, spec, shown) in enumerate(specs):
-        cv = e.call_m(e.v("__t"), "get", e.int_of(i))
+        code_value = builder.call_method(builder.use("__tuple"), "get", builder.int_of(i))
         if spec is None:
-            out.append(e.let(bind, cv))
+            out.append(builder.let(bind, code_value))
         else:
             out.append(
-                tm.part_opt(
-                    e,
-                    "__tac",
+                target_builder.part_option(
+                    builder,
+                    "__tuple_collector",
                     bind,
-                    tm.spec_type(e, spec),
-                    lambda fail, cv=cv, spec=spec, bind=bind, shown=shown: const_arg(
-                        e, label, cv, spec, bind, shown, fail
+                    target_builder.spec_type(builder, spec),
+                    lambda fail, code_value=code_value, spec=spec, bind=bind, shown=shown: const_argument(
+                        builder, label, code_value, spec, bind, shown, fail
                     ),
                 )
             )
-    out.append(tm.fail_gathered(e, "__tac", tm.fail_ret(e)))
-    out += [tm.part_value(e, bind) for bind, spec, _ in specs if spec is not None]
+    out.append(target_builder.fail_gathered(builder, "__tuple_collector", target_builder.fail_return(builder)))
+    out += [target_builder.part_value(builder, bind) for bind, spec, _ in specs if spec is not None]
     return out
 
 
-def _make(e, top):
-    """`make((g, variant, payload))`."""
-    const_fn(
-        e,
+def _make(builder, top):
+    """`make((graph, variant, payload))`."""
+    const_function(
+        builder,
         top,
-        "make_b",
+        "make_definition",
         "themodel_dynamic.make",
         body(
-            e,
-            *tuple_args(
-                e,
+            builder,
+            *tuple_arguments(
+                builder,
                 "themodel_dynamic.make",
                 "themodel_dynamic.make: the argument is (graph, variant, payload)",
                 [
-                    ("__g", ("obj", lt(e, "graph")), "graph"),
-                    ("__v", ("obj", e.lower(_tm(e, "variant", "type"))), "variant"),
-                    ("__p", None, "payload"),
+                    ("__graph", ("object", lowered_object_type(builder, "graph")), "graph"),
+                    ("__variant", ("object", builder.lower(_themodel(builder, "variant", "type"))), "variant"),
+                    ("__payload_code", None, "payload"),
                 ],
             ),
-            *union_stmts(e, e.v("__g"), e.v("__v"), e.v("__p"), "__u"),
-            ret_m(e, ok_cve(e, e.v("__u"))),
+            *union_statements(
+                builder, builder.use("__graph"), builder.use("__variant"), builder.use("__payload_code"), "__union"
+            ),
+            return_method(builder, ok_code_value(builder, builder.use("__union"))),
         ),
     )
 
 
-def module(e):
+def module(builder):
     top = []
-    top.append(e.let("tm", e.import_local("tm", themodel.FILE)))
-    top.append(e.let("d", e.define()))
-    top.append(e.option_type_let())
-    gen.typeof_fn(e, top, "themodel_dynamic")
-    _graph_obj(e, top)
-    _build(e, top)
-    _make(e, top)
-    top.append(e.finish(e.v("d")))
+    top.append(builder.let("themodel", builder.import_local("themodel", themodel.FILE)))
+    top.append(builder.let("definer", builder.define()))
+    top.append(builder.option_type_let())
+    gen.typeof_function(builder, top, "themodel_dynamic")
+    _graph_object(builder, top)
+    _build(builder, top)
+    _make(builder, top)
+    top.append(builder.finish(builder.use("definer")))
     top.append(
-        e.ret(
-            e.rec(
-                p("graph", e.rec(p("type", t(e, "graph")))),
-                p("build", e.v("build")),
-                p("make", e.fld(e.v("make_b"), "func")),
-                p("typeof", e.fld(e.v("typeof_b"), "func")),
+        builder.return_(
+            builder.record(
+                entry("graph", builder.record(entry("type", object_type(builder, "graph")))),
+                entry("build", builder.use("build")),
+                entry("make", builder.field(builder.use("make_definition"), "func")),
+                entry("typeof", builder.field(builder.use("typeof_definition"), "func")),
             )
         )
     )

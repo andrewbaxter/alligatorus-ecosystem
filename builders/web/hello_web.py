@@ -1,4 +1,4 @@
-"""hello-web.atz: wasm web app appending an <h1> to the document via the WebIDL hooks, on the llvm target for
+"""hello_web.atz: wasm web app appending an <h1> to the document via the WebIDL hooks, on the llvm target for
 a browser app on wasm32. Its handles (window, document, the h1, the body
 matched out of its option) are owned and released when `_start` returns.
 """
@@ -10,113 +10,126 @@ TAG = "h1"
 MESSAGE = "Hello world"
 
 
-def _len(e, s):
-    return e.n(len(s.encode()))
+def _length(builder, text):
+    return builder.number(len(text.encode()))
 
 
-def _some(e, opt, value):
-    return e.call(e.lower(e.fld(e.v(opt), "some")), value)
+def _some(builder, option_name, value):
+    return builder.call(builder.lower(builder.field(builder.use(option_name), "some")), value)
 
 
-def _none(e, opt):
-    return e.call(e.lower(e.fld(e.v(opt), "none")), e.tup())
+def _none(builder, option_name):
+    return builder.call(builder.lower(builder.field(builder.use(option_name), "none")), builder.tuple())
 
 
-def _hook(e, kind, iface, member):
-    return e.call(
-        e.fld(e.v("webidl"), kind),
-        e.rec(e.p("iface", e.s(iface)), e.p("member", e.s(member))),
+def _hook(builder, kind, interface, member):
+    return builder.call(
+        builder.field(builder.use("webidl"), kind),
+        builder.record(
+            builder.entry("iface", builder.string(interface)), builder.entry("member", builder.string(member))
+        ),
     )
 
 
-def module(e):
+def module(builder):
     top = []
-    k = Kit(e)
-    k.bind(top)
-    top.append(e.let("target", e.v("llvm")))
-    top.append(e.let("m", e.call(k.llvm("new"), e.tup())))
+    kit = Kit(builder)
+    kit.bind(top)
+    top.append(builder.let("target", builder.use("llvm")))
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
     for name, text in [("tag", TAG), ("text", MESSAGE)]:
-        k.text(top, name, text)
+        kit.text(top, name, text)
     top.append(
-        e.let(
-            "start_fn_t",
-            e.call(
-                e.fld(e.v("target"), "fn"),
-                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_void"))),
+        builder.let(
+            "start_function_type",
+            builder.call(
+                builder.field(builder.use("target"), "function"),
+                builder.record(
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_void"))
+                ),
             ),
         )
     )
-    top.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
-    top.append(platform_let(e))
-    top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
+    top.append(builder.let("webidl", builder.import_local("webidl", "webidl_llvm.atz")))
+    top.append(platform_let(builder))
+    top.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
     # the option of a hook's optional text argument
     top.append(
-        e.let(
-            "opt_bytes",
-            e.call(e.fld(e.v("option"), "type"), e.fld(e.v("webidl"), "bytes_t")),
+        builder.let(
+            "option_bytes",
+            builder.call(
+                builder.field(builder.use("option"), "type"), builder.field(builder.use("webidl"), "bytes_type")
+            ),
         )
     )
-    top.append(e.let("document", _hook(e, "get", "Window", "document")))
-    top.append(e.let("create", _hook(e, "op", "Document", "createElement")))
-    top.append(e.let("set_text", _hook(e, "set", "Node", "textContent")))
-    top.append(e.let("body", _hook(e, "get", "Document", "body")))
-    top.append(e.let("append", _hook(e, "op", "Node", "appendChild")))
+    top.append(builder.let("hook_document", _hook(builder, "get", "Window", "document")))
+    top.append(builder.let("hook_create", _hook(builder, "op", "Document", "createElement")))
+    top.append(builder.let("hook_set_text", _hook(builder, "set", "Node", "textContent")))
+    top.append(builder.let("hook_body", _hook(builder, "get", "Document", "body")))
+    top.append(builder.let("hook_append", _hook(builder, "op", "Node", "appendChild")))
     top.append(
-        e.let(
+        builder.let(
             "start",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    e.p("mod", e.v("m")),
-                    e.p("params", e.tup()),
-                    e.p("ty", e.v("start_fn_t")),
-                    e.p(
+            builder.call(
+                builder.field(builder.use("platform"), "main_function"),
+                builder.record(
+                    builder.entry("module", builder.use("llvm_module")),
+                    builder.entry("parameters", builder.tuple()),
+                    builder.entry("type", builder.use("start_function_type")),
+                    builder.entry(
                         "body",
-                        e.stage(
-                            e.seq(
-                                e.let(
-                                    "win",
-                                    e.call(e.lower(e.fld(e.v("webidl"), "global")), e.tup()),
+                        builder.stage(
+                            builder.sequence(
+                                builder.let(
+                                    "window",
+                                    builder.call(
+                                        builder.lower(builder.field(builder.use("webidl"), "global")), builder.tuple()
+                                    ),
                                 ),
-                                e.let("doc", e.call(e.lower(e.v("document")), e.v("win"))),
-                                e.let(
+                                builder.let(
+                                    "document",
+                                    builder.call(builder.lower(builder.use("hook_document")), builder.use("window")),
+                                ),
+                                builder.let(
                                     "h1",
-                                    e.call(
-                                        e.lower(e.v("create")),
-                                        e.tup(
-                                            e.v("doc"),
-                                            k.cstr("tag"),
-                                            _len(e, TAG),
-                                            _none(e, "opt_bytes"),
+                                    builder.call(
+                                        builder.lower(builder.use("hook_create")),
+                                        builder.tuple(
+                                            builder.use("document"),
+                                            kit.c_string("tag"),
+                                            _length(builder, TAG),
+                                            _none(builder, "option_bytes"),
                                         ),
                                     ),
                                 ),
-                                e.call(
-                                    e.lower(e.v("set_text")),
-                                    e.tup(
-                                        e.v("h1"),
+                                builder.call(
+                                    builder.lower(builder.use("hook_set_text")),
+                                    builder.tuple(
+                                        builder.use("h1"),
                                         _some(
-                                            e,
-                                            "opt_bytes",
-                                            e.tup(k.cstr("text"), _len(e, MESSAGE)),
+                                            builder,
+                                            "option_bytes",
+                                            builder.tuple(kit.c_string("text"), _length(builder, MESSAGE)),
                                         ),
                                     ),
                                 ),
                                 # `Document.body` is nullable: its option is matched (a document without one traps).
-                                e.match_of(
-                                    e.call(e.lower(e.v("body")), e.v("doc")),
-                                    "b",
+                                builder.match_of(
+                                    builder.call(builder.lower(builder.use("hook_body")), builder.use("document")),
+                                    "body",
                                     None,
-                                    e.p(
+                                    builder.entry(
                                         "some",
-                                        e.call(
-                                            e.lower(e.v("append")),
-                                            e.tup(e.v("b"), e.v("h1")),
+                                        builder.call(
+                                            builder.lower(builder.use("hook_append")),
+                                            builder.tuple(builder.use("body"), builder.use("h1")),
                                         ),
                                     ),
-                                    e.p(
+                                    builder.entry(
                                         "none",
-                                        e.call(e.lower(e.fld(e.v("target"), "trap")), e.tup()),
+                                        builder.call(
+                                            builder.lower(builder.field(builder.use("target"), "trap")), builder.tuple()
+                                        ),
                                     ),
                                 ),
                             )
@@ -126,5 +139,5 @@ def module(e):
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("m")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

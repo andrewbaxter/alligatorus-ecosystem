@@ -1,5 +1,0 @@
-{
-  "module": "../../code/matrix/matrix-llvm-n1-wasm32-unknown-wasi.atz",
-  "mode": "run",
-  "stdout": ""
-}

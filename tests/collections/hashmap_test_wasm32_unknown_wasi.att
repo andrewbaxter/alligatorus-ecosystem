@@ -1,0 +1,5 @@
+{
+  "module": "../../code/collections/hashmap_test_wasm32_unknown_wasi.atz",
+  "mode": "run",
+  "stdout": ""
+}

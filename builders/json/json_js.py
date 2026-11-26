@@ -1,30 +1,31 @@
-"""json-js.atz: json.atz over the js target (js-es2020.atz): a pull parser and a writer as js code, every function a
+"""json_js.atz: json.atz over the js target (js_es2020.atz): a pull parser and a writer as js code, every function a
 js function dependency (defined in a module where it is first used).
 
 - `event`: `{type, end, error, null, bool, number, string, key, object_begin, object_end, array_begin, array_end}`,
   the tagged union of parse events (`error` an int code as a number, `bool` a js bool, `number` the number's text,
   `string` and `key` the decoded text, all as js strings; the others carry nothing) and its constructors.
 - `parser`: `{type, new}`; `new(text)` is a parser over the js string `text` (read as its UTF-8 bytes, so the text a
-  string or key event yields is always well formed); on a parser `p`, `p.next()` consumes one value or structural
-  token and yields its event (`end` at the end of the document and after; `error` once the document is malformed
-  and after; the codes are json.atz's).
-- `writer`: `{type, new}`; `new()` is a writer collecting compact json; on a writer `w`: `w.null()`, `w.bool(v)`,
-  `w.number(s)` (a number's text, a string, written as it is), `w.int(n)` and `w.bigint(n)` (a number or bigint, by js's
-  own number text), `w.string(s)`, `w.key(s)` (a key ends with its colon), `w.object_begin()`, `w.object_end()`,
-  `w.array_begin()`, `w.array_end()` write one piece each with the comma a value needs; `w.clear()` starts over
-  and `w.text()` is what was written, a string.
+  string or key event yields is always well formed); on a parser `parser`, `parser.next()` consumes one value or
+  structural token and yields its event (`end` at the end of the document and after; `error` once the document is
+  malformed and after; the codes are json.atz's).
+- `writer`: `{type, new}`; `new()` is a writer collecting compact json; on a writer `writer`: `writer.null()`,
+  `writer.bool(value)`, `writer.number(text)` (a number's text, a string, written as it is), `writer.int(number)` and
+  `writer.bigint(number)` (a number or bigint, by js's own number text), `writer.string(text)`, `writer.key(text)` (a
+  key ends with its colon), `writer.object_begin()`, `writer.object_end()`, `writer.array_begin()`, `writer.array_end()`
+  write one piece each with the comma a value needs; `writer.clear()` starts over and `writer.text()` is what was
+  written, a string.
 
 The parser's and writer's state are declared js objects; their byte buffers are `Uint8Array`s that double when full
-(`buf`, json.atz's byte buffer as a js implementation of the object type `JsonBuf`), decoded to strings by a
+(`buffer`, json.atz's byte buffer as a js implementation of the object type `JsonBuffer`), decoded to strings by a
 `TextDecoder` and encoded from strings by a `TextEncoder` (the web platform's, in browsers and node). The parser
-and writer are implementations (`js.impl`) of the object types `JsonParser` and `JsonWriter`, so their methods are
-called on them.
+and writer are implementations (`js.implementation`) of the object types `JsonParser` and `JsonWriter`, so their methods
+are called on them.
 """
 
 from . import json
 
-FILE = "json-js.atz"
-JS_FILE = "js-es2020.atz"
+FILE = "json_js.atz"
+JS_FILE = "js_es2020.atz"
 
 EVENTS = json.EVENTS
 TEXT_EVENTS = ["number", "string", "key"]
@@ -43,374 +44,525 @@ WRITER_PIECES = [
 ]
 
 # The byte buffer's methods: name, parameter types, result type (None: void).
-BUF_METHODS = [
+BUFFER_METHODS = [
     ("push", ["number"], None),
     ("clear", [], None),
     ("pop", [], None),
-    ("len", [], "number"),
+    ("length", [], "number"),
     ("at", ["number"], "number"),
     ("slice", [], "string"),
 ]
 
-BUF_CAPACITY = 16
+BUFFER_CAPACITY = 16
 
 
-class _Js:
+class _JsExpressions:
     """Module-level expressions over the js import."""
 
-    def __init__(self, e):
-        self.e = e
+    def __init__(self, builder):
+        self.builder = builder
 
-    def f(self, name):
-        return self.e.fld(self.e.v("js"), name)
+    def field(self, name):
+        return self.builder.field(self.builder.use("js"), name)
 
     def call(self, kind, *fields):
-        return self.e.call(self.f(kind), self.e.rec(*fields))
+        return self.builder.call(self.field(kind), self.builder.record(*fields))
 
-    def ty(self, name):
+    def type_(self, name):
         """A js type by name: a js.atz type, or a binding of this module."""
         if name in ("number", "string", "bool", "void", "undefined", "bigint"):
-            return self.f(name)
-        return self.e.v(name)
+            return self.field(name)
+        return self.builder.use(name)
 
-    def fn(self, params, ret):
-        e = self.e
-        return self.call("fn", e.p("params", e.tup(*[self.ty(x) for x in params])), e.p("ret", self.ty(ret)))
+    def function_type(self, parameters, return_type):
+        builder = self.builder
+        return self.call(
+            "function",
+            builder.entry("parameters", builder.tuple(*[self.type_(parameter) for parameter in parameters])),
+            builder.entry("return_type", self.type_(return_type)),
+        )
 
-    def ctor(self, params, ret):
-        e = self.e
-        return self.call("ctor", e.p("params", e.tup(*[self.ty(x) for x in params])), e.p("ret", self.ty(ret)))
+    def constructor_type(self, parameters, return_type):
+        builder = self.builder
+        return self.call(
+            "constructor",
+            builder.entry("parameters", builder.tuple(*[self.type_(parameter) for parameter in parameters])),
+            builder.entry("return_type", self.type_(return_type)),
+        )
 
 
-def _object(e, js, top, name, bind, fields, methods):
-    """A declared js object type `bind` named `name`: `fields` and `methods` (name, params, result) by js type name."""
+def _object(builder, js, top, name, bind, fields, methods):
+    """A declared js object type `bind` named `name`: `fields` and `methods` (name, parameters, result) by js type
+    name."""
     DECLARED.append(bind)
-    top.append(e.let(bind, js.call("object", e.p("name", e.s(name)))))
+    top.append(builder.let(bind, js.call("object", builder.entry("name", builder.string(name)))))
     top.append(
         js.call(
             "members",
-            e.p("object", e.v(bind)),
-            e.p("fields", e.rec(*[e.p(f, js.ty(t_)) for f, t_ in fields])),
-            e.p("methods", e.rec(*[e.p(m, js.fn(ps, r or "void")) for m, ps, r in methods])),
+            builder.entry("object", builder.use(bind)),
+            builder.entry(
+                "fields", builder.record(*[builder.entry(field, js.type_(type_name)) for field, type_name in fields])
+            ),
+            builder.entry(
+                "methods",
+                builder.record(
+                    *[
+                        builder.entry(method, js.function_type(parameters, return_type or "void"))
+                        for method, parameters, return_type in methods
+                    ]
+                ),
+            ),
         )
     )
 
 
-def _global(e, js, top, bind, name, ty_):
+def _global(builder, js, top, bind, name, type_):
     DECLARED.append(bind)
-    top.append(e.let(bind, js.call("global_fn", e.p("name", e.s(name)), e.p("ty", ty_))))
+    top.append(
+        builder.let(
+            bind, js.call("global_function", builder.entry("name", builder.string(name)), builder.entry("type", type_))
+        )
+    )
 
 
-def _platform(e, js, top):
+def _platform(builder, js, top):
     """`Uint8Array` (js.atz's), `TextEncoder`, `TextDecoder` and `String` over numbers and bigints."""
     DECLARED.extend(["u8", "u8_new"])
-    top.append(e.let("u8", e.fld(e.v("js"), "uint8array", "type")))
-    top.append(e.let("u8_new", e.fld(e.v("js"), "uint8array", "new")))
-    _object(e, js, top, "TextEncoder", "enc_t", [], [("encode", ["string"], "u8")])
-    _object(e, js, top, "TextDecoder", "dec_t", [], [("decode", ["u8"], "string")])
-    _global(e, js, top, "enc_new", "TextEncoder", js.ctor([], "enc_t"))
-    _global(e, js, top, "dec_new", "TextDecoder", js.ctor([], "dec_t"))
-    _global(e, js, top, "num_text", "String", js.fn(["number"], "string"))
-    _global(e, js, top, "big_text", "String", js.fn(["bigint"], "string"))
+    top.append(builder.let("u8", builder.field(builder.use("js"), "uint8array", "type")))
+    top.append(builder.let("u8_new", builder.field(builder.use("js"), "uint8array", "new")))
+    _object(builder, js, top, "TextEncoder", "encoder_type", [], [("encode", ["string"], "u8")])
+    _object(builder, js, top, "TextDecoder", "decoder_type", [], [("decode", ["u8"], "string")])
+    _global(builder, js, top, "encoder_new", "TextEncoder", js.constructor_type([], "encoder_type"))
+    _global(builder, js, top, "decoder_new", "TextDecoder", js.constructor_type([], "decoder_type"))
+    _global(builder, js, top, "number_text", "String", js.function_type(["number"], "string"))
+    _global(builder, js, top, "bigint_text", "String", js.function_type(["bigint"], "string"))
 
 
-def _impl(e, js, top, bind, name, iface, inner, methods):
-    """A js implementation `bind` of the object type `iface` over `inner`, `methods` (name, params, staged body); its
-    constructor is `<bind>_make`."""
+def _implementation(builder, js, top, bind, name, interface, inner, methods):
+    """A js implementation `bind` of the object type `interface` over `inner`, `methods` (name, parameters, staged
+    body); its constructor is `<bind>_make`."""
     top.append(
-        e.let(
+        builder.let(
             bind,
             js.call(
-                "impl",
-                e.p("name", e.s(name)),
-                e.p("object", e.v(iface)),
-                e.p("inner", e.v(inner)),
-                e.p(
+                "implementation",
+                builder.entry("name", builder.string(name)),
+                builder.entry("object", builder.use(interface)),
+                builder.entry("inner", builder.use(inner)),
+                builder.entry(
                     "methods",
-                    e.rec(
+                    builder.record(
                         *[
-                            e.p(m, e.rec(e.p("params", e.tup(*[e.s(x) for x in params])), e.p("body", e.stage(b))))
-                            for m, params, b in methods
+                            builder.entry(
+                                method,
+                                builder.record(
+                                    builder.entry(
+                                        "parameters",
+                                        builder.tuple(*[builder.string(parameter) for parameter in parameters]),
+                                    ),
+                                    builder.entry("body", builder.stage(body)),
+                                ),
+                            )
+                            for method, parameters, body in methods
                         ]
                     ),
                 ),
             ),
         )
     )
-    top.append(e.let(bind + "_make", js.call("impl_new", e.p("ty", e.v(bind)))))
+    top.append(builder.let(bind + "_make", js.call("implementation_new", builder.entry("type", builder.use(bind)))))
 
 
-def _lo(e, name):
-    return e.lower(e.v(name))
+def _lowered(builder, name):
+    return builder.lower(builder.use(name))
 
 
-def _num(e, js, value):
-    return e.mb.as_(e.n(value), e.lower(js.f("number")))
+def _number(builder, js, value):
+    return builder.module_builder.as_(builder.number(value), builder.lower(js.field("number")))
 
 
-def _buf(e, js, decl, top):
-    """The byte buffer: `JsonBuf` (json.atz's buffer methods) implemented over `JsonBytes` (the bytes, the length and
+def _buffer(builder, js, declaration, top):
+    """The byte buffer: `JsonBuffer` (json.atz's buffer methods) implemented over `JsonBytes` (the bytes, the length and
     the decoder its `slice` uses)."""
-    _object(e, js, decl, "JsonBytes", "bytes_t", [("items", "u8"), ("n", "number"), ("dec", "dec_t")], [])
-    _object(e, js, decl, "JsonBuf", "buf_t", [], BUF_METHODS)
-    mb = e.mb
-    items = e.fld(e.v("inner"), "items")
-    n = e.fld(e.v("inner"), "n")
+    _object(
+        builder,
+        js,
+        declaration,
+        "JsonBytes",
+        "bytes_type",
+        [("items", "u8"), ("count", "number"), ("decoder", "decoder_type")],
+        [],
+    )
+    _object(builder, js, declaration, "JsonBuffer", "buffer_type", [], BUFFER_METHODS)
+    module_builder = builder.module_builder
+    items = builder.field(builder.use("inner"), "items")
+    count = builder.field(builder.use("inner"), "count")
     bodies = {
-        "push": e.seq(
-            e.if_only(
-                e.eq(n, e.fld(items, "length")),
-                e.seq(
-                    e.let("grown", e.call(_lo(e, "u8_new"), mb.operator_mul(e.fld(items, "length"), _num(e, js, 2)))),
-                    e.call(e.fld(e.v("grown"), "set"), e.tup(items, _num(e, js, 0))),
-                    mb.set(items, e.v("grown")),
+        "push": builder.sequence(
+            builder.if_only(
+                builder.equal(count, builder.field(items, "length")),
+                builder.sequence(
+                    builder.let(
+                        "grown",
+                        builder.call(
+                            _lowered(builder, "u8_new"),
+                            module_builder.operator_mul(builder.field(items, "length"), _number(builder, js, 2)),
+                        ),
+                    ),
+                    builder.call(
+                        builder.field(builder.use("grown"), "set"), builder.tuple(items, _number(builder, js, 0))
+                    ),
+                    module_builder.set(items, builder.use("grown")),
                 ),
             ),
-            mb.set(e.call(e.fld(items, "at"), n), e.v("b")),
-            mb.set(n, mb.operator_add(n, _num(e, js, 1))),
+            module_builder.set(builder.call(builder.field(items, "at"), count), builder.use("byte")),
+            module_builder.set(count, module_builder.operator_add(count, _number(builder, js, 1))),
         ),
-        "clear": mb.set(n, _num(e, js, 0)),
-        "pop": mb.set(n, mb.operator_sub(n, _num(e, js, 1))),
-        "len": e.seq(e.ret(n)),
-        "at": e.seq(e.ret(e.call(e.fld(items, "at"), e.v("i")))),
-        "slice": e.seq(
-            e.ret(
-                e.call(
-                    e.fld(e.v("inner"), "dec", "decode"),
-                    e.call(e.fld(items, "subarray"), e.tup(_num(e, js, 0), n)),
+        "clear": module_builder.set(count, _number(builder, js, 0)),
+        "pop": module_builder.set(count, module_builder.operator_sub(count, _number(builder, js, 1))),
+        "length": builder.sequence(builder.return_(count)),
+        "at": builder.sequence(builder.return_(builder.call(builder.field(items, "at"), builder.use("index")))),
+        "slice": builder.sequence(
+            builder.return_(
+                builder.call(
+                    builder.field(builder.use("inner"), "decoder", "decode"),
+                    builder.call(builder.field(items, "subarray"), builder.tuple(_number(builder, js, 0), count)),
                 )
             )
         ),
     }
-    params = {"push": ["b"], "at": ["i"]}
-    _impl(
-        e,
+    parameters = {"push": ["byte"], "at": ["index"]}
+    _implementation(
+        builder,
         js,
         top,
-        "buf",
-        "JsonBufImpl",
-        "buf_t",
-        "bytes_t",
-        [(m, params.get(m, []), bodies[m]) for m, _, _ in BUF_METHODS],
+        "buffer",
+        "JsonBufferImplementation",
+        "buffer_type",
+        "bytes_type",
+        [(method, parameters.get(method, []), bodies[method]) for method, _, _ in BUFFER_METHODS],
     )
 
 
-def _buf_of(e, items, n, dec):
-    """A byte buffer value over the bytes `items` (a Uint8Array) of which `n` are used, in a body."""
-    return e.mb.as_(
-        e.call(
-            _lo(e, "buf_make"),
-            e.mb.as_(e.rec(e.p("items", items), e.p("n", n), e.p("dec", dec)), _lo(e, "bytes_t")),
+def _buffer_of(builder, items, count, decoded):
+    """A byte buffer value over the bytes `items` (a Uint8Array) of which `count` are used, in a body."""
+    return builder.module_builder.as_(
+        builder.call(
+            _lowered(builder, "buffer_make"),
+            builder.module_builder.as_(
+                builder.record(
+                    builder.entry("items", items), builder.entry("count", count), builder.entry("decoder", decoded)
+                ),
+                _lowered(builder, "bytes_type"),
+            ),
         ),
-        _lo(e, "buf_t"),
+        _lowered(builder, "buffer_type"),
     )
 
 
-def _events(e, js, top):
+def _events(builder, js, top):
     payload = {"error": "number", "bool": "bool"}
-    payload.update({k: "string" for k in TEXT_EVENTS})
-    DECLARED.append("event_t")
-    DECLARED.extend("ev_" + k for k in EVENTS)
+    payload.update({kind: "string" for kind in TEXT_EVENTS})
+    DECLARED.append("event_type")
+    DECLARED.extend("event_" + kind for kind in EVENTS)
     top.append(
-        e.let(
-            "event_t",
-            js.call("tagged", *[e.p(k, js.ty(payload.get(k, "undefined"))) for k in EVENTS]),
+        builder.let(
+            "event_type",
+            js.call("tagged", *[builder.entry(kind, js.type_(payload.get(kind, "undefined"))) for kind in EVENTS]),
         )
     )
-    for k in EVENTS:
-        top.append(e.let("ev_" + k, js.call("variant", e.p("ty", e.v("event_t")), e.p("key", e.s(k)))))
+    for kind in EVENTS:
+        top.append(
+            builder.let(
+                "event_" + kind,
+                js.call(
+                    "variant",
+                    builder.entry("type", builder.use("event_type")),
+                    builder.entry("key", builder.string(kind)),
+                ),
+            )
+        )
 
 
-def _dep(e, js, top, bind, name, params, ty_, body_, block=True):
+def _dependency(builder, js, top, bind, name, parameters, type_, body_, block=True):
     """A function dependency `bind` (declared, then given its body); `block`: made in the declaration block."""
     if block:
         DECLARED.append(bind)
     top.append(
-        e.let(
+        builder.let(
             bind,
             js.call(
-                "func_declare", e.p("name", e.s(name)), e.p("params", e.tup(*[e.s(x) for x in params])), e.p("ty", ty_)
+                "function_declare",
+                builder.entry("name", builder.string(name)),
+                builder.entry("parameters", builder.tuple(*[builder.string(parameter) for parameter in parameters])),
+                builder.entry("type", type_),
             ),
         )
     )
-    top.append(e.let(bind, js.call("func_impl", e.p("dep", e.v(bind)), e.p("body", e.stage(body_)))))
+    top.append(
+        builder.let(
+            bind,
+            js.call(
+                "function_implementation",
+                builder.entry("dependency", builder.use(bind)),
+                builder.entry("body", builder.stage(body_)),
+            ),
+        )
+    )
 
 
-def _parser(e, js, decl, top):
-    _object(e, js, decl, "JsonReader", "reader_t", [("bytes", "u8"), ("pos", "number")], [])
-    mb = e.mb
-    r = e.v("r")
-    _dep(
-        e,
+def _parser(builder, js, declaration, top):
+    _object(builder, js, declaration, "JsonReader", "reader_type", [("bytes", "u8"), ("position", "number")], [])
+    module_builder = builder.module_builder
+    reader = builder.use("reader")
+    _dependency(
+        builder,
         js,
-        decl,
+        declaration,
         "read",
         "json_read",
-        ["r"],
-        js.fn(["reader_t"], "number"),
-        e.seq(
-            e.let("b", _num(e, js, -1)),
-            e.if_only(
-                mb.operator_lt(e.fld(r, "pos"), e.fld(r, "bytes", "length")),
-                e.seq(
-                    mb.set(e.v("b"), e.call(e.fld(r, "bytes", "at"), e.fld(r, "pos"))),
-                    mb.set(e.fld(r, "pos"), mb.operator_add(e.fld(r, "pos"), _num(e, js, 1))),
+        ["reader"],
+        js.function_type(["reader_type"], "number"),
+        builder.sequence(
+            builder.let("byte", _number(builder, js, -1)),
+            builder.if_only(
+                module_builder.operator_lt(builder.field(reader, "position"), builder.field(reader, "bytes", "length")),
+                builder.sequence(
+                    module_builder.set(
+                        builder.use("byte"),
+                        builder.call(builder.field(reader, "bytes", "at"), builder.field(reader, "position")),
+                    ),
+                    module_builder.set(
+                        builder.field(reader, "position"),
+                        module_builder.operator_add(builder.field(reader, "position"), _number(builder, js, 1)),
+                    ),
                 ),
             ),
-            e.ret(e.v("b")),
+            builder.return_(builder.use("byte")),
         ),
     )
     _object(
-        e,
+        builder,
         js,
-        decl,
+        declaration,
         "JsonParserState",
-        "pstate_t",
-        [("ctx", "reader_t"), *[(name, "number") for name in json.REGISTERS], ("data", "buf_t"), ("stack", "buf_t")],
+        "parser_state_type",
+        [
+            ("context", "reader_type"),
+            *[(name, "number") for name in json.REGISTERS],
+            ("data", "buffer_type"),
+            ("stack", "buffer_type"),
+        ],
         [],
     )
-    _object(e, js, decl, "JsonParser", "parser_t", [], [("next", [], "event_t")])
-    next_body = e.seq(
-        e.ret(
-            e.call(
-                e.fld(e.lower(e.v("json")), "next"),
-                e.rec(
-                    e.p("int", e.lower(js.f("number"))),
-                    e.p("size", e.lower(js.f("number"))),
-                    e.p("read", _lo(e, "read")),
-                    e.p("event", e.rec(*[e.p(k, _lo(e, "ev_" + k)) for k in EVENTS])),
-                    e.p("p", e.v("inner")),
+    _object(builder, js, declaration, "JsonParser", "parser_type", [], [("next", [], "event_type")])
+    next_body = builder.sequence(
+        builder.return_(
+            builder.call(
+                builder.field(builder.lower(builder.use("json")), "next"),
+                builder.record(
+                    builder.entry("int", builder.lower(js.field("number"))),
+                    builder.entry("size", builder.lower(js.field("number"))),
+                    builder.entry("read", _lowered(builder, "read")),
+                    builder.entry(
+                        "event",
+                        builder.record(*[builder.entry(kind, _lowered(builder, "event_" + kind)) for kind in EVENTS]),
+                    ),
+                    builder.entry("parser", builder.use("inner")),
                 ),
             )
         )
     )
-    _impl(e, js, top, "parser", "JsonParserImpl", "parser_t", "pstate_t", [("next", [], next_body)])
-    init = [e.p("ctx", e.v("rd"))]
+    _implementation(
+        builder,
+        js,
+        top,
+        "parser",
+        "JsonParserImplementation",
+        "parser_type",
+        "parser_state_type",
+        [("next", [], next_body)],
+    )
+    initial = [builder.entry("context", builder.use("reader"))]
     for name in json.REGISTERS:
-        init.append(e.p(name, _num(e, js, json.UNREAD if name == "c" else 0)))
+        initial.append(builder.entry(name, _number(builder, js, json.UNREAD if name == "lookahead" else 0)))
     for name in ["data", "stack"]:
-        init.append(
-            e.p(name, _buf_of(e, e.call(_lo(e, "u8_new"), _num(e, js, BUF_CAPACITY)), _num(e, js, 0), e.v("dec")))
+        initial.append(
+            builder.entry(
+                name,
+                _buffer_of(
+                    builder,
+                    builder.call(_lowered(builder, "u8_new"), _number(builder, js, BUFFER_CAPACITY)),
+                    _number(builder, js, 0),
+                    builder.use("decoder"),
+                ),
+            )
         )
-    _dep(
-        e,
+    _dependency(
+        builder,
         js,
         top,
         "parser_new",
         "json_parser_new",
         ["text"],
-        js.fn(["string"], "parser_t"),
-        e.seq(
-            e.let("enc", e.call(_lo(e, "enc_new"), e.tup())),
-            e.let("dec", e.call(_lo(e, "dec_new"), e.tup())),
-            e.let(
-                "rd",
-                mb.as_(
-                    e.rec(e.p("bytes", e.call(e.fld(e.v("enc"), "encode"), e.v("text"))), e.p("pos", _num(e, js, 0))),
-                    _lo(e, "reader_t"),
+        js.function_type(["string"], "parser_type"),
+        builder.sequence(
+            builder.let("encoder", builder.call(_lowered(builder, "encoder_new"), builder.tuple())),
+            builder.let("decoder", builder.call(_lowered(builder, "decoder_new"), builder.tuple())),
+            builder.let(
+                "reader",
+                module_builder.as_(
+                    builder.record(
+                        builder.entry(
+                            "bytes", builder.call(builder.field(builder.use("encoder"), "encode"), builder.use("text"))
+                        ),
+                        builder.entry("position", _number(builder, js, 0)),
+                    ),
+                    _lowered(builder, "reader_type"),
                 ),
             ),
-            e.ret(mb.as_(e.call(_lo(e, "parser_make"), mb.as_(e.rec(*init), _lo(e, "pstate_t"))), _lo(e, "parser_t"))),
+            builder.return_(
+                module_builder.as_(
+                    builder.call(
+                        _lowered(builder, "parser_make"),
+                        module_builder.as_(builder.record(*initial), _lowered(builder, "parser_state_type")),
+                    ),
+                    _lowered(builder, "parser_type"),
+                )
+            ),
         ),
         block=False,
     )
 
 
-def _writer(e, js, decl, top):
-    mb = e.mb
+def _writer(builder, js, declaration, top):
+    module_builder = builder.module_builder
     _object(
-        e,
+        builder,
         js,
-        decl,
+        declaration,
         "JsonWriterState",
-        "wstate_t",
-        [("ctx", "buf_t"), ("pending", "number"), ("enc", "enc_t"), ("dec", "dec_t")],
+        "writer_state_type",
+        [("context", "buffer_type"), ("pending", "number"), ("encoder", "encoder_type"), ("decoder", "decoder_type")],
         [],
     )
-    methods = [(m, ps, None) for m, ps, _ in WRITER_PIECES]
+    methods = [(method, parameters, None) for method, parameters, _ in WRITER_PIECES]
     methods += [("int", ["number"], None), ("bigint", ["bigint"], None), ("clear", [], None), ("text", [], "string")]
-    _object(e, js, decl, "JsonWriter", "writer_t", [], methods)
-    _dep(
-        e,
+    _object(builder, js, declaration, "JsonWriter", "writer_type", [], methods)
+    _dependency(
+        builder,
         js,
-        decl,
+        declaration,
         "write",
         "json_write",
-        ["buf", "b"],
-        js.fn(["buf_t", "number"], "void"),
-        e.call(e.fld(e.v("buf"), "push"), e.v("b")),
+        ["buffer", "byte"],
+        js.function_type(["buffer_type", "number"], "void"),
+        builder.call(builder.field(builder.use("buffer"), "push"), builder.use("byte")),
     )
-    w = e.v("inner")
+    inner = builder.use("inner")
 
     def piece(kind, extra):
-        return e.call(
-            e.fld(e.lower(e.v("json")), "write_" + kind),
-            e.rec(e.p("write", _lo(e, "write")), e.p("w", w), *extra),
+        return builder.call(
+            builder.field(builder.lower(builder.use("json")), "write_" + kind),
+            builder.record(builder.entry("write", _lowered(builder, "write")), builder.entry("writer", inner), *extra),
         )
 
     def text_piece(kind, text):
-        """A piece over a string's UTF-8 bytes, as a byte buffer (json.atz reads its `len()` and `at(i)`)."""
-        return e.seq(
-            e.let("sb", e.call(e.fld(w, "enc", "encode"), text)),
-            e.let("sv", _buf_of(e, e.v("sb"), e.fld(e.v("sb"), "length"), e.fld(w, "dec"))),
+        """A piece over a string's UTF-8 bytes, as a byte buffer (json.atz reads its `length()` and `at(index)`)."""
+        return builder.sequence(
+            builder.let("encoded", builder.call(builder.field(inner, "encoder", "encode"), text)),
+            builder.let(
+                "encoded_buffer",
+                _buffer_of(
+                    builder,
+                    builder.use("encoded"),
+                    builder.field(builder.use("encoded"), "length"),
+                    builder.field(inner, "decoder"),
+                ),
+            ),
             piece(
                 kind,
-                [e.p("int", e.lower(js.f("number"))), e.p("size", e.lower(js.f("number"))), e.p("s", e.v("sv"))],
+                [
+                    builder.entry("int", builder.lower(js.field("number"))),
+                    builder.entry("size", builder.lower(js.field("number"))),
+                    builder.entry("bytes", builder.use("encoded_buffer")),
+                ],
             ),
         )
 
     bodies = []
-    for m, ps, kind in WRITER_PIECES:
-        if not ps:
-            bodies.append((m, [], piece(kind, [])))
-        elif ps == ["bool"]:
-            bodies.append((m, ["v"], piece(kind, [e.p("value", e.v("v"))])))
+    for method, parameters, kind in WRITER_PIECES:
+        if not parameters:
+            bodies.append((method, [], piece(kind, [])))
+        elif parameters == ["bool"]:
+            bodies.append((method, ["value"], piece(kind, [builder.entry("value", builder.use("value"))])))
         else:
-            bodies.append((m, ["s"], text_piece(kind, e.v("s"))))
-    bodies.append(("int", ["v"], text_piece("number", e.call(_lo(e, "num_text"), e.v("v")))))
-    bodies.append(("bigint", ["v"], text_piece("number", e.call(_lo(e, "big_text"), e.v("v")))))
+            bodies.append((method, ["content"], text_piece(kind, builder.use("content"))))
+    bodies.append(
+        ("int", ["value"], text_piece("number", builder.call(_lowered(builder, "number_text"), builder.use("value"))))
+    )
+    bodies.append(
+        (
+            "bigint",
+            ["value"],
+            text_piece("number", builder.call(_lowered(builder, "bigint_text"), builder.use("value"))),
+        )
+    )
     bodies.append(
         (
             "clear",
             [],
-            e.seq(e.call(e.fld(w, "ctx", "clear"), e.tup()), mb.set(e.fld(w, "pending"), _num(e, js, 0))),
+            builder.sequence(
+                builder.call(builder.field(inner, "context", "clear"), builder.tuple()),
+                module_builder.set(builder.field(inner, "pending"), _number(builder, js, 0)),
+            ),
         )
     )
-    bodies.append(("text", [], e.seq(e.ret(e.call(e.fld(w, "ctx", "slice"), e.tup())))))
-    _impl(e, js, top, "writer", "JsonWriterImpl", "writer_t", "wstate_t", bodies)
-    _dep(
-        e,
+    bodies.append(
+        (
+            "text",
+            [],
+            builder.sequence(builder.return_(builder.call(builder.field(inner, "context", "slice"), builder.tuple()))),
+        )
+    )
+    _implementation(builder, js, top, "writer", "JsonWriterImplementation", "writer_type", "writer_state_type", bodies)
+    _dependency(
+        builder,
         js,
         top,
         "writer_new",
         "json_writer_new",
         [],
-        js.fn([], "writer_t"),
-        e.seq(
-            e.let("dec", e.call(_lo(e, "dec_new"), e.tup())),
-            e.ret(
-                mb.as_(
-                    e.call(
-                        _lo(e, "writer_make"),
-                        mb.as_(
-                            e.rec(
-                                e.p(
-                                    "ctx",
-                                    _buf_of(
-                                        e,
-                                        e.call(_lo(e, "u8_new"), _num(e, js, BUF_CAPACITY)),
-                                        _num(e, js, 0),
-                                        e.v("dec"),
+        js.function_type([], "writer_type"),
+        builder.sequence(
+            builder.let("decoder", builder.call(_lowered(builder, "decoder_new"), builder.tuple())),
+            builder.return_(
+                module_builder.as_(
+                    builder.call(
+                        _lowered(builder, "writer_make"),
+                        module_builder.as_(
+                            builder.record(
+                                builder.entry(
+                                    "context",
+                                    _buffer_of(
+                                        builder,
+                                        builder.call(
+                                            _lowered(builder, "u8_new"), _number(builder, js, BUFFER_CAPACITY)
+                                        ),
+                                        _number(builder, js, 0),
+                                        builder.use("decoder"),
                                     ),
                                 ),
-                                e.p("pending", _num(e, js, 0)),
-                                e.p("enc", e.call(_lo(e, "enc_new"), e.tup())),
-                                e.p("dec", e.v("dec")),
+                                builder.entry("pending", _number(builder, js, 0)),
+                                builder.entry(
+                                    "encoder", builder.call(_lowered(builder, "encoder_new"), builder.tuple())
+                                ),
+                                builder.entry("decoder", builder.use("decoder")),
                             ),
-                            _lo(e, "wstate_t"),
+                            _lowered(builder, "writer_state_type"),
                         ),
                     ),
-                    _lo(e, "writer_t"),
+                    _lowered(builder, "writer_type"),
                 )
             ),
         ),
@@ -422,33 +574,51 @@ def _writer(e, js, decl, top):
 DECLARED = []
 
 
-def module(e):
+def module(builder):
     """The declarations (types, platform functions and the reader's and sink's dependencies) are made in a block one
     stage up, so that at the module's top they are constants: the implementations' bodies, staged bodies a const
     factory takes, lower them in."""
-    js = _Js(e)
+    js = _JsExpressions(builder)
     DECLARED.clear()
-    decl = [e.let("js", e.import_local("js", JS_FILE))]
+    declaration = [builder.let("js", builder.import_local("js", JS_FILE))]
     top = []
-    _platform(e, js, decl)
-    _buf(e, js, decl, top)
-    _events(e, js, decl)
-    _parser(e, js, decl, top)
-    _writer(e, js, decl, top)
-    decl.append(e.ret(e.rec(*[e.p(name, e.v(name)) for name in DECLARED])))
+    _platform(builder, js, declaration)
+    _buffer(builder, js, declaration, top)
+    _events(builder, js, declaration)
+    _parser(builder, js, declaration, top)
+    _writer(builder, js, declaration, top)
+    declaration.append(builder.return_(builder.record(*[builder.entry(name, builder.use(name)) for name in DECLARED])))
     head = [
-        e.let("json", e.import_local("json", json.FILE)),
-        e.let("js", e.import_local("js", JS_FILE)),
-        e.let("k", e.lower(e.seq(*decl))),
-        *[e.let(name, e.fld(e.v("k"), name)) for name in DECLARED],
+        builder.let("json", builder.import_local("json", json.FILE)),
+        builder.let("js", builder.import_local("js", JS_FILE)),
+        builder.let("declarations", builder.lower(builder.sequence(*declaration))),
+        *[builder.let(name, builder.field(builder.use("declarations"), name)) for name in DECLARED],
     ]
     top = head + top
     top.append(
-        e.ret(
-            e.rec(
-                e.p("event", e.rec(e.p("type", e.v("event_t")), *[e.p(k, e.v("ev_" + k)) for k in EVENTS])),
-                e.p("parser", e.rec(e.p("type", e.v("parser_t")), e.p("new", e.v("parser_new")))),
-                e.p("writer", e.rec(e.p("type", e.v("writer_t")), e.p("new", e.v("writer_new")))),
+        builder.return_(
+            builder.record(
+                builder.entry(
+                    "event",
+                    builder.record(
+                        builder.entry("type", builder.use("event_type")),
+                        *[builder.entry(kind, builder.use("event_" + kind)) for kind in EVENTS]
+                    ),
+                ),
+                builder.entry(
+                    "parser",
+                    builder.record(
+                        builder.entry("type", builder.use("parser_type")),
+                        builder.entry("new", builder.use("parser_new")),
+                    ),
+                ),
+                builder.entry(
+                    "writer",
+                    builder.record(
+                        builder.entry("type", builder.use("writer_type")),
+                        builder.entry("new", builder.use("writer_new")),
+                    ),
+                ),
             )
         )
     )

@@ -1,12 +1,12 @@
-"""llvm-wasm32-test.atz: an llvm app for wasm32 (a WASI command) exercising the wasm32 extension's own surface
-(llvm-wasm32.atz) beside the target's: `memory_size` and `memory_grow` (the linear memory grows by one 64 KiB page:
-the growth yields the size before, the size after is one more, and the new page holds a store), `export_host_fn` with
-an aggregate result (a record of two i32s, called from `main`; the module exports it to the host under its name, which
-tests/llvm/llvm-wasm32-test-exports.sh checks on the built module beside the indirect call's `call_indirect`), and an
-indirect call through the function table (a function's pointer stored in a global, read back and called under its
+"""llvm_wasm32_test.atz: an llvm app for wasm32 (a WASI command) exercising the wasm32 extension's own surface
+(llvm_wasm32.atz) beside the target's: `memory_size` and `memory_grow` (the linear memory grows by one 64 KiB page:
+the growth yields the size before, the size after is one more, and the new page holds a store), `export_host_function`
+with an aggregate result (a record of two i32s, called from `main`; the module exports it to the host under its name,
+which tests/llvm/llvm_wasm32_test_exports.sh checks on the built module beside the indirect call's `call_indirect`), and
+an indirect call through the function table (a function's pointer stored in a global, read back and called under its
 function type: wasm's `call_indirect`). The app exits with the number of failed checks (7)."""
 
-from .. import target_mb as tm
+from .. import target_builder
 from .app import AppTest
 from .kit import Kit
 
@@ -15,58 +15,87 @@ PAIR = (3, 4)
 ADDENDS = (5, 7)
 
 
-def module(e):
-    app = AppTest(e)
-    k = Kit(e)
-    v = e.v
-    lo = app.lo
-    app.let("wasm32", e.import_local("wasm32", "llvm-wasm32.atz"))
-    for prim in ["void", "isize"]:
-        app.prim(prim)
-    app.ptr("t_pv", "t_void")
-    app.ptr("t_pi32", "t_i32")
-    app.let("pair_t", k.record_t([("a", "t_i32"), ("b", "t_i32")]))
-    app.fn_type("pair_fn_t", [], "pair_t")
-    app.fn_type("add_fn_t", ["t_i32", "t_i32"], "t_i32")
-    app.block("slot", "t_pv")
-    check = app.lower()
+def module(builder):
+    app = AppTest(builder)
+    kit = Kit(builder)
+    use = builder.use
+    lower_use = app.lower_use
+    app.let("wasm32", builder.import_local("wasm32", "llvm_wasm32.atz"))
+    for primitive in ["void", "isize"]:
+        app.primitive(primitive)
+    app.pointer_type("type_pointer_void", "type_void")
+    app.pointer_type("type_pointer_i32", "type_i32")
+    app.let("pair_type", kit.record_type([("a", "type_i32"), ("b", "type_i32")]))
+    app.function_type("pair_function_type", [], "pair_type")
+    app.function_type("add_function_type", ["type_i32", "type_i32"], "type_i32")
+    app.block("slot", "type_pointer_void")
+    check = app.top_start()
     # the exported function with the aggregate result
     app.top.append(
-        e.let(
+        builder.let(
             "pair_of",
-            e.call(
-                e.fld(v("wasm32"), "export_host_fn"),
-                e.rec(
-                    e.p("mod", v("ll")),
-                    e.p("name", e.s("pair_of")),
-                    e.p("params", e.list_new(e.mb.types_string())),
-                    e.p("ty", v("pair_fn_t")),
-                    e.p("body", e.stage(e.seq(e.ret(k.make("pair_t", a=k.i32(PAIR[0]), b=k.i32(PAIR[1])))))),
+            builder.call(
+                builder.field(use("wasm32"), "export_host_function"),
+                builder.record(
+                    builder.entry("module", use("llvm_module")),
+                    builder.entry("name", builder.string("pair_of")),
+                    builder.entry("parameters", builder.list_new(builder.module_builder.types_string())),
+                    builder.entry("type", use("pair_function_type")),
+                    builder.entry(
+                        "body",
+                        builder.stage(
+                            builder.sequence(
+                                builder.return_(kit.make("pair_type", a=kit.i32(PAIR[0]), b=kit.i32(PAIR[1])))
+                            )
+                        ),
+                    ),
                 ),
             ),
         )
     )
-    app.func("add", ["x", "y"], "add_fn_t", e.seq(e.ret(k.add(v("x"), v("y")))))
+    app.function(
+        "add",
+        ["left", "right"],
+        "add_function_type",
+        builder.sequence(builder.return_(kit.add(use("left"), use("right")))),
+    )
 
-    def mem(name, *args):
-        return e.call(e.lower(e.fld(v("wasm32"), name)), args[0] if len(args) == 1 else e.tup(*args))
+    def memory_call(name, *arguments):
+        return builder.call(
+            builder.lower(builder.field(use("wasm32"), name)),
+            arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
+        )
 
     checks = [
-        e.let("pr", e.call(lo("pair_of"), e.tup())),
-        check(e.eq(e.fld(v("pr"), "a"), e.n(PAIR[0]))),
-        check(e.eq(e.fld(v("pr"), "b"), e.n(PAIR[1]))),
+        builder.let("pair", builder.call(lower_use("pair_of"), builder.tuple())),
+        check(builder.equal(builder.field(use("pair"), "a"), builder.number(PAIR[0]))),
+        check(builder.equal(builder.field(use("pair"), "b"), builder.number(PAIR[1]))),
         # the function's pointer through memory, called under its type
-        k.set(k.at(k.gptr("slot")), k.fn_ptr("add")),
-        e.let("added", e.call(k.fn_of(k.at(k.gptr("slot")), "add_fn_t"), e.tup(k.i32(ADDENDS[0]), k.i32(ADDENDS[1])))),
-        check(e.eq(v("added"), e.n(sum(ADDENDS)))),
+        kit.set(kit.at(kit.global_pointer("slot")), kit.function_pointer("add")),
+        builder.let(
+            "added",
+            builder.call(
+                kit.function_of(kit.at(kit.global_pointer("slot")), "add_function_type"),
+                builder.tuple(kit.i32(ADDENDS[0]), kit.i32(ADDENDS[1])),
+            ),
+        ),
+        check(builder.equal(use("added"), builder.number(sum(ADDENDS)))),
         # one page more: the growth yields the size before, the new page is addressable
-        e.let("before", mem("memory_size", k.i32(0))),
-        e.let("grown", mem("memory_grow", k.i32(0), k.num(1, "t_isize"))),
-        check(e.eq(v("grown"), v("before"))),
-        check(e.eq(mem("memory_size", k.i32(0)), k.add(v("before"), e.n(1)))),
-        e.let("fresh", tm.conv(e, k.lof("llvm", "int_to_ptr"), k.mul(v("before"), e.n(PAGE)), lo("t_pi32"))),
-        k.set(k.at(v("fresh")), k.i32(42)),
-        check(e.eq(k.at(v("fresh")), e.n(42))),
-        check(k.ge(v("grown"), e.n(0))),
+        builder.let("before", memory_call("memory_size", kit.i32(0))),
+        builder.let("grown", memory_call("memory_grow", kit.i32(0), kit.number(1, "type_isize"))),
+        check(builder.equal(use("grown"), use("before"))),
+        check(builder.equal(memory_call("memory_size", kit.i32(0)), kit.add(use("before"), builder.number(1)))),
+        builder.let(
+            "fresh",
+            target_builder.convert(
+                builder,
+                kit.lower_field("llvm", "integer_to_pointer"),
+                kit.multiply(use("before"), builder.number(PAGE)),
+                lower_use("type_pointer_i32"),
+            ),
+        ),
+        kit.set(kit.at(use("fresh")), kit.i32(42)),
+        check(builder.equal(kit.at(use("fresh")), builder.number(42))),
+        check(kit.greater_equal(use("grown"), builder.number(0))),
     ]
     return app.finish(checks)

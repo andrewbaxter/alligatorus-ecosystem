@@ -1,158 +1,286 @@
-"""themodel-dynamic-test.atz: the shapes model's data structures on the dynamic target: records (nested, self
+"""themodel_dynamic_test.atz: the shapes model's data structures on the dynamic target: records (nested, self
 referential through options, mutually recursive), containers and union values made with `make`, built and read at
-compile time; tests/model/themodel-dynamic-test.att compares the log."""
+compile time; tests/model/themodel_dynamic_test.att compares the log."""
 
-from ..eco_mb import p
+from ..source_builder import entry
 from . import fixture, themodel, themodel_dynamic
 
 
-def module(e):
-    blk = [e.let("tm", e.import_local("tm", themodel.FILE)), e.let("tmd", e.import_local("tmd", themodel_dynamic.FILE))]
-    fixture.shapes(e, blk, "tm")
-    blk.append(e.let("g", e.call(e.fld(e.v("tmd"), "build"), e.v("m"))))
+def module(builder):
+    block = [
+        builder.let("themodel", builder.import_local("themodel", themodel.FILE)),
+        builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", themodel_dynamic.FILE)),
+    ]
+    fixture.shapes(builder, block, "themodel")
+    block.append(
+        builder.let("graph", builder.call(builder.field(builder.use("themodel_dynamic"), "build"), builder.use("m")))
+    )
 
-    def gtype(h):
-        return e.call_m(e.v("g"), "type", e.v(h))
+    def graph_type(handle_name):
+        return builder.call_method(builder.use("graph"), "type", builder.use(handle_name))
 
     def variant(i):
-        return e.call_m(e.call_m0(e.v("shape"), "variants"), "get", e.int_of(i))
+        return builder.call_method(
+            builder.call_method_no_argument(builder.use("shape"), "variants"), "get", builder.int_of(i)
+        )
 
-    blk.append(
-        e.ret(
-            e.rec(
-                p("g", e.v("g")),
-                p("point", gtype("point")),
-                p("circle", gtype("circle")),
-                p("polygon", gtype("polygon")),
-                p("node", gtype("node")),
-                p("a", gtype("a_")),
-                p("b", gtype("b_")),
-                p("v_circle", variant(0)),
-                p("v_poly", variant(1)),
-                p("v_empty", variant(2)),
+    block.append(
+        builder.return_(
+            builder.record(
+                entry("graph", builder.use("graph")),
+                entry("point", graph_type("point")),
+                entry("circle", graph_type("circle")),
+                entry("polygon", graph_type("polygon")),
+                entry("node", graph_type("node")),
+                entry("a_type", graph_type("a_")),
+                entry("b_type", graph_type("b_")),
+                entry("variant_circle", variant(0)),
+                entry("variant_poly", variant(1)),
+                entry("variant_empty", variant(2)),
             )
         )
     )
-    top = [e.let("tmd", e.import_local("tmd", themodel_dynamic.FILE)), e.let("k", e.lower(e.seq(*blk)))]
+    top = [
+        builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", themodel_dynamic.FILE)),
+        builder.let("constants", builder.lower(builder.sequence(*block))),
+    ]
 
-    def k(name):
-        return e.fld(e.v("k"), name)
+    def constant(name):
+        return builder.field(builder.use("constants"), name)
 
-    def dbl(v):
-        return e.mb.as_(e.n(v), e.types_double())
+    def double(value):
+        return builder.module_builder.as_(builder.number(value), builder.types_double())
 
     def log(text):
-        return e.call(e.mb.log(), text)
+        return builder.call(builder.module_builder.log(), text)
 
     def make(variant, payload):
-        return e.call(e.fld(e.v("tmd"), "make"), e.tup(k("g"), k(variant), payload))
+        return builder.call(
+            builder.field(builder.use("themodel_dynamic"), "make"),
+            builder.tuple(constant("graph"), constant(variant), payload),
+        )
 
-    node_opt = e.call(e.mb.types_option(), k("node"))
+    node_option = builder.call(builder.module_builder.types_option(), constant("node"))
     top += [
-        e.let("pt", e.mb.as_(e.rec(p("x", dbl(1.5)), p("y", dbl(2.5))), k("point"))),
-        log(e.to_str(e.mb.operator_add(e.fld(e.v("pt"), "x"), e.fld(e.v("pt"), "y")))),
-        e.let("c", e.mb.as_(e.rec(p("center", e.v("pt")), p("radius", dbl(3))), k("circle"))),
-        e.mb.set(e.fld(e.v("c"), "radius"), dbl(4)),
-        log(e.to_str(e.mb.operator_mul(e.fld(e.v("c"), "center", "y"), e.fld(e.v("c"), "radius")))),
-        e.let(
-            "n2",
-            e.mb.as_(
-                e.rec(p("value", e.mb.as_(e.n(2), e.mb.types_long())), p("next", e.call_m(node_opt, "none", e.tup()))),
-                k("node"),
-            ),
-        ),
-        e.let(
-            "n1",
-            e.mb.as_(
-                e.rec(
-                    p("value", e.mb.as_(e.n(1), e.mb.types_long())), p("next", e.call_m(node_opt, "some", e.v("n2")))
-                ),
-                k("node"),
+        builder.let(
+            "point_value",
+            builder.module_builder.as_(
+                builder.record(entry("x", double(1.5)), entry("y", double(2.5))), constant("point")
             ),
         ),
         log(
-            e.to_str(
-                e.mb.operator_add(
-                    e.fld(e.v("n1"), "value"),
-                    e.match_of(
-                        e.fld(e.v("n1"), "next"),
-                        "nx",
+            builder.to_string(
+                builder.module_builder.operator_add(
+                    builder.field(builder.use("point_value"), "x"), builder.field(builder.use("point_value"), "y")
+                )
+            )
+        ),
+        builder.let(
+            "circle_value",
+            builder.module_builder.as_(
+                builder.record(entry("center", builder.use("point_value")), entry("radius", double(3))),
+                constant("circle"),
+            ),
+        ),
+        builder.module_builder.set(builder.field(builder.use("circle_value"), "radius"), double(4)),
+        log(
+            builder.to_string(
+                builder.module_builder.operator_mul(
+                    builder.field(builder.use("circle_value"), "center", "y"),
+                    builder.field(builder.use("circle_value"), "radius"),
+                )
+            )
+        ),
+        builder.let(
+            "node_2",
+            builder.module_builder.as_(
+                builder.record(
+                    entry("value", builder.module_builder.as_(builder.number(2), builder.module_builder.types_long())),
+                    entry("next", builder.call_method(node_option, "none", builder.tuple())),
+                ),
+                constant("node"),
+            ),
+        ),
+        builder.let(
+            "node_1",
+            builder.module_builder.as_(
+                builder.record(
+                    entry("value", builder.module_builder.as_(builder.number(1), builder.module_builder.types_long())),
+                    entry("next", builder.call_method(node_option, "some", builder.use("node_2"))),
+                ),
+                constant("node"),
+            ),
+        ),
+        log(
+            builder.to_string(
+                builder.module_builder.operator_add(
+                    builder.field(builder.use("node_1"), "value"),
+                    builder.match_of(
+                        builder.field(builder.use("node_1"), "next"),
+                        "next_node",
                         None,
-                        p("some", e.fld(e.v("nx"), "value")),
-                        p("none", e.mb.as_(e.n(0), e.mb.types_long())),
+                        entry("some", builder.field(builder.use("next_node"), "value")),
+                        entry(
+                            "none", builder.module_builder.as_(builder.number(0), builder.module_builder.types_long())
+                        ),
                     ),
                 )
             )
         ),
-        e.let(
-            "b",
-            e.mb.as_(e.rec(p("a", e.call_m(e.call(e.mb.types_option(), k("a")), "none", e.tup()))), k("b")),
-        ),
-        e.let(
-            "a",
-            e.mb.as_(e.rec(p("b", e.call_m(e.call(e.mb.types_option(), k("b")), "some", e.v("b")))), k("a")),
-        ),
-        log(
-            e.match_of(
-                e.fld(e.v("a"), "b"),
-                "bb",
-                None,
-                p(
-                    "some",
-                    e.match_of(
-                        e.fld(e.v("bb"), "a"), "aa", None, p("some", e.cat(e.s("a.b.a"))), p("none", e.cat(e.s("a.b")))
-                    ),
-                ),
-                p("none", e.cat(e.s("a"))),
-            )
-        ),
-        e.let(
-            "poly",
-            e.mb.as_(
-                e.rec(
-                    p("points", e.list_new(k("point"), e.v("pt"), e.v("pt"))),
-                    p("name", e.call_m(e.call(e.mb.types_option(), e.mb.types_string()), "some", e.s("tri"))),
-                    p("tags", e.map_new(e.mb.types_string(), e.mb.types_int_box(), p("n", e.int_of(7)))),
-                    p("raw", e.list_new(e.mb.builtin("types", "ubyte"))),
-                    p("flag", e.mb.as_(e.b(True), e.mb.types_bool())),
-                    p(
-                        "sizes",
-                        e.list_new(
-                            e.mb.builtin("types", "ubyte"),
-                            e.mb.as_(e.n(1), e.mb.builtin("types", "ubyte")),
-                            e.mb.as_(e.n(2), e.mb.builtin("types", "ubyte")),
+        builder.let(
+            "b_value",
+            builder.module_builder.as_(
+                builder.record(
+                    entry(
+                        "a",
+                        builder.call_method(
+                            builder.call(builder.module_builder.types_option(), constant("a_type")),
+                            "none",
+                            builder.tuple(),
                         ),
-                    ),
-                    p("extra", e.mb.as_(e.b(False), e.mb.types_bool())),
+                    )
                 ),
-                k("polygon"),
+                constant("b_type"),
+            ),
+        ),
+        builder.let(
+            "a_value",
+            builder.module_builder.as_(
+                builder.record(
+                    entry(
+                        "b",
+                        builder.call_method(
+                            builder.call(builder.module_builder.types_option(), constant("b_type")),
+                            "some",
+                            builder.use("b_value"),
+                        ),
+                    )
+                ),
+                constant("a_type"),
             ),
         ),
         log(
-            e.cat(
-                e.to_str(e.fld(e.v("poly"), "points", "len")),
-                e.s(" "),
-                e.match_of(e.fld(e.v("poly"), "name"), "nm", None, p("some", e.v("nm")), p("none", e.cat(e.s("-")))),
-                e.s(" "),
-                e.to_str(e.mb.as_(e.call_m(e.fld(e.v("poly"), "tags"), "get", e.s("n")), e.mb.types_int())),
-                e.s(" "),
-                e.to_str(e.mb.as_(e.call_m(e.fld(e.v("poly"), "sizes"), "get", e.int_of(1)), e.mb.types_int())),
+            builder.match_of(
+                builder.field(builder.use("a_value"), "b"),
+                "b_of_a",
+                None,
+                entry(
+                    "some",
+                    builder.match_of(
+                        builder.field(builder.use("b_of_a"), "a"),
+                        "a_of_b",
+                        None,
+                        entry("some", builder.concatenate(builder.string("a.b.a"))),
+                        entry("none", builder.concatenate(builder.string("a.b"))),
+                    ),
+                ),
+                entry("none", builder.concatenate(builder.string("a"))),
             )
         ),
-        e.let("s1", make("v_circle", e.v("c"))),
-        e.let("s2", make("v_empty", e.tup())),
-        e.let("s3", make("v_poly", e.v("poly"))),
+        builder.let(
+            "polygon_value",
+            builder.module_builder.as_(
+                builder.record(
+                    entry(
+                        "points",
+                        builder.list_new(constant("point"), builder.use("point_value"), builder.use("point_value")),
+                    ),
+                    entry(
+                        "name",
+                        builder.call_method(
+                            builder.call(builder.module_builder.types_option(), builder.module_builder.types_string()),
+                            "some",
+                            builder.string("tri"),
+                        ),
+                    ),
+                    entry(
+                        "tags",
+                        builder.map_new(
+                            builder.module_builder.types_string(),
+                            builder.module_builder.types_int_box(),
+                            entry("n", builder.int_of(7)),
+                        ),
+                    ),
+                    entry("raw", builder.list_new(builder.module_builder.builtin("types", "ubyte"))),
+                    entry(
+                        "flag", builder.module_builder.as_(builder.boolean(True), builder.module_builder.types_bool())
+                    ),
+                    entry(
+                        "sizes",
+                        builder.list_new(
+                            builder.module_builder.builtin("types", "ubyte"),
+                            builder.module_builder.as_(
+                                builder.number(1), builder.module_builder.builtin("types", "ubyte")
+                            ),
+                            builder.module_builder.as_(
+                                builder.number(2), builder.module_builder.builtin("types", "ubyte")
+                            ),
+                        ),
+                    ),
+                    entry(
+                        "extra", builder.module_builder.as_(builder.boolean(False), builder.module_builder.types_bool())
+                    ),
+                ),
+                constant("polygon"),
+            ),
+        ),
+        log(
+            builder.concatenate(
+                builder.to_string(builder.field(builder.use("polygon_value"), "points", "len")),
+                builder.string(" "),
+                builder.match_of(
+                    builder.field(builder.use("polygon_value"), "name"),
+                    "name_value",
+                    None,
+                    entry("some", builder.use("name_value")),
+                    entry("none", builder.concatenate(builder.string("-"))),
+                ),
+                builder.string(" "),
+                builder.to_string(
+                    builder.module_builder.as_(
+                        builder.call_method(
+                            builder.field(builder.use("polygon_value"), "tags"), "get", builder.string("n")
+                        ),
+                        builder.module_builder.types_int(),
+                    )
+                ),
+                builder.string(" "),
+                builder.to_string(
+                    builder.module_builder.as_(
+                        builder.call_method(
+                            builder.field(builder.use("polygon_value"), "sizes"), "get", builder.int_of(1)
+                        ),
+                        builder.module_builder.types_int(),
+                    )
+                ),
+            )
+        ),
+        builder.let("shape_1", make("variant_circle", builder.use("circle_value"))),
+        builder.let("shape_2", make("variant_empty", builder.tuple())),
+        builder.let("shape_3", make("variant_poly", builder.use("polygon_value"))),
     ]
-    for s in ["s1", "s2", "s3"]:
+    for shape_name in ["shape_1", "shape_2", "shape_3"]:
         top.append(
             log(
-                e.match_of(
-                    e.v(s),
-                    "pl",
+                builder.match_of(
+                    builder.use(shape_name),
+                    "payload",
                     None,
-                    p("circle", e.cat(e.s("circle "), e.to_str(e.fld(e.v("pl"), "radius")))),
-                    p("poly", e.cat(e.s("poly "), e.to_str(e.fld(e.v("pl"), "points", "len")))),
-                    p("empty", e.cat(e.s("empty"))),
+                    entry(
+                        "circle",
+                        builder.concatenate(
+                            builder.string("circle "),
+                            builder.to_string(builder.field(builder.use("payload"), "radius")),
+                        ),
+                    ),
+                    entry(
+                        "poly",
+                        builder.concatenate(
+                            builder.string("poly "),
+                            builder.to_string(builder.field(builder.use("payload"), "points", "len")),
+                        ),
+                    ),
+                    entry("empty", builder.concatenate(builder.string("empty"))),
                 )
             )
         )

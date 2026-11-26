@@ -1,18 +1,18 @@
-"""http-static-uv.atz: a static file web server (HTTP/1.1, over http.atz) on executor-uv.atz that also prints the time
+"""http_static_uv.atz: a static file web server (HTTP/1.1, over http.atz) on executor_uv.atz that also prints the time
 (UTC, `HH:MM:SS UTC`) to stdout every second.
 
 `main` ignores SIGPIPE (a peer closing early is a failed write, not a signal), reads `$PORT` (8080 without it; a value
 that is not a number from 1 to 65535 is a message on stdout and exit status 1) and `$HTTP_TIMEOUT_MS` (10000 without
 it; 1 to 86400000 the same way), listens on 0.0.0.0 at the port (the executor's `tcp_listen` takes an IPv4 address,
-so the server is IPv4-only), spawns `ticker`, `acceptor` (checked spawns: `ex.task`; the listener moves into the
+so the server is IPv4-only), spawns `ticker`, `acceptor` (checked spawns: `executor.task`; the listener moves into the
 acceptor) and a `stopper` per SIGTERM and SIGINT (either stops the executor: every task is destroyed, closing what it
 holds, and the process exits 0), then runs the executor; every task prints through the executor's stdout. `acceptor`
 resolves the working directory (the root: the executor's `fs_realpath` of `.`, an owned byte vec; a failure prints a
 message, stops the executor and the process exits 1), prints `listening on <port>` and accepts each connection into a
-fresh owned stream it wraps in a library connection (`conn_new`, a head buffer of 8 KiB) and moves into a new
+fresh owned stream it wraps in a library connection (`connection_new`, a head buffer of 8 KiB) and moves into a new
 `handler` task with its own copy of the root (an accept error is printed and retried after 100 ms).
 
-A handler serves requests on its connection until the peer stops keeping it (`conn_keep_alive`: HTTP/1.1 without
+A handler serves requests on its connection until the peer stops keeping it (`connection_keep_alive`: HTTP/1.1 without
 `Connection: close`, HTTP/1.0 with `keep-alive`), pipelined requests included. The timeout (`$HTTP_TIMEOUT_MS`) is an
 idle timeout: the request's head and body are read under one deadline set when the request starts, and each write of
 a body chunk under its own, set when it starts, so a slow download that keeps taking bytes is not cut while a peer
@@ -40,19 +40,19 @@ the peer has the response.
 
 Deliberately not here: `Range`, `ETag`/conditional requests (`If-*`), directory listings, the `https` scheme in an
 absolute-form target (400: this server has no TLS) and TLS. The connection, the files and the buffers are owned
-(executor-uv.atz, http.atz): they close when the handler's bindings drop, whichever way it leaves. The texts the
+(executor_uv.atz, http.atz): they close when the handler's bindings drop, whichever way it leaves. The texts the
 server builds (the `Date`, a `Content-Length`, the time lines, the messages) are byte vecs filled by the vec's own
 operations (uv/tasks.py's `Http`): no formatting into scratch memory, no raw pointer.
 """
 
 from ..core import values
 from ..llvm.kit import Kit
-from ..eco_mb import p
+from ..source_builder import entry
 from ..root_mode import APP, platform_let, root_mode_finish
 from ..http import http
 from . import tasks
 
-FILE = "http-static-uv.atz"
+FILE = "http_static_uv.atz"
 
 DEFAULT_PORT = 8080
 PORT_MAX = 65535
@@ -63,7 +63,7 @@ PATH_MAX = 4096
 BACKLOG = 128
 TICK_MS = 1000
 # the connection's head buffer: a longer head is 431
-CAP = 8192
+CAPACITY = 8192
 CHUNK = 65536
 ACCEPT_RETRY_MS = 100
 SECONDS_PER_DAY = 86400
@@ -113,9 +113,9 @@ REASONS = {
 ERRORS = [400, 403, 404, 405, 431, 501, 503, 505]
 # the fields of the library the app binds under the same names (the glue's, then its own)
 LIB_NAMES = tasks.Http.LIB_NAMES + [
-    "conn_new",
-    "conn_keep_alive",
-    "text_eq",
+    "connection_new",
+    "connection_keep_alive",
+    "text_equal",
     "request_read",
     "body_discard",
     "shutdown",
@@ -123,723 +123,950 @@ LIB_NAMES = tasks.Http.LIB_NAMES + [
 ]
 
 
-def module(e, mode=APP):
-    k = Kit(e)
+def module(builder, mode=APP):
+    kit = Kit(builder)
     top = []
-    k.bind(top)
-    top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
-    tasks.bind_libs(e, k, top)
-    top.append(e.let("values", e.import_local("values", values.FILE)))
-    top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
-    top.append(e.let("http", e.import_local("http", http.FILE)))
-    top.append(e.let("h", e.call(e.fld(e.v("http"), "lib"), e.call(e.fld(e.v("http"), "setup"), e.tup()))))
+    kit.bind(top)
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
+    tasks.bind_libraries(builder, kit, top)
+    top.append(builder.let("values", builder.import_local("values", values.FILE)))
+    top.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
+    top.append(builder.let("http", builder.import_local("http", http.FILE)))
+    top.append(
+        builder.let(
+            "http_library",
+            builder.call(
+                builder.field(builder.use("http"), "library"),
+                builder.call(builder.field(builder.use("http"), "setup"), builder.tuple()),
+            ),
+        )
+    )
     for name in LIB_NAMES:
-        top.append(e.let(name, e.fld(e.v("h"), name)))
+        top.append(builder.let(name, builder.field(builder.use("http_library"), name)))
     # a hex digit's value, when the byte is one
-    top.append(e.let("option_u8", e.call(e.fld(e.v("option"), "type"), e.v("t_u8"))))
-    top.append(e.let("t_option_u8", e.fld(e.v("option_u8"), "type")))
-    top.append(e.let("t_timeval64", e.fld(e.v("uv"), "timeval64")))
-    top.append(e.let("t_p_timeval64", e.fld(e.v("uv"), "p_timeval64")))
-    top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
-    top.append(e.let("t_stream", e.fld(e.v("ex"), "stream")))
-    top.append(e.let("t_loop", e.fld(e.v("ex"), "loop")))
-    top.append(e.let("ticker_fn_t", k.fn_t(["t_loop", "t_u64"], "t_void")))
-    top.append(e.let("acceptor_fn_t", k.fn_t(["t_loop", "t_stream", "t_u64", "t_u64"], "t_void")))
-    top.append(e.let("handler_fn_t", k.fn_t(["t_loop", "conn", "bytes", "t_u64"], "t_void")))
-    top.append(e.let("stopper_fn_t", k.fn_t(["t_loop", "t_i32"], "t_void")))
+    top.append(
+        builder.let("option_u8", builder.call(builder.field(builder.use("option"), "type"), builder.use("type_u8")))
+    )
+    top.append(builder.let("type_option_u8", builder.field(builder.use("option_u8"), "type")))
+    top.append(builder.let("type_timeval64", builder.field(builder.use("uv"), "timeval64")))
+    top.append(builder.let("type_pointer_timeval64", builder.field(builder.use("uv"), "pointer_timeval64")))
+    top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
+    top.append(builder.let("type_stream", builder.field(builder.use("executor"), "stream")))
+    top.append(builder.let("type_loop", builder.field(builder.use("executor"), "loop")))
+    top.append(builder.let("ticker_function_type", kit.function_type(["type_loop", "type_u64"], "type_void")))
+    top.append(
+        builder.let(
+            "acceptor_function_type",
+            kit.function_type(["type_loop", "type_stream", "type_u64", "type_u64"], "type_void"),
+        )
+    )
+    top.append(
+        builder.let(
+            "handler_function_type", kit.function_type(["type_loop", "connection", "bytes", "type_u64"], "type_void")
+        )
+    )
+    top.append(builder.let("stopper_function_type", kit.function_type(["type_loop", "type_i32"], "type_void")))
     # what the process exits with when a task stops the executor over a failure (the root unresolved)
-    k.global_(top, "exit_status", "t_i32")
+    kit.global_zeroed(top, "exit_status", "type_i32")
     texts = [
-        ("s_port_env", "PORT"),
-        ("s_tmo_env", "HTTP_TIMEOUT_MS"),
-        ("s_port_bad", "PORT must be a number from 1 to %d\n" % PORT_MAX),
-        ("s_tmo_bad", "HTTP_TIMEOUT_MS must be a number from 1 to %d\n" % TIMEOUT_MAX_MS),
-        ("s_dot", "."),
-        ("s_root_failed", "cannot resolve the working directory\n"),
-        ("s_proc_fd", "/proc/self/fd/"),
-        ("s_any", "0.0.0.0"),
-        ("s_listen_failed", "listen failed: %s\n"),
-        ("s_accept_failed", "accept failed: "),
-        ("s_listening", "listening on "),
-        ("s_utc", " UTC\n"),
-        ("s_gmt", " GMT"),
-        ("s_weekdays", WEEKDAYS),
-        ("s_months", MONTHS),
-        ("s_get", "GET"),
-        ("s_head", "HEAD"),
-        ("s_index", "index.html"),
-        ("s_content_type", "content-type"),
-        ("s_content_length", "content-length"),
-        ("s_connection", "connection"),
-        ("s_close", "close"),
-        ("s_location", "location"),
-        ("s_allow", "allow"),
-        ("s_allowed", "GET, HEAD"),
-        ("s_date", "date"),
-        ("s_zero", "0"),
-        ("s_text_plain", "text/plain; charset=utf-8"),
-        ("s_ct_default", CONTENT_TYPE_DEFAULT),
+        ("string_port_environment", "PORT"),
+        ("string_timeout_environment", "HTTP_TIMEOUT_MS"),
+        ("string_port_bad", "PORT must be a number from 1 to %d\n" % PORT_MAX),
+        ("string_timeout_bad", "HTTP_TIMEOUT_MS must be a number from 1 to %d\n" % TIMEOUT_MAX_MS),
+        ("string_dot", "."),
+        ("string_root_failed", "cannot resolve the working directory\n"),
+        ("string_proc_fd", "/proc/self/fd/"),
+        ("string_any", "0.0.0.0"),
+        ("string_listen_failed", "listen failed: %s\n"),
+        ("string_accept_failed", "accept failed: "),
+        ("string_listening", "listening on "),
+        ("string_utc", " UTC\n"),
+        ("string_gmt", " GMT"),
+        ("string_weekdays", WEEKDAYS),
+        ("string_months", MONTHS),
+        ("string_get", "GET"),
+        ("string_head", "HEAD"),
+        ("string_index", "index.html"),
+        ("string_content_type", "content-type"),
+        ("string_content_length", "content-length"),
+        ("string_connection", "connection"),
+        ("string_close", "close"),
+        ("string_location", "location"),
+        ("string_allow", "allow"),
+        ("string_allowed", "GET, HEAD"),
+        ("string_date", "date"),
+        ("string_zero", "0"),
+        ("string_text_plain", "text/plain; charset=utf-8"),
+        ("string_content_type_default", CONTENT_TYPE_DEFAULT),
     ]
-    for i, (ext, ct) in enumerate(CONTENT_TYPES):
-        texts.append(("s_ext_%d" % i, ext))
-        texts.append(("s_ct_%d" % i, ct))
+    for i, (extension, media_type) in enumerate(CONTENT_TYPES):
+        texts.append(("string_extension_%d" % i, extension))
+        texts.append(("string_content_type_%d" % i, media_type))
     for code in ERRORS:
         body = "%d %s\n" % (code, REASONS[code])
-        texts.append(("s_err_%d" % code, body))
-        texts.append(("s_err_len_%d" % code, str(len(body))))
+        texts.append(("string_error_%d" % code, body))
+        texts.append(("string_error_length_%d" % code, str(len(body))))
     for name, text_ in texts:
-        k.text(top, name, text_)
+        kit.text(top, name, text_)
 
-    v = e.v
-    let = e.let
-    io = tasks.Io(e, k)
-    hg = tasks.Http(e, k, io)
-    hg.texts(top, REASONS)
-    hg.deps(top)
+    use = builder.use
+    let = builder.let
+    io = tasks.Io(builder, kit)
+    http_glue = tasks.Http(builder, kit, io)
+    http_glue.texts(top, REASONS)
+    http_glue.dependencies(top)
 
-    def c(name, *args):
-        return k.lib("c", name, *args)
+    def libc_call(name, *arguments):
+        return kit.library_call("libc", name, *arguments)
 
-    def u64(n):
-        return k.num(n, "t_u64")
+    def u64(value):
+        return kit.number(value, "type_u64")
 
-    def usize(n):
-        return k.num(n, "t_usize")
+    def usize(value):
+        return kit.number(value, "type_usize")
 
-    def i32(n):
-        return k.num(n, "t_i32")
+    def i32(value):
+        return kit.number(value, "type_i32")
 
-    def u8(n):
-        return k.num(n, "t_u8")
+    def u8(value):
+        return kit.number(value, "type_u8")
 
     def now():
-        return io.ex("now", v("l"))
+        return io.executor_call("now", use("loop"))
 
-    lib = hg.lib
-    awaited = hg.awaited
-    blen = hg.blen
-    bat = hg.bat
-    push = hg.push
-    text = hg.text
-    b = hg.b
-    push_header = hg.push_header
+    library_call = http_glue.library_call
+    awaited = http_glue.awaited
+    byte_length = http_glue.byte_length
+    byte_at = http_glue.byte_at
+    push = http_glue.push
+    text = http_glue.text
+    text_bytes = http_glue.text_bytes
+    push_header = http_glue.push_header
 
-    def push_byte(dst, ch):
-        return push(dst, u8(ord(ch)))
+    def push_byte(destination, character):
+        return push(destination, u8(ord(character)))
 
     def text_span(name):
         """The text dependency `name`'s bytes as a byte slice."""
-        return io.span(k.cstr(name), usize(len(dict(texts)[name])))
+        return io.span(kit.c_string(name), usize(len(dict(texts)[name])))
 
-    def digit(x):
-        """The hex digit (a u8) for the value `x` (a u8 below 16)."""
-        return k.if_else(k.lt(x, e.n(10)), k.add(x, u8(ord("0"))), k.add(x, u8(ord("A") - 10)))
+    def digit(value):
+        """The hex digit (a u8) for the value `value` (a u8 below 16)."""
+        return kit.if_else(
+            kit.less(value, builder.number(10)), kit.add(value, u8(ord("0"))), kit.add(value, u8(ord("A") - 10))
+        )
 
-    def is_between(ch, lo, hi):
-        return k.and_(k.ge(ch, e.n(ord(lo))), k.le(ch, e.n(ord(hi))))
+    def is_between(character, low, high):
+        return kit.and_(
+            kit.greater_equal(character, builder.number(ord(low))), kit.less_equal(character, builder.number(ord(high)))
+        )
 
     def control(byte):
         """Whether the byte (a u8) is a control character (NUL included), which no path holds."""
-        return k.or_(k.lt(byte, e.n(32)), k.eq(byte, e.n(127)))
+        return kit.or_(kit.less(byte, builder.number(32)), kit.equal(byte, builder.number(127)))
 
-    def lower(x):
-        """The byte `x` (u8) with an ASCII capital made small."""
-        return k.if_else(is_between(x, "A", "Z"), k.add(x, u8(32)), x)
+    def ascii_lowercase(byte):
+        """The byte `byte` (u8) with an ASCII capital made small."""
+        return kit.if_else(is_between(byte, "A", "Z"), kit.add(byte, u8(32)), byte)
 
-    def incr(name, by=1):
-        return k.set(v(name), k.add(v(name), e.n(by)))
+    def increment(name, by=1):
+        return kit.set(use(name), kit.add(use(name), builder.number(by)))
 
-    # hexval(ch): the value of a hex digit, `none` for anything else.
-    def digit_range(lo, hi, base):
-        return k.if_(is_between(v("ch"), lo, hi), k.ret(k.some("option_u8", k.sub(v("ch"), u8(ord(lo) - base)))))
+    # hex_value(character): the value of a hex digit, `none` for anything else.
+    def digit_range(low, high, base):
+        return kit.if_(
+            is_between(use("character"), low, high),
+            kit.return_(kit.some("option_u8", kit.subtract(use("character"), u8(ord(low) - base)))),
+        )
 
-    k.dep(
+    kit.dependency(
         top,
-        "hexval",
-        ["ch"],
-        ["t_u8"],
-        "t_option_u8",
+        "hex_value",
+        ["character"],
+        ["type_u8"],
+        "type_option_u8",
         digit_range("0", "9", 0),
         digit_range("a", "f", 10),
         digit_range("A", "F", 10),
-        k.ret(k.none("option_u8")),
+        kit.return_(kit.none("option_u8")),
     )
 
-    # decode(target, dst): the request target's path (what is before its `?`) percent-decoded onto `dst`: whether it
-    # is a path this server takes (starting with `/`, every escape two hex digits, no control character). An
-    # absolute-form target (`http://`, case-insensitive, then an authority up to the first `/`) is its path; the
-    # authority alone, or with a query, is `/`.
-    def hex_at(i, var):
-        """Statement: `var` the value of the hex digit at `i` of the target, or the decoding refused."""
+    # decode(target, destination): the request target's path (what is before its `?`) percent-decoded onto
+    # `destination`: whether it is a path this server takes (starting with `/`, every escape two hex digits, no control
+    # character). An absolute-form target (`http://`, case-insensitive, then an authority up to the first `/`) is its
+    # path; the authority alone, or with a query, is `/`.
+    def hex_at(i, variable):
+        """Statement: `variable` the value of the hex digit at `i` of the target, or the decoding refused."""
         return let(
-            var,
-            e.match_of(
-                k.call("hexval", bat(v("target"), i)), "__d", None, p("some", v("__d")), p("none", k.ret(k.b(False)))
+            variable,
+            builder.match_of(
+                kit.call("hex_value", byte_at(use("target"), i)),
+                "__digit",
+                None,
+                entry("some", use("__digit")),
+                entry("none", kit.return_(kit.boolean(False))),
             ),
         )
 
-    scheme_is = k.eq(lower(bat(v("target"), usize(0))), e.n(ord(SCHEME[0])))
-    for j, ch in enumerate(SCHEME[1:], 1):
-        scheme_is = k.and_(scheme_is, k.eq(lower(bat(v("target"), usize(j))), e.n(ord(ch))))
-    k.dep(
+    scheme_is = kit.equal(ascii_lowercase(byte_at(use("target"), usize(0))), builder.number(ord(SCHEME[0])))
+    for j, character in enumerate(SCHEME[1:], 1):
+        scheme_is = kit.and_(
+            scheme_is, kit.equal(ascii_lowercase(byte_at(use("target"), usize(j))), builder.number(ord(character)))
+        )
+    kit.dependency(
         top,
         "decode",
-        ["target", "dst"],
+        ["target", "destination"],
         ["bytes_ref", "bytes_mut"],
-        "t_i1",
-        let("n", blen(v("target"))),
+        "type_i1",
+        let("length", byte_length(use("target"))),
         let("i", usize(0)),
-        k.if_(
-            k.ge(v("n"), e.n(len(SCHEME))),
-            k.if_(
+        kit.if_(
+            kit.greater_equal(use("length"), builder.number(len(SCHEME))),
+            kit.if_(
                 scheme_is,
-                k.set(v("i"), usize(len(SCHEME))),
-                k.loop(
+                kit.set(use("i"), usize(len(SCHEME))),
+                kit.loop(
                     "authority",
-                    k.if_(
-                        k.or_(k.ge(v("i"), v("n")), k.eq(bat(v("target"), v("i")), e.n(ord("?")))),
-                        push_byte(v("dst"), "/"),
-                        k.ret(k.b(True)),
+                    kit.if_(
+                        kit.or_(
+                            kit.greater_equal(use("i"), use("length")),
+                            kit.equal(byte_at(use("target"), use("i")), builder.number(ord("?"))),
+                        ),
+                        push_byte(use("destination"), "/"),
+                        kit.return_(kit.boolean(True)),
                     ),
-                    k.if_(k.eq(bat(v("target"), v("i")), e.n(ord("/"))), k.brk("authority")),
-                    incr("i"),
+                    kit.if_(
+                        kit.equal(byte_at(use("target"), use("i")), builder.number(ord("/"))), kit.break_("authority")
+                    ),
+                    increment("i"),
                 ),
             ),
         ),
-        k.if_(k.or_(k.ge(v("i"), v("n")), k.ne(bat(v("target"), v("i")), e.n(ord("/")))), k.ret(k.b(False))),
-        k.loop(
-            "dec",
-            k.if_(k.ge(v("i"), v("n")), k.brk("dec")),
-            let("cur", bat(v("target"), v("i"))),
-            k.if_(k.eq(v("cur"), e.n(ord("?"))), k.brk("dec")),
-            k.if_else(
-                k.eq(v("cur"), e.n(ord("%"))),
-                e.seq(
-                    k.if_(k.gt(k.add(v("i"), e.n(3)), v("n")), k.ret(k.b(False))),
-                    hex_at(k.add(v("i"), e.n(1)), "hi"),
-                    hex_at(k.add(v("i"), e.n(2)), "lo"),
-                    let("val", k.add(k.mul(v("hi"), u8(16)), v("lo"))),
-                    k.if_(control(v("val")), k.ret(k.b(False))),
-                    push(v("dst"), v("val")),
-                    incr("i", 3),
+        kit.if_(
+            kit.or_(
+                kit.greater_equal(use("i"), use("length")),
+                kit.not_equal(byte_at(use("target"), use("i")), builder.number(ord("/"))),
+            ),
+            kit.return_(kit.boolean(False)),
+        ),
+        kit.loop(
+            "decoding",
+            kit.if_(kit.greater_equal(use("i"), use("length")), kit.break_("decoding")),
+            let("current", byte_at(use("target"), use("i"))),
+            kit.if_(kit.equal(use("current"), builder.number(ord("?"))), kit.break_("decoding")),
+            kit.if_else(
+                kit.equal(use("current"), builder.number(ord("%"))),
+                builder.sequence(
+                    kit.if_(
+                        kit.greater(kit.add(use("i"), builder.number(3)), use("length")),
+                        kit.return_(kit.boolean(False)),
+                    ),
+                    hex_at(kit.add(use("i"), builder.number(1)), "high"),
+                    hex_at(kit.add(use("i"), builder.number(2)), "low"),
+                    let("decoded", kit.add(kit.multiply(use("high"), u8(16)), use("low"))),
+                    kit.if_(control(use("decoded")), kit.return_(kit.boolean(False))),
+                    push(use("destination"), use("decoded")),
+                    increment("i", 3),
                 ),
-                e.seq(
-                    k.if_(control(v("cur")), k.ret(k.b(False))),
-                    push(v("dst"), v("cur")),
-                    incr("i"),
+                builder.sequence(
+                    kit.if_(control(use("current")), kit.return_(kit.boolean(False))),
+                    push(use("destination"), use("current")),
+                    increment("i"),
                 ),
             ),
         ),
-        k.ret(k.b(True)),
+        kit.return_(kit.boolean(True)),
     )
 
-    # encode(src, dst): `src` percent-encoded onto `dst`. Unreserved bytes and `/` stay; everything else (a space, `%`,
-    # a quote, a byte beyond ASCII) is `%XX`, so a decoded path goes back into a header as one token.
-    def unreserved(ch):
-        plain = is_between(ch, "a", "z")
-        for cond in [is_between(ch, "A", "Z"), is_between(ch, "0", "9")] + [k.eq(ch, e.n(ord(x))) for x in "-._~/"]:
-            plain = k.or_(plain, cond)
+    # encode(src, dst): `src` percent-encoded onto `destination`. Unreserved bytes and `/` stay; everything else (a
+    # space, `%`, a quote, a byte beyond ASCII) is `%XX`, so a decoded path goes back into a header as one token.
+    def unreserved(character):
+        plain = is_between(character, "a", "z")
+        for condition in [is_between(character, "A", "Z"), is_between(character, "0", "9")] + [
+            kit.equal(character, builder.number(ord(mark))) for mark in "-._~/"
+        ]:
+            plain = kit.or_(plain, condition)
         return plain
 
-    k.dep(
+    kit.dependency(
         top,
         "encode",
-        ["src", "dst"],
+        ["source", "destination"],
         ["bytes_ref", "bytes_mut"],
-        "t_void",
-        let("n", blen(v("src"))),
+        "type_void",
+        let("length", byte_length(use("source"))),
         let("i", usize(0)),
-        k.loop(
-            "enc",
-            k.if_(k.ge(v("i"), v("n")), k.brk("enc")),
-            let("ch", bat(v("src"), v("i"))),
-            k.if_else(
-                unreserved(v("ch")),
-                push(v("dst"), v("ch")),
-                e.seq(
-                    push_byte(v("dst"), "%"),
-                    push(v("dst"), digit(k.div(v("ch"), u8(16)))),
-                    push(v("dst"), digit(k.rem(v("ch"), u8(16)))),
+        kit.loop(
+            "encoding",
+            kit.if_(kit.greater_equal(use("i"), use("length")), kit.break_("encoding")),
+            let("character", byte_at(use("source"), use("i"))),
+            kit.if_else(
+                unreserved(use("character")),
+                push(use("destination"), use("character")),
+                builder.sequence(
+                    push_byte(use("destination"), "%"),
+                    push(use("destination"), digit(kit.divide(use("character"), u8(16)))),
+                    push(use("destination"), digit(kit.remainder(use("character"), u8(16)))),
                 ),
             ),
-            incr("i"),
+            increment("i"),
         ),
-        k.ret(),
+        kit.return_(),
     )
 
-    # has_dotdot(path): whether the path (starting with `/`) has a `..` component: `/..` followed by `/` or its end.
-    k.dep(
+    # has_dot_dot(path): whether the path (starting with `/`) has a `..` component: `/..` followed by `/` or its end.
+    kit.dependency(
         top,
-        "has_dotdot",
+        "has_dot_dot",
         ["path"],
         ["bytes_ref"],
-        "t_i1",
-        let("n", blen(v("path"))),
+        "type_i1",
+        let("length", byte_length(use("path"))),
         let("i", usize(0)),
-        k.loop(
+        kit.loop(
             "scan",
-            k.if_(k.gt(k.add(v("i"), e.n(3)), v("n")), k.brk("scan")),
-            k.if_(
-                k.and_(
-                    k.and_(
-                        k.eq(bat(v("path"), v("i")), e.n(ord("/"))),
-                        k.eq(bat(v("path"), k.add(v("i"), e.n(1))), e.n(ord("."))),
+            kit.if_(kit.greater(kit.add(use("i"), builder.number(3)), use("length")), kit.break_("scan")),
+            kit.if_(
+                kit.and_(
+                    kit.and_(
+                        kit.equal(byte_at(use("path"), use("i")), builder.number(ord("/"))),
+                        kit.equal(byte_at(use("path"), kit.add(use("i"), builder.number(1))), builder.number(ord("."))),
                     ),
-                    k.and_(
-                        k.eq(bat(v("path"), k.add(v("i"), e.n(2))), e.n(ord("."))),
-                        k.or_(
-                            k.eq(k.add(v("i"), e.n(3)), v("n")),
-                            k.eq(bat(v("path"), k.add(v("i"), e.n(3))), e.n(ord("/"))),
+                    kit.and_(
+                        kit.equal(byte_at(use("path"), kit.add(use("i"), builder.number(2))), builder.number(ord("."))),
+                        kit.or_(
+                            kit.equal(kit.add(use("i"), builder.number(3)), use("length")),
+                            kit.equal(
+                                byte_at(use("path"), kit.add(use("i"), builder.number(3))), builder.number(ord("/"))
+                            ),
                         ),
                     ),
                 ),
-                k.ret(k.b(True)),
+                kit.return_(kit.boolean(True)),
             ),
-            incr("i"),
+            increment("i"),
         ),
-        k.ret(k.b(False)),
+        kit.return_(kit.boolean(False)),
     )
 
-    # ends_with(a, b): whether the byte vec `a` ends with the bytes of `b`.
-    k.dep(
+    # ends_with(text, suffix): whether the byte vec `text` ends with the bytes of `suffix`.
+    kit.dependency(
         top,
         "ends_with",
-        ["a", "b"],
+        ["text", "suffix"],
         ["bytes_ref", "bytes_ref"],
-        "t_i1",
-        let("n", blen(v("a"))),
-        let("m", blen(v("b"))),
-        k.if_(k.lt(v("n"), v("m")), k.ret(k.b(False))),
-        let("start", k.sub(v("n"), v("m"))),
+        "type_i1",
+        let("length", byte_length(use("text"))),
+        let("suffix_length", byte_length(use("suffix"))),
+        kit.if_(kit.less(use("length"), use("suffix_length")), kit.return_(kit.boolean(False))),
+        let("start", kit.subtract(use("length"), use("suffix_length"))),
         let("i", usize(0)),
-        k.loop(
-            "cmp",
-            k.if_(k.ge(v("i"), v("m")), k.brk("cmp")),
-            k.if_(k.ne(bat(v("a"), k.add(v("start"), v("i"))), bat(v("b"), v("i"))), k.ret(k.b(False))),
-            incr("i"),
+        kit.loop(
+            "compare",
+            kit.if_(kit.greater_equal(use("i"), use("suffix_length")), kit.break_("compare")),
+            kit.if_(
+                kit.not_equal(byte_at(use("text"), kit.add(use("start"), use("i"))), byte_at(use("suffix"), use("i"))),
+                kit.return_(kit.boolean(False)),
+            ),
+            increment("i"),
         ),
-        k.ret(k.b(True)),
+        kit.return_(kit.boolean(True)),
     )
 
-    # within_root(real, n, root): whether the `n` bytes of the resolved path `real` are the root (`/` is the empty
-    # root) or below it: the root, then `/` or the end.
-    k.dep(
+    # within_root(real, length, root): whether the `length` bytes of the resolved path `real` are the root (`/` is the
+    # empty root) or below it: the root, then `/` or the end.
+    kit.dependency(
         top,
         "within_root",
-        ["real", "n", "root"],
-        ["bytes_ref", "t_usize", "bytes_ref"],
-        "t_i1",
-        let("m", blen(v("root"))),
-        k.if_(k.lt(v("n"), v("m")), k.ret(k.b(False))),
+        ["real", "length", "root"],
+        ["bytes_ref", "type_usize", "bytes_ref"],
+        "type_i1",
+        let("root_length", byte_length(use("root"))),
+        kit.if_(kit.less(use("length"), use("root_length")), kit.return_(kit.boolean(False))),
         let("i", usize(0)),
-        k.loop(
-            "cmp",
-            k.if_(k.ge(v("i"), v("m")), k.brk("cmp")),
-            k.if_(k.ne(bat(v("real"), v("i")), bat(v("root"), v("i"))), k.ret(k.b(False))),
-            incr("i"),
+        kit.loop(
+            "compare",
+            kit.if_(kit.greater_equal(use("i"), use("root_length")), kit.break_("compare")),
+            kit.if_(
+                kit.not_equal(byte_at(use("real"), use("i")), byte_at(use("root"), use("i"))),
+                kit.return_(kit.boolean(False)),
+            ),
+            increment("i"),
         ),
-        k.ret(k.or_(k.eq(v("n"), v("m")), k.eq(bat(v("real"), v("m")), e.n(ord("/"))))),
+        kit.return_(
+            kit.or_(
+                kit.equal(use("length"), use("root_length")),
+                kit.equal(byte_at(use("real"), use("root_length")), builder.number(ord("/"))),
+            )
+        ),
     )
 
-    # push_2d(dst, n): `n` (a u64 below 100) as two decimal digits pushed onto `dst`.
-    k.dep(
+    # push_two_digits(destination, number): `number` (a u64 below 100) as two decimal digits pushed onto `destination`.
+    kit.dependency(
         top,
-        "push_2d",
-        ["dst", "n"],
-        ["bytes_mut", "t_u64"],
-        "t_void",
-        push(v("dst"), k.add(k.wrap(k.div(v("n"), e.n(10)), "t_u8"), u8(ord("0")))),
-        push(v("dst"), k.add(k.wrap(k.rem(v("n"), e.n(10)), "t_u8"), u8(ord("0")))),
-        k.ret(),
+        "push_two_digits",
+        ["destination", "number"],
+        ["bytes_mut", "type_u64"],
+        "type_void",
+        push(
+            use("destination"),
+            kit.add(kit.wrap(kit.divide(use("number"), builder.number(10)), "type_u8"), u8(ord("0"))),
+        ),
+        push(
+            use("destination"),
+            kit.add(kit.wrap(kit.remainder(use("number"), builder.number(10)), "type_u8"), u8(ord("0"))),
+        ),
+        kit.return_(),
     )
 
     # time_now(): the seconds since the epoch (UTC), from libuv's `uv_gettimeofday` into a stack `timeval64`.
-    k.dep(
+    kit.dependency(
         top,
         "time_now",
         [],
         [],
-        "t_u64",
-        let("tv", e.call(k.lof("values", "zero"), k.lo("t_timeval64"))),
-        let("tvp", e.call(k.lof("llvm", "addr_of"), e.rec(p("value", v("tv")), p("to", k.lo("t_p_timeval64"))))),
-        k.lib("uv", "uv_gettimeofday", v("tvp")),
-        k.ret(k.numc(k.fld(v("tvp"), "sec"), "t_u64")),
+        "type_u64",
+        let("time_value", builder.call(kit.lower_field("values", "zero"), kit.lower_use("type_timeval64"))),
+        let(
+            "time_value_pointer",
+            builder.call(
+                kit.lower_field("llvm", "address_of"),
+                builder.record(entry("value", use("time_value")), entry("to", kit.lower_use("type_pointer_timeval64"))),
+            ),
+        ),
+        kit.library_call("uv", "uv_gettimeofday", use("time_value_pointer")),
+        kit.return_(kit.numeric_cast(kit.field(use("time_value_pointer"), "sec"), "type_u64")),
     )
 
     def name_of(names, index):
-        """Statement: entry `index` (a u64) of the three-letter names text `names` pushed onto `dst`."""
-        at = k.numc(k.mul(index, e.n(3)), "t_usize")
-        return k.m(v("dst"), "extend", k.m(text_span(names), "sub", e.tup(at, k.add(at, e.n(3)))))
+        """Statement: entry `index` (a u64) of the three-letter names text `names` pushed onto `destination`."""
+        offset = kit.numeric_cast(kit.multiply(index, builder.number(3)), "type_usize")
+        return kit.call_method(
+            use("destination"),
+            "extend",
+            kit.call_method(text_span(names), "sub", builder.tuple(offset, kit.add(offset, builder.number(3)))),
+        )
 
-    # date_push(dst, sec): the IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`) of the epoch seconds `sec` pushed onto
-    # `dst`: the weekday from the day count, the civil date by Hinnant's algorithm (all u64: no date before 1970).
-    k.dep(
+    # date_push(destination, seconds): the IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`) of the epoch seconds `seconds`
+    # pushed onto `destination`: the weekday from the day count, the civil date by Hinnant's algorithm (all u64: no date
+    # before 1970).
+    kit.dependency(
         top,
         "date_push",
-        ["dst", "sec"],
-        ["bytes_mut", "t_u64"],
-        "t_void",
-        let("days", k.div(v("sec"), e.n(SECONDS_PER_DAY))),
-        let("tod", k.rem(v("sec"), e.n(SECONDS_PER_DAY))),
-        name_of("s_weekdays", k.rem(k.add(v("days"), e.n(EPOCH_WEEKDAY)), e.n(7))),
-        push_byte(v("dst"), ","),
-        push_byte(v("dst"), " "),
-        let("z", k.add(v("days"), e.n(DAYS_TO_UNIX_EPOCH))),
-        let("era", k.div(v("z"), e.n(DAYS_PER_ERA))),
-        let("doe", k.sub(v("z"), k.mul(v("era"), e.n(DAYS_PER_ERA)))),
+        ["destination", "seconds"],
+        ["bytes_mut", "type_u64"],
+        "type_void",
+        let("days", kit.divide(use("seconds"), builder.number(SECONDS_PER_DAY))),
+        let("time_of_day", kit.remainder(use("seconds"), builder.number(SECONDS_PER_DAY))),
+        name_of(
+            "string_weekdays", kit.remainder(kit.add(use("days"), builder.number(EPOCH_WEEKDAY)), builder.number(7))
+        ),
+        push_byte(use("destination"), ","),
+        push_byte(use("destination"), " "),
+        let("civil_days", kit.add(use("days"), builder.number(DAYS_TO_UNIX_EPOCH))),
+        let("era", kit.divide(use("civil_days"), builder.number(DAYS_PER_ERA))),
+        let("day_of_era", kit.subtract(use("civil_days"), kit.multiply(use("era"), builder.number(DAYS_PER_ERA)))),
         let(
-            "yoe",
-            k.div(
-                k.sub(
-                    k.add(k.sub(v("doe"), k.div(v("doe"), e.n(1460))), k.div(v("doe"), e.n(36524))),
-                    k.div(v("doe"), e.n(146096)),
+            "year_of_era",
+            kit.divide(
+                kit.subtract(
+                    kit.add(
+                        kit.subtract(use("day_of_era"), kit.divide(use("day_of_era"), builder.number(1460))),
+                        kit.divide(use("day_of_era"), builder.number(36524)),
+                    ),
+                    kit.divide(use("day_of_era"), builder.number(146096)),
                 ),
-                e.n(365),
+                builder.number(365),
             ),
         ),
         let(
-            "doy",
-            k.sub(
-                v("doe"),
-                k.sub(k.add(k.mul(v("yoe"), e.n(365)), k.div(v("yoe"), e.n(4))), k.div(v("yoe"), e.n(100))),
+            "day_of_year",
+            kit.subtract(
+                use("day_of_era"),
+                kit.subtract(
+                    kit.add(
+                        kit.multiply(use("year_of_era"), builder.number(365)),
+                        kit.divide(use("year_of_era"), builder.number(4)),
+                    ),
+                    kit.divide(use("year_of_era"), builder.number(100)),
+                ),
             ),
         ),
-        let("mp", k.div(k.add(k.mul(v("doy"), e.n(5)), e.n(2)), e.n(153))),
-        let("d", k.add(k.sub(v("doy"), k.div(k.add(k.mul(v("mp"), e.n(153)), e.n(2)), e.n(5))), e.n(1))),
-        let("m", k.if_else(k.lt(v("mp"), e.n(10)), k.add(v("mp"), e.n(3)), k.sub(v("mp"), e.n(9)))),
-        let("y", k.add(k.add(v("yoe"), k.mul(v("era"), e.n(400))), k.if_else(k.le(v("m"), e.n(2)), u64(1), u64(0)))),
-        k.call("push_2d", v("dst"), v("d")),
-        push_byte(v("dst"), " "),
-        name_of("s_months", k.sub(v("m"), e.n(1))),
-        push_byte(v("dst"), " "),
-        hg.push_u64(v("dst"), v("y")),
-        push_byte(v("dst"), " "),
-        k.call("push_2d", v("dst"), k.div(v("tod"), e.n(3600))),
-        push_byte(v("dst"), ":"),
-        k.call("push_2d", v("dst"), k.rem(k.div(v("tod"), e.n(60)), e.n(60))),
-        push_byte(v("dst"), ":"),
-        k.call("push_2d", v("dst"), k.rem(v("tod"), e.n(60))),
-        hg.push_text(v("dst"), "s_gmt"),
-        k.ret(),
+        let(
+            "month_shifted",
+            kit.divide(
+                kit.add(kit.multiply(use("day_of_year"), builder.number(5)), builder.number(2)), builder.number(153)
+            ),
+        ),
+        let(
+            "day",
+            kit.add(
+                kit.subtract(
+                    use("day_of_year"),
+                    kit.divide(
+                        kit.add(kit.multiply(use("month_shifted"), builder.number(153)), builder.number(2)),
+                        builder.number(5),
+                    ),
+                ),
+                builder.number(1),
+            ),
+        ),
+        let(
+            "month",
+            kit.if_else(
+                kit.less(use("month_shifted"), builder.number(10)),
+                kit.add(use("month_shifted"), builder.number(3)),
+                kit.subtract(use("month_shifted"), builder.number(9)),
+            ),
+        ),
+        let(
+            "year",
+            kit.add(
+                kit.add(use("year_of_era"), kit.multiply(use("era"), builder.number(400))),
+                kit.if_else(kit.less_equal(use("month"), builder.number(2)), u64(1), u64(0)),
+            ),
+        ),
+        kit.call("push_two_digits", use("destination"), use("day")),
+        push_byte(use("destination"), " "),
+        name_of("string_months", kit.subtract(use("month"), builder.number(1))),
+        push_byte(use("destination"), " "),
+        http_glue.push_u64(use("destination"), use("year")),
+        push_byte(use("destination"), " "),
+        kit.call("push_two_digits", use("destination"), kit.divide(use("time_of_day"), builder.number(3600))),
+        push_byte(use("destination"), ":"),
+        kit.call(
+            "push_two_digits",
+            use("destination"),
+            kit.remainder(kit.divide(use("time_of_day"), builder.number(60)), builder.number(60)),
+        ),
+        push_byte(use("destination"), ":"),
+        kit.call("push_two_digits", use("destination"), kit.remainder(use("time_of_day"), builder.number(60))),
+        http_glue.push_text(use("destination"), "string_gmt"),
+        kit.return_(),
     )
 
     def date_now():
         """A new owned byte vec holding the current IMF-fixdate."""
-        return e.mb.labeled(
+        return builder.module_builder.labeled(
             "__date",
-            e.seq(
-                let("__dt", lib("bytes_new", e.tup())),
-                k.call("date_push", v("__dt"), k.call("time_now", e.tup())),
-                e.mb.return_to("__date", e.call_m0(v("__dt"), "move")),
+            builder.sequence(
+                let("__date_bytes", library_call("bytes_new", builder.tuple())),
+                kit.call("date_push", use("__date_bytes"), kit.call("time_now", builder.tuple())),
+                builder.module_builder.return_to(
+                    "__date", builder.call_method_no_argument(use("__date_bytes"), "move")
+                ),
             ),
         )
 
-    # ticker(ms): every `ms` milliseconds, the time of day (UTC) on stdout.
-    ticker = e.seq(
-        k.loop(
+    # ticker(ms): every `milliseconds` milliseconds, the time of day (UTC) on stdout.
+    ticker = builder.sequence(
+        kit.loop(
             "ticks",
-            io.await_op(io.ex("sleep", v("l"), v("ms"))),
-            let("tod", k.rem(k.call("time_now", e.tup()), e.n(SECONDS_PER_DAY))),
-            let("line", lib("bytes_new", e.tup())),
-            k.call("push_2d", v("line"), k.div(v("tod"), e.n(3600))),
-            push_byte(v("line"), ":"),
-            k.call("push_2d", v("line"), k.rem(k.div(v("tod"), e.n(60)), e.n(60))),
-            push_byte(v("line"), ":"),
-            k.call("push_2d", v("line"), k.rem(v("tod"), e.n(60))),
-            hg.push_text(v("line"), "s_utc"),
-            hg.print_("line"),
+            io.await_operation(io.executor_call("sleep", use("loop"), use("milliseconds"))),
+            let("time_of_day", kit.remainder(kit.call("time_now", builder.tuple()), builder.number(SECONDS_PER_DAY))),
+            let("line", library_call("bytes_new", builder.tuple())),
+            kit.call("push_two_digits", use("line"), kit.divide(use("time_of_day"), builder.number(3600))),
+            push_byte(use("line"), ":"),
+            kit.call(
+                "push_two_digits",
+                use("line"),
+                kit.remainder(kit.divide(use("time_of_day"), builder.number(60)), builder.number(60)),
+            ),
+            push_byte(use("line"), ":"),
+            kit.call("push_two_digits", use("line"), kit.remainder(use("time_of_day"), builder.number(60))),
+            http_glue.push_text(use("line"), "string_utc"),
+            http_glue.print_("line"),
         ),
     )
-    tasks.coro(e, k, top, "ticker", ["l", "ms"], "ticker_fn_t", ticker, local=True)
+    tasks.coroutine(builder, kit, top, "ticker", ["loop", "milliseconds"], "ticker_function_type", ticker, local=True)
 
-    # handler(conn, root, tmo): the requests of one connection, each answered; then the connection (owned) closes as
-    # the task ends.
+    # handler(connection, root, timeout): the requests of one connection, each answered; then the connection (owned)
+    # closes as the task ends.
     def fail(code):
-        return e.seq(k.set(v("code"), i32(code)), k.brk("serve"))
+        return builder.sequence(kit.set(use("code"), i32(code)), kit.break_("serve"))
 
-    def common_headers(hl, length):
+    def common_headers(header_list, length):
         """Statements: `Date`, `Content-Length` (`length`, an owned byte vec expression) and, for a connection not
-        kept, `Connection: close` pushed onto `hl`."""
+        kept, `Connection: close` pushed onto `header_list`."""
         return [
-            push_header(hl, "s_date", date_now()),
-            push_header(hl, "s_content_length", length),
-            k.if_(v("close"), push_header(hl, "s_connection", text("s_close"))),
+            push_header(header_list, "string_date", date_now()),
+            push_header(header_list, "string_content_length", length),
+            kit.if_(use("close"), push_header(header_list, "string_connection", text("string_close"))),
         ]
 
-    def send(status, hl):
-        """Statements: the response `status` with the header list binding `hl` (moved) written."""
-        return hg.send(status, e.call_m0(v(hl), "move"), v("head_only"))
+    def send(status, header_list):
+        """Statements: the response `status` with the header list binding `header_list` (moved) written."""
+        return http_glue.send(status, builder.call_method_no_argument(use(header_list), "move"), use("head_only"))
 
     def send_status(code):
         """Statements: the error status `code` with its `text/plain` body (unless `head_only`) written."""
         return [
-            let("ehl", lib("headers_new", e.tup())),
-            push_header(v("ehl"), "s_content_type", text("s_text_plain")),
-            *common_headers(v("ehl"), text("s_err_len_%d" % code)),
-            *([push_header(v("ehl"), "s_allow", text("s_allowed"))] if code == 405 else []),
-            *send(code, "ehl"),
-            k.if_(
-                e.not_(v("head_only")),
-                let("eb", text("s_err_%d" % code)),
-                awaited("body_write", v("conn"), v("eb"), usize(0), blen(v("eb")), v("dl")),
+            let("error_headers", library_call("headers_new", builder.tuple())),
+            push_header(use("error_headers"), "string_content_type", text("string_text_plain")),
+            *common_headers(use("error_headers"), text("string_error_length_%d" % code)),
+            *([push_header(use("error_headers"), "string_allow", text("string_allowed"))] if code == 405 else []),
+            *send(code, "error_headers"),
+            kit.if_(
+                builder.not_(use("head_only")),
+                let("error_body", text("string_error_%d" % code)),
+                awaited(
+                    "body_write",
+                    use("connection"),
+                    use("error_body"),
+                    usize(0),
+                    byte_length(use("error_body")),
+                    use("deadline"),
+                ),
             ),
         ]
 
     def last_is_slash(path):
-        return k.eq(bat(path, k.sub(blen(path), e.n(1))), e.n(ord("/")))
+        return kit.equal(byte_at(path, kit.subtract(byte_length(path), builder.number(1))), builder.number(ord("/")))
 
-    content_type = e.mb.labeled(
-        "ct",
-        e.seq(
+    content_type = builder.module_builder.labeled(
+        "content_type",
+        builder.sequence(
             *[
-                k.if_(k.call("ends_with", v("fpath"), b("ext_%d" % i)), e.mb.return_to("ct", text("s_ct_%d" % i)))
+                kit.if_(
+                    kit.call("ends_with", use("file_path"), text_bytes("extension_%d" % i)),
+                    builder.module_builder.return_to("content_type", text("string_content_type_%d" % i)),
+                )
                 for i in range(len(CONTENT_TYPES))
             ],
-            e.mb.return_to("ct", text("s_ct_default")),
+            builder.module_builder.return_to("content_type", text("string_content_type_default")),
         ),
     )
 
-    def fs_read_start(buf):
-        """The pending read of the next chunk into `buf` at the file's `offset`."""
-        return io.ex("fs_read", v("file"), v(buf), usize(0), usize(CHUNK), v("offset"))
+    def file_read_start(buffer):
+        """The pending read of the next chunk into `buffer` at the file's `offset`."""
+        return io.executor_call("fs_read", use("file"), use(buffer), usize(0), usize(CHUNK), use("offset"))
 
-    def half(cur, got, nxt, got_nxt):
-        """Statements: the next chunk read into `nxt` while the `got` bytes of `cur` go out, the write under its own
-        deadline (the idle timeout); `got_nxt` its count."""
+    def half(current, received, next_, next_received):
+        """Statements: the next chunk read into `next_` while the `received` bytes of `current` go out, the write under
+        its own deadline (the idle timeout); `next_received` its count."""
         return [
-            k.set(v("offset"), k.add(v("offset"), v(got))),
-            let("pending_" + nxt, fs_read_start(nxt)),
-            k.set(v("dl"), k.add(now(), v("tmo"))),
-            awaited("body_write", v("conn"), v(cur), usize(0), io.count(v(got)), v("dl")),
-            k.set(v(got_nxt), io.await_pending("fs_read", e.call_m0(v("pending_" + nxt), "move"))),
-            k.if_(k.le(v(got_nxt), e.n(0)), k.brk("body")),
+            kit.set(use("offset"), kit.add(use("offset"), use(received))),
+            let("pending_" + next_, file_read_start(next_)),
+            kit.set(use("deadline"), kit.add(now(), use("timeout"))),
+            awaited("body_write", use("connection"), use(current), usize(0), io.count(use(received)), use("deadline")),
+            kit.set(
+                use(next_received),
+                io.await_pending("fs_read", builder.call_method_no_argument(use("pending_" + next_), "move")),
+            ),
+            kit.if_(kit.less_equal(use(next_received), builder.number(0)), kit.break_("body")),
         ]
 
     # the block answering a GET or HEAD, left (`fail`, `brk("serve")`) with `code` set when the answer is an error
     # status, else once the response is written
-    serve = e.mb.labeled(
+    serve = builder.module_builder.labeled(
         "serve",
-        e.seq(
-            k.if_(e.not_(k.call("decode", e.fld(v("req"), "target"), v("path"))), fail(400)),
-            k.if_(k.call("has_dotdot", v("path")), fail(403)),
+        builder.sequence(
+            kit.if_(builder.not_(kit.call("decode", builder.field(use("request"), "target"), use("path"))), fail(400)),
+            kit.if_(kit.call("has_dot_dot", use("path")), fail(403)),
             # the file's path: the root is the working directory
-            let("fpath", lib("bytes_new", e.tup())),
-            push_byte(v("fpath"), "."),
-            k.m(v("fpath"), "extend", k.m(v("path"), "slice")),
-            let("dir", last_is_slash(v("path"))),
-            k.if_(v("dir"), k.m(v("fpath"), "extend", k.m(b("index"), "slice"))),
+            let("file_path", library_call("bytes_new", builder.tuple())),
+            push_byte(use("file_path"), "."),
+            kit.call_method(use("file_path"), "extend", kit.call_method(use("path"), "slice")),
+            let("is_directory", last_is_slash(use("path"))),
+            kit.if_(
+                use("is_directory"),
+                kit.call_method(use("file_path"), "extend", kit.call_method(text_bytes("index"), "slice")),
+            ),
             # The file owned: every way out of `serve` closes it. Out of descriptors: the peer may retry.
             let(
                 "file",
-                e.match_of(
-                    io.open(v("fpath"), k.lof("uv", "o_rdonly"), i32(0)),
-                    "f",
+                builder.match_of(
+                    io.open(use("file_path"), kit.lower_field("uv", "o_rdonly"), i32(0)),
+                    "opened",
                     None,
-                    p("file", e.call_m0(v("f"), "move")),
-                    p(
-                        "err",
-                        e.seq(
-                            k.if_else(
-                                k.eq(v("f"), k.lof("uv", "e_mfile")),
-                                k.set(v("code"), i32(503)),
-                                k.set(v("code"), i32(404)),
+                    entry("file", builder.call_method_no_argument(use("opened"), "move")),
+                    entry(
+                        "error",
+                        builder.sequence(
+                            kit.if_else(
+                                kit.equal(use("opened"), kit.lower_field("uv", "e_mfile")),
+                                kit.set(use("code"), i32(503)),
+                                kit.set(use("code"), i32(404)),
                             ),
-                            k.brk("serve"),
+                            kit.break_("serve"),
                         ),
                     ),
                 ),
             ),
             # Where the descriptor really is (symbolic links followed): inside the root, or refused.
-            let("proc", text("s_proc_fd")),
-            hg.push_u64(v("proc"), k.numc(io.ex("file_fd", v("file")), "t_u64")),
-            let("rl", io.realpath(v("proc"), v("rbuf"))),
-            k.if_(k.lt(v("rl"), e.n(0)), fail(404)),
-            k.if_(e.not_(k.call("within_root", v("rbuf"), io.count(v("rl")), v("root"))), fail(403)),
-            let("size", io.fstat(v("file"))),
-            k.if_(
-                k.lt(v("size"), e.n(0)),
-                k.if_(
-                    k.and_(k.eq(v("size"), k.lof("uv", "e_isdir")), e.not_(v("dir"))),
+            let("proc_path", text("string_proc_fd")),
+            http_glue.push_u64(
+                use("proc_path"), kit.numeric_cast(io.executor_call("file_descriptor", use("file")), "type_u64")
+            ),
+            let("real_length", io.real_path(use("proc_path"), use("real_path_buffer"))),
+            kit.if_(kit.less(use("real_length"), builder.number(0)), fail(404)),
+            kit.if_(
+                builder.not_(
+                    kit.call("within_root", use("real_path_buffer"), io.count(use("real_length")), use("root"))
+                ),
+                fail(403),
+            ),
+            let("size", io.file_status(use("file"))),
+            kit.if_(
+                kit.less(use("size"), builder.number(0)),
+                kit.if_(
+                    kit.and_(
+                        kit.equal(use("size"), kit.lower_field("uv", "e_isdir")), builder.not_(use("is_directory"))
+                    ),
                     # a directory asked without its slash: moved to the slashed path, encoded again
-                    let("loc", lib("bytes_new", e.tup())),
-                    k.call("encode", v("path"), v("loc")),
-                    push_byte(v("loc"), "/"),
-                    let("mhl", lib("headers_new", e.tup())),
-                    push_header(v("mhl"), "s_location", e.call_m0(v("loc"), "move")),
-                    *common_headers(v("mhl"), text("s_zero")),
-                    *send(301, "mhl"),
-                    k.brk("serve"),
+                    let("location", library_call("bytes_new", builder.tuple())),
+                    kit.call("encode", use("path"), use("location")),
+                    push_byte(use("location"), "/"),
+                    let("redirect_headers", library_call("headers_new", builder.tuple())),
+                    push_header(
+                        use("redirect_headers"),
+                        "string_location",
+                        builder.call_method_no_argument(use("location"), "move"),
+                    ),
+                    *common_headers(use("redirect_headers"), text("string_zero")),
+                    *send(301, "redirect_headers"),
+                    kit.break_("serve"),
                 ),
                 fail(404),
             ),
-            let("ohl", lib("headers_new", e.tup())),
-            push_header(v("ohl"), "s_content_type", content_type),
-            *common_headers(v("ohl"), hg.decimal(k.numc(v("size"), "t_u64"))),
-            *send(200, "ohl"),
-            k.if_(
-                e.not_(v("head_only")),
+            let("ok_headers", library_call("headers_new", builder.tuple())),
+            push_header(use("ok_headers"), "string_content_type", content_type),
+            *common_headers(use("ok_headers"), http_glue.decimal(kit.numeric_cast(use("size"), "type_u64"))),
+            *send(200, "ok_headers"),
+            kit.if_(
+                builder.not_(use("head_only")),
                 # Chunk by chunk, two buffers: the next read runs while the previous chunk goes out.
-                let("fa", io.ex("buf_new", usize(CHUNK))),
-                let("fb", io.ex("buf_new", usize(CHUNK))),
-                let("offset", k.num(0, "t_i64")),
-                let("got_a", io.fread(v("file"), v("fa"), usize(0), usize(CHUNK), v("offset"))),
-                let("got_b", k.num(0, "t_i64")),
-                k.loop(
+                let("first_buffer", io.executor_call("buffer_new", usize(CHUNK))),
+                let("second_buffer", io.executor_call("buffer_new", usize(CHUNK))),
+                let("offset", kit.number(0, "type_i64")),
+                let(
+                    "first_received",
+                    io.file_read(use("file"), use("first_buffer"), usize(0), usize(CHUNK), use("offset")),
+                ),
+                let("second_received", kit.number(0, "type_i64")),
+                kit.loop(
                     "body",
-                    k.if_(k.le(v("got_a"), e.n(0)), k.brk("body")),
-                    *half("fa", "got_a", "fb", "got_b"),
-                    *half("fb", "got_b", "fa", "got_a"),
+                    kit.if_(kit.less_equal(use("first_received"), builder.number(0)), kit.break_("body")),
+                    *half("first_buffer", "first_received", "second_buffer", "second_received"),
+                    *half("second_buffer", "second_received", "first_buffer", "first_received"),
                 ),
             ),
         ),
     )
-    one_request = e.seq(
-        let("req", awaited("request_read", v("conn"), v("dl"))),
+    one_request = builder.sequence(
+        let("request", awaited("request_read", use("connection"), use("deadline"))),
         # this server takes no body: what the request carries is read away (its `Expect` answered by the library)
-        awaited("body_discard", v("conn"), v("dl")),
-        let("head_only", lib("text_eq", e.fld(v("req"), "method"), b("head"))),
-        let("close", e.not_(lib("conn_keep_alive", v("conn")))),
+        awaited("body_discard", use("connection"), use("deadline")),
+        let("head_only", library_call("text_equal", builder.field(use("request"), "method"), text_bytes("head"))),
+        let("close", builder.not_(library_call("connection_keep_alive", use("connection")))),
         let("code", i32(0)),
-        k.if_else(
-            k.or_(v("head_only"), lib("text_eq", e.fld(v("req"), "method"), b("get"))),
-            e.seq(let("path", lib("bytes_new", e.tup())), serve),
-            k.set(v("code"), i32(405)),
+        kit.if_else(
+            kit.or_(
+                use("head_only"), library_call("text_equal", builder.field(use("request"), "method"), text_bytes("get"))
+            ),
+            builder.sequence(let("path", library_call("bytes_new", builder.tuple())), serve),
+            kit.set(use("code"), i32(405)),
         ),
-        *[k.if_(k.eq(v("code"), e.n(code)), *send_status(code)) for code in ERRORS],
-        awaited("body_end", v("conn"), v("dl")),
-        k.if_(v("close"), k.brk("requests")),
+        *[kit.if_(kit.equal(use("code"), builder.number(code)), *send_status(code)) for code in ERRORS],
+        awaited("body_end", use("connection"), use("deadline")),
+        kit.if_(use("close"), kit.break_("requests")),
     )
 
     def refused(code):
         """The statement answering a head the library refused `code` with `Connection: close`, the connection done."""
-        return e.seq(*hg.refused(let("head_only", k.b(False)), let("close", k.b(True)), *send_status(code)))
+        return builder.sequence(
+            *http_glue.refused(
+                let("head_only", kit.boolean(False)), let("close", kit.boolean(True)), *send_status(code)
+            )
+        )
 
-    handler = e.seq(
-        let("rbuf", io.ex("buf_new", usize(PATH_MAX))),
-        *hg.texts_let("get", "head", "index", *["ext_%d" % i for i in range(len(CONTENT_TYPES))]),
-        k.loop(
+    handler = builder.sequence(
+        let("real_path_buffer", io.executor_call("buffer_new", usize(PATH_MAX))),
+        *http_glue.texts_let("get", "head", "index", *["extension_%d" % i for i in range(len(CONTENT_TYPES))]),
+        kit.loop(
             "requests",
-            let("dl", k.add(now(), v("tmo"))),
-            e.mb.try_catch_finally(one_request, ("err", k.lo("error"), hg.error_arm(refused)), None),
+            let("deadline", kit.add(now(), use("timeout"))),
+            builder.module_builder.try_catch_finally(
+                one_request, ("request_error", kit.lower_use("error"), http_glue.error_arm(refused)), None
+            ),
         ),
         # the write side shut, then what the peer still sends read away until it closes
-        let("dl", k.add(now(), v("tmo"))),
-        e.mb.try_catch_finally(
-            e.seq(awaited("shutdown", v("conn"), v("dl")), awaited("drain", v("conn"), v("dl"))),
-            ("__e3", k.lo("error"), e.seq()),
+        let("deadline", kit.add(now(), use("timeout"))),
+        builder.module_builder.try_catch_finally(
+            builder.sequence(
+                awaited("shutdown", use("connection"), use("deadline")),
+                awaited("drain", use("connection"), use("deadline")),
+            ),
+            ("__ignored_error", kit.lower_use("error"), builder.sequence()),
             None,
         ),
     )
-    tasks.coro(e, k, top, "handler", ["l", "conn", "root", "tmo"], "handler_fn_t", handler, local=True)
+    tasks.coroutine(
+        builder,
+        kit,
+        top,
+        "handler",
+        ["loop", "connection", "root", "timeout"],
+        "handler_function_type",
+        handler,
+        local=True,
+    )
 
     # acceptor(listener, port, tmo): the root resolved (the working directory; a failure stops the server with status
     # 1), then a handler task per connection, each owning its connection and a copy of the root; an accept that
     # fails is reported and retried after a pause (a full descriptor table clears as connections close).
-    accepting = e.seq(
+    accepting = builder.sequence(
         # the root as an owned byte vec (`/` is the empty root: every path is below it)
-        let("root", lib("bytes_new", e.tup())),
-        k.m(v("root"), "extend", k.m(k.m(v("rbuf"), "slice"), "sub", e.tup(usize(0), io.count(v("rl"))))),
-        k.if_(k.eq(blen(v("root")), e.n(1)), k.m(v("root"), "clear")),
-        let("line", text("s_listening")),
-        hg.push_u64(v("line"), v("port")),
-        push_byte(v("line"), "\n"),
-        hg.print_("line"),
-        k.loop(
-            "conns",
-            let("tcp", io.ex("tcp_new", v("l"))),
-            let("st", io.accept(v("listener"), v("tcp"))),
-            k.if_(
-                k.lt(v("st"), e.n(0)),
-                let("msg", text("s_accept_failed")),
-                let("es", k.lib("uv", "uv_strerror", k.wrap(v("st"), "t_i32"))),
-                io.append(v("msg"), v("es"), c("strlen", v("es"))),
-                push_byte(v("msg"), "\n"),
-                hg.print_("msg"),
-                io.await_op(io.ex("sleep", v("l"), u64(ACCEPT_RETRY_MS))),
-                k.cont("conns"),
+        let("root", library_call("bytes_new", builder.tuple())),
+        kit.call_method(
+            use("root"),
+            "extend",
+            kit.call_method(
+                kit.call_method(use("real_path_buffer"), "slice"),
+                "sub",
+                builder.tuple(usize(0), io.count(use("real_length"))),
+            ),
+        ),
+        kit.if_(kit.equal(byte_length(use("root")), builder.number(1)), kit.call_method(use("root"), "clear")),
+        let("line", text("string_listening")),
+        http_glue.push_u64(use("line"), use("port")),
+        push_byte(use("line"), "\n"),
+        http_glue.print_("line"),
+        kit.loop(
+            "connections",
+            let("tcp_stream", io.executor_call("tcp_new", use("loop"))),
+            let("accept_status", io.accept(use("listener"), use("tcp_stream"))),
+            kit.if_(
+                kit.less(use("accept_status"), builder.number(0)),
+                let("message", text("string_accept_failed")),
+                let("error_text", kit.library_call("uv", "uv_strerror", kit.wrap(use("accept_status"), "type_i32"))),
+                io.append(use("message"), use("error_text"), libc_call("strlen", use("error_text"))),
+                push_byte(use("message"), "\n"),
+                http_glue.print_("message"),
+                io.await_operation(io.executor_call("sleep", use("loop"), u64(ACCEPT_RETRY_MS))),
+                kit.continue_("connections"),
             ),
             # (a connection over a capacity of zero is refused: this server's would be its own bug)
-            e.mb.try_catch_finally(
+            builder.module_builder.try_catch_finally(
                 tasks.spawn(
-                    e,
-                    k,
+                    builder,
+                    kit,
                     "handler",
-                    v("l"),
-                    io.ex("loop_clone", v("l")),
-                    lib("conn_new", e.call_m0(v("tcp"), "move"), usize(CAP)),
-                    hg.copy(v("root")),
-                    v("tmo"),
+                    use("loop"),
+                    io.executor_call("loop_clone", use("loop")),
+                    library_call(
+                        "connection_new", builder.call_method_no_argument(use("tcp_stream"), "move"), usize(CAPACITY)
+                    ),
+                    http_glue.copy(use("root")),
+                    use("timeout"),
                 ),
-                ("__e4", k.lo("error"), k.trap()),
+                ("__fatal_error", kit.lower_use("error"), kit.trap()),
                 None,
             ),
         ),
     )
-    acceptor = e.seq(
-        let("rbuf", io.ex("buf_new", usize(PATH_MAX))),
-        let("dot", text("s_dot")),
-        let("rl", io.realpath(v("dot"), v("rbuf"))),
-        k.if_else(
-            k.lt(v("rl"), e.n(0)),
-            e.seq(
-                let("msg", text("s_root_failed")),
-                hg.print_("msg"),
-                k.set(k.at(k.gptr("exit_status")), i32(1)),
-                io.ex("stop", v("l")),
+    acceptor = builder.sequence(
+        let("real_path_buffer", io.executor_call("buffer_new", usize(PATH_MAX))),
+        let("dot", text("string_dot")),
+        let("real_length", io.real_path(use("dot"), use("real_path_buffer"))),
+        kit.if_else(
+            kit.less(use("real_length"), builder.number(0)),
+            builder.sequence(
+                let("message", text("string_root_failed")),
+                http_glue.print_("message"),
+                kit.set(kit.at(kit.global_pointer("exit_status")), i32(1)),
+                io.executor_call("stop", use("loop")),
             ),
             accepting,
         ),
     )
-    tasks.coro(e, k, top, "acceptor", ["l", "listener", "port", "tmo"], "acceptor_fn_t", acceptor, local=True)
+    tasks.coroutine(
+        builder,
+        kit,
+        top,
+        "acceptor",
+        ["loop", "listener", "port", "timeout"],
+        "acceptor_function_type",
+        acceptor,
+        local=True,
+    )
 
     # stopper(signum): once the signal comes, the executor stops.
-    stopper = e.seq(io.await_op(io.ex("signal", v("l"), v("signum"))), io.ex("stop", v("l")))
-    tasks.coro(e, k, top, "stopper", ["l", "signum"], "stopper_fn_t", stopper, local=True)
+    stopper = builder.sequence(
+        io.await_operation(io.executor_call("signal", use("loop"), use("signal_number"))),
+        io.executor_call("stop", use("loop")),
+    )
+    tasks.coroutine(
+        builder, kit, top, "stopper", ["loop", "signal_number"], "stopper_function_type", stopper, local=True
+    )
 
-    def l0():
-        return io.ex("loop_clone", v("l0"))
+    def first_loop_clone():
+        return io.executor_call("loop_clone", use("first_loop"))
 
     body = tasks.main_body(
-        e,
-        k,
-        hg.sigpipe_ignored(),
-        *hg.env_u64("port", DEFAULT_PORT, 1, PORT_MAX, "s_port_bad"),
-        *hg.env_u64("tmo", DEFAULT_TIMEOUT_MS, 1, TIMEOUT_MAX_MS, "s_tmo_bad"),
-        let("g", io.ex("group", i32(1))),
-        let("l0", io.ex("loop_at", v("g"), i32(0))),
-        let("listener", io.ex("tcp_new", v("l0"))),
-        let("any", text("s_any")),
-        let("r", io.ex("tcp_listen", v("listener"), v("any"), k.wrap(v("port"), "t_u16"), i32(BACKLOG))),
-        k.if_(
-            k.lt(v("r"), e.n(0)),
-            c("printf", k.cstr("s_listen_failed"), k.lib("uv", "uv_strerror", v("r"))),
-            e.mb.return_to("main", i32(1)),
+        builder,
+        kit,
+        http_glue.sigpipe_ignored(),
+        *http_glue.environment_u64("port", DEFAULT_PORT, 1, PORT_MAX, "string_port_bad"),
+        *http_glue.environment_u64("timeout", DEFAULT_TIMEOUT_MS, 1, TIMEOUT_MAX_MS, "string_timeout_bad"),
+        let("group", io.executor_call("group", i32(1))),
+        let("first_loop", io.executor_call("loop_at", use("group"), i32(0))),
+        let("listener", io.executor_call("tcp_new", use("first_loop"))),
+        let("any", text("string_any")),
+        let(
+            "listen_status",
+            io.executor_call(
+                "tcp_listen", use("listener"), use("any"), kit.wrap(use("port"), "type_u16"), i32(BACKLOG)
+            ),
         ),
-        tasks.spawn(e, k, "ticker", v("l0"), l0(), u64(TICK_MS)),
-        tasks.spawn(e, k, "acceptor", v("l0"), l0(), e.call_m0(v("listener"), "move"), v("port"), v("tmo")),
-        tasks.spawn(e, k, "stopper", v("l0"), l0(), k.lof("uv", "sig_term")),
-        tasks.spawn(e, k, "stopper", v("l0"), l0(), k.lof("uv", "sig_int")),
-        let("ran", io.ex("run", v("g"))),
+        kit.if_(
+            kit.less(use("listen_status"), builder.number(0)),
+            libc_call(
+                "printf",
+                kit.c_string("string_listen_failed"),
+                kit.library_call("uv", "uv_strerror", use("listen_status")),
+            ),
+            builder.module_builder.return_to("main", i32(1)),
+        ),
+        tasks.spawn(builder, kit, "ticker", use("first_loop"), first_loop_clone(), u64(TICK_MS)),
+        tasks.spawn(
+            builder,
+            kit,
+            "acceptor",
+            use("first_loop"),
+            first_loop_clone(),
+            builder.call_method_no_argument(use("listener"), "move"),
+            use("port"),
+            use("timeout"),
+        ),
+        tasks.spawn(builder, kit, "stopper", use("first_loop"), first_loop_clone(), kit.lower_field("uv", "sig_term")),
+        tasks.spawn(builder, kit, "stopper", use("first_loop"), first_loop_clone(), kit.lower_field("uv", "sig_int")),
+        let("run_status", io.executor_call("run", use("group"))),
         # a task that stopped the executor over a failure set the status
-        e.mb.return_to(
+        builder.module_builder.return_to(
             "main",
-            k.if_else(k.ne(k.at(k.gptr("exit_status")), e.n(0)), k.at(k.gptr("exit_status")), v("ran")),
+            kit.if_else(
+                kit.not_equal(kit.at(kit.global_pointer("exit_status")), builder.number(0)),
+                kit.at(kit.global_pointer("exit_status")),
+                use("run_status"),
+            ),
         ),
     )
-    top.append(platform_let(e))
+    top.append(platform_let(builder))
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    p("mod", v("ll")),
-                    p("params", e.tup()),
-                    p("ty", v("main_fn_t")),
-                    p("body", e.stage(body)),
+            builder.call(
+                builder.field(builder.use("platform"), "main_function"),
+                builder.record(
+                    entry("module", use("llvm_module")),
+                    entry("parameters", builder.tuple()),
+                    entry("type", use("main_function_type")),
+                    entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(mode, e, e.v("platform"), v("ll")))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), use("llvm_module")))
     return top

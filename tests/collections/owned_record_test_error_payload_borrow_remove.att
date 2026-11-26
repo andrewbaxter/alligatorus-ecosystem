@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/owned_record_test_error_payload_borrow_remove.atz",
+  "mode": "build_fail"
+}

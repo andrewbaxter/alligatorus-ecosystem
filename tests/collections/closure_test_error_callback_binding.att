@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/closure_test_error_callback_binding.atz",
+  "mode": "build_fail"
+}

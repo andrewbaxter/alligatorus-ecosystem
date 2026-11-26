@@ -1,96 +1,137 @@
-"""js-reference-test.atz: the compiler's reference aspect on the js target (the value model,
-docs/borrows-per-target-2026-11-20.md), through reference-test-lib.atz's const functions (builders/core/reference_test.py):
-the shared read of a number binding is its value (`shared 5`); the assignment through a mutable reference lands in the
-binding (`assign 7`); a kept mutable reference to an object is the object, a field written through it is seen through
-the binding (`field 11`). js-fail-reference.atz: a kept mutable reference to a number binding is refused (build_fail).
+"""js_reference_test.atz: the compiler's reference aspect on the js target (the value model,
+docs/borrows-per-target-2026-11-20.md), through reference_test_library.atz's const functions
+(builders/core/reference_test.py): the shared read of a number binding is its value (`shared 5`); the assignment through
+a mutable reference lands in the binding (`assign 7`); a kept mutable reference to an object is the object, a field
+written through it is seen through the binding (`field 11`). js_fail_reference.atz: a kept mutable reference to a number
+binding is refused (build_fail).
 """
 
-from .. import target_mb as tm
-from .js_test_mb import log_num as _log
+from .. import target_builder
+from .js_test_builder import log_number as _log
 
 TEST = "test"
 FAIL = "fail"
 
 
-def _jsf(e, name):
-    return e.fld(e.v("js"), name)
+def _js_field(builder, name):
+    return builder.field(builder.use("js"), name)
 
 
-def _def(e, kind, *fields):
-    return e.call(_jsf(e, kind), e.rec(*fields))
+def _js_define(builder, kind, *fields):
+    return builder.call(_js_field(builder, kind), builder.record(*fields))
 
 
-def _fn(e, params, ret):
-    return _def(e, "fn", e.p("params", e.tup(*params)), e.p("ret", ret))
+def _function_type(builder, parameters, return_type):
+    return _js_define(
+        builder,
+        "function",
+        builder.entry("parameters", builder.tuple(*parameters)),
+        builder.entry("return_type", return_type),
+    )
 
 
-def _bytes_t(e):
-    return e.call(e.mb.types_array(), e.mb.types_byte())
+def _bytes_type(builder):
+    return builder.call(builder.module_builder.types_array(), builder.module_builder.types_byte())
 
 
-def _utf8(e, text):
-    return e.call(e.mb.eval_str_utf8(), text)
+def _utf8(builder, text):
+    return builder.call(builder.module_builder.eval_str_utf8(), text)
 
 
-def module(e, kind):
+def module(builder, kind):
     top = []
-    top.append(e.let("js", e.import_local("js", "js-es2020.atz")))
-    top.append(e.let("lib", e.import_local("lib", "reference-test-lib.atz")))
-    top.append(e.let("m", e.call(_jsf(e, "new"), e.tup())))
-    number, string = _jsf(e, "number"), _jsf(e, "string")
-    top.append(e.let("point", _def(e, "object", e.p("name", e.s("Point")))))
+    top.append(builder.let("js", builder.import_local("js", "js_es2020.atz")))
+    top.append(builder.let("library", builder.import_local("library", "reference_test_library.atz")))
+    top.append(builder.let("js_module", builder.call(_js_field(builder, "new"), builder.tuple())))
+    number, string = _js_field(builder, "number"), _js_field(builder, "string")
+    top.append(builder.let("point", _js_define(builder, "object", builder.entry("name", builder.string("Point")))))
     top.append(
-        _def(
-            e,
+        _js_define(
+            builder,
             "members",
-            e.p("object", e.v("point")),
-            e.p("fields", e.rec(e.p("x", number))),
-            e.p("methods", e.rec()),
+            builder.entry("object", builder.use("point")),
+            builder.entry("fields", builder.record(builder.entry("x", number))),
+            builder.entry("methods", builder.record()),
         )
     )
-    for name, js_name, ty_ in [
-        ("log", "console.log", _fn(e, [string], _jsf(e, "void"))),
-        ("str", "String", _fn(e, [number], string)),
+    for name, js_name, type_ in [
+        ("log", "console.log", _function_type(builder, [string], _js_field(builder, "void"))),
+        ("to_string", "String", _function_type(builder, [number], string)),
     ]:
-        top.append(e.let(name, _def(e, "global_fn", e.p("name", e.s(js_name)), e.p("ty", ty_))))
-    shared_read, keep_mut, assign_through = [
-        e.lower(e.fld(e.v("lib"), f)) for f in ["shared_read", "keep_mut", "assign_through"]
+        top.append(
+            builder.let(
+                name,
+                _js_define(
+                    builder,
+                    "global_function",
+                    builder.entry("name", builder.string(js_name)),
+                    builder.entry("type", type_),
+                ),
+            )
+        )
+    shared_read, keep_mutable, assign_through = [
+        builder.lower(builder.field(builder.use("library"), field_name))
+        for field_name in ["shared_read", "keep_mutable", "assign_through"]
     ]
-    stmts = [
-        e.let("n", e.mb.as_(e.n(5), e.lower(number))),
-        _log(e, "shared", e.call(shared_read, e.v("n"))),
-        e.let("a1", e.call(assign_through, e.v("n"))),
-        _log(e, "assign", e.v("n")),
-        _log(e, "through", e.v("a1")),
+    statements = [
+        builder.let("number", builder.module_builder.as_(builder.number(5), builder.lower(number))),
+        _log(builder, "shared", builder.call(shared_read, builder.use("number"))),
+        builder.let("assigned", builder.call(assign_through, builder.use("number"))),
+        _log(builder, "assign", builder.use("number")),
+        _log(builder, "through", builder.use("assigned")),
     ]
     if kind == FAIL:
         # a kept mutable reference to a slot value: refused
-        stmts.append(e.let("k", e.call(keep_mut, e.v("n"))))
-    stmts += [
-        e.let("p", e.mb.as_(e.rec(e.p("x", e.n(1))), e.lower(e.v("point")))),
-        e.mb.set(e.fld(e.call(keep_mut, e.v("p")), "x"), e.n(11)),
-        _log(e, "field", e.fld(e.v("p"), "x")),
+        statements.append(builder.let("kept", builder.call(keep_mutable, builder.use("number"))))
+    statements += [
+        builder.let(
+            "point_value",
+            builder.module_builder.as_(
+                builder.record(builder.entry("x", builder.number(1))), builder.lower(builder.use("point"))
+            ),
+        ),
+        builder.module_builder.set(
+            builder.field(builder.call(keep_mutable, builder.use("point_value")), "x"), builder.number(11)
+        ),
+        _log(builder, "field", builder.field(builder.use("point_value"), "x")),
     ]
-    top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(e.seq(*stmts)))))
     top.append(
-        e.let(
-            "out",
-            tm.module_must(e, e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json"))))),
+        target_builder.module_must(
+            builder, builder.call_method(builder.use("js_module"), "run", builder.stage(builder.sequence(*statements)))
         )
     )
     top.append(
-        e.ret(
-            e.call(
-                e.mb.builtin("dir"),
-                e.map_new(
-                    e.mb.types_string(),
-                    _bytes_t(e),
-                    e.p(
+        builder.let(
+            "out",
+            target_builder.module_must(
+                builder,
+                builder.call_method(
+                    builder.use("js_module"),
+                    "render",
+                    builder.record(builder.entry("frames", builder.string("frames.json"))),
+                ),
+            ),
+        )
+    )
+    top.append(
+        builder.return_(
+            builder.call(
+                builder.module_builder.builtin("dir"),
+                builder.map_new(
+                    builder.module_builder.types_string(),
+                    _bytes_type(builder),
+                    builder.entry(
                         "main.js",
-                        _utf8(e, e.cat(e.fld(e.v("out"), "js"), e.s("//# sourceMappingURL=main.js.map\n"))),
+                        _utf8(
+                            builder,
+                            builder.concatenate(
+                                builder.field(builder.use("out"), "js"),
+                                builder.string("//# sourceMappingURL=main.js.map\n"),
+                            ),
+                        ),
                     ),
-                    e.p("main.js.map", _utf8(e, e.fld(e.v("out"), "map"))),
-                    e.p("frames.json", _utf8(e, e.fld(e.v("out"), "frames"))),
+                    builder.entry("main.js.map", _utf8(builder, builder.field(builder.use("out"), "map"))),
+                    builder.entry("frames.json", _utf8(builder, builder.field(builder.use("out"), "frames"))),
                 ),
             )
         )

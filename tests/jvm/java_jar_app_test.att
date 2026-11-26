@@ -1,0 +1,11 @@
+{
+  "module": "../../code/jvm/java_jar_app_test.atz",
+  "mode": "build",
+  "files": {
+    "app.jar": []
+  },
+  "check": [
+    "sh",
+    "java_jar_app_test.sh"
+  ]
+}

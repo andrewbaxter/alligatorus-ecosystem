@@ -1,8 +1,0 @@
-{
-  "module": "../../code/matrix/matrix-glsl-d4.atz",
-  "mode": "run",
-  "exclusive": [
-    "chromium"
-  ],
-  "stdout": ""
-}

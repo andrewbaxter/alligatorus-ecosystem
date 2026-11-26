@@ -1,121 +1,198 @@
-"""The platform layer of a C runtime's command (platform-linux.atz, platform-wasi.atz): an app imports its platform's
+"""The platform layer of a C runtime's command (platform_linux.atz, platform_wasi.atz): an app imports its platform's
 layer beside the llvm target, and the layer owns what the platform decides about the program, the rest being the
 target's (the architecture's):
 
-- `main_fn({mod, params, ty, body})`: the C entry point, the target's `export_fn` under the symbol the platform's C
-  runtime calls (`entry`).
+- `main_function({module, parameters, type, body})`: the C entry point, the target's `export_function` under the symbol
+  the platform's C runtime calls (`entry`).
 - `build(render)`: the rendered IR, under the platform's target triple and its data layout (`target triple`,
   `target datalayout`: the lines the render leaves to the platform), as `app.ll`, through each of `passes` in order (a
-  `(command, args, output)`: the command run with `args`, then its input file, `-o`, its output file, which is the next
-  step's input), then compiled and linked by the platform's compiler driver `cc` (its arguments `cc_args`, the last
-  file, `-o app`, then `-l` each library the render names, then `-l` each of `runtime_libs`, the libraries of the
-  platform's C runtime that hold part of the C library's core, libc-core.atz) into the app `executor` runs (none: the
-  app runs itself). Each step runs in a directory of its own holding only its input file.
+  `(command, arguments, output)`: the command run with `arguments`, then its input file, `-o`, its output file, which is
+  the next step's input), then compiled and linked by the platform's compiler driver `compiler` (its arguments
+  `compiler_arguments`, the last file, `-o app`, then `-l` each library the render names, then `-l` each of
+  `c_runtime_libraries`, the libraries of the platform's C runtime that hold part of the C library's core,
+  libc_core.atz) into the app `executor` runs (none: the app runs itself). Each step runs in a directory of its own
+  holding only its input file.
 
-A layer adds its own definitions: `defs` (module-level statements, after the `llvm` import) and `main_defs`
-(statements of `main_fn`'s body, before the entry point's export, `mod` its argument's)."""
+A layer adds its own definitions: `definitions` (module-level statements, after the `llvm` import) and
+`main_definitions` (statements of `main_function`'s body, before the entry point's export, `module` its argument's)."""
 
-from .. import target_mb as tm
-from ..eco_mb import p
-from ..llvm.llvm_ir import render_t
-from ..target_mb import a, int_t, str_, ty
+from .. import target_builder
+from ..source_builder import entry
+from ..llvm.llvm_ir import render_type
+from ..target_builder import argument, int_type, string_type, eval_type
 
 
-def ir_of(e, triple, data_layout, ir):
+def ir_of(builder, triple, data_layout, ir):
     """The IR text `ir` (a render's) as a module of the target triple `triple`, whose data layout is `data_layout`."""
-    return e.cat(e.s('target datalayout = "' + data_layout + '"\ntarget triple = "' + triple + '"\n'), ir)
+    return builder.concatenate(
+        builder.string('target datalayout = "' + data_layout + '"\ntarget triple = "' + triple + '"\n'), ir
+    )
 
 
-def module(e, triple, data_layout, entry, passes, cc, cc_args, runtime_libs, executor, defs, main_defs):
+def module(
+    builder,
+    triple,
+    data_layout,
+    entry_symbol,
+    passes,
+    compiler,
+    compiler_arguments,
+    c_runtime_libraries,
+    executor,
+    definitions,
+    main_definitions,
+):
     """`executor` is the app's executor, an `option(str)` expression; the others are constants."""
-    x = [
-        e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")),
-        e.let("d", e.define()),
-        e.option_type_let(),
-        *defs,
+    inner_statements = [
+        builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")),
+        builder.let("definer", builder.define()),
+        builder.option_type_let(),
+        *definitions,
     ]
-    fn_fields = [
-        p("mod", e.fld(e.v("llvm"), "mod_t")),
-        p("params", e.list_type(str_(e))),
-        p("ty", ty(e)),
-        p("body", e.mb.types_expr()),
+    function_fields = [
+        entry("module", builder.field(builder.use("llvm"), "module_type")),
+        entry("parameters", builder.list_type(string_type(builder))),
+        entry("type", eval_type(builder)),
+        entry("body", builder.module_builder.types_expr()),
     ]
-    tm.fn_def(e, x, "platform", "main_fn", e.rec(*fn_fields), e.mb.eval_value())
-    tm.fn_module_throws(e, "main_fn")
-    tm.fn_impl(
-        e,
-        x,
-        "main_fn",
-        tm.body(
-            e,
-            *main_defs,
-            e.ret(
-                e.call(
-                    e.lower(e.fld(e.v("llvm"), "export_fn")),
-                    e.rec(p("mod", a(e, "mod")), p("name", e.s(entry)), *[p(k, a(e, k)) for k, _ in fn_fields[1:]]),
+    target_builder.function_definition(
+        builder,
+        inner_statements,
+        "platform",
+        "main_function",
+        builder.record(*function_fields),
+        builder.module_builder.eval_value(),
+    )
+    target_builder.function_module_throws(builder, "main_function")
+    target_builder.function_implementation(
+        builder,
+        inner_statements,
+        "main_function",
+        target_builder.body(
+            builder,
+            *main_definitions,
+            builder.return_(
+                builder.call(
+                    builder.lower(builder.field(builder.use("llvm"), "export_function")),
+                    builder.record(
+                        entry("module", argument(builder, "module")),
+                        entry("name", builder.string(entry_symbol)),
+                        *[entry(field_name, argument(builder, field_name)) for field_name, _ in function_fields[1:]],
+                    ),
                 )
             ),
         ),
     )
-    x.append(e.let("build_b", e.def_func(e.v("d"), "build")))
-    stmts = [e.let("in_0", e.call(e.mb.eval_str_utf8(), ir_of(e, triple, data_layout, a(e, "ir"))))]
-    steps = [*passes, (cc, cc_args, "app")]
+    inner_statements.append(builder.let("build_definition", builder.define_function(builder.use("definer"), "build")))
+    statements = [
+        builder.let(
+            "input_0",
+            builder.call(
+                builder.module_builder.eval_str_utf8(), ir_of(builder, triple, data_layout, argument(builder, "ir"))
+            ),
+        )
+    ]
+    steps = [*passes, (compiler, compiler_arguments, "app")]
     inputs = ["app.ll"]
-    for i, (command, args, output) in enumerate(steps):
+    for i, (command, arguments, output) in enumerate(steps):
         input_name = inputs[-1]
-        arg_list = "args_" + str(i)
-        stmts.append(e.let(arg_list, e.str_list(*[e.s(arg) for arg in [*args, input_name, "-o", output]])))
+        argument_list = "arguments_" + str(i)
+        statements.append(
+            builder.let(
+                argument_list,
+                builder.string_list(
+                    *[builder.string(argument_text) for argument_text in [*arguments, input_name, "-o", output]]
+                ),
+            )
+        )
         if i == len(steps) - 1:
-            stmts.append(e.foreach(a(e, "libs"), "l", tm.push(e, e.v(arg_list), e.cat(e.s("-l"), e.v("l")))))
-            stmts += [tm.push(e, e.v(arg_list), e.s("-l" + lib)) for lib in runtime_libs]
-        stmts.append(
-            e.let(
-                "r_" + str(i),
-                e.call(
-                    e.mb.builtin("exec"),
-                    e.rec(
-                        p("command", e.s(command)),
-                        p("args", e.v(arg_list)),
-                        p("env", e.map_new(str_(e), str_(e))),
-                        p(
+            statements.append(
+                builder.foreach(
+                    argument(builder, "libraries"),
+                    "library",
+                    target_builder.push(
+                        builder,
+                        builder.use(argument_list),
+                        builder.concatenate(builder.string("-l"), builder.use("library")),
+                    ),
+                )
+            )
+            statements += [
+                target_builder.push(builder, builder.use(argument_list), builder.string("-l" + library))
+                for library in c_runtime_libraries
+            ]
+        statements.append(
+            builder.let(
+                "result_" + str(i),
+                builder.call(
+                    builder.module_builder.builtin("exec"),
+                    builder.record(
+                        entry("command", builder.string(command)),
+                        entry("args", builder.use(argument_list)),
+                        entry("env", builder.map_new(string_type(builder), string_type(builder))),
+                        entry(
                             "files",
-                            e.map_new(
-                                str_(e),
-                                e.call(e.mb.types_array(), e.mb.types_byte()),
-                                p(input_name, e.v("in_" + str(i))),
+                            builder.map_new(
+                                string_type(builder),
+                                builder.call(builder.module_builder.types_array(), builder.module_builder.types_byte()),
+                                entry(input_name, builder.use("input_" + str(i))),
                             ),
                         ),
-                        p("success_codes", e.opt_none(e.list_type(int_t(e)))),
+                        entry("success_codes", builder.option_none(builder.list_type(int_type(builder)))),
                     ),
                 ),
             )
         )
-        stmts.append(e.let("f_" + str(i), e.call_m(e.call_m0(e.v("r_" + str(i)), "dir"), "open", e.s(output))))
-        stmts.append(
-            e.let(
-                "in_" + str(i + 1),
-                e.call_m(
-                    e.v("f_" + str(i)),
+        statements.append(
+            builder.let(
+                "file_" + str(i),
+                builder.call_method(
+                    builder.call_method_no_argument(builder.use("result_" + str(i)), "dir"),
+                    "open",
+                    builder.string(output),
+                ),
+            )
+        )
+        statements.append(
+            builder.let(
+                "input_" + str(i + 1),
+                builder.call_method(
+                    builder.use("file_" + str(i)),
                     "read",
-                    e.rec(p("offset", e.int_of(0)), p("len", e.fld(e.v("f_" + str(i)), "len"))),
+                    builder.record(
+                        entry("offset", builder.int_of(0)),
+                        entry("len", builder.field(builder.use("file_" + str(i)), "len")),
+                    ),
                 ),
             )
         )
         inputs.append(output)
-    stmts.append(
-        e.ret(
-            e.call(e.mb.builtin("app"), e.rec(p("executor", executor), p("bytes", e.v("in_" + str(len(inputs) - 1)))))
+    statements.append(
+        builder.return_(
+            builder.call(
+                builder.module_builder.builtin("app"),
+                builder.record(
+                    entry("executor", executor), entry("bytes", builder.use("input_" + str(len(inputs) - 1)))
+                ),
+            )
         )
     )
-    x.append(
-        e.func_impl(
-            e.v("build_b"),
-            render_t(e, e.fld(e.v("llvm"), "meta_t")),
-            e.option_type_some(e.mb.builtin("types", "app")),
-            e.mb.opt_none_type(),
-            e.stage(e.seq(*stmts)),
+    inner_statements.append(
+        builder.function_implementation(
+            builder.use("build_definition"),
+            render_type(builder, builder.field(builder.use("llvm"), "metadata_type")),
+            builder.option_type_some(builder.module_builder.builtin("types", "app")),
+            builder.module_builder.option_none_type(),
+            builder.stage(builder.sequence(*statements)),
         )
     )
-    x.append(e.finish(e.v("d")))
-    x.append(e.ret(e.rec(p("main_fn", e.v("main_fn")), p("build", e.fld(e.v("build_b"), "func")))))
-    return x
+    inner_statements.append(builder.finish(builder.use("definer")))
+    inner_statements.append(
+        builder.return_(
+            builder.record(
+                entry("main_function", builder.use("main_function")),
+                entry("build", builder.field(builder.use("build_definition"), "func")),
+            )
+        )
+    )
+    return inner_statements

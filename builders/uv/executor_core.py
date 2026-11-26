@@ -1,68 +1,74 @@
-"""executor-uv-core.atz: the executor's scheduler, the sys layer under executor-uv.atz (the typed layer): raw pointers,
+"""executor_uv_core.atz: the executor's scheduler, the sys layer under executor_uv.atz (the typed layer): raw pointers,
 frames by value, C callbacks, no owned types and no checks (it imports neither destructor.atz nor lifetimes.atz; the
 typed layer is the one place the safety checks live, so another safety library could wrap this core). Nothing here is
 global: every function takes the group or loop it works on, and a task knows its loop by being given it.
 
-A group (`uv_exec.group`, `ex_group_new(n)`) is `count` loops (`uv_exec.loop`, `ex_loop_at(g, i)`), each a libuv loop
-of its own (`uv_loop_init`) with its task lists, its stdout queue and an inbox; loop 0 runs on the thread that made
-the group (its thread id is recorded there), loops 1.. each on a thread of their own (`uv_thread_create`, at
-`ex_run`), and a task runs on its loop's thread from its spawn to its end (libuv handles belong to their loop's
-thread, so nothing of a task migrates). Whether the calling thread is a loop's is its recorded thread id (stored
-atomically by the thread running it, 0 while none does) against `uv_thread_self`: what decides between a local and a remote wake or spawn, and what
-`ex_loop_check` traps on when a loop is used from another thread (a resource made on it, a task spawned locally). The
-group's first use holds the standard descriptors: one the process was started without is /dev/null opened the other
-way, so its use fails with EBADF and no descriptor libuv opens takes its number.
+A group (`executor_uv.group`, `executor_core_group_new(count)`) is `count` loops (`executor_uv.loop`,
+`executor_core_loop_at(group, index)`), each a libuv loop of its own (`uv_loop_init`) with its task lists, its stdout
+queue and an inbox; loop 0 runs on the thread that made the group (its thread id is recorded there), loops 1.. each on
+a thread of their own (`uv_thread_create`, at `executor_core_run`), and a task runs on its loop's thread from its spawn
+to its end (libuv handles belong to their loop's thread, so nothing of a task migrates). Whether the calling thread is
+a loop's is its recorded thread id (stored atomically by the thread running it, 0 while none does) against
+`uv_thread_self`: what decides between a local and a remote wake or spawn, and what `executor_core_loop_check` traps on
+when a loop is used from another thread (a resource made on it, a task spawned locally). The group's first use holds
+the standard descriptors: one the process was started without is /dev/null opened the other way, so its use fails with
+EBADF and no descriptor libuv opens takes its number.
 
-Spawning: `ex_spawn_at(loop, frame, resume, destroy, end, abort, ctx)` puts a frame (heap memory the caller
-allocated, freed here at the task's end) into a task of `loop`: on that loop's thread the task is adopted at once,
-else it is pushed onto the loop's inbox (a mutex-protected list, `uv_async_send` waking the loop), which the owning
-thread drains (`ex_on_async`). `ex_spawn_local` is the same for the calling thread's own loop alone (a trap else).
-`end(frame, ctx)` runs on the task's thread when its coroutine completes (the typed layer's result delivery),
-`abort(ctx)` when the task is destroyed instead (the executor stopping, or a spawn that reached a loop whose run had
-ended); either may be null.
+Spawning: `executor_core_spawn_at(loop, frame, resume, destroy, end, abort, context)` puts a frame (heap memory the
+caller allocated, freed here at the task's end) into a task of `loop`: on that loop's thread the task is adopted at
+once, else it is pushed onto the loop's inbox (a mutex-protected list, `uv_async_send` waking the loop), which the
+owning thread drains (`executor_core_on_async`). `executor_core_spawn_local` is the same for the calling thread's own
+loop alone (a trap else). `end(frame, context)` runs on the task's thread when its coroutine completes (the typed
+layer's result delivery), `abort(context)` when the task is destroyed instead (the executor stopping, or a spawn that
+reached a loop whose run had ended); either may be null.
 
-Waking: every completion calls `ex_wake(task)`: on the task's own thread it joins the ready list; from another
-thread (a channel send) the task is pushed onto its loop's inbox with its `inflight` count raised, and the owning
-thread wakes it when it drains. A task that ends with wakes in flight (`inflight` above zero) is marked dead and freed
-by the drain that brings the count to zero, so a pointer in an inbox never dangles; a thread may hold a task pointer
-only while the task is registered as a waiter under a mutex it holds (a channel's), and raises `inflight` before it
-lets go of that mutex.
+Waking: every completion calls `executor_core_wake(task)`: on the task's own thread it joins the ready list; from
+another thread (a channel send) the task is pushed onto its loop's inbox with its `in_flight` count raised, and the
+owning thread wakes it when it drains. A task that ends with wakes in flight (`in_flight` above zero) is marked dead
+and freed by the drain that brings the count to zero, so a pointer in an inbox never dangles; a thread may hold a task
+pointer only while the task is registered as a waiter under a mutex it holds (a channel's), and raises `in_flight`
+before it lets go of that mutex.
 
-Running: `ex_run(g)` (on the group's thread) starts the other loops' threads and runs loop 0 on the caller's; each
-loop resumes its ready tasks in FIFO order, then runs one libuv iteration (`uv_run` once: blocking for I/O, timers
-and signals, whose callbacks wake tasks; the inbox's async handle is unreferenced so an idle loop's `uv_run`
-returns). A loop with nothing ready and nothing pending in libuv counts itself waiting (the group's mutex); when
-every loop waits and no inbox message is in flight (`pending`), nothing can wake anyone: the group stops. Otherwise
-it waits for its inbox (the async handle referenced for that one `uv_run`). `ex_stop(g)` stops the group (every
-loop's async sent); each loop then destroys its remaining tasks (their frames' drop glue, `abort` for those with
-one), settles (libuv done with what they released) and its thread ends; `ex_run` joins them and yields 0 after a
-stop, else the number of tasks that were waiting for what never comes. `ex_run` may be called again.
-`ex_teardown(g)` closes every loop, frees the group and shuts libuv down (nothing of any executor may be used after
-it); a loop still running, a task still live, a loop handle still held (`ex_loop_hold`/`ex_loop_release`: the typed
-layer's handles, counted on the group) or a libuv handle still open is a bug (a trap). The one process-wide state is
-the flag that the standard descriptors were held (the first group's making does it, once).
+Running: `executor_core_run(group)` (on the group's thread) starts the other loops' threads and runs loop 0 on the
+caller's; each loop resumes its ready tasks in FIFO order, then runs one libuv iteration (`uv_run` once: blocking for
+I/O, timers and signals, whose callbacks wake tasks; the inbox's async handle is unreferenced so an idle loop's
+`uv_run` returns). A loop with nothing ready and nothing pending in libuv counts itself waiting (the group's mutex);
+when every loop waits and no inbox message is in flight (`pending`), nothing can wake anyone: the group stops.
+Otherwise it waits for its inbox (the async handle referenced for that one `uv_run`). `executor_core_stop(group)` stops
+the group (every loop's async sent); each loop then destroys its remaining tasks (their frames' drop glue, `abort` for
+those with one), settles (libuv done with what they released) and its thread ends; `executor_core_run` joins them and
+yields 0 after a stop, else the number of tasks that were waiting for what never comes. `executor_core_run` may be
+called again. `executor_core_teardown(group)` closes every loop, frees the group and shuts libuv down (nothing of any
+executor may be used after it); a loop still running, a task still live, a loop handle still held
+(`executor_core_loop_hold`/`executor_core_loop_release`: the typed layer's handles, counted on the group) or a libuv
+handle still open is a bug (a trap). The one process-wide state is the flag that the standard descriptors were held
+(the first group's making does it, once).
 
-Operations (`uv_exec.op`, each of one loop: `ex_op_new(loop, req_size)`): the readiness protocol the typed layer's
-awaits use (`ex_op_done`, `ex_op_take`, `ex_op_finish`, `ex_op_release`, the deadline timers `ex_op_arm`/
-`ex_op_disarm`) and the stdout queue (`ex_stdout_raw(loop, data, len)`: blocking writes of fd 1 on the thread pool,
-one in flight per loop). `ex_now(loop)` is the loop's time.
+Operations (`executor_uv.operation`, each of one loop: `executor_core_operation_new(loop, request_size)`): the
+readiness protocol the typed layer's awaits use (`executor_core_operation_done`, `executor_core_operation_take`,
+`executor_core_operation_finish`, `executor_core_operation_release`, the deadline timers
+`executor_core_operation_arm`/`executor_core_operation_disarm`) and the stdout queue
+(`executor_core_stdout_raw(loop, data, length)`: blocking writes of fd 1 on the thread pool, one in flight per loop).
+`executor_core_now(loop)` is the loop's time.
 
-Channels (`uv_exec.chan`): a mutex-protected list of nodes (`ex_chan_node_new(ch)`, `ex_chan_node_elem(node)`: the
-element's bytes, 16-aligned, `ex_chan_node_free`), one receiver and counted senders (`ex_chan_new(elem_size)` makes
-one held by its receiver alone; with no sender alive it reads as closed). `ex_chan_push(ch, node)` appends (0;
-`uv.e_canceled` without a receiver: the node is still the caller's) and wakes the waiting receiver task;
-`ex_chan_pop(ch)` takes the first node or null. A receive is `uv_exec.recv`: `ex_recv_new(ch)`, `ex_recv_ready(loop,
-r)` (a node waits or every sender is gone, else the loop's current task is registered as the waiter),
-`ex_recv_take(r)` (the first node's element bytes copied into the receive's own buffer, which is yielded, the node
-freed; null: closed and empty), `ex_recv_free(r)` (the waiter unregistered, the buffer freed). `ex_chan_sender_add`,
-`ex_chan_sender_release` (the last one wakes the receiver, which then sees the channel closed),
-`ex_chan_receiver_close` (later pushes fail) and `ex_chan_release` (the memory, counted per handle) manage the ends.
+Channels (`executor_uv.channel`): a mutex-protected list of nodes (`executor_core_channel_node_new(channel)`,
+`executor_core_channel_node_element(node)`: the element's bytes, 16-aligned, `executor_core_channel_node_free`), one
+receiver and counted senders (`executor_core_channel_new(element_size)` makes one held by its receiver alone; with no
+sender alive it reads as closed). `executor_core_channel_push(channel, node)` appends (0; `uv.e_canceled` without a
+receiver: the node is still the caller's) and wakes the waiting receiver task; `executor_core_channel_pop(channel)`
+takes the first node or null. A receive is `executor_uv.receive`: `executor_core_receive_new(channel)`,
+`executor_core_receive_ready(loop, receive)` (a node waits or every sender is gone, else the loop's current task is
+registered as the waiter), `executor_core_receive_take(receive)` (the first node's element bytes copied into the
+receive's own buffer, which is yielded, the node freed; null: closed and empty), `executor_core_receive_free(receive)`
+(the waiter unregistered, the buffer freed). `executor_core_channel_sender_add`, `executor_core_channel_sender_release`
+(the last one wakes the receiver, which then sees the channel closed), `executor_core_channel_receiver_close` (later
+pushes fail) and `executor_core_channel_release` (the memory, counted per handle) manage the ends.
 """
 
 from ..llvm.kit import Kit, library
-from ..eco_mb import p
+from ..source_builder import entry
 
-FILE = "executor-uv-core.atz"
+FILE = "executor_uv_core.atz"
 # fcntl's F_GETFD and open's flags (Linux)
 F_GETFD = 1
 O_RDONLY = 0
@@ -71,1223 +77,1540 @@ O_WRONLY = 1
 NODE_HEADER = 16
 
 TASK = [
-    ("resume", "t_pv"),
-    ("destroy", "t_pv"),
-    ("frame", "t_pv"),
-    ("next", "t_pv"),
-    ("inbox_next", "t_pv"),
-    ("all_next", "t_pv"),
-    ("all_prev", "t_pv"),
-    ("loop", "t_pv"),
-    ("end", "t_pv"),
-    ("abort", "t_pv"),
-    ("ctx", "t_pv"),
-    ("queued", "t_i32"),
-    ("inflight", "t_i32"),
-    ("dead", "t_i32"),
+    ("resume", "type_pointer_void"),
+    ("destroy", "type_pointer_void"),
+    ("frame", "type_pointer_void"),
+    ("next", "type_pointer_void"),
+    ("inbox_next", "type_pointer_void"),
+    ("all_next", "type_pointer_void"),
+    ("all_previous", "type_pointer_void"),
+    ("loop", "type_pointer_void"),
+    ("end", "type_pointer_void"),
+    ("abort", "type_pointer_void"),
+    ("context", "type_pointer_void"),
+    ("queued", "type_i32"),
+    ("in_flight", "type_i32"),
+    ("dead", "type_i32"),
 ]
 LOOP = [
-    ("head", "t_pv"),
-    ("tail", "t_pv"),
-    ("all", "t_pv"),
-    ("current", "t_pv"),
-    ("out_head", "t_pv"),
-    ("out_tail", "t_pv"),
-    ("out_cur", "t_pv"),
-    ("out_cb", "t_pv"),
-    ("uv", "t_pv"),
-    ("inbox_mutex", "t_pv"),
-    ("inbox_head", "t_pv"),
-    ("inbox_tail", "t_pv"),
-    ("async", "t_pv"),
-    ("thread", "t_pv"),
-    ("group", "t_pv"),
-    ("tid", "t_usize"),
-    ("index", "t_i32"),
-    ("running", "t_i32"),
-    ("live", "t_i32"),
-    ("stopping", "t_i32"),
-    ("detached", "t_i32"),
-    ("stuck", "t_i32"),
+    ("head", "type_pointer_void"),
+    ("tail", "type_pointer_void"),
+    ("all", "type_pointer_void"),
+    ("current", "type_pointer_void"),
+    ("out_head", "type_pointer_void"),
+    ("out_tail", "type_pointer_void"),
+    ("out_current", "type_pointer_void"),
+    ("out_callback", "type_pointer_void"),
+    ("uv", "type_pointer_void"),
+    ("inbox_mutex", "type_pointer_void"),
+    ("inbox_head", "type_pointer_void"),
+    ("inbox_tail", "type_pointer_void"),
+    ("async", "type_pointer_void"),
+    ("thread", "type_pointer_void"),
+    ("group", "type_pointer_void"),
+    ("thread_id", "type_usize"),
+    ("index", "type_i32"),
+    ("running", "type_i32"),
+    ("live", "type_i32"),
+    ("stopping", "type_i32"),
+    ("detached", "type_i32"),
+    ("stuck", "type_i32"),
 ]
 GROUP = [
-    ("loops", "t_pv"),
-    ("mutex", "t_pv"),
-    ("count", "t_i32"),
-    ("waiting", "t_i32"),
-    ("pending", "t_i32"),
-    ("stopping", "t_i32"),
-    ("stop_requested", "t_i32"),
-    ("running", "t_i32"),
-    ("handles", "t_i32"),
+    ("loops", "type_pointer_void"),
+    ("mutex", "type_pointer_void"),
+    ("count", "type_i32"),
+    ("waiting", "type_i32"),
+    ("pending", "type_i32"),
+    ("stopping", "type_i32"),
+    ("stop_requested", "type_i32"),
+    ("running", "type_i32"),
+    ("handles", "type_i32"),
 ]
-OP = [
-    ("task", "t_pv"),
-    ("loop", "t_pv"),
-    ("req", "t_pv"),
-    ("aux", "t_pv"),
-    ("data", "t_pv"),
-    ("target", "t_pv"),
-    ("cancel", "t_pv"),
-    ("ctx", "t_pv"),
-    ("timer", "t_pv"),
-    ("next", "t_pv"),
-    ("ddrop", "t_pv"),
-    ("cap", "t_usize"),
-    ("off", "t_usize"),
-    ("done", "t_i32"),
-    ("abandoned", "t_i32"),
-    ("timed", "t_i32"),
-    ("result", "t_i64"),
+OPERATION = [
+    ("task", "type_pointer_void"),
+    ("loop", "type_pointer_void"),
+    ("request", "type_pointer_void"),
+    ("auxiliary", "type_pointer_void"),
+    ("data", "type_pointer_void"),
+    ("target", "type_pointer_void"),
+    ("cancel", "type_pointer_void"),
+    ("context", "type_pointer_void"),
+    ("timer", "type_pointer_void"),
+    ("next", "type_pointer_void"),
+    ("data_drop", "type_pointer_void"),
+    ("capacity", "type_usize"),
+    ("offset", "type_usize"),
+    ("done", "type_i32"),
+    ("abandoned", "type_i32"),
+    ("timed", "type_i32"),
+    ("result", "type_i64"),
 ]
-CHAN = [
-    ("mutex", "t_pv"),
-    ("head", "t_pv"),
-    ("tail", "t_pv"),
-    ("waiter", "t_pv"),
-    ("elem_size", "t_usize"),
-    ("senders", "t_i32"),
-    ("refs", "t_i32"),
-    ("receiver", "t_i32"),
+CHANNEL = [
+    ("mutex", "type_pointer_void"),
+    ("head", "type_pointer_void"),
+    ("tail", "type_pointer_void"),
+    ("waiter", "type_pointer_void"),
+    ("element_size", "type_usize"),
+    ("senders", "type_i32"),
+    ("references", "type_i32"),
+    ("receiver", "type_i32"),
 ]
-RECV = [("chan", "t_pv"), ("task", "t_pv"), ("buf", "t_pv")]
-STRUCTS = [("task", TASK), ("loop", LOOP), ("group", GROUP), ("op", OP), ("chan", CHAN), ("recv", RECV)]
+RECEIVE = [("channel", "type_pointer_void"), ("task", "type_pointer_void"), ("buffer", "type_pointer_void")]
+STRUCTS = [
+    ("task", TASK),
+    ("loop", LOOP),
+    ("group", GROUP),
+    ("operation", OPERATION),
+    ("channel", CHANNEL),
+    ("receive", RECEIVE),
+]
 
 # What the module exports: the struct types and their pointers, the function types the typed layer casts callbacks
 # to, and the dependencies.
-TYPE_EXPORTS = [f"t_{n}" for n, _ in STRUCTS] + [f"t_p_{n}" for n, _ in STRUCTS]
-TYPE_EXPORTS += ["resume_fn_t", "destroy_fn_t", "cancel_fn_t", "ddrop_fn_t", "end_fn_t", "abort_fn_t"]
-FN_EXPORTS = [
-    "ex_loop_check",
-    "ex_loop_uv",
-    "ex_now",
-    "ex_group_new",
-    "ex_loop_at",
-    "ex_loop_hold",
-    "ex_loop_release",
-    "ex_wake",
-    "ex_spawn_at",
-    "ex_spawn_local",
-    "ex_stop",
-    "ex_run",
-    "ex_teardown",
-    "ex_op_new",
-    "ex_op_free",
-    "ex_op_finish",
-    "ex_op_done",
-    "ex_op_take",
-    "ex_op_arm",
-    "ex_op_disarm",
-    "ex_op_release",
-    "ex_stdout_raw",
-    "ex_chan_new",
-    "ex_chan_node_new",
-    "ex_chan_node_elem",
-    "ex_chan_node_free",
-    "ex_chan_push",
-    "ex_chan_pop",
-    "ex_chan_sender_add",
-    "ex_chan_sender_release",
-    "ex_chan_receiver_close",
-    "ex_chan_release",
-    "ex_recv_new",
-    "ex_recv_ready",
-    "ex_recv_take",
-    "ex_recv_free",
+TYPE_EXPORTS = [f"type_{name}" for name, _ in STRUCTS] + [f"type_pointer_{name}" for name, _ in STRUCTS]
+TYPE_EXPORTS += [
+    "resume_function_type",
+    "destroy_function_type",
+    "cancel_function_type",
+    "data_drop_function_type",
+    "end_function_type",
+    "abort_function_type",
+]
+FUNCTION_EXPORTS = [
+    "executor_core_loop_check",
+    "executor_core_loop_uv",
+    "executor_core_now",
+    "executor_core_group_new",
+    "executor_core_loop_at",
+    "executor_core_loop_hold",
+    "executor_core_loop_release",
+    "executor_core_wake",
+    "executor_core_spawn_at",
+    "executor_core_spawn_local",
+    "executor_core_stop",
+    "executor_core_run",
+    "executor_core_teardown",
+    "executor_core_operation_new",
+    "executor_core_operation_free",
+    "executor_core_operation_finish",
+    "executor_core_operation_done",
+    "executor_core_operation_take",
+    "executor_core_operation_arm",
+    "executor_core_operation_disarm",
+    "executor_core_operation_release",
+    "executor_core_stdout_raw",
+    "executor_core_channel_new",
+    "executor_core_channel_node_new",
+    "executor_core_channel_node_element",
+    "executor_core_channel_node_free",
+    "executor_core_channel_push",
+    "executor_core_channel_pop",
+    "executor_core_channel_sender_add",
+    "executor_core_channel_sender_release",
+    "executor_core_channel_receiver_close",
+    "executor_core_channel_release",
+    "executor_core_receive_new",
+    "executor_core_receive_ready",
+    "executor_core_receive_take",
+    "executor_core_receive_free",
 ]
 
 
-def module(e):
-    k = Kit(e)
+def module(builder):
+    kit = Kit(builder)
     top = []
-    k.bind(top)
-    top.append(e.let("uv", e.import_local("uv", "libuv-1.52.atz")))
-    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
-    top.append(e.let("c_linux", e.import_local("libc_linux", "libc-linux.atz")))
-    top.append(e.let("t_uv_buf", e.fld(e.v("uv"), "uv_buf")))
-    top.append(e.let("t_p_uv_buf", e.fld(e.v("uv"), "p_uv_buf")))
-    top.append(e.let("t_pi32", k.ptr_t("t_i32")))
-    top.append(e.let("t_pusize", k.ptr_t("t_usize")))
+    kit.bind(top)
+    top.append(builder.let("uv", builder.import_local("uv", "libuv_1_52.atz")))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
+    top.append(builder.let("libc_linux", builder.import_local("libc_linux", "libc_linux.atz")))
+    top.append(builder.let("type_uv_buf", builder.field(builder.use("uv"), "uv_buf")))
+    top.append(builder.let("type_pointer_uv_buf", builder.field(builder.use("uv"), "pointer_uv_buf")))
+    top.append(builder.let("type_pointer_i32", kit.pointer_type("type_i32")))
+    top.append(builder.let("type_pointer_usize", kit.pointer_type("type_usize")))
     for name, fields in STRUCTS:
-        top.append(e.let("t_" + name, k.struct_t("uv_exec." + name, fields)))
-        top.append(e.let("t_p_" + name, k.ptr_t("t_" + name)))
-    top.append(e.let("resume_fn_t", k.fn_t(["t_pv"], "t_i1")))
-    top.append(e.let("destroy_fn_t", k.fn_t(["t_pv"], "t_void")))
-    top.append(e.let("cancel_fn_t", k.fn_t(["t_p_op"], "t_void")))
-    top.append(e.let("ddrop_fn_t", k.fn_t(["t_pv"], "t_void")))
-    top.append(e.let("end_fn_t", k.fn_t(["t_pv", "t_pv"], "t_void")))
-    top.append(e.let("abort_fn_t", k.fn_t(["t_pv"], "t_void")))
+        top.append(builder.let("type_" + name, kit.struct_type("executor_uv." + name, fields)))
+        top.append(builder.let("type_pointer_" + name, kit.pointer_type("type_" + name)))
+    top.append(builder.let("resume_function_type", kit.function_type(["type_pointer_void"], "type_i1")))
+    top.append(builder.let("destroy_function_type", kit.function_type(["type_pointer_void"], "type_void")))
+    top.append(builder.let("cancel_function_type", kit.function_type(["type_pointer_operation"], "type_void")))
+    top.append(builder.let("data_drop_function_type", kit.function_type(["type_pointer_void"], "type_void")))
+    top.append(
+        builder.let("end_function_type", kit.function_type(["type_pointer_void", "type_pointer_void"], "type_void"))
+    )
+    top.append(builder.let("abort_function_type", kit.function_type(["type_pointer_void"], "type_void")))
     # whether the standard descriptors were held (the first group's making does it, once per process)
-    k.global_(top, "ex_stdio_held", "t_i32")
+    kit.global_zeroed(top, "executor_core_stdio_held", "type_i32")
     # the atomic counters: a task's wakes in flight, a group's inbox messages in flight, a channel's senders and
     # handles (each read on one thread and changed on others)
-    k.atomic(top, "at_add", "rmw", ["t_pi32", "t_i32"], "t_i32", op="add")
-    k.atomic(top, "at_sub", "rmw", ["t_pi32", "t_i32"], "t_i32", op="sub")
-    k.atomic(top, "at_load", "load", ["t_pi32"], "t_i32", ordering="acquire")
-    k.atomic(top, "at_store", "store", ["t_pi32", "t_i32"], "t_void", ordering="release")
+    kit.atomic(top, "atomic_add", "rmw", ["type_pointer_i32", "type_i32"], "type_i32", operation="add")
+    kit.atomic(top, "atomic_subtract", "rmw", ["type_pointer_i32", "type_i32"], "type_i32", operation="sub")
+    kit.atomic(top, "atomic_load", "load", ["type_pointer_i32"], "type_i32", ordering="acquire")
+    kit.atomic(top, "atomic_store", "store", ["type_pointer_i32", "type_i32"], "type_void", ordering="release")
     # a loop's thread id: stored by the thread that runs the loop, read by any thread deciding whether it is that one
-    k.atomic(top, "at_load_tid", "load", ["t_pusize"], "t_usize", ordering="acquire")
-    k.atomic(top, "at_store_tid", "store", ["t_pusize", "t_usize"], "t_void", ordering="release")
-    k.text(top, "s_dev_null", "/dev/null")
+    kit.atomic(top, "atomic_load_thread_id", "load", ["type_pointer_usize"], "type_usize", ordering="acquire")
+    kit.atomic(
+        top, "atomic_store_thread_id", "store", ["type_pointer_usize", "type_usize"], "type_void", ordering="release"
+    )
+    kit.text(top, "string_dev_null", "/dev/null")
 
-    v = e.v
-    let = e.let
-    seq = e.seq
+    use = builder.use
+    let = builder.let
+    sequence = builder.sequence
 
-    def uv(name, *args):
-        return k.lib("uv", name, *args)
+    def uv(name, *arguments):
+        return kit.library_call("uv", name, *arguments)
 
-    def c(name, *args):
-        return k.lib("c", name, *args)
+    def libc_call(name, *arguments):
+        return kit.library_call("libc", name, *arguments)
 
-    def kon(name):
-        return k.lof("uv", name)
+    def uv_constant(name):
+        return kit.lower_field("uv", name)
 
-    def call(f, *args):
-        return k.call(f, *args) if args else k.call(f, e.tup())
+    def call(function, *arguments):
+        return kit.call(function, *arguments) if arguments else kit.call(function, builder.tuple())
 
-    def i32(n):
-        return k.num(n, "t_i32")
+    def i32(value):
+        return kit.number(value, "type_i32")
 
     def true():
-        return e.mb.as_(e.b(True), k.lo("t_i1"))
+        return builder.module_builder.as_(builder.boolean(True), kit.lower_use("type_i1"))
 
     def false():
-        return e.mb.as_(e.b(False), k.lo("t_i1"))
+        return builder.module_builder.as_(builder.boolean(False), kit.lower_use("type_i1"))
 
     def trap():
-        return e.call(k.lof("llvm", "trap"), e.tup())
+        return builder.call(kit.lower_field("llvm", "trap"), builder.tuple())
 
     def checked(status):
         """A libuv status with nowhere to go: a failure (a handle on a live loop that does not initialize, a thread
         that does not start) is a bug, so it traps."""
-        return k.if_(k.lt(status, e.n(0)), trap())
+        return kit.if_(kit.less(status, builder.number(0)), trap())
 
-    def malloc(size):
-        return e.mb.labeled(
-            "alloc",
-            seq(let("__p", c("malloc", size)), k.if_(k.is_null(v("__p")), trap()), e.mb.return_to("alloc", v("__p"))),
+    def allocate(size):
+        return builder.module_builder.labeled(
+            "allocation",
+            sequence(
+                let("__pointer", libc_call("malloc", size)),
+                kit.if_(kit.is_null(use("__pointer")), trap()),
+                builder.module_builder.return_to("allocation", use("__pointer")),
+            ),
         )
 
-    def free(ptr):
-        return c("free", ptr)
+    def free(pointer):
+        return libc_call("free", pointer)
 
-    def sizeof(ptr_ty):
-        return k.sizeof(k.lo(ptr_ty))
+    def size_of(pointer_type):
+        return kit.size_of(kit.lower_use(pointer_type))
 
-    def incr(place, by):
-        return k.set(place, k.add(place, e.n(by)))
+    def increment(place, by):
+        return kit.set(place, kit.add(place, builder.number(by)))
 
-    def not_null(ptr):
-        return e.not_(k.is_null(ptr))
+    def not_null(pointer):
+        return builder.not_(kit.is_null(pointer))
 
-    def addr(place, ptr_ty="t_pi32"):
-        """The address of the field place `place` (an atomic operand), as the pointer type binding `ptr_ty`."""
-        return k.cast_to(
-            e.call(k.lof("llvm", "addr_of"), e.rec(p("value", place), p("to", k.lo("t_pv")))), k.lo(ptr_ty)
+    def address(place, pointer_type="type_pointer_i32"):
+        """The address of the field place `place` (an atomic operand), as the pointer type binding `pointer_type`."""
+        return kit.cast_to(
+            builder.call(
+                kit.lower_field("llvm", "address_of"),
+                builder.record(entry("value", place), entry("to", kit.lower_use("type_pointer_void"))),
+            ),
+            kit.lower_use(pointer_type),
         )
 
-    def at_add(place, n):
-        return call("at_add", addr(place), i32(n))
+    def atomic_add(place, amount):
+        return call("atomic_add", address(place), i32(amount))
 
-    def at_sub(place, n):
-        return call("at_sub", addr(place), i32(n))
+    def atomic_subtract(place, amount):
+        return call("atomic_subtract", address(place), i32(amount))
 
-    def at_load(place):
-        return call("at_load", addr(place))
+    def atomic_load(place):
+        return call("atomic_load", address(place))
 
-    def at_store(place, n):
-        return call("at_store", addr(place), i32(n))
+    def atomic_store(place, value):
+        return call("atomic_store", address(place), i32(value))
 
-    def tid_load(l):
-        return call("at_load_tid", addr(lp(l, "tid"), "t_pusize"))
+    def thread_id_load(loop):
+        return call("atomic_load_thread_id", address(loop_field(loop, "thread_id"), "type_pointer_usize"))
 
-    def tid_store(l, value):
-        return call("at_store_tid", addr(lp(l, "tid"), "t_pusize"), value)
+    def thread_id_store(loop, value):
+        return call("atomic_store_thread_id", address(loop_field(loop, "thread_id"), "type_pointer_usize"), value)
 
-    def task(t, name):
-        return k.fld(k.cast(t, "t_p_task"), name)
+    def task(pointer, name):
+        return kit.field(kit.cast(pointer, "type_pointer_task"), name)
 
-    def lp(l, name):
-        return k.fld(k.cast(l, "t_p_loop"), name)
+    def loop_field(loop, name):
+        return kit.field(kit.cast(loop, "type_pointer_loop"), name)
 
-    def grp(g, name):
-        return k.fld(k.cast(g, "t_p_group"), name)
+    def group_field(group, name):
+        return kit.field(kit.cast(group, "type_pointer_group"), name)
 
-    def chan(ch, name):
-        return k.fld(k.cast(ch, "t_p_chan"), name)
+    def channel_field(channel, name):
+        return kit.field(kit.cast(channel, "type_pointer_channel"), name)
 
-    op = k.fld
+    operation_field = kit.field
 
-    def as_op(ptr):
-        return k.cast(ptr, "t_p_op")
+    def as_operation(pointer):
+        return kit.cast(pointer, "type_pointer_operation")
 
-    def lock(m):
-        return uv("uv_mutex_lock", m)
+    def lock(mutex):
+        return uv("uv_mutex_lock", mutex)
 
-    def unlock(m):
-        return uv("uv_mutex_unlock", m)
+    def unlock(mutex):
+        return uv("uv_mutex_unlock", mutex)
 
-    def here(l):
-        """Whether the calling thread is the loop `l`'s: its recorded thread id (0 while no thread runs it: a loop
+    def here(loop):
+        """Whether the calling thread is the loop `loop`'s: its recorded thread id (0 while no thread runs it: a loop
         of a thread not yet started, or whose run ended, is nobody's, so it is reached through its inbox)."""
-        return k.eq(tid_load(l), uv("uv_thread_self", e.tup()))
+        return kit.equal(thread_id_load(loop), uv("uv_thread_self", builder.tuple()))
 
-    def op_loop(o):
-        return k.cast(op(o, "loop"), "t_p_loop")
+    def operation_loop(operation):
+        return kit.cast(operation_field(operation, "loop"), "type_pointer_loop")
 
     # --- tasks: the ready list, the inbox (what another thread hands a loop) ---
-    k.dep(
+    kit.dependency(
         top,
-        "ex_wake_local",
-        ["l", "t"],
-        ["t_p_loop", "t_pv"],
-        "t_void",
-        k.if_(k.is_null(v("t")), k.ret()),
+        "executor_core_wake_local",
+        ["loop", "task"],
+        ["type_pointer_loop", "type_pointer_void"],
+        "type_void",
+        kit.if_(kit.is_null(use("task")), kit.return_()),
         # tasks being destroyed, and dead ones, are not run again
-        k.if_(k.ne(lp(v("l"), "stopping"), e.n(0)), k.ret()),
-        k.if_(k.ne(task(v("t"), "dead"), e.n(0)), k.ret()),
-        k.if_(k.ne(task(v("t"), "queued"), e.n(0)), k.ret()),
-        k.set(task(v("t"), "queued"), i32(1)),
-        k.set(task(v("t"), "next"), k.null()),
-        k.if_else(
-            k.is_null(lp(v("l"), "tail")),
-            k.set(lp(v("l"), "head"), v("t")),
-            k.set(task(lp(v("l"), "tail"), "next"), v("t")),
+        kit.if_(kit.not_equal(loop_field(use("loop"), "stopping"), builder.number(0)), kit.return_()),
+        kit.if_(kit.not_equal(task(use("task"), "dead"), builder.number(0)), kit.return_()),
+        kit.if_(kit.not_equal(task(use("task"), "queued"), builder.number(0)), kit.return_()),
+        kit.set(task(use("task"), "queued"), i32(1)),
+        kit.set(task(use("task"), "next"), kit.null()),
+        kit.if_else(
+            kit.is_null(loop_field(use("loop"), "tail")),
+            kit.set(loop_field(use("loop"), "head"), use("task")),
+            kit.set(task(loop_field(use("loop"), "tail"), "next"), use("task")),
         ),
-        k.set(lp(v("l"), "tail"), v("t")),
+        kit.set(loop_field(use("loop"), "tail"), use("task")),
     )
-    # A message for the loop `l`: a task (fresh, or woken from another thread), counted as pending for the group until
-    # the loop drains it.
-    k.dep(
+    # A message for the loop `loop`: a task (fresh, or woken from another thread), counted as pending for the group
+    # until the loop drains it.
+    kit.dependency(
         top,
-        "ex_inbox_push",
-        ["l", "t"],
-        ["t_p_loop", "t_pv"],
-        "t_void",
-        at_add(grp(lp(v("l"), "group"), "pending"), 1),
-        lock(lp(v("l"), "inbox_mutex")),
-        k.set(task(v("t"), "inbox_next"), k.null()),
-        k.if_else(
-            k.is_null(lp(v("l"), "inbox_tail")),
-            k.set(lp(v("l"), "inbox_head"), v("t")),
-            k.set(task(lp(v("l"), "inbox_tail"), "inbox_next"), v("t")),
+        "executor_core_inbox_push",
+        ["loop", "task"],
+        ["type_pointer_loop", "type_pointer_void"],
+        "type_void",
+        atomic_add(group_field(loop_field(use("loop"), "group"), "pending"), 1),
+        lock(loop_field(use("loop"), "inbox_mutex")),
+        kit.set(task(use("task"), "inbox_next"), kit.null()),
+        kit.if_else(
+            kit.is_null(loop_field(use("loop"), "inbox_tail")),
+            kit.set(loop_field(use("loop"), "inbox_head"), use("task")),
+            kit.set(task(loop_field(use("loop"), "inbox_tail"), "inbox_next"), use("task")),
         ),
-        k.set(lp(v("l"), "inbox_tail"), v("t")),
-        unlock(lp(v("l"), "inbox_mutex")),
-        checked(uv("uv_async_send", lp(v("l"), "async"))),
+        kit.set(loop_field(use("loop"), "inbox_tail"), use("task")),
+        unlock(loop_field(use("loop"), "inbox_mutex")),
+        checked(uv("uv_async_send", loop_field(use("loop"), "async"))),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_adopt",
-        ["l", "t"],
-        ["t_p_loop", "t_pv"],
-        "t_void",
-        k.set(task(v("t"), "loop"), k.cast(v("l"), "t_pv")),
-        k.set(task(v("t"), "all_prev"), k.null()),
-        k.set(task(v("t"), "all_next"), lp(v("l"), "all")),
-        k.if_(not_null(lp(v("l"), "all")), k.set(task(lp(v("l"), "all"), "all_prev"), v("t"))),
-        k.set(lp(v("l"), "all"), v("t")),
-        incr(lp(v("l"), "live"), 1),
-        call("ex_wake_local", v("l"), v("t")),
+        "executor_core_adopt",
+        ["loop", "task"],
+        ["type_pointer_loop", "type_pointer_void"],
+        "type_void",
+        kit.set(task(use("task"), "loop"), kit.cast(use("loop"), "type_pointer_void")),
+        kit.set(task(use("task"), "all_previous"), kit.null()),
+        kit.set(task(use("task"), "all_next"), loop_field(use("loop"), "all")),
+        kit.if_(
+            not_null(loop_field(use("loop"), "all")),
+            kit.set(task(loop_field(use("loop"), "all"), "all_previous"), use("task")),
+        ),
+        kit.set(loop_field(use("loop"), "all"), use("task")),
+        increment(loop_field(use("loop"), "live"), 1),
+        call("executor_core_wake_local", use("loop"), use("task")),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_task_free",
-        ["t"],
-        ["t_pv"],
-        "t_void",
-        free(v("t")),
+        "executor_core_task_free",
+        ["task"],
+        ["type_pointer_void"],
+        "type_void",
+        free(use("task")),
     )
     # A fresh task that arrived once its loop's run ended (spawned after a stop): destroyed unrun, as the tasks left
     # at the end are.
-    k.dep(
+    kit.dependency(
         top,
-        "ex_task_discard",
-        ["t"],
-        ["t_pv"],
-        "t_void",
-        e.call(k.fn_of(task(v("t"), "destroy"), "destroy_fn_t"), task(v("t"), "frame")),
-        k.if_(
-            not_null(task(v("t"), "abort")),
-            e.call(k.fn_of(task(v("t"), "abort"), "abort_fn_t"), task(v("t"), "ctx")),
+        "executor_core_task_discard",
+        ["task"],
+        ["type_pointer_void"],
+        "type_void",
+        builder.call(
+            kit.function_of(task(use("task"), "destroy"), "destroy_function_type"), task(use("task"), "frame")
         ),
-        free(task(v("t"), "frame")),
-        call("ex_task_free", v("t")),
+        kit.if_(
+            not_null(task(use("task"), "abort")),
+            builder.call(
+                kit.function_of(task(use("task"), "abort"), "abort_function_type"), task(use("task"), "context")
+            ),
+        ),
+        free(task(use("task"), "frame")),
+        call("executor_core_task_free", use("task")),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_inbox_drain",
-        ["l", "running"],
-        ["t_p_loop", "t_i1"],
-        "t_void",
-        lock(lp(v("l"), "inbox_mutex")),
-        let("t", lp(v("l"), "inbox_head")),
-        k.set(lp(v("l"), "inbox_head"), k.null()),
-        k.set(lp(v("l"), "inbox_tail"), k.null()),
-        unlock(lp(v("l"), "inbox_mutex")),
-        k.loop(
+        "executor_core_inbox_drain",
+        ["loop", "running"],
+        ["type_pointer_loop", "type_i1"],
+        "type_void",
+        lock(loop_field(use("loop"), "inbox_mutex")),
+        let("task", loop_field(use("loop"), "inbox_head")),
+        kit.set(loop_field(use("loop"), "inbox_head"), kit.null()),
+        kit.set(loop_field(use("loop"), "inbox_tail"), kit.null()),
+        unlock(loop_field(use("loop"), "inbox_mutex")),
+        kit.loop(
             "drain",
-            k.if_(k.is_null(v("t")), k.brk("drain")),
-            let("n", task(v("t"), "inbox_next")),
-            k.if_else(
-                k.is_null(task(v("t"), "loop")),
-                k.if_else(v("running"), call("ex_adopt", v("l"), v("t")), call("ex_task_discard", v("t"))),
-                seq(
-                    let("was", at_sub(task(v("t"), "inflight"), 1)),
-                    k.if_else(
-                        k.ne(task(v("t"), "dead"), e.n(0)),
-                        k.if_(k.eq(v("was"), e.n(1)), call("ex_task_free", v("t"))),
-                        call("ex_wake_local", v("l"), v("t")),
+            kit.if_(kit.is_null(use("task")), kit.break_("drain")),
+            let("next_task", task(use("task"), "inbox_next")),
+            kit.if_else(
+                kit.is_null(task(use("task"), "loop")),
+                kit.if_else(
+                    use("running"),
+                    call("executor_core_adopt", use("loop"), use("task")),
+                    call("executor_core_task_discard", use("task")),
+                ),
+                sequence(
+                    let("was", atomic_subtract(task(use("task"), "in_flight"), 1)),
+                    kit.if_else(
+                        kit.not_equal(task(use("task"), "dead"), builder.number(0)),
+                        kit.if_(kit.equal(use("was"), builder.number(1)), call("executor_core_task_free", use("task"))),
+                        call("executor_core_wake_local", use("loop"), use("task")),
                     ),
                 ),
             ),
-            at_sub(grp(lp(v("l"), "group"), "pending"), 1),
-            k.set(v("t"), v("n")),
+            atomic_subtract(group_field(loop_field(use("loop"), "group"), "pending"), 1),
+            kit.set(use("task"), use("next_task")),
         ),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_on_async",
-        ["h"],
-        ["t_pv"],
-        "t_void",
-        call("ex_inbox_drain", k.cast(uv("uv_handle_get_data", v("h")), "t_p_loop"), true()),
+        "executor_core_on_async",
+        ["handle"],
+        ["type_pointer_void"],
+        "type_void",
+        call(
+            "executor_core_inbox_drain", kit.cast(uv("uv_handle_get_data", use("handle")), "type_pointer_loop"), true()
+        ),
     )
     # --- the current loop ---
-    k.dep(
+    kit.dependency(
         top,
-        "ex_loop_at",
-        ["g", "i"],
-        ["t_p_group", "t_i32"],
-        "t_p_loop",
-        k.if_(k.or_(k.lt(v("i"), e.n(0)), k.ge(v("i"), grp(v("g"), "count"))), trap()),
-        k.ret(k.add(k.cast(grp(v("g"), "loops"), "t_p_loop"), v("i"))),
-    )
-    k.dep(
-        top,
-        "ex_stdio_hold",
-        [],
-        [],
-        "t_void",
-        *[
-            k.if_(
-                k.lt(k.lib("c_linux", "fcntl", i32(fd), i32(F_GETFD)), e.n(0)),
-                k.if_(k.ne(c("open", k.cstr("s_dev_null"), i32(O_WRONLY if fd == 0 else O_RDONLY)), e.n(fd)), trap()),
-            )
-            for fd in range(3)
-        ],
-    )
-    k.dep(
-        top,
-        "ex_loop_init",
-        ["l", "g", "i"],
-        ["t_p_loop", "t_p_group", "t_i32"],
-        "t_void",
-        *[k.set(lp(v("l"), f), k.null()) for f, t in LOOP if t == "t_pv"],
-        *[k.set(lp(v("l"), f), i32(0)) for f, t in LOOP if t == "t_i32"],
-        # loop 0 is the group's thread's from the start; the others are their threads' once those run (`ex_thread_main`)
-        k.set(lp(v("l"), "tid"), k.num(0, "t_usize")),
-        k.if_(k.eq(v("i"), e.n(0)), k.set(lp(v("l"), "tid"), uv("uv_thread_self", e.tup()))),
-        k.set(lp(v("l"), "group"), k.cast(v("g"), "t_pv")),
-        k.set(lp(v("l"), "index"), v("i")),
-        k.set(lp(v("l"), "uv"), malloc(uv("uv_loop_size", e.tup()))),
-        checked(uv("uv_loop_init", lp(v("l"), "uv"))),
-        k.set(lp(v("l"), "inbox_mutex"), malloc(k.num(kon("mutex_size"), "t_usize"))),
-        checked(uv("uv_mutex_init", lp(v("l"), "inbox_mutex"))),
-        k.set(lp(v("l"), "async"), malloc(uv("uv_handle_size", kon("handle_async")))),
-        checked(uv("uv_async_init", lp(v("l"), "uv"), lp(v("l"), "async"), k.fn_ptr("ex_on_async"))),
-        uv("uv_handle_set_data", lp(v("l"), "async"), k.cast(v("l"), "t_pv")),
-        # the inbox's wakeup keeps no idle loop alive: `uv_run` returns when nothing else is pending
-        uv("uv_unref", lp(v("l"), "async")),
-        k.set(lp(v("l"), "thread"), malloc(k.num(kon("thread_size"), "t_usize"))),
-    )
-    k.dep(
-        top,
-        "ex_group_new",
-        ["n"],
-        ["t_i32"],
-        "t_p_group",
-        k.if_(k.lt(v("n"), e.n(1)), trap()),
-        k.if_(
-            k.eq(call("at_add", k.cast_to(k.gptr("ex_stdio_held"), k.lo("t_pi32")), i32(1)), e.n(0)),
-            call("ex_stdio_hold"),
+        "executor_core_loop_at",
+        ["group", "index"],
+        ["type_pointer_group", "type_i32"],
+        "type_pointer_loop",
+        kit.if_(
+            kit.or_(
+                kit.less(use("index"), builder.number(0)),
+                kit.greater_equal(use("index"), group_field(use("group"), "count")),
+            ),
+            trap(),
         ),
-        let("g", k.cast(malloc(sizeof("t_p_group")), "t_p_group")),
-        k.set(grp(v("g"), "count"), v("n")),
+        kit.return_(kit.add(kit.cast(group_field(use("group"), "loops"), "type_pointer_loop"), use("index"))),
+    )
+    kit.dependency(
+        top,
+        "executor_core_stdio_hold",
+        [],
+        [],
+        "type_void",
         *[
-            k.set(grp(v("g"), f), i32(0))
-            for f in ["waiting", "pending", "stopping", "stop_requested", "running", "handles"]
+            kit.if_(
+                kit.less(kit.library_call("libc_linux", "fcntl", i32(descriptor), i32(F_GETFD)), builder.number(0)),
+                kit.if_(
+                    kit.not_equal(
+                        libc_call(
+                            "open", kit.c_string("string_dev_null"), i32(O_WRONLY if descriptor == 0 else O_RDONLY)
+                        ),
+                        builder.number(descriptor),
+                    ),
+                    trap(),
+                ),
+            )
+            for descriptor in range(3)
         ],
-        k.set(grp(v("g"), "mutex"), malloc(k.num(kon("mutex_size"), "t_usize"))),
-        checked(uv("uv_mutex_init", grp(v("g"), "mutex"))),
-        k.set(grp(v("g"), "loops"), malloc(k.mul(sizeof("t_p_loop"), k.numc(v("n"), "t_usize")))),
-        k.for_("i", 0, v("n"), "loops", call("ex_loop_init", call("ex_loop_at", v("g"), v("i")), v("g"), v("i"))),
-        k.ret(v("g")),
+    )
+    kit.dependency(
+        top,
+        "executor_core_loop_initialize",
+        ["loop", "group", "index"],
+        ["type_pointer_loop", "type_pointer_group", "type_i32"],
+        "type_void",
+        *[
+            kit.set(loop_field(use("loop"), field_name), kit.null())
+            for field_name, field_type in LOOP
+            if field_type == "type_pointer_void"
+        ],
+        *[
+            kit.set(loop_field(use("loop"), field_name), i32(0))
+            for field_name, field_type in LOOP
+            if field_type == "type_i32"
+        ],
+        # loop 0 is the group's thread's from the start; the others are their threads' once those run
+        # (`executor_core_thread_main`)
+        kit.set(loop_field(use("loop"), "thread_id"), kit.number(0, "type_usize")),
+        kit.if_(
+            kit.equal(use("index"), builder.number(0)),
+            kit.set(loop_field(use("loop"), "thread_id"), uv("uv_thread_self", builder.tuple())),
+        ),
+        kit.set(loop_field(use("loop"), "group"), kit.cast(use("group"), "type_pointer_void")),
+        kit.set(loop_field(use("loop"), "index"), use("index")),
+        kit.set(loop_field(use("loop"), "uv"), allocate(uv("uv_loop_size", builder.tuple()))),
+        checked(uv("uv_loop_init", loop_field(use("loop"), "uv"))),
+        kit.set(loop_field(use("loop"), "inbox_mutex"), allocate(kit.number(uv_constant("mutex_size"), "type_usize"))),
+        checked(uv("uv_mutex_init", loop_field(use("loop"), "inbox_mutex"))),
+        kit.set(loop_field(use("loop"), "async"), allocate(uv("uv_handle_size", uv_constant("handle_async")))),
+        checked(
+            uv(
+                "uv_async_init",
+                loop_field(use("loop"), "uv"),
+                loop_field(use("loop"), "async"),
+                kit.function_pointer("executor_core_on_async"),
+            )
+        ),
+        uv("uv_handle_set_data", loop_field(use("loop"), "async"), kit.cast(use("loop"), "type_pointer_void")),
+        # the inbox's wakeup keeps no idle loop alive: `uv_run` returns when nothing else is pending
+        uv("uv_unref", loop_field(use("loop"), "async")),
+        kit.set(loop_field(use("loop"), "thread"), allocate(kit.number(uv_constant("thread_size"), "type_usize"))),
+    )
+    kit.dependency(
+        top,
+        "executor_core_group_new",
+        ["count"],
+        ["type_i32"],
+        "type_pointer_group",
+        kit.if_(kit.less(use("count"), builder.number(1)), trap()),
+        kit.if_(
+            kit.equal(
+                call(
+                    "atomic_add",
+                    kit.cast_to(kit.global_pointer("executor_core_stdio_held"), kit.lower_use("type_pointer_i32")),
+                    i32(1),
+                ),
+                builder.number(0),
+            ),
+            call("executor_core_stdio_hold"),
+        ),
+        let("group", kit.cast(allocate(size_of("type_pointer_group")), "type_pointer_group")),
+        kit.set(group_field(use("group"), "count"), use("count")),
+        *[
+            kit.set(group_field(use("group"), field_name), i32(0))
+            for field_name in ["waiting", "pending", "stopping", "stop_requested", "running", "handles"]
+        ],
+        kit.set(group_field(use("group"), "mutex"), allocate(kit.number(uv_constant("mutex_size"), "type_usize"))),
+        checked(uv("uv_mutex_init", group_field(use("group"), "mutex"))),
+        kit.set(
+            group_field(use("group"), "loops"),
+            allocate(kit.multiply(size_of("type_pointer_loop"), kit.numeric_cast(use("count"), "type_usize"))),
+        ),
+        kit.for_(
+            "i",
+            0,
+            use("count"),
+            "loops",
+            call(
+                "executor_core_loop_initialize",
+                call("executor_core_loop_at", use("group"), use("i")),
+                use("group"),
+                use("i"),
+            ),
+        ),
+        kit.return_(use("group")),
     )
     # A loop used from a thread that is not its own: a bug.
-    k.dep(top, "ex_loop_check", ["l"], ["t_p_loop"], "t_void", k.if_(e.not_(here(v("l"))), trap()))
-    k.dep(top, "ex_loop_uv", ["l"], ["t_p_loop"], "t_pv", k.ret(lp(v("l"), "uv")))
-    k.dep(
+    kit.dependency(
         top,
-        "ex_now",
-        ["l"],
-        ["t_p_loop"],
-        "t_u64",
-        call("ex_loop_check", v("l")),
-        k.ret(uv("uv_now", lp(v("l"), "uv"))),
+        "executor_core_loop_check",
+        ["loop"],
+        ["type_pointer_loop"],
+        "type_void",
+        kit.if_(builder.not_(here(use("loop"))), trap()),
+    )
+    kit.dependency(
+        top,
+        "executor_core_loop_uv",
+        ["loop"],
+        ["type_pointer_loop"],
+        "type_pointer_void",
+        kit.return_(loop_field(use("loop"), "uv")),
+    )
+    kit.dependency(
+        top,
+        "executor_core_now",
+        ["loop"],
+        ["type_pointer_loop"],
+        "type_u64",
+        call("executor_core_loop_check", use("loop")),
+        kit.return_(uv("uv_now", loop_field(use("loop"), "uv"))),
     )
     # The handles the typed layer hands out for a loop are counted on its group (any thread's): a group torn down
     # while one is held is a bug.
-    k.dep(top, "ex_loop_hold", ["l"], ["t_p_loop"], "t_void", at_add(grp(lp(v("l"), "group"), "handles"), 1))
-    k.dep(top, "ex_loop_release", ["l"], ["t_p_loop"], "t_void", at_sub(grp(lp(v("l"), "group"), "handles"), 1))
+    kit.dependency(
+        top,
+        "executor_core_loop_hold",
+        ["loop"],
+        ["type_pointer_loop"],
+        "type_void",
+        atomic_add(group_field(loop_field(use("loop"), "group"), "handles"), 1),
+    )
+    kit.dependency(
+        top,
+        "executor_core_loop_release",
+        ["loop"],
+        ["type_pointer_loop"],
+        "type_void",
+        atomic_subtract(group_field(loop_field(use("loop"), "group"), "handles"), 1),
+    )
 
     # --- waking a task: on its own thread the ready list, from another its loop's inbox ---
-    k.dep(
+    kit.dependency(
         top,
-        "ex_wake",
-        ["t"],
-        ["t_pv"],
-        "t_void",
-        k.if_(k.is_null(v("t")), k.ret()),
-        let("l", k.cast(task(v("t"), "loop"), "t_p_loop")),
-        k.if_(here(v("l")), call("ex_wake_local", v("l"), v("t")), k.ret()),
-        at_add(task(v("t"), "inflight"), 1),
-        call("ex_inbox_push", v("l"), v("t")),
+        "executor_core_wake",
+        ["task"],
+        ["type_pointer_void"],
+        "type_void",
+        kit.if_(kit.is_null(use("task")), kit.return_()),
+        let("loop", kit.cast(task(use("task"), "loop"), "type_pointer_loop")),
+        kit.if_(here(use("loop")), call("executor_core_wake_local", use("loop"), use("task")), kit.return_()),
+        atomic_add(task(use("task"), "in_flight"), 1),
+        call("executor_core_inbox_push", use("loop"), use("task")),
     )
     # --- spawning and ending tasks ---
-    k.dep(
+    kit.dependency(
         top,
-        "ex_spawn_at",
-        ["l", "frame", "resume", "destroy", "end", "abort", "ctx"],
-        ["t_p_loop", "t_pv", "t_pv", "t_pv", "t_pv", "t_pv", "t_pv"],
-        "t_void",
-        let("t", malloc(sizeof("t_p_task"))),
-        k.set(task(v("t"), "resume"), v("resume")),
-        k.set(task(v("t"), "destroy"), v("destroy")),
-        k.set(task(v("t"), "frame"), v("frame")),
-        k.set(task(v("t"), "end"), v("end")),
-        k.set(task(v("t"), "abort"), v("abort")),
-        k.set(task(v("t"), "ctx"), v("ctx")),
-        *[k.set(task(v("t"), f), k.null()) for f in ["next", "inbox_next", "all_next", "all_prev", "loop"]],
-        *[k.set(task(v("t"), f), i32(0)) for f in ["queued", "inflight", "dead"]],
-        k.if_(here(v("l")), call("ex_adopt", v("l"), v("t")), k.ret()),
-        call("ex_inbox_push", v("l"), v("t")),
+        "executor_core_spawn_at",
+        ["loop", "frame", "resume", "destroy", "end", "abort", "context"],
+        [
+            "type_pointer_loop",
+            "type_pointer_void",
+            "type_pointer_void",
+            "type_pointer_void",
+            "type_pointer_void",
+            "type_pointer_void",
+            "type_pointer_void",
+        ],
+        "type_void",
+        let("task", allocate(size_of("type_pointer_task"))),
+        kit.set(task(use("task"), "resume"), use("resume")),
+        kit.set(task(use("task"), "destroy"), use("destroy")),
+        kit.set(task(use("task"), "frame"), use("frame")),
+        kit.set(task(use("task"), "end"), use("end")),
+        kit.set(task(use("task"), "abort"), use("abort")),
+        kit.set(task(use("task"), "context"), use("context")),
+        *[
+            kit.set(task(use("task"), field_name), kit.null())
+            for field_name in ["next", "inbox_next", "all_next", "all_previous", "loop"]
+        ],
+        *[kit.set(task(use("task"), field_name), i32(0)) for field_name in ["queued", "in_flight", "dead"]],
+        kit.if_(here(use("loop")), call("executor_core_adopt", use("loop"), use("task")), kit.return_()),
+        call("executor_core_inbox_push", use("loop"), use("task")),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_spawn_local",
-        ["l", "frame", "resume", "destroy"],
-        ["t_p_loop", "t_pv", "t_pv", "t_pv"],
-        "t_void",
-        call("ex_loop_check", v("l")),
-        call("ex_spawn_at", v("l"), v("frame"), v("resume"), v("destroy"), k.null(), k.null(), k.null()),
+        "executor_core_spawn_local",
+        ["loop", "frame", "resume", "destroy"],
+        ["type_pointer_loop", "type_pointer_void", "type_pointer_void", "type_pointer_void"],
+        "type_void",
+        call("executor_core_loop_check", use("loop")),
+        call(
+            "executor_core_spawn_at",
+            use("loop"),
+            use("frame"),
+            use("resume"),
+            use("destroy"),
+            kit.null(),
+            kit.null(),
+            kit.null(),
+        ),
     )
     # A task leaving its loop (ended or destroyed): its frame freed, its memory once no wake is in flight.
-    k.dep(
+    kit.dependency(
         top,
-        "ex_task_gone",
-        ["l", "t"],
-        ["t_p_loop", "t_pv"],
-        "t_void",
-        let("n", task(v("t"), "all_next")),
-        let("p", task(v("t"), "all_prev")),
-        k.if_(not_null(v("n")), k.set(task(v("n"), "all_prev"), v("p"))),
-        k.if_else(not_null(v("p")), k.set(task(v("p"), "all_next"), v("n")), k.set(lp(v("l"), "all"), v("n"))),
-        free(task(v("t"), "frame")),
-        incr(lp(v("l"), "live"), -1),
-        k.set(task(v("t"), "dead"), i32(1)),
-        k.if_(k.eq(at_load(task(v("t"), "inflight")), e.n(0)), call("ex_task_free", v("t"))),
-    )
-    k.dep(
-        top,
-        "ex_task_end",
-        ["l", "t"],
-        ["t_p_loop", "t_pv"],
-        "t_void",
-        k.if_(
-            not_null(task(v("t"), "end")),
-            e.call(k.fn_of(task(v("t"), "end"), "end_fn_t"), e.tup(task(v("t"), "frame"), task(v("t"), "ctx"))),
+        "executor_core_task_gone",
+        ["loop", "task"],
+        ["type_pointer_loop", "type_pointer_void"],
+        "type_void",
+        let("next_task", task(use("task"), "all_next")),
+        let("previous_task", task(use("task"), "all_previous")),
+        kit.if_(not_null(use("next_task")), kit.set(task(use("next_task"), "all_previous"), use("previous_task"))),
+        kit.if_else(
+            not_null(use("previous_task")),
+            kit.set(task(use("previous_task"), "all_next"), use("next_task")),
+            kit.set(loop_field(use("loop"), "all"), use("next_task")),
         ),
-        call("ex_task_gone", v("l"), v("t")),
-    )
-    k.dep(
-        top,
-        "ex_task_abort",
-        ["l", "t"],
-        ["t_p_loop", "t_pv"],
-        "t_void",
-        e.call(k.fn_of(task(v("t"), "destroy"), "destroy_fn_t"), task(v("t"), "frame")),
-        k.if_(
-            not_null(task(v("t"), "abort")),
-            e.call(k.fn_of(task(v("t"), "abort"), "abort_fn_t"), task(v("t"), "ctx")),
+        free(task(use("task"), "frame")),
+        increment(loop_field(use("loop"), "live"), -1),
+        kit.set(task(use("task"), "dead"), i32(1)),
+        kit.if_(
+            kit.equal(atomic_load(task(use("task"), "in_flight")), builder.number(0)),
+            call("executor_core_task_free", use("task")),
         ),
-        call("ex_task_gone", v("l"), v("t")),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_group_stopping",
-        ["g"],
-        ["t_p_group"],
-        "t_void",
-        at_store(grp(v("g"), "stopping"), 1),
-        k.for_(
+        "executor_core_task_end",
+        ["loop", "task"],
+        ["type_pointer_loop", "type_pointer_void"],
+        "type_void",
+        kit.if_(
+            not_null(task(use("task"), "end")),
+            builder.call(
+                kit.function_of(task(use("task"), "end"), "end_function_type"),
+                builder.tuple(task(use("task"), "frame"), task(use("task"), "context")),
+            ),
+        ),
+        call("executor_core_task_gone", use("loop"), use("task")),
+    )
+    kit.dependency(
+        top,
+        "executor_core_task_abort",
+        ["loop", "task"],
+        ["type_pointer_loop", "type_pointer_void"],
+        "type_void",
+        builder.call(
+            kit.function_of(task(use("task"), "destroy"), "destroy_function_type"), task(use("task"), "frame")
+        ),
+        kit.if_(
+            not_null(task(use("task"), "abort")),
+            builder.call(
+                kit.function_of(task(use("task"), "abort"), "abort_function_type"), task(use("task"), "context")
+            ),
+        ),
+        call("executor_core_task_gone", use("loop"), use("task")),
+    )
+    kit.dependency(
+        top,
+        "executor_core_group_stopping",
+        ["group"],
+        ["type_pointer_group"],
+        "type_void",
+        atomic_store(group_field(use("group"), "stopping"), 1),
+        kit.for_(
             "i",
             0,
-            grp(v("g"), "count"),
+            group_field(use("group"), "count"),
             "loops",
-            checked(uv("uv_async_send", lp(call("ex_loop_at", v("g"), v("i")), "async"))),
+            checked(uv("uv_async_send", loop_field(call("executor_core_loop_at", use("group"), use("i")), "async"))),
         ),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_stop",
-        ["g"],
-        ["t_p_group"],
-        "t_void",
-        at_store(grp(v("g"), "stop_requested"), 1),
-        call("ex_group_stopping", v("g")),
+        "executor_core_stop",
+        ["group"],
+        ["type_pointer_group"],
+        "type_void",
+        atomic_store(group_field(use("group"), "stop_requested"), 1),
+        call("executor_core_group_stopping", use("group")),
     )
 
     # --- operations ---
-    k.dep(
+    kit.dependency(
         top,
-        "ex_op_new",
-        ["l", "req_size"],
-        ["t_p_loop", "t_usize"],
-        "t_p_op",
-        call("ex_loop_check", v("l")),
-        let("o", as_op(malloc(sizeof("t_p_op")))),
-        *[k.set(op(v("o"), f), k.null()) for f, t in OP if t == "t_pv" and f not in ("req", "loop")],
-        k.set(op(v("o"), "loop"), k.cast(v("l"), "t_pv")),
-        k.set(op(v("o"), "req"), malloc(v("req_size"))),
-        k.set(op(v("o"), "cap"), k.num(0, "t_usize")),
-        k.set(op(v("o"), "off"), k.num(0, "t_usize")),
-        *[k.set(op(v("o"), f), i32(0)) for f in ["done", "abandoned", "timed"]],
-        k.set(op(v("o"), "result"), k.num(0, "t_i64")),
-        k.ret(v("o")),
+        "executor_core_operation_new",
+        ["loop", "request_size"],
+        ["type_pointer_loop", "type_usize"],
+        "type_pointer_operation",
+        call("executor_core_loop_check", use("loop")),
+        let("operation", as_operation(allocate(size_of("type_pointer_operation")))),
+        *[
+            kit.set(operation_field(use("operation"), field_name), kit.null())
+            for field_name, field_type in OPERATION
+            if field_type == "type_pointer_void" and field_name not in ("request", "loop")
+        ],
+        kit.set(operation_field(use("operation"), "loop"), kit.cast(use("loop"), "type_pointer_void")),
+        kit.set(operation_field(use("operation"), "request"), allocate(use("request_size"))),
+        kit.set(operation_field(use("operation"), "capacity"), kit.number(0, "type_usize")),
+        kit.set(operation_field(use("operation"), "offset"), kit.number(0, "type_usize")),
+        *[
+            kit.set(operation_field(use("operation"), field_name), i32(0))
+            for field_name in ["done", "abandoned", "timed"]
+        ],
+        kit.set(operation_field(use("operation"), "result"), kit.number(0, "type_i64")),
+        kit.return_(use("operation")),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_op_free",
-        ["o"],
-        ["t_p_op"],
-        "t_void",
-        free(op(v("o"), "req")),
-        k.if_(not_null(op(v("o"), "aux")), free(op(v("o"), "aux"))),
-        # `data` is the operation's: plain bytes, or an owned value it drops through `ddrop`
-        k.if_else(
-            k.is_null(op(v("o"), "ddrop")),
-            k.if_(not_null(op(v("o"), "data")), free(op(v("o"), "data"))),
-            e.call(k.fn_of(op(v("o"), "ddrop"), "ddrop_fn_t"), op(v("o"), "data")),
+        "executor_core_operation_free",
+        ["operation"],
+        ["type_pointer_operation"],
+        "type_void",
+        free(operation_field(use("operation"), "request")),
+        kit.if_(
+            not_null(operation_field(use("operation"), "auxiliary")),
+            free(operation_field(use("operation"), "auxiliary")),
         ),
-        free(k.cast(v("o"), "t_pv")),
+        # `data` is the operation's: plain bytes, or an owned value it drops through `data_drop`
+        kit.if_else(
+            kit.is_null(operation_field(use("operation"), "data_drop")),
+            kit.if_(
+                not_null(operation_field(use("operation"), "data")), free(operation_field(use("operation"), "data"))
+            ),
+            builder.call(
+                kit.function_of(operation_field(use("operation"), "data_drop"), "data_drop_function_type"),
+                operation_field(use("operation"), "data"),
+            ),
+        ),
+        free(kit.cast(use("operation"), "type_pointer_void")),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_timer_closed",
-        ["h"],
-        ["t_pv"],
-        "t_void",
-        incr(lp(uv("uv_handle_get_data", v("h")), "detached"), -1),
-        free(v("h")),
+        "executor_core_timer_closed",
+        ["handle"],
+        ["type_pointer_void"],
+        "type_void",
+        increment(loop_field(uv("uv_handle_get_data", use("handle")), "detached"), -1),
+        free(use("handle")),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_op_disarm",
-        ["o"],
-        ["t_p_op"],
-        "t_void",
-        let("t", op(v("o"), "timer")),
-        k.if_(k.is_null(v("t")), k.ret()),
-        k.set(op(v("o"), "timer"), k.null()),
-        incr(lp(op_loop(v("o")), "detached"), 1),
+        "executor_core_operation_disarm",
+        ["operation"],
+        ["type_pointer_operation"],
+        "type_void",
+        let("timer", operation_field(use("operation"), "timer")),
+        kit.if_(kit.is_null(use("timer")), kit.return_()),
+        kit.set(operation_field(use("operation"), "timer"), kit.null()),
+        increment(loop_field(operation_loop(use("operation")), "detached"), 1),
         # (the closing timer names its loop, the operation may be gone when it closes)
-        uv("uv_handle_set_data", v("t"), op(v("o"), "loop")),
-        uv("uv_close", v("t"), k.fn_ptr("ex_timer_closed")),
+        uv("uv_handle_set_data", use("timer"), operation_field(use("operation"), "loop")),
+        uv("uv_close", use("timer"), kit.function_pointer("executor_core_timer_closed")),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_op_finish",
-        ["o", "result"],
-        ["t_p_op", "t_i64"],
-        "t_void",
-        call("ex_op_disarm", v("o")),
+        "executor_core_operation_finish",
+        ["operation", "result"],
+        ["type_pointer_operation", "type_i64"],
+        "type_void",
+        call("executor_core_operation_disarm", use("operation")),
         # Released by its owner while pending: nobody waits, the operation goes once libuv is done with it.
-        k.if_(
-            k.ne(op(v("o"), "abandoned"), e.n(0)),
-            incr(lp(op_loop(v("o")), "detached"), -1),
-            call("ex_op_free", v("o")),
-            k.ret(),
+        kit.if_(
+            kit.not_equal(operation_field(use("operation"), "abandoned"), builder.number(0)),
+            increment(loop_field(operation_loop(use("operation")), "detached"), -1),
+            call("executor_core_operation_free", use("operation")),
+            kit.return_(),
         ),
-        k.set(op(v("o"), "result"), v("result")),
-        k.set(op(v("o"), "done"), i32(1)),
-        call("ex_wake", op(v("o"), "task")),
+        kit.set(operation_field(use("operation"), "result"), use("result")),
+        kit.set(operation_field(use("operation"), "done"), i32(1)),
+        call("executor_core_wake", operation_field(use("operation"), "task")),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_op_done",
-        ["o"],
-        ["t_p_op"],
-        "t_i1",
-        k.if_(k.ne(op(v("o"), "done"), e.n(0)), k.ret(true())),
-        k.if_(k.ne(op(v("o"), "timed"), e.n(0)), k.ret(true())),
-        k.set(op(v("o"), "task"), lp(op_loop(v("o")), "current")),
-        k.ret(false()),
+        "executor_core_operation_done",
+        ["operation"],
+        ["type_pointer_operation"],
+        "type_i1",
+        kit.if_(kit.not_equal(operation_field(use("operation"), "done"), builder.number(0)), kit.return_(true())),
+        kit.if_(kit.not_equal(operation_field(use("operation"), "timed"), builder.number(0)), kit.return_(true())),
+        kit.set(operation_field(use("operation"), "task"), loop_field(operation_loop(use("operation")), "current")),
+        kit.return_(false()),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_op_take",
-        ["o"],
-        ["t_p_op"],
-        "t_i64",
-        k.if_(k.ne(op(v("o"), "done"), e.n(0)), k.ret(op(v("o"), "result"))),
-        k.ret(k.numc(kon("e_timedout"), "t_i64")),
+        "executor_core_operation_take",
+        ["operation"],
+        ["type_pointer_operation"],
+        "type_i64",
+        kit.if_(
+            kit.not_equal(operation_field(use("operation"), "done"), builder.number(0)),
+            kit.return_(operation_field(use("operation"), "result")),
+        ),
+        kit.return_(kit.numeric_cast(uv_constant("e_timedout"), "type_i64")),
     )
-    # The deadline of an operation: past `ms` it is ready, its outcome `uv.e_timedout`, and releasing it (as awaiting
-    # does) cancels what is still running.
-    k.dep(
+    # The deadline of an operation: past `milliseconds` it is ready, its outcome `uv.e_timedout`, and releasing it (as
+    # awaiting does) cancels what is still running.
+    kit.dependency(
         top,
-        "ex_on_op_timer",
-        ["h"],
-        ["t_pv"],
-        "t_void",
-        let("o", as_op(uv("uv_handle_get_data", v("h")))),
-        call("ex_op_disarm", v("o")),
-        k.set(op(v("o"), "timed"), i32(1)),
-        call("ex_wake", op(v("o"), "task")),
+        "executor_core_on_operation_timer",
+        ["handle"],
+        ["type_pointer_void"],
+        "type_void",
+        let("operation", as_operation(uv("uv_handle_get_data", use("handle")))),
+        call("executor_core_operation_disarm", use("operation")),
+        kit.set(operation_field(use("operation"), "timed"), i32(1)),
+        call("executor_core_wake", operation_field(use("operation"), "task")),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_op_arm",
-        ["o", "ms"],
-        ["t_p_op", "t_u64"],
-        "t_p_op",
-        k.if_(k.ne(op(v("o"), "done"), e.n(0)), k.ret(v("o"))),
+        "executor_core_operation_arm",
+        ["operation", "milliseconds"],
+        ["type_pointer_operation", "type_u64"],
+        "type_pointer_operation",
+        kit.if_(
+            kit.not_equal(operation_field(use("operation"), "done"), builder.number(0)), kit.return_(use("operation"))
+        ),
         # a deadline already set is replaced
-        call("ex_op_disarm", v("o")),
-        let("h", malloc(uv("uv_handle_size", kon("handle_timer")))),
-        checked(uv("uv_timer_init", lp(op_loop(v("o")), "uv"), v("h"))),
-        uv("uv_handle_set_data", v("h"), k.cast(v("o"), "t_pv")),
-        k.set(op(v("o"), "timer"), v("h")),
-        checked(uv("uv_timer_start", v("h"), k.fn_ptr("ex_on_op_timer"), v("ms"), k.num(0, "t_u64"))),
-        k.ret(v("o")),
+        call("executor_core_operation_disarm", use("operation")),
+        let("handle", allocate(uv("uv_handle_size", uv_constant("handle_timer")))),
+        checked(uv("uv_timer_init", loop_field(operation_loop(use("operation")), "uv"), use("handle"))),
+        uv("uv_handle_set_data", use("handle"), kit.cast(use("operation"), "type_pointer_void")),
+        kit.set(operation_field(use("operation"), "timer"), use("handle")),
+        checked(
+            uv(
+                "uv_timer_start",
+                use("handle"),
+                kit.function_pointer("executor_core_on_operation_timer"),
+                use("milliseconds"),
+                kit.number(0, "type_u64"),
+            )
+        ),
+        kit.return_(use("operation")),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_op_release",
-        ["o"],
-        ["t_p_op"],
-        "t_void",
-        call("ex_op_disarm", v("o")),
-        k.if_(k.ne(op(v("o"), "done"), e.n(0)), call("ex_op_free", v("o")), k.ret()),
-        k.set(op(v("o"), "abandoned"), i32(1)),
-        incr(lp(op_loop(v("o")), "detached"), 1),
-        let("c", op(v("o"), "cancel")),
-        k.if_(
-            not_null(v("c")),
-            k.set(op(v("o"), "cancel"), k.null()),
-            e.call(k.fn_of(v("c"), "cancel_fn_t"), v("o")),
+        "executor_core_operation_release",
+        ["operation"],
+        ["type_pointer_operation"],
+        "type_void",
+        call("executor_core_operation_disarm", use("operation")),
+        kit.if_(
+            kit.not_equal(operation_field(use("operation"), "done"), builder.number(0)),
+            call("executor_core_operation_free", use("operation")),
+            kit.return_(),
+        ),
+        kit.set(operation_field(use("operation"), "abandoned"), i32(1)),
+        increment(loop_field(operation_loop(use("operation")), "detached"), 1),
+        let("cancel", operation_field(use("operation"), "cancel")),
+        kit.if_(
+            not_null(use("cancel")),
+            kit.set(operation_field(use("operation"), "cancel"), kit.null()),
+            builder.call(kit.function_of(use("cancel"), "cancel_function_type"), use("operation")),
         ),
     )
 
     # --- stdout: blocking writes of fd 1 on the thread pool (`uv_fs_write`), one in flight at a time per loop
-    # (`out_cur`), the rest queued in order (`out_head`/`out_tail`, `o.next`); a short write continues from where it
-    # stopped (`o.off` of `o.cap`). The completion callback resubmits, so the write stores its address (`out_cb`) for
-    # the submit. ---
-    k.dep(
+    # (`out_current`), the rest queued in order (`out_head`/`out_tail`, `operation.next`); a short write continues from
+    # where it stopped (`operation.offset` of `operation.capacity`). The completion callback resubmits, so the write
+    # stores its address (`out_callback`) for the submit. ---
+    kit.dependency(
         top,
-        "ex_stdout_submit",
-        ["o"],
-        ["t_p_op"],
-        "t_i32",
-        k.set(lp(op_loop(v("o")), "out_cur"), k.cast(v("o"), "t_pv")),
-        let("b", k.cast(op(v("o"), "aux"), "t_p_uv_buf")),
-        k.set(k.fld(v("b"), "base"), k.add(k.cast(op(v("o"), "data"), "t_pu8"), op(v("o"), "off"))),
-        k.set(k.fld(v("b"), "len"), k.sub(op(v("o"), "cap"), op(v("o"), "off"))),
+        "executor_core_stdout_submit",
+        ["operation"],
+        ["type_pointer_operation"],
+        "type_i32",
+        kit.set(
+            loop_field(operation_loop(use("operation")), "out_current"), kit.cast(use("operation"), "type_pointer_void")
+        ),
+        let("buffer", kit.cast(operation_field(use("operation"), "auxiliary"), "type_pointer_uv_buf")),
+        kit.set(
+            kit.field(use("buffer"), "base"),
+            kit.add(
+                kit.cast(operation_field(use("operation"), "data"), "type_pointer_u8"),
+                operation_field(use("operation"), "offset"),
+            ),
+        ),
+        kit.set(
+            kit.field(use("buffer"), "len"),
+            kit.subtract(operation_field(use("operation"), "capacity"), operation_field(use("operation"), "offset")),
+        ),
         let(
-            "st",
+            "status",
             uv(
                 "uv_fs_write",
-                lp(op_loop(v("o")), "uv"),
-                op(v("o"), "req"),
+                loop_field(operation_loop(use("operation")), "uv"),
+                operation_field(use("operation"), "request"),
                 i32(1),
-                v("b"),
-                k.num(1, "t_u32"),
-                k.num(-1, "t_i64"),
-                lp(op_loop(v("o")), "out_cb"),
+                use("buffer"),
+                kit.number(1, "type_u32"),
+                kit.number(-1, "type_i64"),
+                loop_field(operation_loop(use("operation")), "out_callback"),
             ),
         ),
-        k.if_(
-            k.lt(v("st"), e.n(0)),
-            uv("uv_fs_req_cleanup", op(v("o"), "req")),
-            k.set(lp(op_loop(v("o")), "out_cur"), k.null()),
+        kit.if_(
+            kit.less(use("status"), builder.number(0)),
+            uv("uv_fs_req_cleanup", operation_field(use("operation"), "request")),
+            kit.set(loop_field(operation_loop(use("operation")), "out_current"), kit.null()),
         ),
-        k.ret(v("st")),
+        kit.return_(use("status")),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_stdout_pump",
-        ["l"],
-        ["t_p_loop"],
-        "t_void",
-        k.loop(
+        "executor_core_stdout_pump",
+        ["loop"],
+        ["type_pointer_loop"],
+        "type_void",
+        kit.loop(
             "pump",
-            k.if_(not_null(lp(v("l"), "out_cur")), k.brk("pump")),
-            let("n", lp(v("l"), "out_head")),
-            k.if_(k.is_null(v("n")), k.brk("pump")),
-            k.set(lp(v("l"), "out_head"), op(as_op(v("n")), "next")),
-            k.if_(k.is_null(lp(v("l"), "out_head")), k.set(lp(v("l"), "out_tail"), k.null())),
-            let("st", call("ex_stdout_submit", as_op(v("n")))),
-            k.if_(k.lt(v("st"), e.n(0)), call("ex_op_finish", as_op(v("n")), k.numc(v("st"), "t_i64"))),
-        ),
-    )
-    k.dep(
-        top,
-        "ex_on_stdout",
-        ["req"],
-        ["t_pv"],
-        "t_void",
-        let("r", k.numc(uv("uv_fs_get_result", v("req")), "t_i64")),
-        uv("uv_fs_req_cleanup", v("req")),
-        let("o", as_op(uv("uv_req_get_data", v("req")))),
-        # (the loop read before the finish: an abandoned operation is freed by it)
-        let("l", op_loop(v("o"))),
-        k.set(lp(v("l"), "out_cur"), k.null()),
-        k.if_else(
-            k.lt(v("r"), e.n(0)),
-            call("ex_op_finish", v("o"), v("r")),
-            seq(
-                k.set(op(v("o"), "off"), k.add(op(v("o"), "off"), k.wrap(v("r"), "t_usize"))),
-                k.if_else(
-                    k.lt(op(v("o"), "off"), op(v("o"), "cap")),
-                    seq(
-                        let("st", call("ex_stdout_submit", v("o"))),
-                        k.if_(k.lt(v("st"), e.n(0)), call("ex_op_finish", v("o"), k.numc(v("st"), "t_i64"))),
-                    ),
-                    call("ex_op_finish", v("o"), k.numc(op(v("o"), "cap"), "t_i64")),
+            kit.if_(not_null(loop_field(use("loop"), "out_current")), kit.break_("pump")),
+            let("next_operation", loop_field(use("loop"), "out_head")),
+            kit.if_(kit.is_null(use("next_operation")), kit.break_("pump")),
+            kit.set(loop_field(use("loop"), "out_head"), operation_field(as_operation(use("next_operation")), "next")),
+            kit.if_(
+                kit.is_null(loop_field(use("loop"), "out_head")),
+                kit.set(loop_field(use("loop"), "out_tail"), kit.null()),
+            ),
+            let("status", call("executor_core_stdout_submit", as_operation(use("next_operation")))),
+            kit.if_(
+                kit.less(use("status"), builder.number(0)),
+                call(
+                    "executor_core_operation_finish",
+                    as_operation(use("next_operation")),
+                    kit.numeric_cast(use("status"), "type_i64"),
                 ),
             ),
         ),
-        call("ex_stdout_pump", v("l")),
+    )
+    kit.dependency(
+        top,
+        "executor_core_on_stdout",
+        ["request"],
+        ["type_pointer_void"],
+        "type_void",
+        let("result", kit.numeric_cast(uv("uv_fs_get_result", use("request")), "type_i64")),
+        uv("uv_fs_req_cleanup", use("request")),
+        let("operation", as_operation(uv("uv_req_get_data", use("request")))),
+        # (the loop read before the finish: an abandoned operation is freed by it)
+        let("loop", operation_loop(use("operation"))),
+        kit.set(loop_field(use("loop"), "out_current"), kit.null()),
+        kit.if_else(
+            kit.less(use("result"), builder.number(0)),
+            call("executor_core_operation_finish", use("operation"), use("result")),
+            sequence(
+                kit.set(
+                    operation_field(use("operation"), "offset"),
+                    kit.add(operation_field(use("operation"), "offset"), kit.wrap(use("result"), "type_usize")),
+                ),
+                kit.if_else(
+                    kit.less(
+                        operation_field(use("operation"), "offset"), operation_field(use("operation"), "capacity")
+                    ),
+                    sequence(
+                        let("status", call("executor_core_stdout_submit", use("operation"))),
+                        kit.if_(
+                            kit.less(use("status"), builder.number(0)),
+                            call(
+                                "executor_core_operation_finish",
+                                use("operation"),
+                                kit.numeric_cast(use("status"), "type_i64"),
+                            ),
+                        ),
+                    ),
+                    call(
+                        "executor_core_operation_finish",
+                        use("operation"),
+                        kit.numeric_cast(operation_field(use("operation"), "capacity"), "type_i64"),
+                    ),
+                ),
+            ),
+        ),
+        call("executor_core_stdout_pump", use("loop")),
     )
     # Released while queued: it leaves the queue; in flight, the write runs on and frees it.
-    k.dep(
+    kit.dependency(
         top,
-        "ex_stdout_cancel",
-        ["o"],
-        ["t_p_op"],
-        "t_void",
-        k.if_(k.eq(k.to_int(lp(op_loop(v("o")), "out_cur")), k.to_int(v("o"))), k.ret()),
-        let("prev", k.null()),
-        let("cur", lp(op_loop(v("o")), "out_head")),
-        k.loop(
-            "unlink",
-            k.if_(k.is_null(v("cur")), k.brk("unlink")),
-            k.if_(
-                k.eq(k.to_int(v("cur")), k.to_int(v("o"))),
-                k.if_else(
-                    k.is_null(v("prev")),
-                    k.set(lp(op_loop(v("o")), "out_head"), op(v("o"), "next")),
-                    k.set(op(as_op(v("prev")), "next"), op(v("o"), "next")),
-                ),
-                k.if_(
-                    k.eq(k.to_int(lp(op_loop(v("o")), "out_tail")), k.to_int(v("o"))),
-                    k.set(lp(op_loop(v("o")), "out_tail"), v("prev")),
-                ),
-                k.brk("unlink"),
+        "executor_core_stdout_cancel",
+        ["operation"],
+        ["type_pointer_operation"],
+        "type_void",
+        kit.if_(
+            kit.equal(
+                kit.to_integer(loop_field(operation_loop(use("operation")), "out_current")),
+                kit.to_integer(use("operation")),
             ),
-            k.set(v("prev"), v("cur")),
-            k.set(v("cur"), op(as_op(v("cur")), "next")),
+            kit.return_(),
         ),
-        call("ex_op_finish", v("o"), k.numc(kon("e_canceled"), "t_i64")),
+        let("previous", kit.null()),
+        let("current", loop_field(operation_loop(use("operation")), "out_head")),
+        kit.loop(
+            "unlink",
+            kit.if_(kit.is_null(use("current")), kit.break_("unlink")),
+            kit.if_(
+                kit.equal(kit.to_integer(use("current")), kit.to_integer(use("operation"))),
+                kit.if_else(
+                    kit.is_null(use("previous")),
+                    kit.set(
+                        loop_field(operation_loop(use("operation")), "out_head"),
+                        operation_field(use("operation"), "next"),
+                    ),
+                    kit.set(
+                        operation_field(as_operation(use("previous")), "next"),
+                        operation_field(use("operation"), "next"),
+                    ),
+                ),
+                kit.if_(
+                    kit.equal(
+                        kit.to_integer(loop_field(operation_loop(use("operation")), "out_tail")),
+                        kit.to_integer(use("operation")),
+                    ),
+                    kit.set(loop_field(operation_loop(use("operation")), "out_tail"), use("previous")),
+                ),
+                kit.break_("unlink"),
+            ),
+            kit.set(use("previous"), use("current")),
+            kit.set(use("current"), operation_field(as_operation(use("current")), "next")),
+        ),
+        call(
+            "executor_core_operation_finish", use("operation"), kit.numeric_cast(uv_constant("e_canceled"), "type_i64")
+        ),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_stdout_raw",
-        ["l", "data", "len"],
-        ["t_p_loop", "t_pu8", "t_usize"],
-        "t_p_op",
-        k.set(lp(v("l"), "out_cb"), k.fn_ptr("ex_on_stdout")),
-        let("o", call("ex_op_new", v("l"), uv("uv_req_size", kon("req_fs")))),
-        let("copy", malloc(v("len"))),
-        c("memcpy", v("copy"), k.cast(v("data"), "t_pv"), v("len")),
-        k.set(op(v("o"), "data"), v("copy")),
-        let("b", k.cast(malloc(sizeof("t_p_uv_buf")), "t_p_uv_buf")),
-        k.set(op(v("o"), "aux"), k.cast(v("b"), "t_pv")),
-        k.set(k.fld(v("b"), "base"), k.cast(v("copy"), "t_pu8")),
-        k.set(k.fld(v("b"), "len"), v("len")),
-        k.set(op(v("o"), "cap"), v("len")),
-        uv("uv_req_set_data", op(v("o"), "req"), k.cast(v("o"), "t_pv")),
-        k.set(op(v("o"), "cancel"), k.fn_ptr("ex_stdout_cancel")),
-        k.if_else(
-            k.is_null(lp(op_loop(v("o")), "out_tail")),
-            k.set(lp(op_loop(v("o")), "out_head"), k.cast(v("o"), "t_pv")),
-            k.set(op(as_op(lp(op_loop(v("o")), "out_tail")), "next"), k.cast(v("o"), "t_pv")),
+        "executor_core_stdout_raw",
+        ["loop", "data", "length"],
+        ["type_pointer_loop", "type_pointer_u8", "type_usize"],
+        "type_pointer_operation",
+        kit.set(loop_field(use("loop"), "out_callback"), kit.function_pointer("executor_core_on_stdout")),
+        let("operation", call("executor_core_operation_new", use("loop"), uv("uv_req_size", uv_constant("req_fs")))),
+        let("copy", allocate(use("length"))),
+        libc_call("memcpy", use("copy"), kit.cast(use("data"), "type_pointer_void"), use("length")),
+        kit.set(operation_field(use("operation"), "data"), use("copy")),
+        let("buffer", kit.cast(allocate(size_of("type_pointer_uv_buf")), "type_pointer_uv_buf")),
+        kit.set(operation_field(use("operation"), "auxiliary"), kit.cast(use("buffer"), "type_pointer_void")),
+        kit.set(kit.field(use("buffer"), "base"), kit.cast(use("copy"), "type_pointer_u8")),
+        kit.set(kit.field(use("buffer"), "len"), use("length")),
+        kit.set(operation_field(use("operation"), "capacity"), use("length")),
+        uv(
+            "uv_req_set_data",
+            operation_field(use("operation"), "request"),
+            kit.cast(use("operation"), "type_pointer_void"),
         ),
-        k.set(lp(op_loop(v("o")), "out_tail"), k.cast(v("o"), "t_pv")),
-        call("ex_stdout_pump", v("l")),
-        k.ret(v("o")),
+        kit.set(operation_field(use("operation"), "cancel"), kit.function_pointer("executor_core_stdout_cancel")),
+        kit.if_else(
+            kit.is_null(loop_field(operation_loop(use("operation")), "out_tail")),
+            kit.set(
+                loop_field(operation_loop(use("operation")), "out_head"),
+                kit.cast(use("operation"), "type_pointer_void"),
+            ),
+            kit.set(
+                operation_field(as_operation(loop_field(operation_loop(use("operation")), "out_tail")), "next"),
+                kit.cast(use("operation"), "type_pointer_void"),
+            ),
+        ),
+        kit.set(
+            loop_field(operation_loop(use("operation")), "out_tail"), kit.cast(use("operation"), "type_pointer_void")
+        ),
+        call("executor_core_stdout_pump", use("loop")),
+        kit.return_(use("operation")),
     )
 
     # --- running ---
-    k.dep(
+    kit.dependency(
         top,
-        "ex_settle",
-        ["l"],
-        ["t_p_loop"],
-        "t_void",
-        k.loop(
+        "executor_core_settle",
+        ["loop"],
+        ["type_pointer_loop"],
+        "type_void",
+        kit.loop(
             "settle",
-            k.if_(k.and_(k.eq(lp(v("l"), "detached"), e.n(0)), k.is_null(lp(v("l"), "out_cur"))), k.brk("settle")),
-            k.if_(k.eq(uv("uv_run", lp(v("l"), "uv"), kon("run_once")), e.n(0)), k.brk("settle")),
+            kit.if_(
+                kit.and_(
+                    kit.equal(loop_field(use("loop"), "detached"), builder.number(0)),
+                    kit.is_null(loop_field(use("loop"), "out_current")),
+                ),
+                kit.break_("settle"),
+            ),
+            kit.if_(
+                kit.equal(uv("uv_run", loop_field(use("loop"), "uv"), uv_constant("run_once")), builder.number(0)),
+                kit.break_("settle"),
+            ),
         ),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_run_loop",
-        ["l"],
-        ["t_p_loop"],
-        "t_void",
-        let("g", k.cast(lp(v("l"), "group"), "t_p_group")),
-        k.set(lp(v("l"), "running"), i32(1)),
-        k.loop(
+        "executor_core_run_loop",
+        ["loop"],
+        ["type_pointer_loop"],
+        "type_void",
+        let("group", kit.cast(loop_field(use("loop"), "group"), "type_pointer_group")),
+        kit.set(loop_field(use("loop"), "running"), i32(1)),
+        kit.loop(
             "run",
-            k.loop(
+            kit.loop(
                 "drain",
-                let("t", lp(v("l"), "head")),
-                k.if_(k.is_null(v("t")), k.brk("drain")),
-                k.set(lp(v("l"), "head"), task(v("t"), "next")),
-                k.if_(k.is_null(lp(v("l"), "head")), k.set(lp(v("l"), "tail"), k.null())),
-                k.set(task(v("t"), "queued"), i32(0)),
-                k.set(lp(v("l"), "current"), v("t")),
-                let("done", e.call(k.fn_of(task(v("t"), "resume"), "resume_fn_t"), task(v("t"), "frame"))),
-                k.set(lp(v("l"), "current"), k.null()),
-                k.if_(v("done"), call("ex_task_end", v("l"), v("t"))),
+                let("task", loop_field(use("loop"), "head")),
+                kit.if_(kit.is_null(use("task")), kit.break_("drain")),
+                kit.set(loop_field(use("loop"), "head"), task(use("task"), "next")),
+                kit.if_(
+                    kit.is_null(loop_field(use("loop"), "head")), kit.set(loop_field(use("loop"), "tail"), kit.null())
+                ),
+                kit.set(task(use("task"), "queued"), i32(0)),
+                kit.set(loop_field(use("loop"), "current"), use("task")),
+                let(
+                    "done",
+                    builder.call(
+                        kit.function_of(task(use("task"), "resume"), "resume_function_type"), task(use("task"), "frame")
+                    ),
+                ),
+                kit.set(loop_field(use("loop"), "current"), kit.null()),
+                kit.if_(use("done"), call("executor_core_task_end", use("loop"), use("task"))),
             ),
-            k.if_(k.ne(at_load(grp(v("g"), "stopping")), e.n(0)), k.brk("run")),
-            let("active", uv("uv_run", lp(v("l"), "uv"), kon("run_once"))),
-            k.if_(not_null(lp(v("l"), "head")), k.cont("run")),
-            k.if_(k.ne(v("active"), e.n(0)), k.cont("run")),
+            kit.if_(
+                kit.not_equal(atomic_load(group_field(use("group"), "stopping")), builder.number(0)), kit.break_("run")
+            ),
+            let("active", uv("uv_run", loop_field(use("loop"), "uv"), uv_constant("run_once"))),
+            kit.if_(not_null(loop_field(use("loop"), "head")), kit.continue_("run")),
+            kit.if_(kit.not_equal(use("active"), builder.number(0)), kit.continue_("run")),
             # Nothing to do here: the last loop to find that, with no inbox message in flight, ends the group (the
             # remaining tasks wait for what never comes); any other waits for its inbox.
-            lock(grp(v("g"), "mutex")),
-            incr(grp(v("g"), "waiting"), 1),
+            lock(group_field(use("group"), "mutex")),
+            increment(group_field(use("group"), "waiting"), 1),
             let(
                 "all_waiting",
-                k.and_(
-                    k.eq(grp(v("g"), "waiting"), grp(v("g"), "count")),
-                    k.eq(at_load(grp(v("g"), "pending")), e.n(0)),
+                kit.and_(
+                    kit.equal(group_field(use("group"), "waiting"), group_field(use("group"), "count")),
+                    kit.equal(atomic_load(group_field(use("group"), "pending")), builder.number(0)),
                 ),
             ),
-            unlock(grp(v("g"), "mutex")),
-            k.if_(v("all_waiting"), call("ex_group_stopping", v("g")), k.brk("run")),
-            uv("uv_ref", lp(v("l"), "async")),
-            uv("uv_run", lp(v("l"), "uv"), kon("run_once")),
-            uv("uv_unref", lp(v("l"), "async")),
-            lock(grp(v("g"), "mutex")),
-            incr(grp(v("g"), "waiting"), -1),
-            unlock(grp(v("g"), "mutex")),
+            unlock(group_field(use("group"), "mutex")),
+            kit.if_(use("all_waiting"), call("executor_core_group_stopping", use("group")), kit.break_("run")),
+            uv("uv_ref", loop_field(use("loop"), "async")),
+            uv("uv_run", loop_field(use("loop"), "uv"), uv_constant("run_once")),
+            uv("uv_unref", loop_field(use("loop"), "async")),
+            lock(group_field(use("group"), "mutex")),
+            increment(group_field(use("group"), "waiting"), -1),
+            unlock(group_field(use("group"), "mutex")),
         ),
         # the tasks left are destroyed: their frames' drop glue releases what they hold
-        k.set(lp(v("l"), "stuck"), lp(v("l"), "live")),
-        k.if_(
-            k.gt(lp(v("l"), "live"), e.n(0)),
-            k.set(lp(v("l"), "stopping"), i32(1)),
-            k.loop(
+        kit.set(loop_field(use("loop"), "stuck"), loop_field(use("loop"), "live")),
+        kit.if_(
+            kit.greater(loop_field(use("loop"), "live"), builder.number(0)),
+            kit.set(loop_field(use("loop"), "stopping"), i32(1)),
+            kit.loop(
                 "teardown",
-                let("t", lp(v("l"), "all")),
-                k.if_(k.is_null(v("t")), k.brk("teardown")),
-                call("ex_task_abort", v("l"), v("t")),
+                let("task", loop_field(use("loop"), "all")),
+                kit.if_(kit.is_null(use("task")), kit.break_("teardown")),
+                call("executor_core_task_abort", use("loop"), use("task")),
             ),
-            k.set(lp(v("l"), "stopping"), i32(0)),
-            k.set(lp(v("l"), "head"), k.null()),
-            k.set(lp(v("l"), "tail"), k.null()),
+            kit.set(loop_field(use("loop"), "stopping"), i32(0)),
+            kit.set(loop_field(use("loop"), "head"), kit.null()),
+            kit.set(loop_field(use("loop"), "tail"), kit.null()),
         ),
-        call("ex_settle", v("l")),
+        call("executor_core_settle", use("loop")),
         # messages that arrived meanwhile: wakes of tasks now gone are dropped, fresh tasks destroyed unrun
-        call("ex_inbox_drain", v("l"), false()),
-        k.set(lp(v("l"), "running"), i32(0)),
+        call("executor_core_inbox_drain", use("loop"), false()),
+        kit.set(loop_field(use("loop"), "running"), i32(0)),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_thread_main",
-        ["arg"],
-        ["t_pv"],
-        "t_void",
-        tid_store(k.cast(v("arg"), "t_p_loop"), uv("uv_thread_self", e.tup())),
-        call("ex_run_loop", k.cast(v("arg"), "t_p_loop")),
+        "executor_core_thread_main",
+        ["argument"],
+        ["type_pointer_void"],
+        "type_void",
+        thread_id_store(kit.cast(use("argument"), "type_pointer_loop"), uv("uv_thread_self", builder.tuple())),
+        call("executor_core_run_loop", kit.cast(use("argument"), "type_pointer_loop")),
         # (the thread's id may be reused by a later thread: the loop is nobody's again)
-        tid_store(k.cast(v("arg"), "t_p_loop"), k.num(0, "t_usize")),
+        thread_id_store(kit.cast(use("argument"), "type_pointer_loop"), kit.number(0, "type_usize")),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_run",
-        ["g"],
-        ["t_p_group"],
-        "t_i32",
+        "executor_core_run",
+        ["group"],
+        ["type_pointer_group"],
+        "type_i32",
         # from inside a task, while running, or from a thread other than the group's: a bug
-        k.if_(k.ne(grp(v("g"), "running"), e.n(0)), trap()),
-        call("ex_loop_check", call("ex_loop_at", v("g"), i32(0))),
-        k.set(grp(v("g"), "running"), i32(1)),
-        at_store(grp(v("g"), "stopping"), 0),
-        at_store(grp(v("g"), "stop_requested"), 0),
-        k.set(grp(v("g"), "waiting"), i32(0)),
-        k.for_(
+        kit.if_(kit.not_equal(group_field(use("group"), "running"), builder.number(0)), trap()),
+        call("executor_core_loop_check", call("executor_core_loop_at", use("group"), i32(0))),
+        kit.set(group_field(use("group"), "running"), i32(1)),
+        atomic_store(group_field(use("group"), "stopping"), 0),
+        atomic_store(group_field(use("group"), "stop_requested"), 0),
+        kit.set(group_field(use("group"), "waiting"), i32(0)),
+        kit.for_(
             "i",
             1,
-            grp(v("g"), "count"),
+            group_field(use("group"), "count"),
             "start",
-            let("l", call("ex_loop_at", v("g"), v("i"))),
-            checked(uv("uv_thread_create", lp(v("l"), "thread"), k.fn_ptr("ex_thread_main"), k.cast(v("l"), "t_pv"))),
+            let("loop", call("executor_core_loop_at", use("group"), use("i"))),
+            checked(
+                uv(
+                    "uv_thread_create",
+                    loop_field(use("loop"), "thread"),
+                    kit.function_pointer("executor_core_thread_main"),
+                    kit.cast(use("loop"), "type_pointer_void"),
+                )
+            ),
         ),
-        call("ex_run_loop", call("ex_loop_at", v("g"), i32(0))),
+        call("executor_core_run_loop", call("executor_core_loop_at", use("group"), i32(0))),
         let("stuck", i32(0)),
-        k.for_(
+        kit.for_(
             "j",
             0,
-            grp(v("g"), "count"),
+            group_field(use("group"), "count"),
             "join",
-            let("l", call("ex_loop_at", v("g"), v("j"))),
-            k.if_(k.gt(v("j"), e.n(0)), checked(uv("uv_thread_join", lp(v("l"), "thread")))),
-            k.set(v("stuck"), k.add(v("stuck"), lp(v("l"), "stuck"))),
+            let("loop", call("executor_core_loop_at", use("group"), use("j"))),
+            kit.if_(
+                kit.greater(use("j"), builder.number(0)),
+                checked(uv("uv_thread_join", loop_field(use("loop"), "thread"))),
+            ),
+            kit.set(use("stuck"), kit.add(use("stuck"), loop_field(use("loop"), "stuck"))),
         ),
-        k.if_(k.ne(at_load(grp(v("g"), "stop_requested")), e.n(0)), k.set(v("stuck"), i32(0))),
-        k.set(grp(v("g"), "running"), i32(0)),
-        k.ret(v("stuck")),
+        kit.if_(
+            kit.not_equal(atomic_load(group_field(use("group"), "stop_requested")), builder.number(0)),
+            kit.set(use("stuck"), i32(0)),
+        ),
+        kit.set(group_field(use("group"), "running"), i32(0)),
+        kit.return_(use("stuck")),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_teardown",
-        ["g"],
-        ["t_p_group"],
-        "t_void",
-        k.if_(k.ne(grp(v("g"), "running"), e.n(0)), trap()),
-        k.if_(k.ne(at_load(grp(v("g"), "handles")), e.n(0)), trap()),
-        k.for_(
+        "executor_core_teardown",
+        ["group"],
+        ["type_pointer_group"],
+        "type_void",
+        kit.if_(kit.not_equal(group_field(use("group"), "running"), builder.number(0)), trap()),
+        kit.if_(kit.not_equal(atomic_load(group_field(use("group"), "handles")), builder.number(0)), trap()),
+        kit.for_(
             "i",
             0,
-            grp(v("g"), "count"),
+            group_field(use("group"), "count"),
             "close",
-            let("l", call("ex_loop_at", v("g"), v("i"))),
-            k.if_(k.ne(lp(v("l"), "live"), e.n(0)), trap()),
-            uv("uv_close", lp(v("l"), "async"), k.null()),
-            uv("uv_run", lp(v("l"), "uv"), kon("run_default")),
+            let("loop", call("executor_core_loop_at", use("group"), use("i"))),
+            kit.if_(kit.not_equal(loop_field(use("loop"), "live"), builder.number(0)), trap()),
+            uv("uv_close", loop_field(use("loop"), "async"), kit.null()),
+            uv("uv_run", loop_field(use("loop"), "uv"), uv_constant("run_default")),
             # a handle still open (a stream, a signal watch) fails the close: a bug
-            checked(uv("uv_loop_close", lp(v("l"), "uv"))),
-            free(lp(v("l"), "uv")),
-            free(lp(v("l"), "async")),
-            uv("uv_mutex_destroy", lp(v("l"), "inbox_mutex")),
-            free(lp(v("l"), "inbox_mutex")),
-            free(lp(v("l"), "thread")),
+            checked(uv("uv_loop_close", loop_field(use("loop"), "uv"))),
+            free(loop_field(use("loop"), "uv")),
+            free(loop_field(use("loop"), "async")),
+            uv("uv_mutex_destroy", loop_field(use("loop"), "inbox_mutex")),
+            free(loop_field(use("loop"), "inbox_mutex")),
+            free(loop_field(use("loop"), "thread")),
         ),
-        uv("uv_mutex_destroy", grp(v("g"), "mutex")),
-        free(grp(v("g"), "mutex")),
-        free(grp(v("g"), "loops")),
-        free(k.cast(v("g"), "t_pv")),
-        uv("uv_library_shutdown", e.tup()),
+        uv("uv_mutex_destroy", group_field(use("group"), "mutex")),
+        free(group_field(use("group"), "mutex")),
+        free(group_field(use("group"), "loops")),
+        free(kit.cast(use("group"), "type_pointer_void")),
+        uv("uv_library_shutdown", builder.tuple()),
     )
 
     # --- channels ---
-    k.dep(
+    kit.dependency(
         top,
-        "ex_chan_new",
-        ["elem_size"],
-        ["t_usize"],
-        "t_p_chan",
-        let("ch", k.cast(malloc(sizeof("t_p_chan")), "t_p_chan")),
-        k.set(chan(v("ch"), "mutex"), malloc(k.num(kon("mutex_size"), "t_usize"))),
-        checked(uv("uv_mutex_init", chan(v("ch"), "mutex"))),
-        *[k.set(chan(v("ch"), f), k.null()) for f in ["head", "tail", "waiter"]],
-        k.set(chan(v("ch"), "elem_size"), v("elem_size")),
+        "executor_core_channel_new",
+        ["element_size"],
+        ["type_usize"],
+        "type_pointer_channel",
+        let("channel", kit.cast(allocate(size_of("type_pointer_channel")), "type_pointer_channel")),
+        kit.set(channel_field(use("channel"), "mutex"), allocate(kit.number(uv_constant("mutex_size"), "type_usize"))),
+        checked(uv("uv_mutex_init", channel_field(use("channel"), "mutex"))),
+        *[kit.set(channel_field(use("channel"), field_name), kit.null()) for field_name in ["head", "tail", "waiter"]],
+        kit.set(channel_field(use("channel"), "element_size"), use("element_size")),
         # the receiver alone holds it: senders are added (a channel with no sender reads as closed)
-        k.set(chan(v("ch"), "senders"), i32(0)),
-        k.set(chan(v("ch"), "refs"), i32(1)),
-        k.set(chan(v("ch"), "receiver"), i32(1)),
-        k.ret(v("ch")),
+        kit.set(channel_field(use("channel"), "senders"), i32(0)),
+        kit.set(channel_field(use("channel"), "references"), i32(1)),
+        kit.set(channel_field(use("channel"), "receiver"), i32(1)),
+        kit.return_(use("channel")),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_chan_node_new",
-        ["ch"],
-        ["t_p_chan"],
-        "t_pv",
-        let("n", malloc(k.add(k.num(NODE_HEADER, "t_usize"), chan(v("ch"), "elem_size")))),
-        k.set(k.fld(k.cast(v("n"), "t_p_recv"), "chan"), k.null()),
-        k.set(k.fld(k.cast(v("n"), "t_p_recv"), "task"), k.null()),
-        k.ret(v("n")),
+        "executor_core_channel_node_new",
+        ["channel"],
+        ["type_pointer_channel"],
+        "type_pointer_void",
+        let(
+            "node",
+            allocate(kit.add(kit.number(NODE_HEADER, "type_usize"), channel_field(use("channel"), "element_size"))),
+        ),
+        kit.set(kit.field(kit.cast(use("node"), "type_pointer_receive"), "channel"), kit.null()),
+        kit.set(kit.field(kit.cast(use("node"), "type_pointer_receive"), "task"), kit.null()),
+        kit.return_(use("node")),
     )
 
-    # (a node's header is read as a `recv` struct: two pointers, the first the next node)
-    def node_next(n):
-        return k.fld(k.cast(n, "t_p_recv"), "chan")
+    # (a node's header is read as a `receive` struct: two pointers, the first the next node)
+    def node_next(node):
+        return kit.field(kit.cast(node, "type_pointer_receive"), "channel")
 
-    k.dep(
+    kit.dependency(
         top,
-        "ex_chan_node_elem",
-        ["n"],
-        ["t_pv"],
-        "t_pv",
-        k.ret(k.cast(k.add(k.cast(v("n"), "t_pu8"), k.num(NODE_HEADER, "t_usize")), "t_pv")),
-    )
-    k.dep(top, "ex_chan_node_free", ["n"], ["t_pv"], "t_void", free(v("n")))
-    k.dep(
-        top,
-        "ex_chan_wake_waiter",
-        ["ch"],
-        ["t_p_chan"],
-        "t_void",
-        let("w", chan(v("ch"), "waiter")),
-        k.if_(k.is_null(v("w")), k.ret()),
-        k.set(chan(v("ch"), "waiter"), k.null()),
-        call("ex_wake", v("w")),
-    )
-    k.dep(
-        top,
-        "ex_chan_push",
-        ["ch", "n"],
-        ["t_p_chan", "t_pv"],
-        "t_i32",
-        lock(chan(v("ch"), "mutex")),
-        k.if_(
-            k.eq(chan(v("ch"), "receiver"), e.n(0)),
-            unlock(chan(v("ch"), "mutex")),
-            k.ret(k.num(kon("e_canceled"), "t_i32")),
+        "executor_core_channel_node_element",
+        ["node"],
+        ["type_pointer_void"],
+        "type_pointer_void",
+        kit.return_(
+            kit.cast(
+                kit.add(kit.cast(use("node"), "type_pointer_u8"), kit.number(NODE_HEADER, "type_usize")),
+                "type_pointer_void",
+            )
         ),
-        k.set(node_next(v("n")), k.null()),
-        k.if_else(
-            k.is_null(chan(v("ch"), "tail")),
-            k.set(chan(v("ch"), "head"), v("n")),
-            k.set(node_next(chan(v("ch"), "tail")), v("n")),
+    )
+    kit.dependency(
+        top, "executor_core_channel_node_free", ["node"], ["type_pointer_void"], "type_void", free(use("node"))
+    )
+    kit.dependency(
+        top,
+        "executor_core_channel_wake_waiter",
+        ["channel"],
+        ["type_pointer_channel"],
+        "type_void",
+        let("waiter", channel_field(use("channel"), "waiter")),
+        kit.if_(kit.is_null(use("waiter")), kit.return_()),
+        kit.set(channel_field(use("channel"), "waiter"), kit.null()),
+        call("executor_core_wake", use("waiter")),
+    )
+    kit.dependency(
+        top,
+        "executor_core_channel_push",
+        ["channel", "node"],
+        ["type_pointer_channel", "type_pointer_void"],
+        "type_i32",
+        lock(channel_field(use("channel"), "mutex")),
+        kit.if_(
+            kit.equal(channel_field(use("channel"), "receiver"), builder.number(0)),
+            unlock(channel_field(use("channel"), "mutex")),
+            kit.return_(kit.number(uv_constant("e_canceled"), "type_i32")),
         ),
-        k.set(chan(v("ch"), "tail"), v("n")),
-        call("ex_chan_wake_waiter", v("ch")),
-        unlock(chan(v("ch"), "mutex")),
-        k.ret(i32(0)),
-    )
-    k.dep(
-        top,
-        "ex_chan_pop",
-        ["ch"],
-        ["t_p_chan"],
-        "t_pv",
-        lock(chan(v("ch"), "mutex")),
-        let("n", chan(v("ch"), "head")),
-        k.if_(
-            not_null(v("n")),
-            k.set(chan(v("ch"), "head"), node_next(v("n"))),
-            k.if_(k.is_null(chan(v("ch"), "head")), k.set(chan(v("ch"), "tail"), k.null())),
+        kit.set(node_next(use("node")), kit.null()),
+        kit.if_else(
+            kit.is_null(channel_field(use("channel"), "tail")),
+            kit.set(channel_field(use("channel"), "head"), use("node")),
+            kit.set(node_next(channel_field(use("channel"), "tail")), use("node")),
         ),
-        unlock(chan(v("ch"), "mutex")),
-        k.ret(v("n")),
+        kit.set(channel_field(use("channel"), "tail"), use("node")),
+        call("executor_core_channel_wake_waiter", use("channel")),
+        unlock(channel_field(use("channel"), "mutex")),
+        kit.return_(i32(0)),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_chan_sender_add",
-        ["ch"],
-        ["t_p_chan"],
-        "t_void",
-        at_add(chan(v("ch"), "senders"), 1),
-        at_add(chan(v("ch"), "refs"), 1),
-    )
-    k.dep(
-        top,
-        "ex_chan_release",
-        ["ch"],
-        ["t_p_chan"],
-        "t_void",
-        k.if_(k.ne(at_sub(chan(v("ch"), "refs"), 1), e.n(1)), k.ret()),
-        uv("uv_mutex_destroy", chan(v("ch"), "mutex")),
-        free(chan(v("ch"), "mutex")),
-        free(k.cast(v("ch"), "t_pv")),
-    )
-    k.dep(
-        top,
-        "ex_chan_sender_release",
-        ["ch"],
-        ["t_p_chan"],
-        "t_void",
-        k.if_(
-            k.eq(at_sub(chan(v("ch"), "senders"), 1), e.n(1)),
-            lock(chan(v("ch"), "mutex")),
-            call("ex_chan_wake_waiter", v("ch")),
-            unlock(chan(v("ch"), "mutex")),
-        ),
-        call("ex_chan_release", v("ch")),
-    )
-    k.dep(
-        top,
-        "ex_chan_receiver_close",
-        ["ch"],
-        ["t_p_chan"],
-        "t_void",
-        lock(chan(v("ch"), "mutex")),
-        k.set(chan(v("ch"), "receiver"), i32(0)),
-        unlock(chan(v("ch"), "mutex")),
-    )
-    k.dep(
-        top,
-        "ex_recv_new",
-        ["ch"],
-        ["t_p_chan"],
-        "t_p_recv",
-        let("r", k.cast(malloc(sizeof("t_p_recv")), "t_p_recv")),
-        k.set(k.fld(v("r"), "chan"), k.cast(v("ch"), "t_pv")),
-        k.set(k.fld(v("r"), "task"), k.null()),
-        k.set(k.fld(v("r"), "buf"), malloc(chan(v("ch"), "elem_size"))),
-        k.ret(v("r")),
-    )
-    k.dep(
-        top,
-        "ex_recv_ready",
-        ["l", "r"],
-        ["t_p_loop", "t_p_recv"],
-        "t_i1",
-        call("ex_loop_check", v("l")),
-        let("ch", k.cast(k.fld(v("r"), "chan"), "t_p_chan")),
-        lock(chan(v("ch"), "mutex")),
-        let("ready", k.or_(not_null(chan(v("ch"), "head")), k.eq(at_load(chan(v("ch"), "senders")), e.n(0)))),
-        k.if_else(
-            v("ready"),
-            seq(k.set(chan(v("ch"), "waiter"), k.null()), k.set(k.fld(v("r"), "task"), k.null())),
-            seq(
-                k.set(k.fld(v("r"), "task"), lp(v("l"), "current")),
-                k.set(chan(v("ch"), "waiter"), lp(v("l"), "current")),
+        "executor_core_channel_pop",
+        ["channel"],
+        ["type_pointer_channel"],
+        "type_pointer_void",
+        lock(channel_field(use("channel"), "mutex")),
+        let("node", channel_field(use("channel"), "head")),
+        kit.if_(
+            not_null(use("node")),
+            kit.set(channel_field(use("channel"), "head"), node_next(use("node"))),
+            kit.if_(
+                kit.is_null(channel_field(use("channel"), "head")),
+                kit.set(channel_field(use("channel"), "tail"), kit.null()),
             ),
         ),
-        unlock(chan(v("ch"), "mutex")),
-        k.ret(v("ready")),
+        unlock(channel_field(use("channel"), "mutex")),
+        kit.return_(use("node")),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_recv_take",
-        ["r"],
-        ["t_p_recv"],
-        "t_pv",
-        let("ch", k.cast(k.fld(v("r"), "chan"), "t_p_chan")),
-        let("n", call("ex_chan_pop", v("ch"))),
-        k.if_(k.is_null(v("n")), k.ret(k.null())),
-        c("memcpy", k.fld(v("r"), "buf"), call("ex_chan_node_elem", v("n")), chan(v("ch"), "elem_size")),
-        call("ex_chan_node_free", v("n")),
-        k.ret(k.fld(v("r"), "buf")),
+        "executor_core_channel_sender_add",
+        ["channel"],
+        ["type_pointer_channel"],
+        "type_void",
+        atomic_add(channel_field(use("channel"), "senders"), 1),
+        atomic_add(channel_field(use("channel"), "references"), 1),
     )
-    k.dep(
+    kit.dependency(
         top,
-        "ex_recv_free",
-        ["r"],
-        ["t_p_recv"],
-        "t_void",
-        let("ch", k.cast(k.fld(v("r"), "chan"), "t_p_chan")),
-        k.if_(
-            not_null(k.fld(v("r"), "task")),
-            lock(chan(v("ch"), "mutex")),
-            k.if_(
-                k.eq(k.to_int(chan(v("ch"), "waiter")), k.to_int(k.fld(v("r"), "task"))),
-                k.set(chan(v("ch"), "waiter"), k.null()),
-            ),
-            unlock(chan(v("ch"), "mutex")),
+        "executor_core_channel_release",
+        ["channel"],
+        ["type_pointer_channel"],
+        "type_void",
+        kit.if_(
+            kit.not_equal(atomic_subtract(channel_field(use("channel"), "references"), 1), builder.number(1)),
+            kit.return_(),
         ),
-        free(k.fld(v("r"), "buf")),
-        free(k.cast(v("r"), "t_pv")),
+        uv("uv_mutex_destroy", channel_field(use("channel"), "mutex")),
+        free(channel_field(use("channel"), "mutex")),
+        free(kit.cast(use("channel"), "type_pointer_void")),
     )
-    return library(e, top, TYPE_EXPORTS, FN_EXPORTS)
+    kit.dependency(
+        top,
+        "executor_core_channel_sender_release",
+        ["channel"],
+        ["type_pointer_channel"],
+        "type_void",
+        kit.if_(
+            kit.equal(atomic_subtract(channel_field(use("channel"), "senders"), 1), builder.number(1)),
+            lock(channel_field(use("channel"), "mutex")),
+            call("executor_core_channel_wake_waiter", use("channel")),
+            unlock(channel_field(use("channel"), "mutex")),
+        ),
+        call("executor_core_channel_release", use("channel")),
+    )
+    kit.dependency(
+        top,
+        "executor_core_channel_receiver_close",
+        ["channel"],
+        ["type_pointer_channel"],
+        "type_void",
+        lock(channel_field(use("channel"), "mutex")),
+        kit.set(channel_field(use("channel"), "receiver"), i32(0)),
+        unlock(channel_field(use("channel"), "mutex")),
+    )
+    kit.dependency(
+        top,
+        "executor_core_receive_new",
+        ["channel"],
+        ["type_pointer_channel"],
+        "type_pointer_receive",
+        let("receive", kit.cast(allocate(size_of("type_pointer_receive")), "type_pointer_receive")),
+        kit.set(kit.field(use("receive"), "channel"), kit.cast(use("channel"), "type_pointer_void")),
+        kit.set(kit.field(use("receive"), "task"), kit.null()),
+        kit.set(kit.field(use("receive"), "buffer"), allocate(channel_field(use("channel"), "element_size"))),
+        kit.return_(use("receive")),
+    )
+    kit.dependency(
+        top,
+        "executor_core_receive_ready",
+        ["loop", "receive"],
+        ["type_pointer_loop", "type_pointer_receive"],
+        "type_i1",
+        call("executor_core_loop_check", use("loop")),
+        let("channel", kit.cast(kit.field(use("receive"), "channel"), "type_pointer_channel")),
+        lock(channel_field(use("channel"), "mutex")),
+        let(
+            "ready",
+            kit.or_(
+                not_null(channel_field(use("channel"), "head")),
+                kit.equal(atomic_load(channel_field(use("channel"), "senders")), builder.number(0)),
+            ),
+        ),
+        kit.if_else(
+            use("ready"),
+            sequence(
+                kit.set(channel_field(use("channel"), "waiter"), kit.null()),
+                kit.set(kit.field(use("receive"), "task"), kit.null()),
+            ),
+            sequence(
+                kit.set(kit.field(use("receive"), "task"), loop_field(use("loop"), "current")),
+                kit.set(channel_field(use("channel"), "waiter"), loop_field(use("loop"), "current")),
+            ),
+        ),
+        unlock(channel_field(use("channel"), "mutex")),
+        kit.return_(use("ready")),
+    )
+    kit.dependency(
+        top,
+        "executor_core_receive_take",
+        ["receive"],
+        ["type_pointer_receive"],
+        "type_pointer_void",
+        let("channel", kit.cast(kit.field(use("receive"), "channel"), "type_pointer_channel")),
+        let("node", call("executor_core_channel_pop", use("channel"))),
+        kit.if_(kit.is_null(use("node")), kit.return_(kit.null())),
+        libc_call(
+            "memcpy",
+            kit.field(use("receive"), "buffer"),
+            call("executor_core_channel_node_element", use("node")),
+            channel_field(use("channel"), "element_size"),
+        ),
+        call("executor_core_channel_node_free", use("node")),
+        kit.return_(kit.field(use("receive"), "buffer")),
+    )
+    kit.dependency(
+        top,
+        "executor_core_receive_free",
+        ["receive"],
+        ["type_pointer_receive"],
+        "type_void",
+        let("channel", kit.cast(kit.field(use("receive"), "channel"), "type_pointer_channel")),
+        kit.if_(
+            not_null(kit.field(use("receive"), "task")),
+            lock(channel_field(use("channel"), "mutex")),
+            kit.if_(
+                kit.equal(
+                    kit.to_integer(channel_field(use("channel"), "waiter")),
+                    kit.to_integer(kit.field(use("receive"), "task")),
+                ),
+                kit.set(channel_field(use("channel"), "waiter"), kit.null()),
+            ),
+            unlock(channel_field(use("channel"), "mutex")),
+        ),
+        free(kit.field(use("receive"), "buffer")),
+        free(kit.cast(use("receive"), "type_pointer_void")),
+    )
+    return library(builder, top, TYPE_EXPORTS, FUNCTION_EXPORTS)

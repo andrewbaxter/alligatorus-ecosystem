@@ -1,6 +1,0 @@
-{
-  "module": "../../code/collections/coverage-set-wasm32-unknown-wasi.atz",
-  "mode": "run",
-  "stdout": "",
-  "status": 0
-}

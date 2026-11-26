@@ -1,0 +1,8 @@
+{
+  "module": "../../code/matrix/matrix_glsl_c6.atz",
+  "mode": "run",
+  "exclusive": [
+    "chromium"
+  ],
+  "stdout": ""
+}

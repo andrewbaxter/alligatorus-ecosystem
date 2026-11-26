@@ -1,224 +1,282 @@
-"""option-test.atz: an llvm app exercising option-llvm.atz over the target's tuple values: options made
+"""option_test.atz: an llvm app exercising option_llvm.atz over the target's tuple values: options made
 by `some`, `none` and `of`, read with `match` (with and without a fallback), passed to and returned from a function,
 assigned through their binding and returned through a labeled block; an option over a tuple element (its `none`
-holds the tuple's zero); an option over an option (`none`, `some(none)` and `some(some(v))` are distinct); and an
+holds the tuple's zero); an option over an option (`none`, `some(none)` and `some(some(payload))` are distinct); and an
 option over an owned block (destructor.atz, a destroy counting into a cell): a consumed temporary's payload is
 destroyed with the case binding, a bound option destroys its payload at its scope's end, `.move()` consumes, an
 unmatched option destroys its payload when dropped or assigned over, a match without `.move()` reads the payload in
 place, `.drop()` destroys it now, and branches that move the payload out (by a match, or taking the value whole) and
 drop the value destroy it once either way. The app exits with the number of failed checks."""
 
-from .. import target_mb as tm
+from .. import target_builder
 from ..memory.counted import owned_block
 
 from ..root_mode import APP, root_mode_finish
 from ..llvm.app import (
-    func,
-    typed_func_dep,
+    module_function,
+    typed_function_dependency,
     llvm_check,
     llvm_fail_text,
     llvm_fails_body,
     llvm_setup,
-    main_func,
+    main_function,
 )
 
 CHECKS = 36
 
 
-def _checks(e, lo, check, dec):
-    """The checks over `dec`, the function mapping `some(v)` to `some(v - 1)` and `none` to `none`."""
+def _checks(builder, lower_use, check, decrement):
+    """The checks over `decrement`, the function mapping `some(payload)` to `some(payload - 1)` and `none` to `none`."""
 
-    def i32(n):
-        return e.mb.as_(e.n(n), lo("t_i32"))
+    def i32(number):
+        return builder.module_builder.as_(builder.number(number), lower_use("type_i32"))
 
-    def value_of(opt):
-        """The payload of `opt`, or -1 for none (an exhaustive match)."""
-        return e.match_of(opt, "v", None, e.p("some", e.v("v")), e.p("none", i32(-1)))
+    def value_of(option):
+        """The payload of `option`, or -1 for none (an exhaustive match)."""
+        return builder.match_of(
+            option, "payload", None, builder.entry("some", builder.use("payload")), builder.entry("none", i32(-1))
+        )
 
-    def value_or(opt, dflt):
-        """The payload of `opt`, or `dflt` from the fallback arm."""
-        return e.match_of(opt, "v", i32(dflt), e.p("some", e.v("v")))
+    def value_or(option, default):
+        """The payload of `option`, or `default` from the fallback arm."""
+        return builder.match_of(option, "payload", i32(default), builder.entry("some", builder.use("payload")))
 
-    def some(v):
-        return e.call(lo("some"), v)
+    def some(value):
+        return builder.call(lower_use("some"), value)
 
-    none = e.call(lo("none"), e.tup())
+    none = builder.call(lower_use("none"), builder.tuple())
     return [
-        e.let("a", some(e.n(10))),
-        check(e.eq(value_of(e.v("a")), e.n(10))),
-        e.let("b", none),
-        check(e.eq(value_of(e.v("b")), e.n(-1))),
-        check(e.eq(value_or(e.v("b"), -2), e.n(-2))),
-        e.let("c", e.call(dec, e.v("a"))),
-        check(e.eq(value_of(e.v("c")), e.n(9))),
-        check(e.eq(value_or(e.call(dec, e.v("b")), -3), e.n(-3))),
-        e.mb.set(e.v("a"), some(e.n(7))),
-        check(e.eq(value_of(e.v("a")), e.n(7))),
-        check(e.eq(value_of(e.call(lo("of"), e.tup(i32(1), i32(3)))), e.n(3))),
-        e.let(
-            "w",
-            e.mb.labeled("w", e.seq(e.mb.return_to("w", e.call(dec, some(e.n(20)))))),
+        builder.let("some_value", some(builder.number(10))),
+        check(builder.equal(value_of(builder.use("some_value")), builder.number(10))),
+        builder.let("none_value", none),
+        check(builder.equal(value_of(builder.use("none_value")), builder.number(-1))),
+        check(builder.equal(value_or(builder.use("none_value"), -2), builder.number(-2))),
+        builder.let("decremented", builder.call(decrement, builder.use("some_value"))),
+        check(builder.equal(value_of(builder.use("decremented")), builder.number(9))),
+        check(builder.equal(value_or(builder.call(decrement, builder.use("none_value")), -3), builder.number(-3))),
+        builder.module_builder.set(builder.use("some_value"), some(builder.number(7))),
+        check(builder.equal(value_of(builder.use("some_value")), builder.number(7))),
+        check(builder.equal(value_of(builder.call(lower_use("of"), builder.tuple(i32(1), i32(3)))), builder.number(3))),
+        builder.let(
+            "labeled",
+            builder.module_builder.labeled(
+                "labeled",
+                builder.sequence(
+                    builder.module_builder.return_to("labeled", builder.call(decrement, some(builder.number(20))))
+                ),
+            ),
         ),
-        check(e.eq(value_of(e.v("w")), e.n(19))),
+        check(builder.equal(value_of(builder.use("labeled")), builder.number(19))),
         # An option over a pair: `none` carries the pair's zero; `some` the pair.
-        e.let("p0", e.call(lo("none2"), e.tup())),
+        builder.let("pair_none", builder.call(lower_use("none_of_pair"), builder.tuple())),
         check(
-            e.eq(
-                e.match_of(e.v("p0"), "v", i32(-5), e.p("some", e.mb.field(e.v("v"), e.n(1)))),
-                e.n(-5),
+            builder.equal(
+                builder.match_of(
+                    builder.use("pair_none"),
+                    "payload",
+                    i32(-5),
+                    builder.entry("some", builder.module_builder.field(builder.use("payload"), builder.number(1))),
+                ),
+                builder.number(-5),
             )
         ),
-        e.let("p1", e.call(lo("some2"), e.tup(i32(3), i32(4)))),
+        builder.let("pair_some", builder.call(lower_use("some_of_pair"), builder.tuple(i32(3), i32(4)))),
         check(
-            e.eq(
-                e.match_of(e.v("p1"), "v", i32(-5), e.p("some", e.mb.field(e.v("v"), e.n(1)))),
-                e.n(4),
+            builder.equal(
+                builder.match_of(
+                    builder.use("pair_some"),
+                    "payload",
+                    i32(-5),
+                    builder.entry("some", builder.module_builder.field(builder.use("payload"), builder.number(1))),
+                ),
+                builder.number(4),
             )
         ),
         # An option over an option: none, some(none) and some(some(v)) are three distinct values.
-        e.let("q0", e.call(lo("none3"), e.tup())),
+        builder.let("nested_none", builder.call(lower_use("none_of_option"), builder.tuple())),
         check(
-            e.eq(
-                e.match_of(e.v("q0"), "v", i32(-7), e.p("some", value_or(e.v("v"), -8))),
-                e.n(-7),
+            builder.equal(
+                builder.match_of(
+                    builder.use("nested_none"),
+                    "payload",
+                    i32(-7),
+                    builder.entry("some", value_or(builder.use("payload"), -8)),
+                ),
+                builder.number(-7),
             )
         ),
-        e.let("q1", e.call(lo("some3"), none)),
+        builder.let("nested_some_none", builder.call(lower_use("some_of_option"), none)),
         check(
-            e.eq(
-                e.match_of(e.v("q1"), "v", i32(-7), e.p("some", value_or(e.v("v"), -8))),
-                e.n(-8),
+            builder.equal(
+                builder.match_of(
+                    builder.use("nested_some_none"),
+                    "payload",
+                    i32(-7),
+                    builder.entry("some", value_or(builder.use("payload"), -8)),
+                ),
+                builder.number(-8),
             )
         ),
-        e.let("q2", e.call(lo("some3"), some(e.n(5)))),
+        builder.let("nested_some_some", builder.call(lower_use("some_of_option"), some(builder.number(5)))),
         check(
-            e.eq(
-                e.match_of(e.v("q2"), "v", i32(-7), e.p("some", value_or(e.v("v"), -8))),
-                e.n(5),
+            builder.equal(
+                builder.match_of(
+                    builder.use("nested_some_some"),
+                    "payload",
+                    i32(-7),
+                    builder.entry("some", value_or(builder.use("payload"), -8)),
+                ),
+                builder.number(5),
             )
         ),
     ]
 
 
-def _dec_body(e, lo):
-    """dec(p) -> some(v - 1) for some(v), none for none."""
-    return e.match_of(
-        e.v("p"),
-        "v",
+def _decrement_body(builder, lower_use):
+    """decrement(input) -> some(payload - 1) for some(payload), none for none."""
+    return builder.match_of(
+        builder.use("input"),
+        "payload",
         None,
-        e.p("some", e.call(lo("some"), e.mb.operator_sub(e.v("v"), e.n(1)))),
-        e.p("none", e.call(lo("none"), e.tup())),
+        builder.entry(
+            "some",
+            builder.call(
+                lower_use("some"), builder.module_builder.operator_sub(builder.use("payload"), builder.number(1))
+            ),
+        ),
+        builder.entry("none", builder.call(lower_use("none"), builder.tuple())),
     )
 
 
-def owned_checks(e, lo, check, mk, empty, mk_key, empty_key):
-    """The checks over a type of an owned block or nothing (its constructors bound as `mk` and `empty`, read with
-    `match` arms `mk_key` and `empty_key`), counting destroys in the cell."""
+def owned_checks(builder, lower_use, check, make, empty, make_key, empty_key):
+    """The checks over a type of an owned block or nothing (its constructors bound as `make` and `empty`, read with
+    `match` arms `make_key` and `empty_key`), counting destroys in the cell."""
 
-    def i32(n):
-        return e.mb.as_(e.n(n), lo("t_i32"))
+    def i32(number):
+        return builder.module_builder.as_(builder.number(number), lower_use("type_i32"))
 
     def cell():
-        return tm.ptr_at(
-            e,
-            tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")),
-            e.n(0),
+        return target_builder.pointer_at(
+            builder,
+            target_builder.convert(
+                builder,
+                lower_use("pointer_cast"),
+                builder.call(lower_use("count"), builder.tuple()),
+                lower_use("type_pointer_i32"),
+            ),
+            builder.number(0),
         )
 
     def block():
-        return owned_block(e, lo)
+        return owned_block(builder, lower_use)
 
-    def osome(v):
-        return e.call(lo(mk), v)
+    def owned_some(value):
+        return builder.call(lower_use(make), value)
 
-    def onone():
-        return e.call(lo(empty), e.tup())
+    def owned_none():
+        return builder.call(lower_use(empty), builder.tuple())
 
-    def tag_of(o):
-        return e.match_of(o, "x", None, e.p(mk_key, i32(1)), e.p(empty_key, i32(0)))
+    def tag_of(option):
+        return builder.match_of(
+            option, "payload", None, builder.entry(make_key, i32(1)), builder.entry(empty_key, i32(0))
+        )
 
-    def drop(o):
-        return e.call(e.fld(o, "drop"), e.tup())
+    def drop(option):
+        return builder.call(builder.field(option, "drop"), builder.tuple())
 
-    def eat(f, v):
-        return e.call(f, v)
+    def eat(function, value):
+        return builder.call(function, value)
 
-    def both_ways(n, test):
-        """Checks running `test(c)` (a scope destroying one payload) under a runtime condition `c` true, then
-        false (`n` destroys before): one destroy each, in the scope."""
+    def both_ways(destroys_before, test):
+        """Checks running `test(condition)` (a scope destroying one payload) under a dynamic condition `condition` true,
+        then false (`destroys_before` destroys before): one destroy each, in the scope."""
         out = []
-        for k, c in [(n + 1, e.eq(cell(), e.n(n))), (n + 2, e.eq(cell(), e.n(-1)))]:
-            out.append(e.seq(test(c), check(e.eq(cell(), e.n(k)))))
-            out.append(check(e.eq(cell(), e.n(k))))
+        for expected, condition in [
+            (destroys_before + 1, builder.equal(cell(), builder.number(destroys_before))),
+            (destroys_before + 2, builder.equal(cell(), builder.number(-1))),
+        ]:
+            out.append(builder.sequence(test(condition), check(builder.equal(cell(), builder.number(expected)))))
+            out.append(check(builder.equal(cell(), builder.number(expected))))
         return out
 
     return [
-        e.mb.set(cell(), e.n(0)),
+        builder.module_builder.set(cell(), builder.number(0)),
         # a consumed temporary: the payload moves into the case binding and is destroyed with it
-        check(e.eq(tag_of(osome(block())), e.n(1))),
-        check(e.eq(cell(), e.n(1))),
+        check(builder.equal(tag_of(owned_some(block())), builder.number(1))),
+        check(builder.equal(cell(), builder.number(1))),
         # a bound value destroys its payload at the end of its scope
-        e.seq(e.let("o", osome(block())), check(e.eq(cell(), e.n(1)))),
-        check(e.eq(cell(), e.n(2))),
+        builder.sequence(builder.let("bound", owned_some(block())), check(builder.equal(cell(), builder.number(1)))),
+        check(builder.equal(cell(), builder.number(2))),
         # matching a bound value moves its payload into the case binding (the default move): destroyed once, in the
         # match; the binding then holds nothing
-        e.seq(
-            e.let("o2", osome(block())),
-            check(e.eq(tag_of(e.v("o2")), e.n(1))),
-            check(e.eq(cell(), e.n(3))),
+        builder.sequence(
+            builder.let("matched", owned_some(block())),
+            check(builder.equal(tag_of(builder.use("matched")), builder.number(1))),
+            check(builder.equal(cell(), builder.number(3))),
         ),
-        check(e.eq(cell(), e.n(3))),
+        check(builder.equal(cell(), builder.number(3))),
         # unmatched temporaries: the empty variant holds nothing, the other destroys its payload
-        onone(),
-        osome(block()),
-        check(e.eq(cell(), e.n(4))),
-        check(e.eq(tag_of(onone()), e.n(0))),
+        owned_none(),
+        owned_some(block()),
+        check(builder.equal(cell(), builder.number(4))),
+        check(builder.equal(tag_of(owned_none()), builder.number(0))),
         # assigning over a bound value destroys what it held
-        e.seq(
-            e.let("o3", osome(block())),
-            e.mb.set(e.v("o3"), onone()),
-            check(e.eq(cell(), e.n(5))),
+        builder.sequence(
+            builder.let("assigned", owned_some(block())),
+            builder.module_builder.set(builder.use("assigned"), owned_none()),
+            check(builder.equal(cell(), builder.number(5))),
         ),
-        check(e.eq(cell(), e.n(5))),
+        check(builder.equal(cell(), builder.number(5))),
         # a bound value bound to another (the default move): destroyed once, with the binding it moved into
-        e.seq(
-            e.let("o4", osome(block())),
-            e.let("o5", e.v("o4")),
-            check(e.eq(cell(), e.n(5))),
+        builder.sequence(
+            builder.let("moved_from", owned_some(block())),
+            builder.let("moved_to", builder.use("moved_from")),
+            check(builder.equal(cell(), builder.number(5))),
         ),
-        check(e.eq(cell(), e.n(6))),
+        check(builder.equal(cell(), builder.number(6))),
         # `.drop()` destroys the payload now; the binding then holds nothing
-        e.seq(
-            e.let("o6", osome(block())),
-            drop(e.v("o6")),
-            check(e.eq(cell(), e.n(7))),
+        builder.sequence(
+            builder.let("dropped", owned_some(block())),
+            drop(builder.use("dropped")),
+            check(builder.equal(cell(), builder.number(7))),
         ),
-        check(e.eq(cell(), e.n(7))),
+        check(builder.equal(cell(), builder.number(7))),
         # a branch moving the payload out by a match (into `eat_blk`), the other dropping the value: destroyed once
         # either way (the empty variant is pending nothing in both)
         *both_ways(
             7,
-            lambda c: e.seq(
-                e.let("o7", osome(block())),
-                e.if_else(
-                    c,
-                    e.match_of(
-                        e.v("o7"),
-                        "x",
+            lambda condition: builder.sequence(
+                builder.let("branch_matched", owned_some(block())),
+                builder.if_else(
+                    condition,
+                    builder.match_of(
+                        builder.use("branch_matched"),
+                        "payload",
                         None,
-                        e.p(mk_key, e.seq(e.let("r7", eat(lo("eat_blk"), e.v("x"))))),
-                        e.p(empty_key, e.seq()),
+                        builder.entry(
+                            make_key,
+                            builder.sequence(
+                                builder.let("eaten_payload", eat(lower_use("eat_block"), builder.use("payload")))
+                            ),
+                        ),
+                        builder.entry(empty_key, builder.sequence()),
                     ),
-                    e.seq(drop(e.v("o7"))),
+                    builder.sequence(drop(builder.use("branch_matched"))),
                 ),
             ),
         ),
         # a branch taking the value whole (into `eat_own`), the other dropping it: destroyed once either way
         *both_ways(
             9,
-            lambda c: e.seq(
-                e.let("o8", osome(block())),
-                e.if_else(c, e.seq(e.let("r8", eat(lo("eat_own"), e.v("o8")))), e.seq(drop(e.v("o8")))),
+            lambda condition: builder.sequence(
+                builder.let("branch_taken", owned_some(block())),
+                builder.if_else(
+                    condition,
+                    builder.sequence(
+                        builder.let("eaten_whole", eat(lower_use("eat_own"), builder.use("branch_taken")))
+                    ),
+                    builder.sequence(drop(builder.use("branch_taken"))),
+                ),
             ),
         ),
     ]
@@ -227,56 +285,66 @@ def owned_checks(e, lo, check, mk, empty, mk_key, empty_key):
 OWNED_DESTROYS = 11
 
 
-def _destroy_lets(e, top, lib, count_arg):
-    """Setup statements: the destroy-count cell (a zeroed block) and the counting destroy dependency over `t_pv`."""
-    top.append(e.let("t_pi32", e.call(e.fld(lib, "ptr"), e.v("t_i32"))))
-    top.append(e.let("ptr_cast", e.fld(lib, "ptr_cast")))
+def _destroy_lets(builder, top, library, count_argument):
+    """Setup statements: the destroy-count cell (a zeroed block) and the counting destroy dependency over
+    `type_pointer_void`."""
     top.append(
-        e.let(
-            "destroy_fn_t",
-            e.call(
-                e.fld(lib, "fn"),
-                e.rec(e.p("params", e.tup(e.v("t_pv"))), e.p("ret", e.v("t_void"))),
+        builder.let("type_pointer_i32", builder.call(builder.field(library, "pointer"), builder.use("type_i32")))
+    )
+    top.append(builder.let("pointer_cast", builder.field(library, "pointer_cast")))
+    top.append(
+        builder.let(
+            "destroy_function_type",
+            builder.call(
+                builder.field(library, "function"),
+                builder.record(
+                    builder.entry("parameters", builder.tuple(builder.use("type_pointer_void"))),
+                    builder.entry("return_type", builder.use("type_void")),
+                ),
             ),
         )
     )
     top.append(
-        e.let(
+        builder.let(
             "count",
-            e.call(
-                e.fld(lib, "alloc_dep"),
-                e.rec(e.p("name", e.s("destroy_count")), count_arg),
+            builder.call(
+                builder.field(library, "allocation_dependency"),
+                builder.record(builder.entry("name", builder.string("destroy_count")), count_argument),
             ),
         )
     )
 
     def cell():
-        return tm.ptr_at(
-            e,
-            tm.conv(
-                e,
-                e.lower(e.v("ptr_cast")),
-                e.call(e.lower(e.v("count")), e.tup()),
-                e.lower(e.v("t_pi32")),
+        return target_builder.pointer_at(
+            builder,
+            target_builder.convert(
+                builder,
+                builder.lower(builder.use("pointer_cast")),
+                builder.call(builder.lower(builder.use("count")), builder.tuple()),
+                builder.lower(builder.use("type_pointer_i32")),
             ),
-            e.n(0),
+            builder.number(0),
         )
 
     top.append(
-        e.let(
+        builder.let(
             "destroy",
-            e.call(
-                e.fld(lib, "func_dep"),
-                e.rec(
-                    e.p("name", e.s("destroy")),
-                    e.p("params", e.tup(e.s("p"))),
-                    e.p("ty", e.v("destroy_fn_t")),
-                    e.p(
+            builder.call(
+                builder.field(library, "function_dependency"),
+                builder.record(
+                    builder.entry("name", builder.string("destroy")),
+                    builder.entry("parameters", builder.tuple(builder.string("pointer"))),
+                    builder.entry("type", builder.use("destroy_function_type")),
+                    builder.entry(
                         "body",
-                        e.stage(
-                            e.seq(
-                                e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1))),
-                                e.call(e.fld(e.lower(e.v("c")), "free"), e.v("p")),
+                        builder.stage(
+                            builder.sequence(
+                                builder.module_builder.set(
+                                    cell(), builder.module_builder.operator_add(cell(), builder.number(1))
+                                ),
+                                builder.call(
+                                    builder.field(builder.lower(builder.use("libc")), "free"), builder.use("pointer")
+                                ),
                             )
                         ),
                     ),
@@ -286,139 +354,187 @@ def _destroy_lets(e, top, lib, count_arg):
     )
 
 
-def _block_type_lets(e, top):
+def _block_type_lets(builder, top):
     """Statements one stage above the top: the owned block type over the lifted destroy dependency."""
-    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
     top.append(
-        e.let(
-            "blk",
-            e.call(
-                e.fld(e.v("destructor"), "type"),
-                e.rec(
-                    e.p("under", e.v("t_pv")),
-                    e.p("destroy", e.stage(e.call(e.lower(e.v("destroy")), e.v("self")))),
+        builder.let(
+            "block",
+            builder.call(
+                builder.field(builder.use("destructor"), "type"),
+                builder.record(
+                    builder.entry("under", builder.use("type_pointer_void")),
+                    builder.entry(
+                        "destroy",
+                        builder.stage(builder.call(builder.lower(builder.use("destroy")), builder.use("self"))),
+                    ),
                 ),
             ),
         )
     )
-    for f in ["type", "own"]:
-        top.append(e.let("blk_" + f, e.fld(e.v("blk"), f)))
+    for member in ["type", "own"]:
+        top.append(builder.let("block_" + member, builder.field(builder.use("block"), member)))
 
 
-def eat_lets(e, top, lib, own_t):
+def eat_lets(builder, top, library, owned_type):
     """Top-level statements: the functions `eat_blk` and `eat_own` taking an owned block and a value of the owned
-    type binding `own_t` (destroyed at their end); both return 0."""
-    for name, param in [("eat_blk", "blk_type"), ("eat_own", own_t)]:
+    type binding `owned_type` (destroyed at their end); both return 0."""
+    for name, parameter_type in [("eat_block", "block_type"), ("eat_own", owned_type)]:
         top.append(
-            typed_func_dep(
-                e, e.v(lib), name, ["v"], [param], "t_i32", e.seq(e.ret(e.mb.as_(e.n(0), e.lower(e.v("t_i32")))))
+            typed_function_dependency(
+                builder,
+                builder.use(library),
+                name,
+                ["eaten"],
+                [parameter_type],
+                "type_i32",
+                builder.sequence(
+                    builder.return_(
+                        builder.module_builder.as_(builder.number(0), builder.lower(builder.use("type_i32")))
+                    )
+                ),
             )
         )
 
 
-def _owned_option_lets(e, top, lib):
+def _owned_option_lets(builder, top, library):
     """Top-level statements: the option type of owned blocks (from the lowered block type), its constructors and its
     consumers (`eat_lets`)."""
-    top.append(e.let("ob", e.call(e.fld(e.v("option"), "type"), e.v("blk_type"))))
-    top.append(e.let("ob_t", e.fld(e.v("ob"), "type")))
-    top.append(e.let("osome", e.fld(e.v("ob"), "some")))
-    top.append(e.let("onone", e.fld(e.v("ob"), "none")))
-    eat_lets(e, top, lib, "ob_t")
-
-
-def _option_lets(e, top, lib):
-    """Binds the option type and constructors for i32 (`opt_t`, `some`, `none`, `of`) and for the pair (i32, i32)
-    (`opt2_t`, `some2`, `none2`), `lib` the target module's binding name."""
-    top.append(e.let("o", e.call(e.fld(e.v("option"), "type"), e.v("t_i32"))))
-    top.append(e.let("opt_t", e.fld(e.v("o"), "type")))
-    for k in ["some", "none", "of"]:
-        top.append(e.let(k, e.fld(e.v("o"), k)))
     top.append(
-        e.let(
-            "pair_t",
-            e.call(e.fld(e.v(lib), "tuple"), e.tup(e.v("t_i32"), e.v("t_i32"))),
+        builder.let(
+            "block_option", builder.call(builder.field(builder.use("option"), "type"), builder.use("block_type"))
         )
     )
-    top.append(e.let("o2", e.call(e.fld(e.v("option"), "type"), e.v("pair_t"))))
-    top.append(e.let("opt2_t", e.fld(e.v("o2"), "type")))
-    for k in ["some", "none"]:
-        top.append(e.let(k + "2", e.fld(e.v("o2"), k)))
-    top.append(e.let("o3", e.call(e.fld(e.v("option"), "type"), e.v("opt_t"))))
-    top.append(e.let("opt3_t", e.fld(e.v("o3"), "type")))
-    for k in ["some", "none"]:
-        top.append(e.let(k + "3", e.fld(e.v("o3"), k)))
+    top.append(builder.let("block_option_type", builder.field(builder.use("block_option"), "type")))
+    top.append(builder.let("block_some", builder.field(builder.use("block_option"), "some")))
+    top.append(builder.let("block_none", builder.field(builder.use("block_option"), "none")))
+    eat_lets(builder, top, library, "block_option_type")
 
 
-def llvm_app(e, lib, lets, owned_lets, fn, checks, owned):
-    """The llvm app over the library `lib` ((binding, file)): `lets(e, top, "llvm")` binds the plain types,
-    `owned_lets(e, top, "llvm")` the owned ones (after the block type), `fn` is (name, param, type binding) the test
-    function mapping the type to itself with the body `fn[3](e, lo)`, `checks(e, lo, check, f)` and `owned(e, lo,
-    check)` the check statements (the owned ones over counted.py's blocks)."""
+def _option_lets(builder, top, library):
+    """Binds the option type and constructors for i32 (`option_type`, `some`, `none`, `of`) and for the pair (i32, i32)
+    (`pair_option_type`, `some_of_pair`, `none_of_pair`), `library` the target module's binding name."""
+    top.append(
+        builder.let("int_option", builder.call(builder.field(builder.use("option"), "type"), builder.use("type_i32")))
+    )
+    top.append(builder.let("option_type", builder.field(builder.use("int_option"), "type")))
+    for kind in ["some", "none", "of"]:
+        top.append(builder.let(kind, builder.field(builder.use("int_option"), kind)))
+    top.append(
+        builder.let(
+            "pair_type",
+            builder.call(
+                builder.field(builder.use(library), "tuple"),
+                builder.tuple(builder.use("type_i32"), builder.use("type_i32")),
+            ),
+        )
+    )
+    top.append(
+        builder.let("pair_option", builder.call(builder.field(builder.use("option"), "type"), builder.use("pair_type")))
+    )
+    top.append(builder.let("pair_option_type", builder.field(builder.use("pair_option"), "type")))
+    for kind in ["some", "none"]:
+        top.append(builder.let(kind + "_of_pair", builder.field(builder.use("pair_option"), kind)))
+    top.append(
+        builder.let(
+            "nested_option", builder.call(builder.field(builder.use("option"), "type"), builder.use("option_type"))
+        )
+    )
+    top.append(builder.let("nested_option_type", builder.field(builder.use("nested_option"), "type")))
+    for kind in ["some", "none"]:
+        top.append(builder.let(kind + "_of_option", builder.field(builder.use("nested_option"), kind)))
+
+
+def llvm_app(builder, library, lets, owned_lets, function, checks, owned):
+    """The llvm app over the library `library` ((binding, file)): `lets(builder, top, "llvm")` binds the plain types,
+    `owned_lets(builder, top, "llvm")` the owned ones (after the block type), `function` is (name, parameter, type
+    binding) the test function mapping the type to itself with the body `function[3](builder, lower_use)`,
+    `checks(builder, lower_use, check, function)` and `owned(builder, lower_use, check)` the check statements (the owned
+    ones over counted.py's blocks).
+    """
     top = []
-    llvm_setup(e, top)
-    top.append(e.let(lib[0], e.import_local(lib[0], lib[1])))
-    top.append(e.let("t_void", e.fld(e.v("llvm"), "void")))
-    top.append(e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.v("t_void"))))
-    lets(e, top, "llvm")
-    _destroy_lets(e, top, e.v("llvm"), e.p("ty", e.v("t_i32")))
-    name, param, ty_name, body_ = fn
-    for fname, params, ret in [
-        ("main_fn_t", [], "t_i32"),
-        (name + "_fn_t", [ty_name], ty_name),
+    llvm_setup(builder, top)
+    top.append(builder.let(library[0], builder.import_local(library[0], library[1])))
+    top.append(builder.let("type_void", builder.field(builder.use("llvm"), "void")))
+    top.append(
+        builder.let(
+            "type_pointer_void", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("type_void"))
+        )
+    )
+    lets(builder, top, "llvm")
+    _destroy_lets(builder, top, builder.use("llvm"), builder.entry("type", builder.use("type_i32")))
+    name, parameter, type_name, body_of = function
+    for function_type_name, parameter_names, result in [
+        ("main_function_type", [], "type_i32"),
+        (name + "_function_type", [type_name], type_name),
     ]:
         top.append(
-            e.let(
-                fname,
-                e.call(
-                    e.fld(e.v("llvm"), "fn"),
-                    e.rec(
-                        e.p("params", e.tup(*[e.v(pn) for pn in params])),
-                        e.p("ret", e.v(ret)),
+            builder.let(
+                function_type_name,
+                builder.call(
+                    builder.field(builder.use("llvm"), "function"),
+                    builder.record(
+                        builder.entry(
+                            "parameters",
+                            builder.tuple(*[builder.use(parameter_name) for parameter_name in parameter_names]),
+                        ),
+                        builder.entry("return_type", builder.use(result)),
                     ),
                 ),
             )
         )
-    _block_type_lets(e, top)
-    owned_lets(e, top, "llvm")
-    printf = llvm_fail_text(e, top)
+    _block_type_lets(builder, top)
+    owned_lets(builder, top, "llvm")
+    printf = llvm_fail_text(builder, top)
 
-    def lo(n):
-        return e.lower(e.v(n))
+    def lower_use(name):
+        return builder.lower(builder.use(name))
 
-    check = llvm_check(e, printf, lo)
-    top.append(func(e, "llvm", "ll", name, [param], name + "_fn_t", body_(e, lo)))
+    check = llvm_check(builder, printf, lower_use)
+    top.append(
+        module_function(
+            builder, "llvm", "llvm_module", name, [parameter], name + "_function_type", body_of(builder, lower_use)
+        )
+    )
 
-    body = llvm_fails_body(e, [e.seq(*checks(e, lo, check, lo(name))), e.seq(*owned(e, lo, check))], lo)
-    top.append(main_func(e, "ll", "main_fn_t", body))
-    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
+    body = llvm_fails_body(
+        builder,
+        [
+            builder.sequence(*checks(builder, lower_use, check, lower_use(name))),
+            builder.sequence(*owned(builder, lower_use, check)),
+        ],
+        lower_use,
+    )
+    top.append(main_function(builder, "llvm_module", "main_function_type", body))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top
 
 
-def _owned(e, lo, check):
-    return owned_checks(e, lo, check, "osome", "onone", "some", "none")
+def _owned(builder, lower_use, check):
+    return owned_checks(builder, lower_use, check, "block_some", "block_none", "some", "none")
 
 
-def _lets(e, top, lib):
-    _option_lets(e, top, lib)
+def _lets(builder, top, library):
+    _option_lets(builder, top, library)
 
 
-def _owned_lets(e, top, lib):
-    _owned_option_lets(e, top, lib)
+def _owned_lets(builder, top, library):
+    _owned_option_lets(builder, top, library)
 
 
-def app_module(e, lib, lets, owned_lets, fn, checks, owned):
-    """The app module over the library `lib` (its binding name; its file is `<lib>-llvm.atz`): `llvm_app` over the
-    rest."""
-    return llvm_app(e, (lib, lib + "-llvm.atz"), lets, owned_lets, fn, checks, owned)
+def app_module(builder, library, lets, owned_lets, function, checks, owned):
+    """The app module over the library `library` (its binding name; its file is `<library>_llvm.atz`): `llvm_app` over
+    the rest."""
+    return llvm_app(builder, (library, library + "_llvm.atz"), lets, owned_lets, function, checks, owned)
 
 
-def module(e):
+def module(builder):
     return app_module(
-        e,
+        builder,
         "option",
         _lets,
         _owned_lets,
-        ("dec", "p", "opt_t", _dec_body),
+        ("decrement", "input", "option_type", _decrement_body),
         _checks,
         _owned,
     )

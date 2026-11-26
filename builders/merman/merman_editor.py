@@ -1,16 +1,16 @@
-"""merman-editor.atz: the `editor` marker merman opens as a pane, and the typed imports of merman's host, for an
-editor on the llvm target (a browser app on wasm32, platform-browser.atz).
+"""merman_editor.atz: the `editor` marker merman opens as a pane, and the typed imports of merman's host, for an
+editor on the llvm target (a browser app on wasm32, platform_browser.atz).
 
 A module whose root export is an `editor` instance is an editor merman can run in a pane. The export declares the
 editor: its `name` (what merman's menus call it), `input`, the file extensions it edits, and `output`, the export
 types it views (each a type name and, optionally, the module defining the type; without one any module's type of
-that name matches). Merman registers the editors among its roots (the modules the user marked for the language
-server to build) and opens one in three ways, which decide what the editor's files and document are: the module's
-own editor (the `editor` export of the module being looked at; its working directory is the module's directory), a
-registered input editor (the pane edits one file of a declared extension, in that file's directory), or a registered
-output editor (the pane views the export of another module, in that module's directory). The editor's `files` hold
-an ES module `main.js` and the wasm `main.wasm` (and their debug maps), made by `build` from an llvm module's render
-(platform-browser.atz's `module_build`, so the wasm reaches the DOM through webidl-llvm.atz's hooks) and the
+that name matches). Merman registers the files the user marks as editors (marking also has the language server build
+them) and opens one in three ways, which decide what the editor's files and document are: the module's own editor
+(the `editor` export of the module being looked at; its working directory is the module's directory), a registered
+input editor (the pane edits one file of a declared extension, in that file's directory), or a registered output
+editor (the pane views the export of another module, in that module's directory). The editor's `files` hold an ES
+module `main.js` and the wasm `main.wasm` (and their debug maps), made by `build` from an llvm module's render
+(platform_browser.atz's `module_build`, so the wasm reaches the DOM through webidl_llvm.atz's hooks) and the
 declaration. The pane imports `main.js` and starts it with an element: the wasm's `_start(root)` gets an owned
 handle of that element and builds the editor inside it; before the pane loads a new build (of the editor, or of the
 export it views), and when it closes, it calls the wasm's `stop()`, after which the editor must have released
@@ -36,153 +36,166 @@ hand a level back through `on_level(ptr, len, redo)`, after which the host reads
 the file from outside arrives as another `on_doc`.
 """
 
-from .. import target_mb as tm
+from .. import target_builder
 from ..llvm.kit import Kit
 
-FILE = "merman-editor.atz"
+FILE = "merman_editor.atz"
 
 MODULE = "merman"
 
 # (name, parameter types, result type) (`pu8` is a pointer, an i32 on wasm32; a byte count is a `usize`, wasm32's u32)
 IMPORTS = [
-    ("fs_read", ["i32", "pu8", "usize"], "void"),
-    ("fs_write", ["i32", "pu8", "usize", "pu8", "usize"], "void"),
-    ("log", ["pu8", "usize"], "void"),
-    ("doc_open", ["pu8", "usize", "pu8", "usize"], "void"),
-    ("doc_edit", ["pu8", "usize"], "void"),
+    ("fs_read", ["i32", "pointer_u8", "usize"], "void"),
+    ("fs_write", ["i32", "pointer_u8", "usize", "pointer_u8", "usize"], "void"),
+    ("log", ["pointer_u8", "usize"], "void"),
+    ("doc_open", ["pointer_u8", "usize", "pointer_u8", "usize"], "void"),
+    ("doc_edit", ["pointer_u8", "usize"], "void"),
 ]
 
 
 # The render fields of what `build` takes: the llvm module's render (the rest is the declaration, `DECLARATION`).
-RENDER_FIELDS = ["ir", "libs", "meta", "frames"]
+RENDER_FIELDS = ["ir", "libraries", "meta", "frames"]
 
 # The declaration fields of an `editor` and of what `build` takes.
 DECLARATION = ["name", "input", "output"]
 
 
-def output_t(e):
+def output_type(builder):
     """The type of one `output` entry: an export type name and, optionally, the module defining the type."""
-    return e.rec(
-        e.p("name", e.mb.types_string()),
-        e.p("source", e.mb.call(e.mb.types_option(), e.mb.types_string())),
+    return builder.record(
+        builder.entry("name", builder.module_builder.types_string()),
+        builder.entry(
+            "source",
+            builder.module_builder.call(builder.module_builder.types_option(), builder.module_builder.types_string()),
+        ),
     )
 
 
-def _declaration_t(e, field):
+def _declaration_type(builder, field):
     if field == "name":
-        return e.mb.types_string()
+        return builder.module_builder.types_string()
     if field == "input":
-        return e.list_type(e.mb.types_string())
-    return e.list_type(output_t(e))
+        return builder.list_type(builder.module_builder.types_string())
+    return builder.list_type(output_type(builder))
 
 
-def build_arg(e, render, name, input=(), output=()):
+def build_argument(builder, render, name, input=(), output=()):
     """What `build` takes for the render bound at `render`: `name`, the `input` extensions and the `output` export
     types, each `(name, source)` with `source` the defining module's file or None."""
     entries = []
     for type_name, source in output:
         entries.append(
-            e.rec(
-                e.p("name", e.s(type_name)),
-                e.p(
+            builder.record(
+                builder.entry("name", builder.string(type_name)),
+                builder.entry(
                     "source",
-                    e.opt_none(e.mb.types_string()) if source is None else e.opt_some(e.mb.types_string(), e.s(source)),
+                    (
+                        builder.option_none(builder.module_builder.types_string())
+                        if source is None
+                        else builder.option_some(builder.module_builder.types_string(), builder.string(source))
+                    ),
                 ),
             )
         )
-    return e.rec(
-        *[e.p(f, e.fld(render, f)) for f in RENDER_FIELDS],
-        e.p("name", e.s(name)),
-        e.p("input", e.str_list(*[e.s(ext) for ext in input])),
-        e.p("output", e.list_new(output_t(e), *entries)),
+    return builder.record(
+        *[builder.entry(field, builder.field(render, field)) for field in RENDER_FIELDS],
+        builder.entry("name", builder.string(name)),
+        builder.entry("input", builder.string_list(*[builder.string(extension) for extension in input])),
+        builder.entry("output", builder.list_new(output_type(builder), *entries)),
     )
 
 
-def _render_field_t(e, field):
+def _render_field_type(builder, field):
     if field == "meta":
-        return e.list_type(e.fld(e.v("llvm"), "meta_t"))
-    if field == "libs":
-        return e.list_type(e.mb.types_string())
-    return e.mb.types_string()
+        return builder.list_type(builder.field(builder.use("llvm"), "metadata_type"))
+    if field == "libraries":
+        return builder.list_type(builder.module_builder.types_string())
+    return builder.module_builder.types_string()
 
 
-def module(e):
+def module(builder):
     setup = []
-    Kit(e).bind(setup)
+    Kit(builder).bind(setup)
     entries = []
-    for name, params, ret in IMPORTS:
-        param_types = []
-        for param in params:
-            param_types.append(e.v("t_" + param))
+    for name, parameters, result_type in IMPORTS:
+        parameter_types = []
+        for parameter in parameters:
+            parameter_types.append(builder.use("type_" + parameter))
         entries.append(
-            e.p(
+            builder.entry(
                 name,
-                e.call(
-                    e.fld(e.v("llvm"), "fn"),
-                    e.rec(e.p("params", e.tup(*param_types)), e.p("ret", e.v("t_" + ret))),
+                builder.call(
+                    builder.field(builder.use("llvm"), "function"),
+                    builder.record(
+                        builder.entry("parameters", builder.tuple(*parameter_types)),
+                        builder.entry("return_type", builder.use("type_" + result_type)),
+                    ),
                 ),
             )
         )
     # the host functions' types, a record an importer's dependencies can be typed by
-    setup.append(e.let("fn_types", e.rec(*entries)))
+    setup.append(builder.let("function_types", builder.record(*entries)))
 
     top = setup
-    top.append(e.let("web", e.import_platform("web")))
-    top.append(e.let("d", e.define()))
-    top.append(e.option_type_let())
-    top.append(e.let("editor_o", e.def_object(e.v("d"), "editor")))
+    top.append(builder.let("web", builder.import_platform("web")))
+    top.append(builder.let("definitions", builder.define()))
+    top.append(builder.option_type_let())
+    top.append(builder.let("editor_object", builder.define_object(builder.use("definitions"), "editor")))
     top.append(
-        e.object_impl(
-            e.v("editor_o"),
-            e.rec(
-                e.p("files", e.mb.builtin("types", "dir")),
-                *[e.p(f, _declaration_t(e, f)) for f in DECLARATION],
+        builder.object_implementation(
+            builder.use("editor_object"),
+            builder.record(
+                builder.entry("files", builder.module_builder.builtin("types", "dir")),
+                *[builder.entry(field, _declaration_type(builder, field)) for field in DECLARATION],
             ),
         )
     )
-    top.append(e.let("build_b", e.def_func(e.v("d"), "build")))
+    top.append(builder.let("build_function", builder.define_function(builder.use("definitions"), "build")))
     body = []
     body.append(
-        e.let(
+        builder.let(
             "files",
-            e.call(
-                e.lower(e.fld(e.v("web"), "module_build")),
-                e.rec(
-                    *[e.p(f, e.fld(e.v("arg"), f)) for f in RENDER_FIELDS],
-                    e.p("host_module", e.s(MODULE)),
+            builder.call(
+                builder.lower(builder.field(builder.use("web"), "module_build")),
+                builder.record(
+                    *[builder.entry(field, builder.field(builder.use("arg"), field)) for field in RENDER_FIELDS],
+                    builder.entry("host_module", builder.string(MODULE)),
                 ),
             ),
         )
     )
     body.append(
-        e.ret(
-            e.call(
-                e.lower(e.fld(e.v("editor_o"), "new")),
-                e.rec(e.p("files", e.v("files")), *[e.p(f, e.fld(e.v("arg"), f)) for f in DECLARATION]),
+        builder.return_(
+            builder.call(
+                builder.lower(builder.field(builder.use("editor_object"), "new")),
+                builder.record(
+                    builder.entry("files", builder.use("files")),
+                    *[builder.entry(field, builder.field(builder.use("arg"), field)) for field in DECLARATION],
+                ),
             )
         )
     )
     top.append(
-        e.func_impl(
-            e.v("build_b"),
-            e.rec(
-                *[e.p(f, _render_field_t(e, f)) for f in RENDER_FIELDS],
-                *[e.p(f, _declaration_t(e, f)) for f in DECLARATION],
+        builder.function_implementation(
+            builder.use("build_function"),
+            builder.record(
+                *[builder.entry(field, _render_field_type(builder, field)) for field in RENDER_FIELDS],
+                *[builder.entry(field, _declaration_type(builder, field)) for field in DECLARATION],
             ),
-            e.option_type_some(e.fld(e.v("editor_o"), "type")),
+            builder.option_type_some(builder.field(builder.use("editor_object"), "type")),
             # a definition function: the web module it builds throws its compile errors to the module's top level
-            e.mb.opt_some_type(tm.errs_t(e)),
-            e.stage(e.mb.seq(body)),
+            builder.module_builder.option_some_type(target_builder.errors_type(builder)),
+            builder.stage(builder.module_builder.sequence(body)),
         )
     )
-    top.append(e.finish(e.v("d")))
+    top.append(builder.finish(builder.use("definitions")))
     top.append(
-        e.ret(
-            e.rec(
-                e.p("module", e.s(MODULE)),
-                e.p("fn_types", e.v("fn_types")),
-                e.p("editor_t", e.fld(e.v("editor_o"), "type")),
-                e.p("build", e.fld(e.v("build_b"), "func")),
+        builder.return_(
+            builder.record(
+                builder.entry("module", builder.string(MODULE)),
+                builder.entry("function_types", builder.use("function_types")),
+                builder.entry("editor_type", builder.field(builder.use("editor_object"), "type")),
+                builder.entry("build", builder.field(builder.use("build_function"), "func")),
             )
         )
     )

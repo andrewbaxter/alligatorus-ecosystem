@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/owned_record_test_error_union_whole_borrow_move.atz",
+  "mode": "build_fail"
+}

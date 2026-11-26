@@ -1,5 +1,0 @@
-{
-  "module": "../../code/collections/tuple-test-wasm32-unknown-wasi.atz",
-  "mode": "run",
-  "stdout": ""
-}

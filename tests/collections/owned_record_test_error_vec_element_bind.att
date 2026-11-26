@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/owned_record_test_error_vec_element_bind.atz",
+  "mode": "build_fail"
+}

@@ -1,16 +1,27 @@
-"""inarybay-test.atz: the crate's test schemas (inarybay_cases.py) built and validated at compile time, each
-described by `schema_text`; tests/model/inarybay-test.att compares the logged descriptions."""
+"""inarybay_test.atz: the crate's test schemas (inarybay_cases.py) built and validated at compile time, each
+described by `schema_text`; tests/model/inarybay_test.att compares the logged descriptions."""
 
-from . import iby_mirror, inarybay, inarybay_cases, themodel
+from . import inarybay_mirror, inarybay, inarybay_cases, themodel
 
 
-def module(e):
-    top = [e.let("tm", e.import_local("tm", themodel.FILE)), e.let("ib", e.import_local("ib", inarybay.FILE))]
+def module(builder):
+    top = [
+        builder.let("themodel", builder.import_local("themodel", themodel.FILE)),
+        builder.let("inarybay", builder.import_local("inarybay", inarybay.FILE)),
+    ]
     for name, build in inarybay_cases.CASES.items():
-        m = iby_mirror.Mirror(e, name)
-        top += m.run(build)
-        top.append(e.call(e.fld(e.v("ib"), "validate_schema"), e.v(name + "_s")))
+        mirror = inarybay_mirror.Mirror(builder, name)
+        top += mirror.run(build)
         top.append(
-            e.call(e.mb.log(), e.cat(e.s(name + ":\n"), e.call(e.fld(e.v("ib"), "schema_text"), e.v(name + "_s"))))
+            builder.call(builder.field(builder.use("inarybay"), "validate_schema"), builder.use(name + "_schema"))
+        )
+        top.append(
+            builder.call(
+                builder.module_builder.log(),
+                builder.concatenate(
+                    builder.string(name + ":\n"),
+                    builder.call(builder.field(builder.use("inarybay"), "schema_text"), builder.use(name + "_schema")),
+                ),
+            )
         )
     return top
