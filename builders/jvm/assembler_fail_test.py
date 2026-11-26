@@ -22,7 +22,7 @@ def module(builder, kind):
         return builder.call_method(builder.use("method_builder"), name, argument)
 
     def opcode_instruction(name):
-        return method_call("op", opcode(name))
+        return method_call("no_operand", opcode(name))
 
     if kind == LIMIT:
         instructions = [
@@ -85,7 +85,7 @@ def module(builder, kind):
                 "method",
                 builder.record(
                     entry("name", builder.string("run")),
-                    entry("desc", builder.string("()V")),
+                    entry("descriptor", builder.string("()V")),
                     entry(
                         "flags",
                         builder.module_builder.operator_or(

@@ -108,20 +108,20 @@ are declared with their types. The value model applies (borrows are not material
   class or `fn{method: vmethod}` for a function's static method. Every class is assembled at `app`, once the whole
   program is known: the hierarchy map (`supers`) for frames comes from the class units' `super_name`s, function methods
   are packed into holder classes `Fn$0`, `Fn$1`, ... while each holder's pool upper bound (6 slots per
-  pool-referencing instruction, 6 more per `indy` argument, 2 per long/double constant) stays under 60000 slots, and
-  `call_fn`/`push_fn` are relocated to the holder before assembly; assembly errors (class file limits) are compile
+  pool-referencing instruction, 6 more per `invokedynamic` argument, 2 per long/double constant) stays under 60000 slots, and
+  `call_function`/`push_function` are relocated to the holder before assembly; assembly errors (class file limits) are compile
   errors at the unit's `loc`.
-- `vclass {name, super_name, interfaces, flags, fields, methods, permitted}`; `vmethod {name, desc, flags, insns,
-  throws}`; `vinsn` the symbolic instructions (`op`, `local`, `iinc`, `push_*`, `field`, `invoke`, `call_fn`, `push_fn`,
-  `push_handle`, `indy {name, desc, handle: vconst, args: list(vconst)}`, `type_op`, `newarray`, `jump`, `mark`,
-  `guard`, `try_catch`, `line`); `vconst` is `cls{name} | str{v} | handle{kind, owner, name, desc, itf}`; `vsrc` is
-  where a value lives: `local | cint | clong | cfloat | cdouble | cstr | cnull | sfield | field{obj, owner, name, desc}
-  | elem | sym | smethod`.
+- `vclass {name, super_name, interfaces, flags, fields, methods, permitted}`; `vmethod {name, descriptor, flags, insns,
+  throws}`; `vinsn` the symbolic instructions (`no_operand`, `local`, `iinc`, `push_*`, `field`, `invoke`, `call_function`, `push_function`,
+  `push_handle`, `invokedynamic {name, descriptor, handle: vconst, arguments: list(vconst)}`, `type_operation`, `newarray`, `jump`, `mark`,
+  `guard`, `try_catch`, `line`); `vconst` is `class{name} | string{value} | handle{kind, owner, name, descriptor, interface}`; `vsrc` is
+  where a value lives: `local | cint | clong | cfloat | cdouble | cstr | cnull | sfield | field{object_local, owner, name, descriptor}
+  | elem | symbol | smethod`.
 - Every value lives in a local between statements (the operand stack is empty at every landing and handler, so the
   frames the assembler computes are consistent); a `field` or `elem` source is a place (`getfield`/`putfield`,
   `*aload`/`*astore` by sort).
 - The builder (`vmod`) is one per function body (`child(id)`), with its locals counter, labels, exits, landings
-  (`land_cls`, `land_parent`, `dest_used`, `catch_of`, `resolve_guards`), the function's exception class, the function
+  (`landing_classes`, `landing_parents`, `dest_used`, `catch_of`, `resolve_guards`), the function's exception class, the function
   units it holds (`funcs`), the type class units it uses (`tunits`, `use_unit`) and the dependency cells it uses
   (`uses`); `needs(())` is the record of the three, gathered transitively at `app`.
 

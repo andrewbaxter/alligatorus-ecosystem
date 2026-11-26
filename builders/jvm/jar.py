@@ -544,7 +544,7 @@ def module(builder):
         builder.return_(
             builder.record(
                 entry("entry_type", library.record_type("entry")),
-                entry("args_type", library.record_type("jar_arguments")),
+                entry("arguments_type", library.record_type("jar_arguments")),
                 entry("crc32", builder.field(builder.use("crc32"), "crc32")),
                 *[
                     entry(name, builder.use(name))

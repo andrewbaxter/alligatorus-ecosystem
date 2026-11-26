@@ -13,13 +13,13 @@ methods and fields of the type merge those its superclasses and interfaces withi
 resolves as in Java, invoked through the type's own class), the static members are the class's own: a static method of
 an interface is a `java_static` with `is_interface` set (its `invokestatic` holds an `InterfaceMethodref`), a static
 field of an interface a plain `getstatic`. Every member is keyed by its qualified key: a method by name + descriptor
-(`add(I)I`), a field by `name:desc` (`count:I`), and by its plain name too when it is the only member of that name in
-its set (methods and fields together; statics apart; a plain lookup of an overloaded name is a captured error naming the
-qualified keys). Descriptor types map to the target's types (primitives, `java/lang/String` -> `string`, arrays, classes
-of the jar decoded recursively, any other class a member-less host class memoized per jar; generics erased); a method's
-`Exceptions` attribute makes its type `fn_throws` (one exception: that type; several: `java/lang/Throwable`). Supers and
-interfaces named in a class resolve through the jar when present, feeding the application's class hierarchy for frame
-joins.
+(`add(I)I`), a field by `name:descriptor` (`count:I`), and by its plain name too when it is the only member of that name
+in its set (methods and fields together; statics apart; a plain lookup of an overloaded name is a captured error naming
+the qualified keys). Descriptor types map to the target's types (primitives, `java/lang/String` -> `string`, arrays,
+classes of the jar decoded recursively, any other class a member-less host class memoized per jar; generics erased); a
+method's `Exceptions` attribute makes its type `fn_throws` (one exception: that type; several: `java/lang/Throwable`).
+Supers and interfaces named in a class resolve through the jar when present, feeding the application's class hierarchy
+for frame joins.
 
 The jar is one unit (`java_unit_spec` `jar`): every type decoded from it carries the unit, recorded by the uses of its
 members, constructors, `is`/`cast` and statics, so `app` ships the jar's entries only when something reached it
@@ -362,14 +362,14 @@ def define_jar(builder, statements, shorthands):
         return return_method(builder, builder.eresult_ok(result_type, value))
 
     def utf8_at(pool, index):
-        return builder.call(class_file_field("attr", "utf8_at"), builder.tuple(pool, index))
+        return builder.call(class_file_field("attribute", "utf8_at"), builder.tuple(pool, index))
 
     def class_name(pool, index):
         """The name of the `Class` pool entry at `index` (a ushort)."""
         return utf8_at(
             pool,
             shorthands.match(
-                builder.call(class_file_field("attr", "entry_at"), builder.tuple(pool, wrap(index))),
+                builder.call(class_file_field("attribute", "entry_at"), builder.tuple(pool, wrap(index))),
                 "__class_entry",
                 [("Class", builder.use("__class_entry"))],
                 builder.module_builder.panic(builder.string("java jar: a class reference is not a Class entry")),
@@ -459,7 +459,8 @@ def define_jar(builder, statements, shorthands):
                             "host", builder.module_builder.as_(builder.boolean(True), target_builder.bool_type(builder))
                         ),
                         entry(
-                            "itf", builder.module_builder.as_(builder.boolean(False), target_builder.bool_type(builder))
+                            "interface",
+                            builder.module_builder.as_(builder.boolean(False), target_builder.bool_type(builder)),
                         ),
                         entry("methods", builder.list_new(member_type(builder))),
                         entry("fields", builder.list_new(member_type(builder))),
@@ -472,7 +473,8 @@ def define_jar(builder, statements, shorthands):
             ok(eval_type(builder), builder.use("__shape")),
         ),
     )
-    # desc_type({xx, loc, desc, at}): the type the descriptor bytes `desc` hold at `at`, and where it ends
+    # descriptor_type({xx, loc, descriptor, at}): the type the descriptor bytes `descriptor` hold at `at`, and where it
+    # ends
     descriptor_type_type = builder.record(entry("type", eval_type(builder)), entry("end", int_type))
     eresult_descriptor_type = builder.call(builder.module_builder.types_eresult(), descriptor_type_type)
     fail_descriptor_type = target_builder.fail_eresult(builder, descriptor_type_type, argument(builder, "loc"))
@@ -499,13 +501,13 @@ def define_jar(builder, statements, shorthands):
         builder,
         statements,
         "type_jar",
-        "desc_type",
-        builder.record(*context_fields, entry("desc", builder.list_type(byte_type)), entry("at", int_type)),
+        "descriptor_type",
+        builder.record(*context_fields, entry("descriptor", builder.list_type(byte_type)), entry("at", int_type)),
         eresult_descriptor_type,
         body(
             builder,
             builder.let("__result_type", descriptor_type_type),
-            builder.let("__descriptor_bytes", argument(builder, "desc")),
+            builder.let("__descriptor_bytes", argument(builder, "descriptor")),
             builder.let("__position", argument(builder, "at")),
             builder.if_only(
                 builder.module_builder.operator_ge(position, builder.field(descriptor_bytes, "len")),
@@ -521,8 +523,8 @@ def define_jar(builder, statements, shorthands):
                         target_builder.unwrap_method(
                             builder,
                             self_call(
-                                "desc_type",
-                                desc=descriptor_bytes,
+                                "descriptor_type",
+                                descriptor=descriptor_bytes,
                                 at=builder.module_builder.operator_add(position, builder.int_of(1)),
                             ),
                             descriptor_type_type,
@@ -615,19 +617,19 @@ def define_jar(builder, statements, shorthands):
             ),
         ),
     )
-    # fn_of({xx, loc, desc, throws}): the function type of the method descriptor `desc`
+    # function_of({xx, loc, descriptor, throws}): the function type of the method descriptor `descriptor`
     fail_type = target_builder.fail_eresult(builder, eval_type(builder), argument(builder, "loc"))
     method(
         builder,
         statements,
         "type_jar",
-        "fn_of",
-        builder.record(*context_fields, entry("desc", string_type(builder)), entry("throws", option_type)),
+        "function_of",
+        builder.record(*context_fields, entry("descriptor", string_type(builder)), entry("throws", option_type)),
         eresult_type,
         body(
             builder,
             builder.let("__result_type", eval_type(builder)),
-            builder.let("__descriptor_bytes", _string_bytes(builder, argument(builder, "desc"))),
+            builder.let("__descriptor_bytes", _string_bytes(builder, argument(builder, "descriptor"))),
             builder.if_only(
                 target_builder.or_bool(
                     builder,
@@ -652,7 +654,9 @@ def define_jar(builder, statements, shorthands):
                 builder.let(
                     "__parameter_type",
                     target_builder.unwrap_method(
-                        builder, self_call("desc_type", desc=descriptor_bytes, at=position), eval_type(builder)
+                        builder,
+                        self_call("descriptor_type", descriptor=descriptor_bytes, at=position),
+                        eval_type(builder),
                     ),
                 ),
                 target_builder.push(
@@ -669,8 +673,8 @@ def define_jar(builder, statements, shorthands):
                 target_builder.unwrap_method(
                     builder,
                     self_call(
-                        "desc_type",
-                        desc=descriptor_bytes,
+                        "descriptor_type",
+                        descriptor=descriptor_bytes,
                         at=builder.module_builder.operator_add(position, builder.int_of(1)),
                     ),
                     eval_type(builder),
@@ -688,22 +692,24 @@ def define_jar(builder, statements, shorthands):
             ),
         ),
     )
-    # member_type({xx, loc, desc}): the type of a field descriptor
+    # member_type({xx, loc, descriptor}): the type of a field descriptor
     method(
         builder,
         statements,
         "type_jar",
         "member_type",
-        builder.record(*context_fields, entry("desc", string_type(builder))),
+        builder.record(*context_fields, entry("descriptor", string_type(builder))),
         eresult_type,
         body(
             builder,
             builder.let("__result_type", eval_type(builder)),
-            builder.let("__descriptor_bytes", _string_bytes(builder, argument(builder, "desc"))),
+            builder.let("__descriptor_bytes", _string_bytes(builder, argument(builder, "descriptor"))),
             builder.let(
                 "__result_value",
                 target_builder.unwrap_method(
-                    builder, self_call("desc_type", desc=descriptor_bytes, at=builder.int_of(0)), eval_type(builder)
+                    builder,
+                    self_call("descriptor_type", descriptor=descriptor_bytes, at=builder.int_of(0)),
+                    eval_type(builder),
                 ),
             ),
             builder.if_only(
@@ -818,7 +824,7 @@ def define_jar(builder, statements, shorthands):
                         entry(
                             "host", builder.module_builder.as_(builder.boolean(True), target_builder.bool_type(builder))
                         ),
-                        entry("itf", builder.use("__is_interface")),
+                        entry("interface", builder.use("__is_interface")),
                         entry("methods", builder.list_new(member_type(builder))),
                         entry("fields", builder.list_new(member_type(builder))),
                         entry(
@@ -884,7 +890,7 @@ def define_jar(builder, statements, shorthands):
                                         "__attribute_body",
                                         builder.module_builder.try_catch_finally(
                                             builder.call(
-                                                class_file_field("attr", "attr_decode"),
+                                                class_file_field("attribute", "attribute_decode"),
                                                 builder.tuple(pool, builder.use("__attribute")),
                                             ),
                                             (
@@ -975,7 +981,9 @@ def define_jar(builder, statements, shorthands):
                                 target_builder.unwrap_method(
                                     builder,
                                     self_call(
-                                        "fn_of", desc=builder.use("__method_descriptor"), throws=builder.use("__throws")
+                                        "function_of",
+                                        descriptor=builder.use("__method_descriptor"),
+                                        throws=builder.use("__throws"),
                                     ),
                                     unit_type,
                                 ),
@@ -1044,7 +1052,9 @@ def define_jar(builder, statements, shorthands):
                             builder.let(
                                 "__function_type",
                                 target_builder.unwrap_method(
-                                    builder, self_call("member_type", desc=builder.use("__field_descriptor")), unit_type
+                                    builder,
+                                    self_call("member_type", descriptor=builder.use("__field_descriptor")),
+                                    unit_type,
                                 ),
                             ),
                             builder.if_else(

@@ -105,33 +105,50 @@ POOL_PACK = 60000
 # pool constants of an invokedynamic site
 POOL_CONSTANT_KINDS = {
     "class": [("name", "string")],
-    "str": [("value", "string")],
-    "handle": [("kind", "int"), ("owner", "string"), ("name", "string"), ("desc", "string"), ("itf", "bool")],
+    "string": [("value", "string")],
+    "handle": [
+        ("kind", "int"),
+        ("owner", "string"),
+        ("name", "string"),
+        ("descriptor", "string"),
+        ("interface", "bool"),
+    ],
 }
 # the symbolic instructions
 INSTRUCTION_KINDS = {
-    "op": [("opcode", "int")],
+    "no_operand": [("opcode", "int")],
     "local": [("opcode", "int"), ("index", "int")],
     "iinc": [("index", "int"), ("delta", "int")],
     "push_int": [("value", "int")],
     "push_long": [("value", "long")],
     "push_float": [("bits", "uint")],
     "push_double": [("bits", "ulong")],
-    "push_str": [("value", "string")],
-    "field": [("opcode", "int"), ("owner", "string"), ("name", "string"), ("desc", "string")],
-    "invoke": [("opcode", "int"), ("owner", "string"), ("name", "string"), ("desc", "string"), ("itf", "bool")],
-    # a function symbol's static method (relocated into its holder class at assembly): the call, the handle
-    "call_fn": [("sym", "string"), ("desc", "string")],
-    "push_fn": [("sym", "string"), ("desc", "string")],
-    # a method handle constant of a JDK member
-    "push_handle": [("kind", "int"), ("owner", "string"), ("name", "string"), ("desc", "string"), ("itf", "bool")],
-    "indy": [
+    "push_string": [("value", "string")],
+    "field": [("opcode", "int"), ("owner", "string"), ("name", "string"), ("descriptor", "string")],
+    "invoke": [
+        ("opcode", "int"),
+        ("owner", "string"),
         ("name", "string"),
-        ("desc", "string"),
-        ("handle", "java_pool_constant"),
-        ("args", "list_java_pool_constant"),
+        ("descriptor", "string"),
+        ("interface", "bool"),
+    ],  # a function symbol's static method (relocated into its holder class at assembly): the call, the handle
+    "call_function": [("symbol", "string"), ("descriptor", "string")],
+    "push_function": [("symbol", "string"), ("descriptor", "string")],
+    # a method handle constant of a JDK member
+    "push_handle": [
+        ("kind", "int"),
+        ("owner", "string"),
+        ("name", "string"),
+        ("descriptor", "string"),
+        ("interface", "bool"),
     ],
-    "type_op": [("opcode", "int"), ("name", "string")],
+    "invokedynamic": [
+        ("name", "string"),
+        ("descriptor", "string"),
+        ("handle", "java_pool_constant"),
+        ("arguments", "list_java_pool_constant"),
+    ],
+    "type_operation": [("opcode", "int"), ("name", "string")],
     "newarray": [("atype", "int")],
     "jump": [("opcode", "int"), ("label", "int")],
     "mark": [("label", "int")],
@@ -149,13 +166,13 @@ OPERAND_KINDS = {
     "constant_double": [("bits", "ulong")],
     "constant_string": [("value", "string")],
     "constant_null": [],
-    "static_field": [("owner", "string"), ("name", "string"), ("desc", "string")],
-    "field": [("obj", "int"), ("owner", "string"), ("name", "string"), ("desc", "string")],
-    # an element of the array in local `array_local` at the index in local `index` (`desc`: the element's)
-    "element": [("array_local", "int"), ("index", "int"), ("desc", "string")],
-    # a function value: a function's symbol, or a JDK static method (`itf`: declared on an interface)
-    "sym": [("name", "string")],
-    "static_method": [("owner", "string"), ("name", "string"), ("itf", "bool")],
+    "static_field": [("owner", "string"), ("name", "string"), ("descriptor", "string")],
+    "field": [("object_local", "int"), ("owner", "string"), ("name", "string"), ("descriptor", "string")],
+    # an element of the array in local `array_local` at the index in local `index` (`descriptor`: the element's)
+    "element": [("array_local", "int"), ("index", "int"), ("descriptor", "string")],
+    # a function value: a function's symbol, or a JDK static method (`interface`: declared on an interface)
+    "symbol": [("name", "string")],
+    "static_method": [("owner", "string"), ("name", "string"), ("interface", "bool")],
 }
 
 
@@ -196,7 +213,7 @@ class JavaShorthands(AssemblerShorthands):
         )
 
     def opcode(self, name):
-        return self.symbolic_instruction("op", opcode=self.int_of(OP[name]))
+        return self.symbolic_instruction("no_operand", opcode=self.int_of(OP[name]))
 
     def local(self, name, index):
         return self.symbolic_instruction("local", opcode=self.int_of(OP[name]), index=index)
@@ -209,17 +226,22 @@ class JavaShorthands(AssemblerShorthands):
 
     def field(self, name, owner, field_name, descriptor):
         return self.symbolic_instruction(
-            "field", opcode=self.int_of(OP[name]), owner=owner, name=field_name, desc=descriptor
+            "field", opcode=self.int_of(OP[name]), owner=owner, name=field_name, descriptor=descriptor
         )
 
     def invoke(self, name, owner, method_name, descriptor, is_interface=None):
         interface_flag = self.library.false() if is_interface is None else is_interface
         return self.symbolic_instruction(
-            "invoke", opcode=self.int_of(OP[name]), owner=owner, name=method_name, desc=descriptor, itf=interface_flag
+            "invoke",
+            opcode=self.int_of(OP[name]),
+            owner=owner,
+            name=method_name,
+            descriptor=descriptor,
+            interface=interface_flag,
         )
 
     def type_instruction(self, name, class_name):
-        return self.symbolic_instruction("type_op", opcode=self.int_of(OP[name]), name=class_name)
+        return self.symbolic_instruction("type_operation", opcode=self.int_of(OP[name]), name=class_name)
 
     def string(self, text):
         return self.builder.string(text)
@@ -312,7 +334,7 @@ def sort_of(builder, xx_, type_):
 
 
 def descriptor_of(builder, xx_, type_):
-    return aspect_call(builder, xx_, type_, "aspect_java_type", "desc")
+    return aspect_call(builder, xx_, type_, "aspect_java_type", "descriptor")
 
 
 def method_descriptor_of(builder, xx_, type_):
@@ -421,7 +443,7 @@ def java_method_record(builder, name, descriptor, flags, instructions, throws=No
     return builder.module_builder.as_(
         builder.record(
             entry("name", name),
-            entry("desc", descriptor),
+            entry("descriptor", descriptor),
             entry("flags", flags),
             entry("instructions", instructions),
             entry("throws", builder.list_new(string_type(builder)) if throws is None else throws),
@@ -490,7 +512,7 @@ def records(builder, library, shorthands, statements):
         statements,
         "java_field",
         entry("name", shorthands.string_type),
-        entry("desc", shorthands.string_type),
+        entry("descriptor", shorthands.string_type),
         entry("flags", shorthands.int),
     )
     library.record(statements, "java_method")
@@ -498,7 +520,7 @@ def records(builder, library, shorthands, statements):
         statements,
         "java_method",
         entry("name", shorthands.string_type),
-        entry("desc", shorthands.string_type),
+        entry("descriptor", shorthands.string_type),
         entry("flags", shorthands.int),
         entry("instructions", builder.list_type(library.union_type("java_instruction"))),
         entry("throws", builder.list_type(shorthands.string_type)),
@@ -557,7 +579,7 @@ def objects(builder, library, shorthands, statements):
         builder,
         statements,
         "aspect_java_type",
-        entry("desc", string_type(builder)),
+        entry("descriptor", string_type(builder)),
         entry("sort", int_type(builder)),
         entry("base", eval_type(builder)),
     )
@@ -741,7 +763,7 @@ def objects(builder, library, shorthands, statements):
         "java_unit",
         "java unit",
         [
-            ("sym", string_type(builder)),
+            ("symbol", string_type(builder)),
             ("spec", library.union_type("java_unit_spec")),
             ("needs", builder.module_builder.eval_value()),
             ("loc", loc_type(builder)),
@@ -785,8 +807,8 @@ def objects(builder, library, shorthands, statements):
             entry("labels", builder.list_type(library.record_type("java_label"))),
             entry("exits", builder.list_type(library.record_type("java_slot"))),
             entry("exception_slots", builder.list_type(library.record_type("java_slot"))),
-            entry("land_cls", builder.list_type(library.record_type("java_landing_class"))),
-            entry("land_parent", builder.list_type(library.record_type("java_landing_parent"))),
+            entry("landing_classes", builder.list_type(library.record_type("java_landing_class"))),
+            entry("landing_parents", builder.list_type(library.record_type("java_landing_parent"))),
             entry("dests", builder.list_type(builder.types_jump_key())),
             entry("exception_class", builder.call(builder.module_builder.types_option(), string_type(builder))),
         ),
@@ -850,14 +872,14 @@ def objects(builder, library, shorthands, statements):
         statements,
         "type_array",
         "java array type",
-        builder.record(entry("element", eval_type(builder)), entry("desc", string_type(builder))),
+        builder.record(entry("element", eval_type(builder)), entry("descriptor", string_type(builder))),
     )
     define_object(
         builder,
         statements,
         "type_array_new",
         "java array constructor",
-        builder.record(entry("element", eval_type(builder)), entry("desc", string_type(builder))),
+        builder.record(entry("element", eval_type(builder)), entry("descriptor", string_type(builder))),
     )
     define_object(builder, statements, "type_is", "java instanceof", builder.record(entry("type", eval_type(builder))))
     define_object(builder, statements, "type_cast", "java checkcast", builder.record(entry("type", eval_type(builder))))
@@ -880,7 +902,7 @@ def objects(builder, library, shorthands, statements):
         "java record type",
         builder.record(
             entry("id", target_builder.unique_type(builder)),
-            entry("sym", string_type(builder)),
+            entry("symbol", string_type(builder)),
             entry("named", builder.call(builder.module_builder.types_option(), string_type(builder))),
             entry("implemented", shorthands.bool),
             entry("keys", keys_type),
@@ -898,7 +920,7 @@ def objects(builder, library, shorthands, statements):
         "java tagged union type",
         builder.record(
             entry("id", target_builder.unique_type(builder)),
-            entry("sym", string_type(builder)),
+            entry("symbol", string_type(builder)),
             entry("named", builder.call(builder.module_builder.types_option(), string_type(builder))),
             entry("implemented", shorthands.bool),
             entry("variants", variants_type),
@@ -927,7 +949,7 @@ def objects(builder, library, shorthands, statements):
             entry("id", target_builder.unique_type(builder)),
             entry("name", string_type(builder)),
             entry("host", shorthands.bool),
-            entry("itf", shorthands.bool),
+            entry("interface", shorthands.bool),
             entry("methods", members_type),
             entry("fields", members_type),
             entry("unit", unit_option_type),
@@ -956,7 +978,7 @@ def objects(builder, library, shorthands, statements):
         "java implementation type",
         builder.record(
             entry("id", target_builder.unique_type(builder)),
-            entry("sym", string_type(builder)),
+            entry("symbol", string_type(builder)),
             entry("name", string_type(builder)),
             entry("object", eval_type(builder)),
             entry("inner", eval_type(builder)),
@@ -978,7 +1000,7 @@ def objects(builder, library, shorthands, statements):
         entry("keys", keys_type),
         entry("elements", builder.list_type(eval_type(builder))),
         entry("id", target_builder.unique_type(builder)),
-        entry("sym", string_type(builder)),
+        entry("symbol", string_type(builder)),
         entry("super_name", string_type(builder)),
     )
     target_builder.define_interface(
@@ -987,7 +1009,7 @@ def objects(builder, library, shorthands, statements):
         "aspect_tagged",
         entry("variants", variants_type),
         entry("id", target_builder.unique_type(builder)),
-        entry("sym", string_type(builder)),
+        entry("symbol", string_type(builder)),
     )
     target_builder.define_interface(
         builder,
@@ -1003,7 +1025,7 @@ def objects(builder, library, shorthands, statements):
         entry("id", target_builder.unique_type(builder)),
         entry("name", string_type(builder)),
         entry("host", shorthands.bool),
-        entry("itf", shorthands.bool),
+        entry("interface", shorthands.bool),
     )
     target_builder.define_interface(
         builder,
@@ -1049,8 +1071,12 @@ def module_new_statements(builder, id_expr):
                 entry("labels", builder.list_new(builder.lower(builder.use("java_label_record_type")))),
                 entry("exits", builder.list_new(builder.lower(builder.use("java_slot_record_type")))),
                 entry("exception_slots", builder.list_new(builder.lower(builder.use("java_slot_record_type")))),
-                entry("land_cls", builder.list_new(builder.lower(builder.use("java_landing_class_record_type")))),
-                entry("land_parent", builder.list_new(builder.lower(builder.use("java_landing_parent_record_type")))),
+                entry(
+                    "landing_classes", builder.list_new(builder.lower(builder.use("java_landing_class_record_type")))
+                ),
+                entry(
+                    "landing_parents", builder.list_new(builder.lower(builder.use("java_landing_parent_record_type")))
+                ),
                 entry("dests", builder.list_new(builder.types_jump_key())),
                 entry("exception_class", builder.option_none(string_type(builder))),
             ),
@@ -1244,7 +1270,7 @@ def host_functions(builder, library, shorthands, statements):
                     builder,
                     builder.use("__descriptors"),
                     aspect_call(
-                        builder, argument(builder, "xx"), builder.use("__parameter"), "aspect_java_type", "desc"
+                        builder, argument(builder, "xx"), builder.use("__parameter"), "aspect_java_type", "descriptor"
                     ),
                 ),
             ),
@@ -1254,7 +1280,11 @@ def host_functions(builder, library, shorthands, statements):
                     builder.join(builder.use("__descriptors"), ""),
                     builder.string(")"),
                     aspect_call(
-                        builder, argument(builder, "xx"), argument(builder, "return_type"), "aspect_java_type", "desc"
+                        builder,
+                        argument(builder, "xx"),
+                        argument(builder, "return_type"),
+                        "aspect_java_type",
+                        "descriptor",
                     ),
                 )
             ),
@@ -1492,7 +1522,9 @@ def host_functions(builder, library, shorthands, statements):
                             "constant_string",
                             ret_out(
                                 out_push(
-                                    shorthands.symbolic_instruction("push_str", value=builder.field(operand, "value"))
+                                    shorthands.symbolic_instruction(
+                                        "push_string", value=builder.field(operand, "value")
+                                    )
                                 )
                             ),
                         ),
@@ -1505,7 +1537,7 @@ def host_functions(builder, library, shorthands, statements):
                                         "getstatic",
                                         builder.field(operand, "owner"),
                                         builder.field(operand, "name"),
-                                        builder.field(operand, "desc"),
+                                        builder.field(operand, "descriptor"),
                                     )
                                 )
                             ),
@@ -1513,13 +1545,13 @@ def host_functions(builder, library, shorthands, statements):
                         (
                             "field",
                             ret_out(
-                                out_push(shorthands.local("aload", builder.field(operand, "obj"))),
+                                out_push(shorthands.local("aload", builder.field(operand, "object_local"))),
                                 out_push(
                                     shorthands.field(
                                         "getfield",
                                         builder.field(operand, "owner"),
                                         builder.field(operand, "name"),
-                                        builder.field(operand, "desc"),
+                                        builder.field(operand, "descriptor"),
                                     )
                                 ),
                             ),
@@ -1531,9 +1563,9 @@ def host_functions(builder, library, shorthands, statements):
                                 out_push(shorthands.local("iload", builder.field(operand, "index"))),
                                 out_push(
                                     shorthands.symbolic_instruction(
-                                        "op",
+                                        "no_operand",
                                         opcode=host_call(
-                                            builder, "host_array_load_opcode", builder.field(operand, "desc")
+                                            builder, "host_array_load_opcode", builder.field(operand, "descriptor")
                                         ),
                                     )
                                 ),
@@ -1541,13 +1573,13 @@ def host_functions(builder, library, shorthands, statements):
                         ),
                         # a function value loads as a method handle constant
                         (
-                            "sym",
+                            "symbol",
                             ret_out(
                                 out_push(
                                     shorthands.symbolic_instruction(
-                                        "push_fn",
-                                        sym=builder.field(operand, "name"),
-                                        desc=method_descriptor_of(
+                                        "push_function",
+                                        symbol=builder.field(operand, "name"),
+                                        descriptor=method_descriptor_of(
                                             builder, argument(builder, "xx"), builder.use("__value_type")
                                         ),
                                     )
@@ -1563,10 +1595,10 @@ def host_functions(builder, library, shorthands, statements):
                                         kind=shorthands.int_of(HANDLE_KINDS["invoke_static"]),
                                         owner=builder.field(operand, "owner"),
                                         name=builder.field(operand, "name"),
-                                        desc=method_descriptor_of(
+                                        descriptor=method_descriptor_of(
                                             builder, argument(builder, "xx"), builder.use("__value_type")
                                         ),
-                                        itf=builder.field(operand, "itf"),
+                                        interface=builder.field(operand, "interface"),
                                     )
                                 )
                             ),
@@ -1828,7 +1860,7 @@ def host_functions(builder, library, shorthands, statements):
                                     "putstatic",
                                     builder.field(operand, "owner"),
                                     builder.field(operand, "name"),
-                                    builder.field(operand, "desc"),
+                                    builder.field(operand, "descriptor"),
                                 )
                             ),
                         ),
@@ -1836,14 +1868,14 @@ def host_functions(builder, library, shorthands, statements):
                     (
                         "field",
                         builder.sequence(
-                            out_push(shorthands.local("aload", builder.field(operand, "obj"))),
+                            out_push(shorthands.local("aload", builder.field(operand, "object_local"))),
                             loads,
                             out_push(
                                 shorthands.field(
                                     "putfield",
                                     builder.field(operand, "owner"),
                                     builder.field(operand, "name"),
-                                    builder.field(operand, "desc"),
+                                    builder.field(operand, "descriptor"),
                                 )
                             ),
                         ),
@@ -1856,9 +1888,9 @@ def host_functions(builder, library, shorthands, statements):
                             loads,
                             out_push(
                                 shorthands.symbolic_instruction(
-                                    "op",
+                                    "no_operand",
                                     opcode=host_call(
-                                        builder, "host_array_store_opcode", builder.field(operand, "desc")
+                                        builder, "host_array_store_opcode", builder.field(operand, "descriptor")
                                     ),
                                 )
                             ),
@@ -1908,7 +1940,7 @@ def _pool_bound(builder, library, shorthands, statements):
     """`host_pool_bound(java_method)`: an upper bound of the constant pool slots the method's instructions intern: 6 per
     instruction naming a member, class, string, function or handle, 2 per long or double constant, 1 per int constant
     outside the `sipush` range, 2 for the method's name and descriptor."""
-    pool_kinds = ["field", "invoke", "call_fn", "push_fn", "push_handle", "type_op", "push_str"]
+    pool_kinds = ["field", "invoke", "call_function", "push_function", "push_handle", "type_operation", "push_string"]
     instruction_index = builder.use("__instruction_index")
     target_builder.function_implementation(
         builder,
@@ -1937,7 +1969,7 @@ def _pool_bound(builder, library, shorthands, statements):
                     ]
                     + [
                         (
-                            "indy",
+                            "invokedynamic",
                             builder.module_builder.set(
                                 builder.field(builder.use("__pool_count"), "value"),
                                 shorthands.add(
@@ -1946,7 +1978,7 @@ def _pool_bound(builder, library, shorthands, statements):
                                         shorthands.int_of(6),
                                         shorthands.multiply(
                                             shorthands.int_of(6),
-                                            shorthands.length(builder.field(instruction_index, "args")),
+                                            shorthands.length(builder.field(instruction_index, "arguments")),
                                         ),
                                     ),
                                 ),
@@ -2035,16 +2067,16 @@ def _class_bytes(builder, library, shorthands, statements):
 
     def handle(kind, owner, name, descriptor, is_interface):
         return builder.call(
-            assembler_field("c_handle"),
+            assembler_field("constant_handle"),
             builder.module_builder.as_(
                 builder.record(
                     entry("kind", kind),
                     entry("owner", owner),
                     entry("name", name),
-                    entry("desc", descriptor),
-                    entry("itf", is_interface),
+                    entry("descriptor", descriptor),
+                    entry("interface", is_interface),
                 ),
-                assembler_field("handle_args_type"),
+                assembler_field("handle_arguments_type"),
             ),
         )
 
@@ -2055,23 +2087,23 @@ def _class_bytes(builder, library, shorthands, statements):
             constant,
             "__constant_case",
             [
-                ("class", builder.call(assembler_field("c_class"), builder.field(constant_case, "name"))),
-                ("str", builder.call(assembler_field("c_string"), builder.field(constant_case, "value"))),
+                ("class", builder.call(assembler_field("constant_class"), builder.field(constant_case, "name"))),
+                ("string", builder.call(assembler_field("constant_string"), builder.field(constant_case, "value"))),
                 (
                     "handle",
                     handle(
                         builder.field(constant_case, "kind"),
                         builder.field(constant_case, "owner"),
                         builder.field(constant_case, "name"),
-                        builder.field(constant_case, "desc"),
-                        builder.field(constant_case, "itf"),
+                        builder.field(constant_case, "descriptor"),
+                        builder.field(constant_case, "interface"),
                     ),
                 ),
             ],
             None,
         )
 
-    holder = builder.call_method(builder.field(builder.use("arg"), "holders"), "get", instruction_field("sym"))
+    holder = builder.call_method(builder.field(builder.use("arg"), "holders"), "get", instruction_field("symbol"))
     target_builder.function_implementation(
         builder,
         statements,
@@ -2106,7 +2138,7 @@ def _class_bytes(builder, library, shorthands, statements):
                     "field",
                     builder.record(
                         entry("name", builder.field(builder.use("__field"), "name")),
-                        entry("desc", builder.field(builder.use("__field"), "desc")),
+                        entry("descriptor", builder.field(builder.use("__field"), "descriptor")),
                         entry("flags", builder.field(builder.use("__field"), "flags")),
                     ),
                 ),
@@ -2122,7 +2154,7 @@ def _class_bytes(builder, library, shorthands, statements):
                             "method",
                             builder.record(
                                 entry("name", builder.field(builder.use("__method"), "name")),
-                                entry("desc", builder.field(builder.use("__method"), "desc")),
+                                entry("descriptor", builder.field(builder.use("__method"), "descriptor")),
                                 entry("flags", builder.field(builder.use("__method"), "flags")),
                             ),
                         ),
@@ -2140,7 +2172,10 @@ def _class_bytes(builder, library, shorthands, statements):
                             instruction,
                             "__instruction_payload",
                             [
-                                ("op", builder.call_method(method_instructions, "op", instruction_field("opcode"))),
+                                (
+                                    "no_operand",
+                                    builder.call_method(method_instructions, "no_operand", instruction_field("opcode")),
+                                ),
                                 (
                                     "local",
                                     builder.call_method(
@@ -2174,7 +2209,7 @@ def _class_bytes(builder, library, shorthands, statements):
                                     builder.call_method(method_instructions, "push_double", instruction_field("bits")),
                                 ),
                                 (
-                                    "push_str",
+                                    "push_string",
                                     builder.call_method(method_instructions, "push_string", instruction_field("value")),
                                 ),
                                 (
@@ -2186,7 +2221,7 @@ def _class_bytes(builder, library, shorthands, statements):
                                             instruction_field("opcode"),
                                             instruction_field("owner"),
                                             instruction_field("name"),
-                                            instruction_field("desc"),
+                                            instruction_field("descriptor"),
                                         ),
                                     ),
                                 ),
@@ -2199,35 +2234,35 @@ def _class_bytes(builder, library, shorthands, statements):
                                             instruction_field("opcode"),
                                             instruction_field("owner"),
                                             instruction_field("name"),
-                                            instruction_field("desc"),
-                                            instruction_field("itf"),
+                                            instruction_field("descriptor"),
+                                            instruction_field("interface"),
                                         ),
                                     ),
                                 ),
                                 (
-                                    "call_fn",
+                                    "call_function",
                                     builder.call_method(
                                         method_instructions,
                                         "invoke",
                                         builder.tuple(
                                             shorthands.int_of(OP["invokestatic"]),
                                             holder,
-                                            instruction_field("sym"),
-                                            instruction_field("desc"),
+                                            instruction_field("symbol"),
+                                            instruction_field("descriptor"),
                                             library.false(),
                                         ),
                                     ),
                                 ),
                                 (
-                                    "push_fn",
+                                    "push_function",
                                     builder.call_method(
                                         method_instructions,
                                         "ldc",
                                         handle(
                                             shorthands.int_of(HANDLE_KINDS["invoke_static"]),
                                             holder,
-                                            instruction_field("sym"),
-                                            instruction_field("desc"),
+                                            instruction_field("symbol"),
+                                            instruction_field("descriptor"),
                                             library.false(),
                                         ),
                                     ),
@@ -2241,19 +2276,20 @@ def _class_bytes(builder, library, shorthands, statements):
                                             instruction_field("kind"),
                                             instruction_field("owner"),
                                             instruction_field("name"),
-                                            instruction_field("desc"),
-                                            instruction_field("itf"),
+                                            instruction_field("descriptor"),
+                                            instruction_field("interface"),
                                         ),
                                     ),
                                 ),
                                 (
-                                    "indy",
+                                    "invokedynamic",
                                     builder.sequence(
                                         builder.let(
-                                            "__instruction_arguments", builder.list_new(assembler_field("const_type"))
+                                            "__instruction_arguments",
+                                            builder.list_new(assembler_field("constant_type")),
                                         ),
                                         builder.foreach(
-                                            instruction_field("args"),
+                                            instruction_field("arguments"),
                                             "__instruction_constant",
                                             target_builder.push(
                                                 builder,
@@ -2263,24 +2299,24 @@ def _class_bytes(builder, library, shorthands, statements):
                                         ),
                                         builder.call_method(
                                             method_instructions,
-                                            "indy",
+                                            "invokedynamic",
                                             builder.module_builder.as_(
                                                 builder.record(
                                                     entry("name", instruction_field("name")),
-                                                    entry("desc", instruction_field("desc")),
+                                                    entry("descriptor", instruction_field("descriptor")),
                                                     entry("handle", const_of(instruction_field("handle"))),
-                                                    entry("args", builder.use("__instruction_arguments")),
+                                                    entry("arguments", builder.use("__instruction_arguments")),
                                                 ),
-                                                assembler_field("indy_args_type"),
+                                                assembler_field("invokedynamic_arguments_type"),
                                             ),
                                         ),
                                     ),
                                 ),
                                 (
-                                    "type_op",
+                                    "type_operation",
                                     builder.call_method(
                                         method_instructions,
-                                        "type_op",
+                                        "type_operation",
                                         builder.tuple(instruction_field("opcode"), instruction_field("name")),
                                     ),
                                 ),
@@ -2455,7 +2491,7 @@ def constructor_descriptor(builder, descriptors):
 
 
 def pool_constant(shorthands, tag, **fields):
-    """A `java_pool_constant` value (in a body): a pool constant of an `indy` site."""
+    """A `java_pool_constant` value (in a body): a pool constant of an `invokedynamic` site."""
     return shorthands.library.union_value(
         "java_pool_constant",
         tag,
@@ -2478,7 +2514,7 @@ def is_throwable(builder, xx_, type_):
 
 
 def unit_of(builder, shorthands, symbol, kind, specification, needs, loc_):
-    """A `java_unit` named `sym` (a class name, a function's symbol, or a jar's symbol) whose spec is `spec`: a
+    """A `java_unit` named `symbol` (a class name, a function's symbol, or a jar's symbol) whose spec is `spec`: a
     `java_class` value for the kind `class`, a `java_method` value (the function's static method) for the kind
     `function`, a `type_jar` object as an `eval.value` for the kind `jar`; `needs` its java_needs, its assembly errors
     reported at `loc_`."""
@@ -2486,7 +2522,7 @@ def unit_of(builder, shorthands, symbol, kind, specification, needs, loc_):
     return construct(
         builder,
         "java_unit",
-        entry("sym", symbol),
+        entry("symbol", symbol),
         entry(
             "spec",
             shorthands.library.union_value(
@@ -2612,8 +2648,8 @@ def _needs_gather(builder, library, shorthands, statements):
                 "__unit",
                 builder.if_only(
                     builder.equal(
-                        builder.call_method(builder.use("__unit"), "sym", builder.tuple()),
-                        builder.call_method(unit, "sym", builder.tuple()),
+                        builder.call_method(builder.use("__unit"), "symbol", builder.tuple()),
+                        builder.call_method(unit, "symbol", builder.tuple()),
                     ),
                     builder.module_builder.set(
                         builder.field(builder.use("__duplicate"), "value"), builder.boolean(True)

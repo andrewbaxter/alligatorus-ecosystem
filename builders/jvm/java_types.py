@@ -167,9 +167,9 @@ def java_string_type(builder):
 
 
 def java_array_type(builder, element, descriptor):
-    """The `array{elem}` type (`desc`: the element's descriptor)."""
+    """The `array{elem}` type (`descriptor`: the element's descriptor)."""
     return target_builder.construct_with(
-        builder, "type_array", builder.record(entry("element", element), entry("desc", descriptor))
+        builder, "type_array", builder.record(entry("element", element), entry("descriptor", descriptor))
     )
 
 
@@ -198,7 +198,11 @@ def _java_type(
         object_name,
         descriptor,
         "aspect_java_type",
-        [entry("desc", descriptor_character), entry("sort", shorthands.int_of(sort)), entry("base", outer(builder))],
+        [
+            entry("descriptor", descriptor_character),
+            entry("sort", shorthands.int_of(sort)),
+            entry("base", outer(builder)),
+        ],
         marker,
         aspect_ids,
         can_cast_from,
@@ -941,7 +945,7 @@ def conversion_methods(builder, statements, shorthands):
                 "get",
                 builder.concatenate(
                     builder.string("n:"),
-                    aspect_call(builder, xx(builder), builder.use("to"), "aspect_java_type", "desc"),
+                    aspect_call(builder, xx(builder), builder.use("to"), "aspect_java_type", "descriptor"),
                 ),
             ),
             builder.module_builder.types_int(),
@@ -982,13 +986,13 @@ def conversion_methods(builder, statements, shorthands):
                 target_builder.push(
                     builder,
                     builder.use("out"),
-                    shorthands.symbolic_instruction("op", opcode=builder.use("__converted")),
+                    shorthands.symbolic_instruction("no_operand", opcode=builder.use("__converted")),
                 ),
             ),
             builder.if_only(
                 builder.module_builder.operator_ge(narrow_to, builder.int_of(0)),
                 target_builder.push(
-                    builder, builder.use("out"), shorthands.symbolic_instruction("op", opcode=narrow_to)
+                    builder, builder.use("out"), shorthands.symbolic_instruction("no_operand", opcode=narrow_to)
                 ),
             ),
             store_into(builder, builder.use("out"), builder.use("__result_local"), builder.use("to")),
@@ -1475,7 +1479,7 @@ def scalar_types(builder, statements, shorthands):
         builder.implement_interface(
             builder.use("type_void"),
             object_type(builder, "aspect_java_type"),
-            entry("desc", builder.string("V")),
+            entry("descriptor", builder.string("V")),
             entry("sort", shorthands.int_of(SORT_VOID)),
             entry("base", outer(builder)),
         )
@@ -1690,7 +1694,7 @@ def function_type(builder, statements, shorthands):
 
 def _call_instructions(builder, shorthands, return_type):
     """The callee `callee`'s handle loaded first unless its source is a symbol or a JDK static method, the loads of the
-    arguments (`args`, code values), then `call_fn` (a symbol), `invokestatic` (a static method) or
+    arguments (`args`, code values), then `call_function` (a symbol), `invokestatic` (a static method) or
     `MethodHandle.invokeExact` with the method descriptor."""
     callee_variant = builder.use("__callee_variant")
     return builder.sequence(
@@ -1707,7 +1711,7 @@ def _call_instructions(builder, shorthands, return_type):
             shorthands.match(
                 builder.use("__function_operand"),
                 "__callee_variant",
-                [("sym", shorthands.library.true()), ("static_method", shorthands.library.true())],
+                [("symbol", shorthands.library.true()), ("static_method", shorthands.library.true())],
                 shorthands.library.false(),
             ),
         ),
@@ -1722,14 +1726,14 @@ def _call_instructions(builder, shorthands, return_type):
             "__callee_variant",
             [
                 (
-                    "sym",
+                    "symbol",
                     target_builder.push(
                         builder,
                         builder.use("out"),
                         shorthands.symbolic_instruction(
-                            "call_fn",
-                            sym=builder.field(callee_variant, "name"),
-                            desc=builder.use("__method_descriptor"),
+                            "call_function",
+                            symbol=builder.field(callee_variant, "name"),
+                            descriptor=builder.use("__method_descriptor"),
                         ),
                     ),
                 ),
@@ -1743,7 +1747,7 @@ def _call_instructions(builder, shorthands, return_type):
                             builder.field(callee_variant, "owner"),
                             builder.field(callee_variant, "name"),
                             builder.use("__method_descriptor"),
-                            builder.field(callee_variant, "itf"),
+                            builder.field(callee_variant, "interface"),
                         ),
                     ),
                 ),
@@ -1888,7 +1892,7 @@ def _array_at_type(builder, statements, shorthands):
         statements,
         "type_array_at",
         "java array at",
-        fields=(entry("element", eval_type(builder)), entry("desc", builtin_string_type(builder))),
+        fields=(entry("element", eval_type(builder)), entry("descriptor", builtin_string_type(builder))),
     )
     statements.append(
         builder.implement_interface(
@@ -1952,7 +1956,7 @@ def _array_at_type(builder, statements, shorthands):
                                     "element",
                                     array_local=builder.use("__array_local"),
                                     index=builder.use("__index_local"),
-                                    desc=inner_field(builder, "desc"),
+                                    descriptor=inner_field(builder, "descriptor"),
                                 ),
                                 False,
                                 True,
@@ -1971,7 +1975,7 @@ def builtin_string_type(builder):
 
 
 def array_type(builder, statements, shorthands):
-    """`array{elem}`: a JVM array of `elem` (`desc` the element's descriptor): `a.length`, `a.at(i)` (a place); a
+    """`array{elem}`: a JVM array of `elem` (`descriptor` the element's descriptor): `a.length`, `a.at(i)` (a place); a
     tuple whose elements convert to `elem` converts to an array literal. `array_new{elem}(len)` makes one; `is{ty}(v)`
     tests a reference's class, `cast{ty}(v)` casts it."""
     element = inner_field(builder, "element")
@@ -1984,7 +1988,7 @@ def array_type(builder, statements, shorthands):
         builder.concatenate(builder.string("java.array("), type_description(builder, element), builder.string(")")),
         "aspect_array",
         SORT_REFERENCE,
-        builder.concatenate(builder.string("["), inner_field(builder, "desc")),
+        builder.concatenate(builder.string("["), inner_field(builder, "descriptor")),
         [aspect_id(builder, "field")],
         body(
             builder,
@@ -2074,7 +2078,7 @@ def array_type(builder, statements, shorthands):
                 shorthands.symbolic_instruction("push_int", value=builder.field(builder.use("tuple_counter"), "value")),
             ),
             target_builder.push(
-                builder, builder.use("out"), host_call(builder, "host_array_new", inner_field(builder, "desc"))
+                builder, builder.use("out"), host_call(builder, "host_array_new", inner_field(builder, "descriptor"))
             ),
             target_builder.push(builder, builder.use("out"), shorthands.local("astore", builder.use("__result_local"))),
             count_let(builder, "element_index"),
@@ -2097,7 +2101,8 @@ def array_type(builder, statements, shorthands):
                         builder,
                         builder.use("out"),
                         shorthands.symbolic_instruction(
-                            "op", opcode=host_call(builder, "host_array_store_opcode", inner_field(builder, "desc"))
+                            "no_operand",
+                            opcode=host_call(builder, "host_array_store_opcode", inner_field(builder, "descriptor")),
                         ),
                     ),
                     builder.increment(builder.field(builder.use("element_index"), "value")),
@@ -2163,7 +2168,7 @@ def array_type(builder, statements, shorthands):
                                             builder,
                                             "type_array_at",
                                             entry("element", element),
-                                            entry("desc", inner_field(builder, "desc")),
+                                            entry("descriptor", inner_field(builder, "descriptor")),
                                             entry(
                                                 "receiver",
                                                 target_builder.code_value_of(
@@ -2243,13 +2248,13 @@ def array_type(builder, statements, shorthands):
                 ),
             ),
             builder.let("module", current_module(builder)),
-            builder.let("array_type", java_array_type(builder, element, inner_field(builder, "desc"))),
+            builder.let("array_type", java_array_type(builder, element, inner_field(builder, "descriptor"))),
             builder.let("out", instructions_new(builder)),
             append_code(builder, builder.use("out"), code_value_code(builder, builder.use("length"))),
             builder.let("__result_local", fresh_local(builder, builder.use("module"), builder.use("array_type"))),
             load(builder, builder.use("out"), builder.use("length")),
             target_builder.push(
-                builder, builder.use("out"), host_call(builder, "host_array_new", inner_field(builder, "desc"))
+                builder, builder.use("out"), host_call(builder, "host_array_new", inner_field(builder, "descriptor"))
             ),
             target_builder.push(builder, builder.use("out"), shorthands.local("astore", builder.use("__result_local"))),
             builder.return_(

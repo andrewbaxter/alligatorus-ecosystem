@@ -33,10 +33,10 @@ The codec `codec` (inarybay_dynamic.atz) has these top level scopes, by prefix, 
 - an attribute body per attribute name (`Code`, `StackMapTable`, `BootstrapMethods`, `Exceptions`, `LineNumberTable`,
   `LocalVariableTable`, `LocalVariableTypeTable`, `SourceFile`, `ConstantValue`, `Signature`, `InnerClasses`,
   `EnclosingMethod`, `NestHost`, `NestMembers`, `PermittedSubclasses`, `MethodParameters`, `Record`) over an
-  `Attribute`'s `info` bytes, and `attr_decode((pool, attribute))` -> `attribute_body` (a union of them, `Other
-  {name_index, info}` for any other name) / `attr_encode((pool, body))` -> `Attribute` converting by the name found in
-  the pool (`attribute_name_index((pool, name))` finds a name's `Utf8` entry, which must exist); the two are inverses on
-  every body;
+  `Attribute`'s `info` bytes, and `attribute_decode((pool, attribute))` -> `attribute_body` (a union of them, `Other
+  {name_index, info}` for any other name) / `attribute_encode((pool, body))` -> `Attribute` converting by the name found
+  in the pool (`attribute_name_index((pool, name))` finds a name's `Utf8` entry, which must exist); the two are inverses
+  on every body;
 - `instructions`: a `Code` attribute's bytecode as `list(Instruction)`; `tableswitch` and `lookupswitch` pad to 4 bytes
   from the start of the code: the code is decoded on its own, so the custom `padding` node reads the padding by the
   stream position and the `padding` field holds the count (0 to 3); writing emits that many zero bytes, so an assembler
@@ -1243,8 +1243,8 @@ def _pool_functions(builder, out, library, mirror):
 
 
 def _attribute_functions(builder, out, library, mirror):
-    """`attr_decode((pool, attribute))` -> the attribute body and `attr_encode((pool, body))` -> Attribute, over the
-    codec."""
+    """`attribute_decode((pool, attribute))` -> the attribute body and `attribute_encode((pool, body))` -> Attribute,
+    over the codec."""
     type_of = lambda name: builder.call_method(builder.use("graph"), "type", mirror.handle(name))  # noqa: E731
     pool_type = builder.list_type(type_of("ConstantPoolEntry"))
     attribute_type = type_of("Attribute")
@@ -1291,7 +1291,7 @@ def _attribute_functions(builder, out, library, mirror):
         builder,
         out,
         QUALIFIER,
-        "attr_decode",
+        "attribute_decode",
         builder.tuple(pool_type, attribute_type),
         body_type,
         builder.sequence(
@@ -1337,7 +1337,7 @@ def _attribute_functions(builder, out, library, mirror):
         builder,
         out,
         QUALIFIER,
-        "attr_encode",
+        "attribute_encode",
         builder.tuple(pool_type, body_type),
         attribute_type,
         builder.sequence(
@@ -1390,7 +1390,7 @@ def _codec_functions(builder, out, library, mirror):
 
 
 CODEC_FUNCTIONS = ["read_class", "write_class", "read_instructions", "write_instructions"]
-ATTRIBUTE_BODY_FUNCTIONS = ["entry_at", "utf8_at", "attribute_name_index", "attr_decode", "attr_encode"]
+ATTRIBUTE_BODY_FUNCTIONS = ["entry_at", "utf8_at", "attribute_name_index", "attribute_decode", "attribute_encode"]
 
 
 def module(builder):
@@ -1517,7 +1517,7 @@ def module(builder):
                 entry("mutf8_decode", builder.use("mutf8_decode")),
                 *[entry(name, builder.field(builder.use("attribute_module"), name)) for name in CODEC_FUNCTIONS],
                 entry(
-                    "attr",
+                    "attribute",
                     builder.record(
                         entry("body_type", builder.field(builder.use("attribute_module"), "attribute_body_type")),
                         *[

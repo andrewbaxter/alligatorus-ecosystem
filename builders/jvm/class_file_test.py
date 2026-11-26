@@ -143,7 +143,7 @@ def module(builder):
     write = lambda prefix, value: builder.call(class_file_field("write_" + prefix), value)  # noqa: E731
 
     def utf8(index):
-        return builder.call(class_file_field("attr", "utf8_at"), builder.tuple(builder.use("pool"), index))
+        return builder.call(class_file_field("attribute", "utf8_at"), builder.tuple(builder.use("pool"), index))
 
     def same(left, right):
         return builder.if_else(
@@ -278,7 +278,7 @@ def _class_name(builder, pool, index):
     """The name index of the `Class` entry at `index`."""
     return builder.module_builder.match_of(
         builder.call(
-            builder.field(builder.use("class_file"), "attr", "entry_at"),
+            builder.field(builder.use("class_file"), "attribute", "entry_at"),
             builder.tuple(pool, builder.call_method(index, "wrap", builder.module_builder.types_int())),
         ),
         builder.string("__name_index"),
@@ -310,7 +310,7 @@ def _attribute(builder, class_file_field, log, read, write, utf8, same, indent, 
     """Logs the attribute `attribute` by its decoded body: a Code body with its instructions (re-encoded and compared)
     and its own attributes, a StackMapTable with its frame count, the others with their counts or indexes."""
     body = builder.call(
-        class_file_field("attr", "attr_decode"), builder.tuple(builder.use("pool"), builder.use("attribute"))
+        class_file_field("attribute", "attribute_decode"), builder.tuple(builder.use("pool"), builder.use("attribute"))
     )
     key = "__decoded_" + str(len(indent))
     body_value = lambda: builder.field(builder.use(key), "value")  # noqa: E731
@@ -409,7 +409,8 @@ def _attribute(builder, class_file_field, log, read, write, utf8, same, indent, 
         builder.let(
             "__encoded",
             builder.call(
-                class_file_field("attr", "attr_encode"), builder.tuple(builder.use("pool"), builder.use("__body"))
+                class_file_field("attribute", "attribute_encode"),
+                builder.tuple(builder.use("pool"), builder.use("__body")),
             ),
         ),
         log(

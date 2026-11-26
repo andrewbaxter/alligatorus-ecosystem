@@ -48,7 +48,7 @@ def module(builder):
                         ),
                     ),
                 ),
-                builder.field(builder.use("jar"), "args_type"),
+                builder.field(builder.use("jar"), "arguments_type"),
             ),
         ),
         builder.let("app_list", builder.list_new(builder.module_builder.types_byte())),

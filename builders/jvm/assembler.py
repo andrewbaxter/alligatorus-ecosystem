@@ -7,7 +7,8 @@ instructions' frames, and writes the class file.
 `class_new({name, super_name, interfaces, flags, major, supers})` -> a class builder (names are internal names,
 `a/b/C`; `major` is 50 or more; `supers` maps a class name to its superclass for every class the caller knows, so
 that two object types joining at a control-flow merge get their nearest common superclass):
-- `c.field({name, desc, flags})`; `c.method({name, desc, flags})` -> a method builder; `c.source(file)` sets the
+- `c.field({name, descriptor, flags})`; `c.method({name, descriptor, flags})` -> a method builder; `c.source(file)` sets
+the
   SourceFile attribute; `c.permitted(name)` adds a PermittedSubclasses entry; `c.pool_slots(())` -> the constant
   pool slots interned so far; `c.bytes(())` -> list(ubyte), throwing `error_type` (`{message}`) when the class
   exceeds a class file limit: code length, `max_stack`, `max_locals`, exception table and line number entries (each
@@ -16,18 +17,19 @@ that two object types joining at a control-flow merge get their nearest common s
 A method builder `m` (an abstract or native method gets no Code attribute and must have no instructions):
 - `m.label(())` -> a label (an int); `m.mark(label)` places it at the current position; `m.line(n)` records the
   source line of what follows; `m.throws(name)` adds an Exceptions entry;
-- `m.op(opcode)`: an instruction without operands (`opcodes.<mnemonic>` are the opcodes); `m.local((opcode, index))`:
+- `m.no_operand(opcode)`: an instruction without operands (`opcodes.<mnemonic>` are the opcodes); `m.local((opcode,
+index))`:
   `iload`..`astore` (the `wide` form when the index needs it); `m.iinc((index, delta))`; `m.push_int(n)`:
   the shortest of `iconst_*`, `bipush`, `sipush`, `ldc`; `m.push_long(n)`, `m.push_float(bits)`,
   `m.push_double(bits)`, `m.push_string(s)`, `m.push_class(name)` (`ldc`/`ldc_w`/`ldc2_w` of a pool constant);
-  `m.ldc(constant)` for any `constant` (`c_int(n)`, `c_long(n)`, `c_float(bits)`, `c_double(bits)`, `c_string(s)`,
-  `c_class(name)`, `c_method_type(descriptor)`, `c_handle({kind, owner, name, desc, itf})`: `handle_kinds.<kind>`;
-  kind 9 implies `itf`);
+  `m.ldc(constant)` for any `constant` (`constant_int(n)`, `constant_long(n)`, `constant_float(bits)`,
+  `constant_double(bits)`, `constant_string(s)`, `constant_class(name)`, `constant_method_type(descriptor)`,
+  `constant_handle({kind, owner, name, descriptor, interface})`: `handle_kinds.<kind>`; kind 9 implies `interface`);
 - `m.field((opcode, owner, name, descriptor))`: `getstatic`, `putstatic`, `getfield`, `putfield`;
   `m.invoke((opcode, owner, name, descriptor, interface))`: `invokevirtual`, `invokespecial`, `invokestatic`,
-  `invokeinterface` (`interface`: the owner is an interface; `invokeinterface` implies it); `m.indy({name, desc, handle,
-  args})`: `invokedynamic` with a bootstrap method handle (`c_handle`) and its arguments (`const`s);
-  `m.type_op((opcode, name))`: `new`, `anewarray`, `checkcast`, `instanceof`; `m.newarray(code)`
+  `invokeinterface` (`interface`: the owner is an interface; `invokeinterface` implies it); `m.invokedynamic({name,
+  descriptor, handle, arguments})`: `invokedynamic` with a bootstrap method handle (`constant_handle`) and its arguments
+  (`const`s); `m.type_operation((opcode, name))`: `new`, `anewarray`, `checkcast`, `instanceof`; `m.newarray(code)`
   (`array_types.<name>`); `m.multianewarray((descriptor, dimensions))`;
 - `m.jump((opcode, label))`: `goto`, `ifeq`.. `ifnonnull`; `m.tableswitch({default, low, high, targets})`;
   `m.lookupswitch({default, matches, targets})` (matches strictly increasing); `m.try_catch({start, end, handler,
@@ -94,7 +96,13 @@ CONSTANT_KINDS = {
     "string": [("value", "string")],
     "class": [("name", "string")],
     "method_type": [("descriptor", "string")],
-    "handle": [("kind", "int"), ("owner", "string"), ("name", "string"), ("desc", "string"), ("itf", "bool")],
+    "handle": [
+        ("kind", "int"),
+        ("owner", "string"),
+        ("name", "string"),
+        ("descriptor", "string"),
+        ("interface", "bool"),
+    ],
 }
 OBJECT = "java/lang/Object"
 THROWABLE = "java/lang/Throwable"
@@ -162,14 +170,14 @@ FUNCTIONS = [
     "verification_type_of",
     "frames_of",
     "class_new",
-    "c_int",
-    "c_long",
-    "c_float",
-    "c_double",
-    "c_string",
-    "c_class",
-    "c_method_type",
-    "c_handle",
+    "constant_int",
+    "constant_long",
+    "constant_float",
+    "constant_double",
+    "constant_string",
+    "constant_class",
+    "constant_method_type",
+    "constant_handle",
 ]
 
 _suffix_counter = iter(range(1, 1000000))
@@ -465,17 +473,17 @@ def records(builder, library, shorthands, top):
         top,
         "member_arguments",
         entry("name", shorthands.string_type),
-        entry("desc", shorthands.string_type),
+        entry("descriptor", shorthands.string_type),
         entry("flags", shorthands.int),
     )
-    library.record(top, "indy_args")
+    library.record(top, "invokedynamic_arguments")
     library.implement(
         top,
-        "indy_args",
+        "invokedynamic_arguments",
         entry("name", shorthands.string_type),
-        entry("desc", shorthands.string_type),
+        entry("descriptor", shorthands.string_type),
         entry("handle", library.union_type("constant")),
-        entry("args", builder.list_type(library.union_type("constant"))),
+        entry("arguments", builder.list_type(library.union_type("constant"))),
     )
     library.record(top, "tableswitch_arguments")
     library.implement(
@@ -494,15 +502,15 @@ def records(builder, library, shorthands, top):
         entry("matches", shorthands.int_list),
         entry("targets", shorthands.int_list),
     )
-    library.record(top, "handle_args")
+    library.record(top, "handle_arguments")
     library.implement(
         top,
-        "handle_args",
+        "handle_arguments",
         entry("kind", shorthands.int),
         entry("owner", shorthands.string_type),
         entry("name", shorthands.string_type),
-        entry("desc", shorthands.string_type),
-        entry("itf", shorthands.bool),
+        entry("descriptor", shorthands.string_type),
+        entry("interface", shorthands.bool),
     )
     library.record(top, "analyze_arguments")
     library.implement(
@@ -783,7 +791,7 @@ def pool_functions(builder, library, shorthands, top):
     library.define_function(
         top,
         "pool_handle",
-        builder.tuple(pool_state_type, library.record_type("handle_args")),
+        builder.tuple(pool_state_type, library.record_type("handle_arguments")),
         shorthands.int,
         builder.sequence(
             builder.let(
@@ -793,7 +801,7 @@ def pool_functions(builder, library, shorthands, top):
                         handle_field("kind"), shorthands.int_of(assembler_tables.HANDLE_KINDS["invoke_interface"])
                     ),
                     library.true(),
-                    handle_field("itf"),
+                    handle_field("interface"),
                 ),
             ),
             builder.return_(
@@ -806,7 +814,7 @@ def pool_functions(builder, library, shorthands, top):
                         builder.string("."),
                         handle_field("name"),
                         builder.string(":"),
-                        handle_field("desc"),
+                        handle_field("descriptor"),
                         builder.if_else(
                             builder.use("__interface"), builder.string_constant(":i"), builder.string_constant("")
                         ),
@@ -826,13 +834,13 @@ def pool_functions(builder, library, shorthands, top):
                                                 "pool_field_reference",
                                                 handle_field("owner"),
                                                 handle_field("name"),
-                                                handle_field("desc"),
+                                                handle_field("descriptor"),
                                             ),
                                             call(
                                                 "pool_method_reference",
                                                 handle_field("owner"),
                                                 handle_field("name"),
-                                                handle_field("desc"),
+                                                handle_field("descriptor"),
                                                 builder.use("__interface"),
                                             ),
                                         )
@@ -917,12 +925,12 @@ def pool_functions(builder, library, shorthands, top):
                             call(
                                 "pool_handle",
                                 library.make(
-                                    "handle_args",
+                                    "handle_arguments",
                                     entry("kind", constant_field("kind")),
                                     entry("owner", constant_field("owner")),
                                     entry("name", constant_field("name")),
-                                    entry("desc", constant_field("desc")),
-                                    entry("itf", constant_field("itf")),
+                                    entry("descriptor", constant_field("descriptor")),
+                                    entry("interface", constant_field("interface")),
                                 ),
                             ),
                         ),
@@ -3437,16 +3445,16 @@ def _attribute(builder, library, shorthands, name, body_value):
     attribute names first); the codec's refusal becomes the assembler's error."""
     union = builder.module_builder.as_(
         builder.call(
-            shorthands.class_file("attr", "bodies", name, "variant"),
+            shorthands.class_file("attribute", "bodies", name, "variant"),
             builder.module_builder.as_(
-                builder.record(entry("value", body_value)), shorthands.class_file("attr", "bodies", name, "type")
+                builder.record(entry("value", body_value)), shorthands.class_file("attribute", "bodies", name, "type")
             ),
         ),
-        shorthands.class_file("attr", "body_type"),
+        shorthands.class_file("attribute", "body_type"),
     )
     return builder.module_builder.try_catch_finally(
         builder.call(
-            shorthands.class_file("attr", "attr_encode"),
+            shorthands.class_file("attribute", "attribute_encode"),
             builder.tuple(builder.field(builder.use("__pool"), "entries"), union),
         ),
         (
@@ -3537,7 +3545,7 @@ def method_object(builder, library, shorthands, top):
     method("mark", shorthands.int, None, emit("mark", label=shorthands.argument()))
     method("line", shorthands.int, None, emit("line", line=shorthands.argument()))
     method("throws", shorthands.string_type, None, builder.push(shorthands.inner("throws"), shorthands.argument()))
-    method("op", shorthands.int, None, emit("no_operand", opcode=shorthands.argument()))
+    method("no_operand", shorthands.int, None, emit("no_operand", opcode=shorthands.argument()))
     method(
         "local",
         builder.tuple(shorthands.int, shorthands.int),
@@ -3742,16 +3750,19 @@ def method_object(builder, library, shorthands, top):
         ),
     )
     method(
-        "indy",
-        library.record_type("indy_args"),
+        "invokedynamic",
+        library.record_type("invokedynamic_arguments"),
         None,
         builder.sequence(
-            builder.let("arg", builder.module_builder.as_(builder.use("arg"), library.body_record_type("indy_args"))),
+            builder.let(
+                "arg",
+                builder.module_builder.as_(builder.use("arg"), library.body_record_type("invokedynamic_arguments")),
+            ),
             builder.let("__handle", pool("constant", shorthands.argument("handle"))),
             builder.let("__arguments", builder.list_new(shorthands.int)),
             builder.let("__key", builder.concatenate(builder.string("B:"), builder.to_string(builder.use("__handle")))),
             builder.foreach(
-                shorthands.argument("args"),
+                shorthands.argument("arguments"),
                 "__constant",
                 builder.sequence(
                     builder.let("__constant_index", pool("constant", builder.use("__constant"))),
@@ -3803,14 +3814,14 @@ def method_object(builder, library, shorthands, top):
                     "invoke_dynamic",
                     builder.use("__bootstrap_method"),
                     shorthands.argument("name"),
-                    shorthands.argument("desc"),
+                    shorthands.argument("descriptor"),
                 ),
-                descriptor=shorthands.argument("desc"),
+                descriptor=shorthands.argument("descriptor"),
             ),
         ),
     )
     method(
-        "type_op",
+        "type_operation",
         builder.tuple(shorthands.int, shorthands.string_type),
         None,
         builder.sequence(
@@ -4298,7 +4309,7 @@ def class_object(builder, library, shorthands, top):
                 library.make(
                     "field_definition",
                     entry("name", shorthands.argument("name")),
-                    entry("descriptor", shorthands.argument("desc")),
+                    entry("descriptor", shorthands.argument("descriptor")),
                     entry("flags", shorthands.argument("flags")),
                 ),
             ),
@@ -4318,7 +4329,7 @@ def class_object(builder, library, shorthands, top):
                     builder.lower(builder.field(builder.use("method_object"), "new")),
                     builder.record(
                         entry("name", shorthands.argument("name")),
-                        entry("descriptor", shorthands.argument("desc")),
+                        entry("descriptor", shorthands.argument("descriptor")),
                         entry("flags", shorthands.argument("flags")),
                         entry("instructions", builder.list_new(builder.lower(library.union_type("instruction")))),
                         entry("label_count", builder.list_new(shorthands.int, shorthands.int_of(0))),
@@ -4735,8 +4746,8 @@ def top_functions(builder, library, shorthands, top):
         if kind == "handle":
             library.define_function(
                 top,
-                "c_handle",
-                library.record_type("handle_args"),
+                "constant_handle",
+                library.record_type("handle_arguments"),
                 library.union_type("constant"),
                 builder.sequence(
                     builder.return_(
@@ -4754,7 +4765,7 @@ def top_functions(builder, library, shorthands, top):
         ((field_name, field_type),) = fields
         library.define_function(
             top,
-            "c_" + kind,
+            "constant_" + kind,
             shorthands.field_type(field_type),
             library.union_type("constant"),
             builder.sequence(
@@ -4788,14 +4799,23 @@ def module(builder):
     class_object(builder, library, shorthands, top)
     top_functions(builder, library, shorthands, top)
     top.append(builder.finish(builder.use("definer")))
-    constants = ["c_int", "c_long", "c_float", "c_double", "c_string", "c_class", "c_method_type", "c_handle"]
+    constants = [
+        "constant_int",
+        "constant_long",
+        "constant_float",
+        "constant_double",
+        "constant_string",
+        "constant_class",
+        "constant_method_type",
+        "constant_handle",
+    ]
     argument_types = [
         "class_arguments",
         "member_arguments",
-        "indy_args",
+        "invokedynamic_arguments",
         "tableswitch_arguments",
         "lookupswitch_arguments",
-        "handle_args",
+        "handle_arguments",
         "handler",
     ]
     top.append(
@@ -4827,7 +4847,7 @@ def module(builder):
                 ),
                 entry("class_type", builder.field(builder.use("class_object"), "type")),
                 entry("method_type", builder.field(builder.use("method_object"), "type")),
-                entry("const_type", library.union_type("constant")),
+                entry("constant_type", library.union_type("constant")),
                 entry("error_type", library.record_type("error")),
                 *[entry(name + "_type", library.record_type(name)) for name in argument_types],
             )

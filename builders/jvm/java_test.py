@@ -369,7 +369,7 @@ def module(builder):
         flag(builder.module_builder.operator_ge(nan, nan)),
         flag(builder.module_builder.operator_eq(nan, nan)),
         flag(builder.module_builder.operator_ne(nan, nan)),
-        println(builder.field(builder.use("args"), "length")),
+        println(builder.field(builder.use("arguments"), "length")),
         builder.let("array", builder.call(builder.lower(builder.use("int_array_new")), int_of(3))),
         builder.module_builder.set(builder.call_method(builder.use("array"), "at", int_of(0)), int_of(1)),
         builder.module_builder.set(builder.call_method(builder.use("array"), "at", int_of(1)), int_of(2)),

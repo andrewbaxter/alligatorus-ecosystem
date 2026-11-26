@@ -325,7 +325,7 @@ def definition_functions(builder, statements, shorthands):
                 builder,
                 "type_record",
                 entry("id", builder.use("__id")),
-                entry("sym", builder.use("__symbol")),
+                entry("symbol", builder.use("__symbol")),
                 entry("named", builder.option_none(string_type(builder))),
                 entry("implemented", builder.not_(target_builder.bool_false(builder))),
                 entry("keys", builder.use("keys")),
@@ -363,7 +363,8 @@ def definition_functions(builder, statements, shorthands):
                     "type_record",
                     entry("id", builder.use("__id")),
                     entry(
-                        "sym", target_builder.symbol_of(builder, specification_field("name"), builder.use("__id"), "$")
+                        "symbol",
+                        target_builder.symbol_of(builder, specification_field("name"), builder.use("__id"), "$"),
                     ),
                     entry("named", builder.option_some(string_type(builder), specification_field("name"))),
                     entry("implemented", target_builder.bool_false(builder)),
@@ -414,7 +415,7 @@ def definition_functions(builder, statements, shorthands):
                         record_unit(
                             builder,
                             shorthands,
-                            builder.call_method(builder.use("__record_type"), "sym", builder.tuple()),
+                            builder.call_method(builder.use("__record_type"), "symbol", builder.tuple()),
                             super_name,
                             builder.use("names"),
                             builder.use("elements"),
@@ -442,7 +443,9 @@ def definition_functions(builder, statements, shorthands):
                 builder,
                 "type_tagged",
                 entry("id", builder.use("__id")),
-                entry("sym", target_builder.symbol_of(builder, specification_field("name"), builder.use("__id"), "$")),
+                entry(
+                    "symbol", target_builder.symbol_of(builder, specification_field("name"), builder.use("__id"), "$")
+                ),
                 entry("named", builder.option_some(string_type(builder), specification_field("name"))),
                 entry("implemented", target_builder.bool_false(builder)),
                 entry(
@@ -503,7 +506,7 @@ def definition_functions(builder, statements, shorthands):
                     tagged_unit(
                         builder,
                         shorthands,
-                        builder.call_method(builder.use("__tagged_type"), "sym", builder.tuple()),
+                        builder.call_method(builder.use("__tagged_type"), "symbol", builder.tuple()),
                         builder.use("keys"),
                     ),
                 ),
@@ -512,7 +515,7 @@ def definition_functions(builder, statements, shorthands):
                     variant_units(
                         builder,
                         shorthands,
-                        builder.call_method(builder.use("__tagged_type"), "sym", builder.tuple()),
+                        builder.call_method(builder.use("__tagged_type"), "symbol", builder.tuple()),
                         builder.use("keys"),
                         builder.use("elements"),
                     ),
@@ -628,7 +631,7 @@ def definition_functions(builder, statements, shorthands):
                     ),
                     entry("host", builder.module_builder.as_(builder.boolean(host), target_builder.bool_type(builder))),
                     entry(
-                        "itf",
+                        "interface",
                         builder.module_builder.as_(builder.boolean(is_interface), target_builder.bool_type(builder)),
                     ),
                     entry("methods", builder.list_new(member_record_type)),
@@ -968,7 +971,7 @@ def definition_functions(builder, statements, shorthands):
                 builder,
                 "type_array",
                 entry("element", specification_field("element")),
-                entry("desc", descriptor_of(builder, xx(builder), specification_field("element"))),
+                entry("descriptor", descriptor_of(builder, xx(builder), specification_field("element"))),
             ),
         ),
     )
@@ -982,7 +985,7 @@ def definition_functions(builder, statements, shorthands):
                 builder,
                 "type_array_new",
                 entry("element", specification_field("element")),
-                entry("desc", descriptor_of(builder, xx(builder), specification_field("element"))),
+                entry("descriptor", descriptor_of(builder, xx(builder), specification_field("element"))),
             ),
         ),
     )
@@ -1120,7 +1123,7 @@ def _function_return(
                         builder,
                         out,
                         shorthands.symbolic_instruction(
-                            "op",
+                            "no_operand",
                             opcode=host_call_record(
                                 builder, "host_return_opcode", entry("xx", module_context), entry("type", return_type)
                             ),
@@ -1421,7 +1424,7 @@ def _implementation_definition(builder, statements, shorthands, define, specific
                         builder.module_builder.as_(
                             builder.record(
                                 entry("name", builder.string("inner")),
-                                entry("desc", builder.use("__inner_descriptor")),
+                                entry("descriptor", builder.use("__inner_descriptor")),
                                 entry("flags", builder.int_of(PUBLIC | ACCESS["final"])),
                             ),
                             builder.lower(builder.use("java_field_record_type")),
@@ -1446,7 +1449,7 @@ def _implementation_definition(builder, statements, shorthands, define, specific
                 builder,
                 "type_implementation",
                 entry("id", builder.use("__id")),
-                entry("sym", builder.use("__symbol")),
+                entry("symbol", builder.use("__symbol")),
                 entry("name", specification_field("name")),
                 entry("object", specification_field("object")),
                 entry("inner", specification_field("inner")),
@@ -1624,8 +1627,8 @@ def module_methods(builder, statements, shorthands):
                 "type_unit_entry",
                 builder.if_only(
                     builder.equal(
-                        builder.call_method(builder.use("type_unit_entry"), "sym", builder.tuple()),
-                        builder.call_method(builder.use("arg"), "sym", builder.tuple()),
+                        builder.call_method(builder.use("type_unit_entry"), "symbol", builder.tuple()),
+                        builder.call_method(builder.use("arg"), "symbol", builder.tuple()),
                     ),
                     return_method(builder, builder.tuple()),
                 ),
@@ -1668,19 +1671,19 @@ def module_methods(builder, statements, shorthands):
             builder.return_(library.false()),
         ),
     )
-    # the landings' classes: `land_cls` a landing catching a class, `land_parent` a landing passing the exception on
-    # to its parent landing (none: out of the function, whose exception class it is)
+    # the landings' classes: `landing_classes` a landing catching a class, `landing_parents` a landing passing the
+    # exception on to its parent landing (none: out of the function, whose exception class it is)
     method(
         builder,
         statements,
         "java_module",
-        "land_cls",
+        "landing_classes",
         builder.record(entry("key", builder.types_jump_key()), entry("class", shorthands.string_type)),
         builder.tuple(),
         builder.sequence(
             target_builder.push(
                 builder,
-                inner_field(builder, "land_cls"),
+                inner_field(builder, "landing_classes"),
                 builder.module_builder.as_(
                     builder.record(entry("key", argument(builder, "key")), entry("class", argument(builder, "class"))),
                     builder.lower(builder.use("java_landing_class_record_type")),
@@ -1693,7 +1696,7 @@ def module_methods(builder, statements, shorthands):
         builder,
         statements,
         "java_module",
-        "land_parent",
+        "landing_parents",
         builder.record(
             entry("key", builder.types_jump_key()),
             entry("parent", builder.call(builder.module_builder.types_option(), builder.types_jump_key())),
@@ -1702,7 +1705,7 @@ def module_methods(builder, statements, shorthands):
         builder.sequence(
             target_builder.push(
                 builder,
-                inner_field(builder, "land_parent"),
+                inner_field(builder, "landing_parents"),
                 builder.module_builder.as_(
                     builder.record(
                         entry("key", argument(builder, "key")), entry("parent", argument(builder, "parent"))
@@ -1729,10 +1732,10 @@ def module_methods(builder, statements, shorthands):
                 "__catch_loop",
                 "__catch_index",
                 builder.module_builder.operator_add(
-                    builder.field(inner_field(builder, "land_parent"), "len"), builder.int_of(1)
+                    builder.field(inner_field(builder, "landing_parents"), "len"), builder.int_of(1)
                 ),
                 builder.foreach(
-                    inner_field(builder, "land_cls"),
+                    inner_field(builder, "landing_classes"),
                     "landing_class",
                     builder.if_only(
                         builder.equal(
@@ -1749,7 +1752,7 @@ def module_methods(builder, statements, shorthands):
                     ),
                 ),
                 builder.foreach(
-                    inner_field(builder, "land_parent"),
+                    inner_field(builder, "landing_parents"),
                     "landing_parent",
                     builder.if_only(
                         builder.equal(
@@ -2144,7 +2147,7 @@ def module_methods(builder, statements, shorthands):
             builder.return_(builder.use("parameter_records")),
         ),
     )
-    # `func_at({sym, name, params, ty, body})`: the function compiled from its staged body into the class `sym`
+    # `func_at({sym, name, parameters, type, body})`: the function compiled from its staged body into the class `sym`
     # (a static `call`), a unit of this builder
     method(
         builder,
@@ -2278,7 +2281,7 @@ def module_methods(builder, statements, shorthands):
                                             builder.lower(builder.use("java_parameter_record_type")),
                                             builder.module_builder.as_(
                                                 builder.record(
-                                                    entry("name", builder.string("args")),
+                                                    entry("name", builder.string("arguments")),
                                                     entry(
                                                         "type",
                                                         java_array_type(
@@ -2351,7 +2354,7 @@ def module_methods(builder, statements, shorthands):
         return builder.concatenate(builder.string("Fn$"), builder.to_string(index))
 
     def class_entry(symbol, specification, loc_):
-        """The statement assembling `spec` into a jar entry named `sym` (its errors gathered in `__apc`)."""
+        """The statement assembling `spec` into a jar entry named `symbol` (its errors gathered in `__apc`)."""
         return builder.match_eresult(
             host_call_record(
                 builder,
@@ -2405,7 +2408,7 @@ def module_methods(builder, statements, shorthands):
                                 target_builder.push(
                                     builder,
                                     builder.use("function_symbols"),
-                                    builder.call_method(builder.use("type_unit_entry"), "sym", builder.tuple()),
+                                    builder.call_method(builder.use("type_unit_entry"), "symbol", builder.tuple()),
                                 ),
                                 target_builder.push(
                                     builder,
@@ -2580,7 +2583,7 @@ def module_methods(builder, statements, shorthands):
                         (
                             "class",
                             class_entry(
-                                builder.call_method(builder.use("type_unit_entry"), "sym", builder.tuple()),
+                                builder.call_method(builder.use("type_unit_entry"), "symbol", builder.tuple()),
                                 builder.field(builder.use("__spec"), "class"),
                                 builder.call_method(builder.use("type_unit_entry"), "loc", builder.tuple()),
                             ),
@@ -2664,7 +2667,7 @@ def module_methods(builder, statements, shorthands):
                                     entry("main_class", builder.string("Main")),
                                     entry("entries", builder.use("entries")),
                                 ),
-                                builder.lower(builder.field(builder.use("jar"), "args_type")),
+                                builder.lower(builder.field(builder.use("jar"), "arguments_type")),
                             ),
                         ),
                         (

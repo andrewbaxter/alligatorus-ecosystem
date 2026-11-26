@@ -319,7 +319,7 @@ def exception_hooks(builder, shorthands):
                 ),
                 builder.call_method(
                     builder.use("module"),
-                    "land_cls",
+                    "landing_classes",
                     builder.record(
                         entry("key", argument(builder, "key")),
                         entry("class", class_of(builder, xx(builder), argument(builder, "callee_exc"))),
@@ -352,7 +352,7 @@ def exception_hooks(builder, shorthands):
                 builder.let("module", inner_field(builder, "module")),
                 builder.call_method(
                     builder.use("module"),
-                    "land_parent",
+                    "landing_parents",
                     builder.record(
                         entry("key", argument(builder, "key")), entry("parent", argument(builder, "parent"))
                     ),
@@ -490,7 +490,7 @@ def try_hook(builder, shorthands):
                     ),
                     builder.call_method(
                         builder.use("module"),
-                        "land_cls",
+                        "landing_classes",
                         builder.record(
                             entry("key", builder.use("handler_key")),
                             entry(

@@ -38,7 +38,7 @@ def module(builder):
         return builder.call_method(builder.use("method_builder"), name, argument)
 
     def opcode_instruction(name):
-        return method_call("op", opcode(name))
+        return method_call("no_operand", opcode(name))
 
     def local(name, index):
         return method_call("local", builder.tuple(opcode(name), builder.int_of(index)))
@@ -77,13 +77,13 @@ def module(builder):
             builder.tuple(opcode(name), builder.string(owner), builder.string(field_name), builder.string(descriptor)),
         )
 
-    def type_op(name, class_name):
-        return method_call("type_op", builder.tuple(opcode(name), builder.string(class_name)))
+    def type_operation(name, class_name):
+        return method_call("type_operation", builder.tuple(opcode(name), builder.string(class_name)))
 
     def new(class_name, descriptor, *arguments):
         """`new cls; dup; args; invokespecial <init>`."""
         return builder.sequence(
-            type_op("new", class_name),
+            type_operation("new", class_name),
             opcode_instruction("dup"),
             *arguments,
             invoke("invokespecial", class_name, "<init>", descriptor),
@@ -116,7 +116,7 @@ def module(builder):
                     "method",
                     builder.record(
                         entry("name", builder.string(name)),
-                        entry("desc", builder.string(descriptor)),
+                        entry("descriptor", builder.string(descriptor)),
                         entry("flags", flags),
                     ),
                 ),
@@ -136,13 +136,13 @@ def module(builder):
 
     def handle(kind, owner, name, descriptor):
         return builder.call(
-            assembler_field("c_handle"),
+            assembler_field("constant_handle"),
             builder.record(
                 entry("kind", builder.field(builder.use("handle_kinds"), kind)),
                 entry("owner", builder.string(owner)),
                 entry("name", builder.string(name)),
-                entry("desc", builder.string(descriptor)),
-                entry("itf", boolean_constant(False)),
+                entry("descriptor", builder.string(descriptor)),
+                entry("interface", boolean_constant(False)),
             ),
         )
 
@@ -479,10 +479,10 @@ def module(builder):
             access("public", "static"),
             local("iload", 0),
             method_call(
-                "indy",
+                "invokedynamic",
                 builder.record(
                     entry("name", builder.string("makeConcatWithConstants")),
-                    entry("desc", builder.string("(I)Ljava/lang/String;")),
+                    entry("descriptor", builder.string("(I)Ljava/lang/String;")),
                     entry(
                         "handle",
                         handle(
@@ -494,10 +494,10 @@ def module(builder):
                         ),
                     ),
                     entry(
-                        "args",
+                        "arguments",
                         builder.list_new(
-                            assembler_field("const_type"),
-                            builder.call(assembler_field("c_string"), builder.string("x=\u0001!")),
+                            assembler_field("constant_type"),
+                            builder.call(assembler_field("constant_string"), builder.string("x=\u0001!")),
                         ),
                     ),
                 ),
@@ -597,7 +597,7 @@ def module(builder):
             opcode_instruction("arraylength"),
             opcode_instruction("iadd"),
             push(2),
-            type_op("anewarray", STRING),
+            type_operation("anewarray", STRING),
             local("astore", 1),
             local("aload", 1),
             push(0),
@@ -617,10 +617,10 @@ def module(builder):
             access("public", "static"),
             label("other"),
             local("aload", 0),
-            type_op("instanceof", STRING),
+            type_operation("instanceof", STRING),
             jump("ifeq", "other"),
             local("aload", 0),
-            type_op("checkcast", STRING),
+            type_operation("checkcast", STRING),
             invoke("invokevirtual", STRING, "length", "()I"),
             opcode_instruction("ireturn"),
             mark("other"),
@@ -757,7 +757,7 @@ def module(builder):
                 "field",
                 builder.record(
                     entry("name", builder.string("value")),
-                    entry("desc", builder.string("I")),
+                    entry("descriptor", builder.string("I")),
                     entry("flags", access("public")),
                 ),
             ),
@@ -785,7 +785,7 @@ def module(builder):
                 "field",
                 builder.record(
                     entry("name", builder.string("counter")),
-                    entry("desc", builder.string("I")),
+                    entry("descriptor", builder.string("I")),
                     entry("flags", access("public", "static")),
                 ),
             ),
@@ -835,7 +835,7 @@ def module(builder):
         builder.field(builder.use("jar"), "app"),
         builder.module_builder.as_(
             builder.record(entry("main_class", builder.string("Main")), entry("entries", builder.use("entries"))),
-            builder.field(builder.use("jar"), "args_type"),
+            builder.field(builder.use("jar"), "arguments_type"),
         ),
     )
     block = [
