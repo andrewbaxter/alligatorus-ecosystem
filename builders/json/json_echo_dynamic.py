@@ -18,7 +18,7 @@ def _host(builder):
     """The host statements parsing the document and binding the compact text as `message` (with a `status`)."""
     out = []
     out.append(builder.let("json_dynamic", builder.import_local("json_dynamic", json_dynamic.FILE)))
-    out.append(builder.let("document", builder.import_local("doc", DOC)))
+    out.append(builder.let("document", builder.open_local(DOC)))
     out.append(
         builder.let(
             "bytes",

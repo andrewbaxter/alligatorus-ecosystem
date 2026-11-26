@@ -246,6 +246,10 @@ class SourceBuilder:
         """Imports the platform layer this app runs on (registry.py `platform_of`: its triple's, or its test layer)."""
         return self.import_local(key, platform_of(self.name, self.triple))
 
+    def open_local(self, path):
+        """The file handle of the file `path`, relative to the module (never interpreted as a module or bundle)."""
+        return self.module_builder.open_(self.module_builder.source_local(self.module_builder.string(path)))
+
     def open_git(self, url, commit, path):
         """The file handle of the file `path` (a/b/c) in the git repository `url` at `commit`."""
         spec = self.module_builder.source_git(self.module_builder.string(url), self.module_builder.string(commit))
