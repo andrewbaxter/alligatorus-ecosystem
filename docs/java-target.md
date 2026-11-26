@@ -208,12 +208,12 @@ nothing is resolved, fetched or scanned by the target itself.
   text) yielding the jar as a constant of its own type (`vt_jar`, an object that is its own type: it answers the
   `field` and `bind` aspects at compile time); called inside a lowered block its result is that constant, one value
   per archive. It reads the central directory only: a class is decoded at its first use and memoized.
-- `deps."fix/Base"` (a string key: the JVM internal name) -> the class view, a constant of its own type with three
+- `deps."fixture/Base"` (a string key: the JVM internal name) -> the class view, a constant of its own type with three
   fields. `.type` -> the host type of the class: a `host_class`, or a `host_interface` when the class file is an
   interface, usable wherever a hand-declared one is (`cast`, `is`, exception types, parameters). `.new."(I)V"` -> the
   constructor of that descriptor, a `host_new` (a missing descriptor is a compile error listing the constructors'
   keys). `.static.twice` / `.static."twice(I)I"` / `.static."TOTAL:I"` -> a static method or static field of the class
-  (`static_function` / `static_field`; a static method of an interface is a `static_interface_function`, `deps."fix/Greeter".static.of`,
+  (`static_function` / `static_field`; a static method of an interface is a `static_interface_function`, `deps."fixture/Greeter".static.of`,
   its constants `static_field`), by its key. A class the jar has not, a key that is not a string, or a field of the
   view other than `type`/`new`/`static` is a compile error naming what was asked.
 - Instance members: public methods and fields only (protected, private, package-private, synthetic and bridge members

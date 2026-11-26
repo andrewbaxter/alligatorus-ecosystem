@@ -1,16 +1,16 @@
 """java_jar_test.atz (`run`): a program on the java target over the fixture jar tests/jvm/jar_fixture.jar (sources in
 tests/jvm/jar_fixture/) imported with `java.jar` (its classes by field access on the jar constant:
-`deps."fix/Base".type`, `deps."fix/Base".new."(I)V"`, `deps."fix/Base".static.twice`): a static call, a constructor by
-descriptor, overloads by their qualified keys, an instance field and static field read, a static `final` field, an
-interface call through `cast`, virtual dispatch through a static factory, `is` of the subclass, the subclass's own and
-inherited members through its own view (and through a `cast` to the base), the declared exception caught with its field
-read, the interface's static method (`deps."fix/Greeter".static.of`, an `InterfaceMethodref`) and static constant
-(`VERSION`), a hand-declared `java.static_iface_fn` (`java/util/List.of`, its result's `size()` through `members` on a
-`host_interface`), then the URL `java.maven_url` formats (a group's dots become path separators; `java.maven` over the
-same coordinates and a hex digest is bound, never opened: no network); each result printed through `System.out`, the
-module's app the jar (tests/jvm/java_jar_test.att runs it; the fixture's classes and resources ride in it).
-java_jar_app_test.atz (`app`): one line printed, the app built for tests/jvm/java_jar_app_test.att, whose check lists
-the fat jar (the fixture's resources, no directories, one manifest) and runs it. java_jar_fail_overload.atz
+`deps."fixture/Base".type`, `deps."fixture/Base".new."(I)V"`, `deps."fixture/Base".static.twice`): a static call, a
+constructor by descriptor, overloads by their qualified keys, an instance field and static field read, a static `final`
+field, an interface call through `cast`, virtual dispatch through a static factory, `is` of the subclass, the subclass's
+own and inherited members through its own view (and through a `cast` to the base), the declared exception caught with
+its field read, the interface's static method (`deps."fixture/Greeter".static.of`, an `InterfaceMethodref`) and static
+constant (`VERSION`), a hand-declared `java.static_iface_fn` (`java/util/List.of`, its result's `size()` through
+`members` on a `host_interface`), then the URL `java.maven_url` formats (a group's dots become path separators;
+`java.maven` over the same coordinates and a hex digest is bound, never opened: no network); each result printed through
+`System.out`, the module's app the jar (tests/jvm/java_jar_test.att runs it; the fixture's classes and resources ride in
+it). java_jar_app_test.atz (`app`): one line printed, the app built for tests/jvm/java_jar_app_test.att, whose check
+lists the fat jar (the fixture's resources, no directories, one manifest) and runs it. java_jar_fail_overload.atz
 (`overload`): a plain-name lookup of an overloaded method, a compile error (tests/jvm/java_jar_fail_overload.att).
 java_jar_fail_protected.atz (`protected`): a protected method of the fixture reached by its qualified key, a compile
 error: only public members are imported (tests/jvm/java_jar_fail_protected.att). java_jar_fail_duplicate.atz
@@ -131,18 +131,18 @@ def module(builder, kind):
         # the jar value is a constant of its own type: the host function runs in a lowered block (with its own import
         # of the target); a malformed archive would panic with its error text; its fields are the class views
         builder.let("dependencies", jar_value()),
-        builder.let("base_type", class_type("fix/Base")),
-        builder.let("new_base", new("fix/Base", "(I)V")),
-        builder.let("twice", static("fix/Base", "twice")),
-        builder.let("make", static("fix/Base", "make")),
-        builder.let("total", static("fix/Base", "TOTAL")),
-        builder.let("name", static("fix/Base", "NAME")),
-        builder.let("greeter_type", class_type("fix/Greeter")),
-        builder.let("sub_type", class_type("fix/Sub")),
-        builder.let("new_sub", new("fix/Sub", "(I)V")),
-        builder.let("fix_exception_type", class_type("fix/FixException")),
-        builder.let("greeter_of", static("fix/Greeter", "of")),
-        builder.let("version", static("fix/Greeter", "VERSION")),
+        builder.let("base_type", class_type("fixture/Base")),
+        builder.let("new_base", new("fixture/Base", "(I)V")),
+        builder.let("twice", static("fixture/Base", "twice")),
+        builder.let("make", static("fixture/Base", "make")),
+        builder.let("total", static("fixture/Base", "TOTAL")),
+        builder.let("name", static("fixture/Base", "NAME")),
+        builder.let("greeter_type", class_type("fixture/Greeter")),
+        builder.let("sub_type", class_type("fixture/Sub")),
+        builder.let("new_sub", new("fixture/Sub", "(I)V")),
+        builder.let("fixture_exception_type", class_type("fixture/FixtureException")),
+        builder.let("greeter_of", static("fixture/Greeter", "of")),
+        builder.let("version", static("fixture/Greeter", "VERSION")),
         builder.let(
             "list_type",
             builder.call(java_field("host_interface"), builder.record(entry("name", builder.string("java/util/List")))),
@@ -180,7 +180,7 @@ def module(builder, kind):
     ]
     if kind == DUPLICATE:
         top.append(builder.let("duplicate_dependencies", jar_value()))
-        top.append(builder.let("duplicate_twice", static("fix/Base", "twice", "duplicate_dependencies")))
+        top.append(builder.let("duplicate_twice", static("fixture/Base", "twice", "duplicate_dependencies")))
     output = builder.use("output")
 
     def println(value):
@@ -228,7 +228,7 @@ def module(builder, kind):
                 builder.call_method(base, "fail", int_of(1)),
                 (
                     "exception",
-                    builder.lower(builder.use("fix_exception_type")),
+                    builder.lower(builder.use("fixture_exception_type")),
                     println(builder.field(builder.use("exception"), "code")),
                 ),
                 None,

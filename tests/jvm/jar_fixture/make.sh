@@ -6,5 +6,6 @@ here="$(cd "$(dirname "$0")" && pwd)"
 out="${TMPDIR:-/tmp}/jar-fixture-classes"
 rm -rf "$out"
 mkdir -p "$out"
-javac -d "$out" "$here"/fix/*.java
-jar --create --file "$here/../jar_fixture.jar" -C "$out" fix -C "$here/res" META-INF/services/x -C "$here/res" res/data.txt
+javac -d "$out" "$here"/fixture/*.java
+jar --create --file "$here/../jar_fixture.jar" -C "$out" fixture -C "$here/resources" \
+    META-INF/services/fixture.Greeter -C "$here/resources" resources/data.txt

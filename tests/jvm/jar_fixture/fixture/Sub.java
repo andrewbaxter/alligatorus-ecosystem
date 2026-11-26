@@ -1,4 +1,4 @@
-package fix;
+package fixture;
 
 public class Sub extends Base {
     public Sub(int start) {

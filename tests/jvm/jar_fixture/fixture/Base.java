@@ -1,4 +1,4 @@
-package fix;
+package fixture;
 
 public class Base implements Greeter {
     public static int TOTAL = 7;
@@ -11,18 +11,18 @@ public class Base implements Greeter {
         hidden = start;
     }
 
-    public int add(int n) {
-        count += n;
+    public int add(int amount) {
+        count += amount;
         return count;
     }
 
-    public int add(int a, int b) {
-        count += a * b;
+    public int add(int first, int second) {
+        count += first * second;
         return count;
     }
 
-    public static int twice(int n) {
-        return 2 * n;
+    public static int twice(int value) {
+        return 2 * value;
     }
 
     public static Base make(int start) {
@@ -33,8 +33,8 @@ public class Base implements Greeter {
         return "hi " + name;
     }
 
-    public void fail(int code) throws FixException {
-        throw new FixException(code + hidden);
+    public void fail(int code) throws FixtureException {
+        throw new FixtureException(code + hidden);
     }
 
     protected int protectedTwice() {

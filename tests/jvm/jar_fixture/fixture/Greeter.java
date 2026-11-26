@@ -1,4 +1,4 @@
-package fix;
+package fixture;
 
 public interface Greeter {
     public static final int VERSION = 3;
