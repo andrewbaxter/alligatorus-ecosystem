@@ -266,4 +266,4 @@ ZONES = [
 
 def zones():
     """{fixture name: (zone name, the zone's TZif bytes)}."""
-    return {fx: (name, bytes.fromhex("".join(lines))) for fx, name, lines in ZONES}
+    return {fixture_name: (name, bytes.fromhex("".join(lines))) for fixture_name, name, lines in ZONES}

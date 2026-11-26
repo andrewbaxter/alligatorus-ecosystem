@@ -17,7 +17,7 @@ from .civil import (
     ISO_WEEK_DATE,
     TIME,
     WEEKDAY,
-    K,
+    constant_of,
     NONE,
     builder_keep,
     builder_setter,
@@ -28,7 +28,7 @@ from .civil import (
     i64_of,
     rem_euclid,
 )
-from .spec import Case, NANOS_PER_CIVIL_DAY, SECS_PER_CIVIL_DAY, error, fn, option, struct
+from .spec import Case, NANOSECONDS_PER_CIVIL_DAY, SECONDS_PER_CIVIL_DAY, error, function, option, struct
 
 # setting `TimeWith::subsec_nanosecond` with one of the subsecond parts
 error("time_with_millisecond")
@@ -48,27 +48,41 @@ TIME_WITH_FIELDS = [
     ("nanosecond", "i16"),
     ("subsec_nanosecond", "i32"),
 ]
-TIME_WITH = struct("time_with_builder", ("original", TIME), *[(n, option(ty)) for n, ty in TIME_WITH_FIELDS])
+TIME_WITH = struct(
+    "time_with_builder", ("original", TIME), *[(name, option(type_)) for name, type_ in TIME_WITH_FIELDS]
+)
 DATETIME_WITH = struct("datetime_with_builder", ("date_with", DATE_WITH), ("time_with", TIME_WITH))
 
 SUBSEC_PARTS = [("millisecond", 1_000_000, 1000), ("microsecond", 1000, 1000), ("nanosecond", 1, 1000)]
 
 
-def _i64_max(c):
+def _i64_max(context):
     """`i64::MAX`, built from constants a double holds exactly."""
-    k = K(c, "i64")
-    return c.add(c.mul(k(2**31), k(2**31)), c.sub(c.mul(k(2**31), k(2**31)), k(1)))
+    constant = constant_of(context, "i64")
+    return context.add(
+        context.multiply(constant(2**31), constant(2**31)),
+        context.subtract(context.multiply(constant(2**31), constant(2**31)), constant(1)),
+    )
 
 
-def _time(c, h, m, s, ns):
-    return c.new(TIME, hour=h, minute=m, second=s, subsec_nanosecond=ns)
+def _time(context, hour, minute, second, nanosecond):
+    return context.new(TIME, hour=hour, minute=minute, second=second, subsec_nanosecond=nanosecond)
 
 
-@fn("time_new", [("hour", "i8"), ("minute", "i8"), ("second", "i8"), ("subsec_nanosecond", "i32")], TIME, fallible=True)
-def time_new(c):
+@function(
+    "time_new", [("hour", "i8"), ("minute", "i8"), ("second", "i8"), ("subsec_nanosecond", "i32")], TIME, fallible=True
+)
+def time_new(context):
     names = ["hour", "minute", "second", "subsec_nanosecond"]
-    checks = [s for n in names for s in [c.let("x_" + n, i64_of(c, c.p(n))), c.check("x_" + n, n)]]
-    return c.seq(*checks, c.ret(_time(c, *[c.p(n) for n in names])))
+    checks = [
+        statement
+        for name in names
+        for statement in [
+            context.let(name + "_i64", i64_of(context, context.parameter(name))),
+            context.check(name + "_i64", name),
+        ]
+    ]
+    return context.sequence(*checks, context.return_(_time(context, *[context.parameter(name) for name in names])))
 
 
 # (name, hour, minute, second, subsecond nanosecond) of the constant times
@@ -76,193 +90,274 @@ TIME_CONSTANTS = [("time_min", 0, 0, 0, 0), ("time_midnight", 0, 0, 0, 0), ("tim
 
 
 def _time_constant(name, *parts):
-    @fn(name, [], TIME)
-    def constant(c):
-        return c.ret(_time(c, *[c.k(v, ty) for v, ty in zip(parts, ["i8", "i8", "i8", "i32"])]))
+    @function(name, [], TIME)
+    def constant(context):
+        return context.return_(
+            _time(context, *[context.constant(value, type_) for value, type_ in zip(parts, ["i8", "i8", "i8", "i32"])])
+        )
 
 
-for _c in TIME_CONSTANTS:
-    _time_constant(*_c)
+for _constant in TIME_CONSTANTS:
+    _time_constant(*_constant)
 
 
-def _subsec_part(name, div, mod):
-    @fn("time_" + name, [("time", TIME)], "i16")
-    def part(c):
-        ns = c.get(c.p("time"), "subsec_nanosecond")
-        return c.ret(c.wrap(c.rem(c.div(ns, c.k(div, "i32")), c.k(mod, "i32")), "i16"))
+def _subsec_part(name, divisor, modulus):
+    @function("time_" + name, [("time", TIME)], "i16")
+    def part(context):
+        nanosecond = context.get(context.parameter("time"), "subsec_nanosecond")
+        return context.return_(
+            context.wrap(
+                context.remainder(
+                    context.divide(nanosecond, context.constant(divisor, "i32")), context.constant(modulus, "i32")
+                ),
+                "i16",
+            )
+        )
 
 
-for _p in SUBSEC_PARTS:
-    _subsec_part(*_p)
+for _part in SUBSEC_PARTS:
+    _subsec_part(*_part)
 
 
-def _time_keep(c, **fields):
+def _time_keep(context, **fields):
     """The time parameter `time` with fields replaced (expressions)."""
-    return builder_keep(c, TIME, "time", **fields)
+    return builder_keep(context, TIME, "time", **fields)
 
 
-@fn(
+@function(
     "time_replace_subsec_parts",
     [("time", TIME), ("millisecond", "i16"), ("microsecond", "i16"), ("nanosecond", "i16")],
     TIME,
     fallible=True,
 )
-def time_replace_subsec_parts(c):
+def time_replace_subsec_parts(context):
     """jiff-core's `Time::with_subsec_parts`."""
-    checks = [s for n, _, _ in SUBSEC_PARTS for s in [c.let("x_" + n, i64_of(c, c.p(n))), c.check("x_" + n, n)]]
+    checks = [
+        statement
+        for name, _, _ in SUBSEC_PARTS
+        for statement in [
+            context.let(name + "_i64", i64_of(context, context.parameter(name))),
+            context.check(name + "_i64", name),
+        ]
+    ]
     total = None
-    for n, mul, _ in SUBSEC_PARTS:
-        part = c.mul(c.wrap(c.p(n), "i32"), c.k(mul, "i32"))
-        total = part if total is None else c.add(total, part)
-    return c.seq(*checks, c.ret(_time_keep(c, subsec_nanosecond=total)))
+    for name, multiple, _ in SUBSEC_PARTS:
+        part = context.multiply(context.wrap(context.parameter(name), "i32"), context.constant(multiple, "i32"))
+        total = part if total is None else context.add(total, part)
+    return context.sequence(*checks, context.return_(_time_keep(context, subsec_nanosecond=total)))
 
 
-@fn("time_replace_subsec_nanosecond", [("time", TIME), ("subsec_nanosecond", "i32")], TIME, fallible=True)
-def time_replace_subsec_nanosecond(c):
+@function("time_replace_subsec_nanosecond", [("time", TIME), ("subsec_nanosecond", "i32")], TIME, fallible=True)
+def time_replace_subsec_nanosecond(context):
     """jiff-core's `Time::with_subsec_nanosecond`."""
-    return c.seq(
-        c.let("x", i64_of(c, c.p("subsec_nanosecond"))),
-        c.check("x", "subsec_nanosecond"),
-        c.ret(_time_keep(c, subsec_nanosecond=c.p("subsec_nanosecond"))),
+    return context.sequence(
+        context.let("subsec_nanosecond_i64", i64_of(context, context.parameter("subsec_nanosecond"))),
+        context.check("subsec_nanosecond_i64", "subsec_nanosecond"),
+        context.return_(_time_keep(context, subsec_nanosecond=context.parameter("subsec_nanosecond"))),
     )
 
 
-# (unit name, its prim, (field, its multiple in the unit) from the hour down)
+# (unit name, its primitive, (field, its multiple in the unit) from the hour down)
 CIVIL_DAY_UNITS = [
     ("second", "i32", [("hour", 3600), ("minute", 60), ("second", 1)]),
     ("nanosecond", "i64", [("hour", 3_600_000_000_000), ("minute", 60_000_000_000), ("second", 1_000_000_000)]),
 ]
 
 
-def _civil_day_unit(unit, prim, parts):
+def _civil_day_unit(unit, primitive, parts):
     """`time_to_<unit>` (jiff-core's `Time::to_<unit>`), `time_<unit>_to_time` (`Time<Unit>::to_time`, of a valid
     value) and `time_from_<unit>` (jiff's `Time::from_<unit>`, checked)."""
 
-    @fn("time_to_" + unit, [("time", TIME)], prim)
-    def to_unit(c):
+    @function("time_to_" + unit, [("time", TIME)], primitive)
+    def to_unit(context):
         total = None
-        for field, mul in parts:
-            part = c.mul(c.wrap(c.get(c.p("time"), field), prim), c.k(mul, prim))
-            total = part if total is None else c.add(total, part)
+        for field, multiple in parts:
+            part = context.multiply(
+                context.wrap(context.get(context.parameter("time"), field), primitive),
+                context.constant(multiple, primitive),
+            )
+            total = part if total is None else context.add(total, part)
         if unit == "nanosecond":
-            total = c.add(total, c.wrap(c.get(c.p("time"), "subsec_nanosecond"), prim))
-        return c.ret(total)
+            total = context.add(
+                total, context.wrap(context.get(context.parameter("time"), "subsec_nanosecond"), primitive)
+            )
+        return context.return_(total)
 
-    @fn("time_" + unit + "_to_time", [(unit, prim)], TIME)
-    def to_time(c):
-        k = K(c, prim)
-        x = lambda: c.v("x")  # noqa: E731
+    @function("time_" + unit + "_to_time", [(unit, primitive)], TIME)
+    def to_time(context):
+        constant = constant_of(context, primitive)
+
+        def value():
+            return context.use("value")
 
         def field(i):
             """The field `i` (from the hour): the value modulo the next larger field's multiple, divided by its own."""
             larger = parts[i - 1][1] if i else 86400 * parts[2][1]
-            return c.wrap(c.div(c.rem(x(), k(larger)), k(parts[i][1])), "i8")
+            return context.wrap(
+                context.divide(context.remainder(value(), constant(larger)), constant(parts[i][1])), "i8"
+            )
 
-        subsec = c.k(0, "i32") if unit == "second" else c.wrap(c.rem(x(), k(parts[2][1])), "i32")
-        return c.seq(c.let("x", c.p(unit)), c.ret(_time(c, field(0), field(1), field(2), subsec)))
-
-    @fn("time_from_" + unit, [(unit, prim)], TIME, fallible=True, calls=["time_" + unit + "_to_time"])
-    def from_unit(c):
-        return c.seq(
-            c.let("x", i64_of(c, c.p(unit))),
-            c.check("x", "civil_day_" + unit),
-            c.ret(c.call("time_" + unit + "_to_time", c.p(unit))),
+        subsec = (
+            context.constant(0, "i32")
+            if unit == "second"
+            else context.wrap(context.remainder(value(), constant(parts[2][1])), "i32")
+        )
+        return context.sequence(
+            context.let("value", context.parameter(unit)),
+            context.return_(_time(context, field(0), field(1), field(2), subsec)),
         )
 
-    @fn(
+    @function("time_from_" + unit, [(unit, primitive)], TIME, fallible=True, calls=["time_" + unit + "_to_time"])
+    def from_unit(context):
+        return context.sequence(
+            context.let(unit + "_i64", i64_of(context, context.parameter(unit))),
+            context.check(unit + "_i64", "civil_day_" + unit),
+            context.return_(context.call("time_" + unit + "_to_time", context.parameter(unit))),
+        )
+
+    @function(
         "time_" + unit + "_overflowing_add",
-        [(unit, prim), (unit + "s", prim)],
+        [(unit, primitive), (unit + "s", primitive)],
         "time_" + unit + "_overflow",
         fallible=True,
     )
-    def overflowing_add(c):
+    def overflowing_add(context):
         """jiff-core's `Time<Unit>::overflowing_add` (`<unit>` a valid value): fails when the sum overflows."""
-        per_day = SECS_PER_CIVIL_DAY if unit == "second" else NANOS_PER_CIVIL_DAY
-        k = K(c, "i64")
+        per_day = SECONDS_PER_CIVIL_DAY if unit == "second" else NANOSECONDS_PER_CIVIL_DAY
+        constant = constant_of(context, "i64")
         if unit == "second":
-            sum_ = lambda: c.add(i64_of(c, c.p(unit)), i64_of(c, c.p(unit + "s")))  # noqa: E731
-            overflows = c.or_(c.lt(sum_(), k(-(2**31))), c.gt(sum_(), k(2**31 - 1)))
+
+            def sum_():
+                return context.add(
+                    i64_of(context, context.parameter(unit)), i64_of(context, context.parameter(unit + "s"))
+                )
+
+            overflows = context.or_(
+                context.less(sum_(), constant(-(2**31))), context.greater(sum_(), constant(2**31 - 1))
+            )
         else:
-            overflows = c.gt(c.p(unit + "s"), c.sub(_i64_max(c), c.p(unit)))
-        return c.seq(
-            c.if_(overflows, c.fail_bounds("civil_day_" + unit)),
-            c.let("sum", c.add(i64_of(c, c.p(unit)), i64_of(c, c.p(unit + "s")))),
-            c.let("rem", c.v("sum")),
-            rem_euclid(c, "rem", per_day, "i64"),
-            c.let("days", c.div(c.sub(c.v("sum"), c.v("rem")), k(per_day))),
-            c.ret(
-                c.new(
-                    "time_" + unit + "_overflow", **{unit: c.wrap(c.v("rem"), prim), "days": c.wrap(c.v("days"), prim)}
+            overflows = context.greater(
+                context.parameter(unit + "s"), context.subtract(_i64_max(context), context.parameter(unit))
+            )
+        return context.sequence(
+            context.if_(overflows, context.fail_bounds("civil_day_" + unit)),
+            context.let(
+                "sum",
+                context.add(i64_of(context, context.parameter(unit)), i64_of(context, context.parameter(unit + "s"))),
+            ),
+            context.let("remainder", context.use("sum")),
+            rem_euclid(context, "remainder", per_day, "i64"),
+            context.let(
+                "days",
+                context.divide(context.subtract(context.use("sum"), context.use("remainder")), constant(per_day)),
+            ),
+            context.return_(
+                context.new(
+                    "time_" + unit + "_overflow",
+                    **{
+                        unit: context.wrap(context.use("remainder"), primitive),
+                        "days": context.wrap(context.use("days"), primitive),
+                    },
                 )
             ),
         )
 
-    @fn(
+    @function(
         "time_wrapping_add_" + unit + "s",
         [("time", TIME), (unit + "s", "i64")],
         TIME,
         calls=["time_to_" + unit, "time_" + unit + "_to_time"],
     )
-    def wrapping_add(c):
+    def wrapping_add(context):
         """jiff's `Time::wrapping_add` of a `SignedDuration` of whole `<unit>`s: the sum modulo a civil day (the
         amount reduced first, so nothing overflows)."""
-        per_day = SECS_PER_CIVIL_DAY if unit == "second" else NANOS_PER_CIVIL_DAY
-        k = K(c, "i64")
-        end = c.call("time_" + unit + "_to_time", c.wrap(c.v("end"), prim))
+        per_day = SECONDS_PER_CIVIL_DAY if unit == "second" else NANOSECONDS_PER_CIVIL_DAY
+        constant = constant_of(context, "i64")
+        end = context.call("time_" + unit + "_to_time", context.wrap(context.use("end"), primitive))
         if unit == "second":
-            end = builder_keep(c, TIME, "time", **{f: c.get(end, f) for f in ["hour", "minute", "second"]})
-        return c.seq(
-            c.let("end", c.add(i64_of(c, c.call("time_to_" + unit, c.p("time"))), c.rem(c.p(unit + "s"), k(per_day)))),
-            rem_euclid(c, "end", per_day, "i64"),
-            c.ret(end),
+            end = builder_keep(
+                context, TIME, "time", **{field: context.get(end, field) for field in ["hour", "minute", "second"]}
+            )
+        return context.sequence(
+            context.let(
+                "end",
+                context.add(
+                    i64_of(context, context.call("time_to_" + unit, context.parameter("time"))),
+                    context.remainder(context.parameter(unit + "s"), constant(per_day)),
+                ),
+            ),
+            rem_euclid(context, "end", per_day, "i64"),
+            context.return_(end),
         )
 
 
-for _u in CIVIL_DAY_UNITS:
-    _civil_day_unit(*_u)
+for _unit in CIVIL_DAY_UNITS:
+    _civil_day_unit(*_unit)
 
 
 # --- datetimes ---
 
 
-@fn("datetime_from_parts", [("date", DATE), ("time", TIME)], DATETIME)
-def datetime_from_parts(c):
-    return c.ret(c.new(DATETIME, date=c.p("date"), time=c.p("time")))
+@function("datetime_from_parts", [("date", DATE), ("time", TIME)], DATETIME)
+def datetime_from_parts(context):
+    return context.return_(context.new(DATETIME, date=context.parameter("date"), time=context.parameter("time")))
 
 
-@fn("date_to_datetime", [("date", DATE), ("time", TIME)], DATETIME, calls=["datetime_from_parts"])
-def date_to_datetime(c):
-    return c.ret(c.call("datetime_from_parts", c.p("date"), c.p("time")))
+@function("date_to_datetime", [("date", DATE), ("time", TIME)], DATETIME, calls=["datetime_from_parts"])
+def date_to_datetime(context):
+    return context.return_(context.call("datetime_from_parts", context.parameter("date"), context.parameter("time")))
 
 
-@fn("time_to_datetime", [("time", TIME), ("date", DATE)], DATETIME, calls=["datetime_from_parts"])
-def time_to_datetime(c):
-    return c.ret(c.call("datetime_from_parts", c.p("date"), c.p("time")))
+@function("time_to_datetime", [("time", TIME), ("date", DATE)], DATETIME, calls=["datetime_from_parts"])
+def time_to_datetime(context):
+    return context.return_(context.call("datetime_from_parts", context.parameter("date"), context.parameter("time")))
 
 
-DATE_PARAMS = [("year", "i16"), ("month", "i8"), ("day", "i8")]
-TIME_PARAMS = [("hour", "i8"), ("minute", "i8"), ("second", "i8"), ("subsec_nanosecond", "i32")]
+DATE_PARAMETERS = [("year", "i16"), ("month", "i8"), ("day", "i8")]
+TIME_PARAMETERS = [("hour", "i8"), ("minute", "i8"), ("second", "i8"), ("subsec_nanosecond", "i32")]
 
 
-def _ps(c, params):
-    return [c.p(n) for n, _ in params]
+def _parameters(context, parameters):
+    return [context.parameter(name) for name, _ in parameters]
 
 
-@fn("date_at", [("date", DATE)] + TIME_PARAMS, DATETIME, fallible=True, calls=["time_new", "datetime_from_parts"])
-def date_at(c):
-    return c.ret(c.call("datetime_from_parts", c.p("date"), c.call("time_new", *_ps(c, TIME_PARAMS))))
+@function(
+    "date_at", [("date", DATE)] + TIME_PARAMETERS, DATETIME, fallible=True, calls=["time_new", "datetime_from_parts"]
+)
+def date_at(context):
+    return context.return_(
+        context.call(
+            "datetime_from_parts",
+            context.parameter("date"),
+            context.call("time_new", *_parameters(context, TIME_PARAMETERS)),
+        )
+    )
 
 
-@fn("time_on", [("time", TIME)] + DATE_PARAMS, DATETIME, fallible=True, calls=["date_new", "datetime_from_parts"])
-def time_on(c):
-    return c.ret(c.call("datetime_from_parts", c.call("date_new", *_ps(c, DATE_PARAMS)), c.p("time")))
+@function(
+    "time_on", [("time", TIME)] + DATE_PARAMETERS, DATETIME, fallible=True, calls=["date_new", "datetime_from_parts"]
+)
+def time_on(context):
+    return context.return_(
+        context.call(
+            "datetime_from_parts",
+            context.call("date_new", *_parameters(context, DATE_PARAMETERS)),
+            context.parameter("time"),
+        )
+    )
 
 
-@fn("datetime_new", DATE_PARAMS + TIME_PARAMS, DATETIME, fallible=True, calls=["date_new", "time_new"])
-def datetime_new(c):
-    return c.seq(
-        c.let("date", c.call("date_new", *_ps(c, DATE_PARAMS))),
-        c.ret(c.new(DATETIME, date=c.v("date"), time=c.call("time_new", *_ps(c, TIME_PARAMS)))),
+@function("datetime_new", DATE_PARAMETERS + TIME_PARAMETERS, DATETIME, fallible=True, calls=["date_new", "time_new"])
+def datetime_new(context):
+    return context.sequence(
+        context.let("date", context.call("date_new", *_parameters(context, DATE_PARAMETERS))),
+        context.return_(
+            context.new(
+                DATETIME,
+                date=context.use("date"),
+                time=context.call("time_new", *_parameters(context, TIME_PARAMETERS)),
+            )
+        ),
     )
 
 
@@ -274,29 +369,31 @@ DATETIME_CONSTANTS = [
 ]
 
 
-def _datetime_constant(name, d, t):
-    @fn(name, [], DATETIME, calls=[d, t])
-    def constant(c):
-        return c.ret(c.new(DATETIME, date=c.call(d), time=c.call(t)))
+def _datetime_constant(name, date_constant, time_constant):
+    @function(name, [], DATETIME, calls=[date_constant, time_constant])
+    def constant(context):
+        return context.return_(
+            context.new(DATETIME, date=context.call(date_constant), time=context.call(time_constant))
+        )
 
 
-for _c in DATETIME_CONSTANTS:
-    _datetime_constant(*_c)
+for _constant in DATETIME_CONSTANTS:
+    _datetime_constant(*_constant)
 
 
-def _dt(c, part):
-    return c.get(c.p("dt"), part)
+def _datetime_part(context, part):
+    return context.get(context.parameter("datetime"), part)
 
 
-def _datetime_query(name, part, ret):
+def _datetime_query(name, part, return_type):
     """`datetime_<name>`: the `<part>_<name>` of the datetime's date or time."""
 
-    @fn("datetime_" + name, [("dt", DATETIME)], ret, calls=[part + "_" + name])
-    def query(c):
-        return c.ret(c.call(part + "_" + name, _dt(c, part)))
+    @function("datetime_" + name, [("datetime", DATETIME)], return_type, calls=[part + "_" + name])
+    def query(context):
+        return context.return_(context.call(part + "_" + name, _datetime_part(context, part)))
 
 
-for _name, _ret in [
+for _name, _return_type in [
     ("era_year", ERA_YEAR),
     ("weekday", WEEKDAY),
     ("day_of_year", "i16"),
@@ -306,17 +403,25 @@ for _name, _ret in [
     ("in_leap_year", "bool"),
     ("iso_week_date", ISO_WEEK_DATE),
 ]:
-    _datetime_query(_name, "date", _ret)
+    _datetime_query(_name, "date", _return_type)
 for _name, _, _ in SUBSEC_PARTS:
     _datetime_query(_name, "time", "i16")
 
 
-def _datetime_date_map(name, params, fallible):
+def _datetime_date_map(name, parameters, fallible):
     """`datetime_<name>`: the datetime with its date the `date_<name>` of it, its time kept."""
 
-    @fn("datetime_" + name, [("dt", DATETIME)] + params, DATETIME, fallible=fallible, calls=["date_" + name])
-    def date_map(c):
-        return c.ret(c.new(DATETIME, date=c.call("date_" + name, _dt(c, "date"), *_ps(c, params)), time=_dt(c, "time")))
+    @function(
+        "datetime_" + name, [("datetime", DATETIME)] + parameters, DATETIME, fallible=fallible, calls=["date_" + name]
+    )
+    def date_map(context):
+        return context.return_(
+            context.new(
+                DATETIME,
+                date=context.call("date_" + name, _datetime_part(context, "date"), *_parameters(context, parameters)),
+                time=_datetime_part(context, "time"),
+            )
+        )
 
 
 for _name in ["first_of_month", "last_of_month", "first_of_year", "last_of_year"]:
@@ -327,123 +432,178 @@ _datetime_date_map("nth_weekday_of_month", [("nth", "i8"), ("weekday", WEEKDAY)]
 _datetime_date_map("nth_weekday", [("nth", "i32"), ("weekday", WEEKDAY)], True)
 
 
-def _datetime_day_bound(name, t):
-    @fn("datetime_" + name, [("dt", DATETIME)], DATETIME, calls=[t])
-    def day_bound(c):
-        return c.ret(c.new(DATETIME, date=_dt(c, "date"), time=c.call(t)))
+def _datetime_day_bound(name, time_constant):
+    @function("datetime_" + name, [("datetime", DATETIME)], DATETIME, calls=[time_constant])
+    def day_bound(context):
+        return context.return_(
+            context.new(DATETIME, date=_datetime_part(context, "date"), time=context.call(time_constant))
+        )
 
 
 _datetime_day_bound("start_of_day", "time_min")
 _datetime_day_bound("end_of_day", "time_max")
 
 
-@fn(
+@function(
     "datetime_checked_add_seconds",
-    [("dt", DATETIME), ("seconds", "i32")],
+    [("datetime", DATETIME), ("seconds", "i32")],
     DATETIME,
     fallible=True,
     calls=["time_to_second", "time_second_overflowing_add", "date_checked_add_days", "time_second_to_time"],
 )
-def datetime_checked_add_seconds(c):
+def datetime_checked_add_seconds(context):
     """jiff-core's `DateTime::checked_add_seconds`."""
-    sum_ = c.call("time_second_overflowing_add", c.call("time_to_second", _dt(c, "time")), c.p("seconds"))
-    t = lambda f: c.get(c.v("t"), f)  # noqa: E731
-    return c.seq(
-        c.let("sum", sum_),
-        c.let("date", c.call("date_checked_add_days", _dt(c, "date"), c.get(c.v("sum"), "days"))),
-        c.let("t", c.call("time_second_to_time", c.get(c.v("sum"), "second"))),
-        c.let("time", _time(c, t("hour"), t("minute"), t("second"), c.get(_dt(c, "time"), "subsec_nanosecond"))),
-        c.ret(c.new(DATETIME, date=c.v("date"), time=c.v("time"))),
+    sum_ = context.call(
+        "time_second_overflowing_add",
+        context.call("time_to_second", _datetime_part(context, "time")),
+        context.parameter("seconds"),
+    )
+
+    def time_field(field):
+        return context.get(context.use("sum_time"), field)
+
+    return context.sequence(
+        context.let("sum", sum_),
+        context.let(
+            "date",
+            context.call(
+                "date_checked_add_days", _datetime_part(context, "date"), context.get(context.use("sum"), "days")
+            ),
+        ),
+        context.let("sum_time", context.call("time_second_to_time", context.get(context.use("sum"), "second"))),
+        context.let(
+            "time",
+            _time(
+                context,
+                time_field("hour"),
+                time_field("minute"),
+                time_field("second"),
+                context.get(_datetime_part(context, "time"), "subsec_nanosecond"),
+            ),
+        ),
+        context.return_(context.new(DATETIME, date=context.use("date"), time=context.use("time"))),
     )
 
 
 # --- TimeWith (jiff's `Time::with()`) and DateTimeWith (`DateTime::with()`) ---
 
 
-def _time_with_builder(c, original):
-    return c.new(TIME_WITH, original=original, **{n: c.none(option(ty)) for n, ty in TIME_WITH_FIELDS})
-
-
-@fn("time_with", [("time", TIME)], TIME_WITH)
-def time_with(c):
-    return c.ret(_time_with_builder(c, c.p("time")))
-
-
-for _n, _ty in TIME_WITH_FIELDS:
-    builder_setter(
-        "time_with_" + _n,
-        TIME_WITH,
-        [(_n, _ty)],
-        {_n: lambda c, n=_n, ty=_ty: c.some(option(ty), c.p(n))},
+def _time_with_builder(context, original):
+    return context.new(
+        TIME_WITH, original=original, **{name: context.none(option(type_)) for name, type_ in TIME_WITH_FIELDS}
     )
 
 
-@fn(
+@function("time_with", [("time", TIME)], TIME_WITH)
+def time_with(context):
+    return context.return_(_time_with_builder(context, context.parameter("time")))
+
+
+for _field, _type in TIME_WITH_FIELDS:
+    builder_setter(
+        "time_with_" + _field,
+        TIME_WITH,
+        [(_field, _type)],
+        {_field: lambda context, name=_field, type_=_type: context.some(option(type_), context.parameter(name))},
+    )
+
+
+@function(
     "time_with_build",
     [("builder", TIME_WITH)],
     TIME,
     fallible=True,
-    calls=["time_new", "time_replace_subsec_parts"] + ["time_" + n for n, _, _ in SUBSEC_PARTS],
+    calls=["time_new", "time_replace_subsec_parts"] + ["time_" + name for name, _, _ in SUBSEC_PARTS],
 )
-def time_with_build(c):
-    w = lambda f: c.get(c.p("builder"), f)  # noqa: E731
+def time_with_build(context):
+    def builder_field(field):
+        return context.get(context.parameter("builder"), field)
 
-    def value(n, original):
-        return c.let(n, c.match(w(n), [("some", c.v(n + "_v")), ("none", original)], bind=n + "_v"))
+    def value(name, original):
+        return context.let(
+            name,
+            context.match(
+                builder_field(name), [("some", context.use(name + "_value")), ("none", original)], bind=name + "_value"
+            ),
+        )
 
-    hms = ["hour", "minute", "second"]
-    values = [value(n, c.get(w("original"), n)) for n in hms]
-    values += [value(n, c.call("time_" + n, w("original"))) for n, _, _ in SUBSEC_PARTS]
-    illegal = [c.match(w(n), [("some", c.fail("time_with_" + n)), ("none", c.seq())]) for n, _, _ in SUBSEC_PARTS]
-    whole = c.call("time_new", *[c.v(n) for n in hms], c.k(0, "i32"))
-    subsec = c.seq(*illegal, c.ret(c.call("time_new", *[c.v(n) for n in hms], c.v("subsec"))))
-    return c.seq(
+    clock_fields = ["hour", "minute", "second"]
+    values = [value(name, context.get(builder_field("original"), name)) for name in clock_fields]
+    values += [value(name, context.call("time_" + name, builder_field("original"))) for name, _, _ in SUBSEC_PARTS]
+    illegal = [
+        context.match(builder_field(name), [("some", context.fail("time_with_" + name)), ("none", context.sequence())])
+        for name, _, _ in SUBSEC_PARTS
+    ]
+    whole = context.call("time_new", *[context.use(name) for name in clock_fields], context.constant(0, "i32"))
+    subsec = context.sequence(
+        *illegal,
+        context.return_(
+            context.call("time_new", *[context.use(name) for name in clock_fields], context.use("subsec_nanosecond"))
+        ),
+    )
+    return context.sequence(
         *values,
-        c.match(w("subsec_nanosecond"), [("some", subsec), ("none", c.seq())], bind="subsec"),
-        c.ret(c.call("time_replace_subsec_parts", whole, *[c.v(n) for n, _, _ in SUBSEC_PARTS])),
+        context.match(
+            builder_field("subsec_nanosecond"),
+            [("some", subsec), ("none", context.sequence())],
+            bind="subsec_nanosecond",
+        ),
+        context.return_(
+            context.call("time_replace_subsec_parts", whole, *[context.use(name) for name, _, _ in SUBSEC_PARTS])
+        ),
     )
 
 
-@fn("datetime_with", [("dt", DATETIME)], DATETIME_WITH, calls=["date_with", "time_with"])
-def datetime_with(c):
-    return c.ret(
-        c.new(
-            DATETIME_WITH, date_with=c.call("date_with", _dt(c, "date")), time_with=c.call("time_with", _dt(c, "time"))
+@function("datetime_with", [("datetime", DATETIME)], DATETIME_WITH, calls=["date_with", "time_with"])
+def datetime_with(context):
+    return context.return_(
+        context.new(
+            DATETIME_WITH,
+            date_with=context.call("date_with", _datetime_part(context, "date")),
+            time_with=context.call("time_with", _datetime_part(context, "time")),
         )
     )
 
 
-def _datetime_with_part(name, part, callee, params, keep):
+def _datetime_with_part(name, part, callee, parameters, keep):
     """`datetime_with_<name>`: the builder with its `<part>_with` the `callee` of (the part when `keep`, then) the
     parameters."""
 
-    def made(c):
-        args = ([c.get(c.p("builder"), part + "_with")] if keep else []) + _ps(c, params)
-        return c.call(callee, *args)
+    def made(context):
+        arguments = ([context.get(context.parameter("builder"), part + "_with")] if keep else []) + _parameters(
+            context, parameters
+        )
+        return context.call(callee, *arguments)
 
-    builder_setter("datetime_with_" + name, DATETIME_WITH, params, {part + "_with": made}, calls=[callee])
+    builder_setter("datetime_with_" + name, DATETIME_WITH, parameters, {part + "_with": made}, calls=[callee])
 
 
 _datetime_with_part("date", "date", "date_with", [("date", DATE)], False)
 _datetime_with_part("time", "time", "time_with", [("time", TIME)], False)
 for _name, _params, _ in DATE_WITH_SETTERS:
     _datetime_with_part(_name, "date", "date_with_" + _name, _params, True)
-for _n, _ty in TIME_WITH_FIELDS:
-    _datetime_with_part(_n, "time", "time_with_" + _n, [(_n, _ty)], True)
+for _field, _type in TIME_WITH_FIELDS:
+    _datetime_with_part(_field, "time", "time_with_" + _field, [(_field, _type)], True)
 
 
-@fn(
+@function(
     "datetime_with_build",
     [("builder", DATETIME_WITH)],
     DATETIME,
     fallible=True,
     calls=["date_with_build", "time_with_build"],
 )
-def datetime_with_build(c):
-    w = lambda f: c.get(c.p("builder"), f)  # noqa: E731
-    return c.seq(
-        c.let("date", c.call("date_with_build", w("date_with"))),
-        c.ret(c.new(DATETIME, date=c.v("date"), time=c.call("time_with_build", w("time_with")))),
+def datetime_with_build(context):
+    def builder_field(field):
+        return context.get(context.parameter("builder"), field)
+
+    return context.sequence(
+        context.let("date", context.call("date_with_build", builder_field("date_with"))),
+        context.return_(
+            context.new(
+                DATETIME, date=context.use("date"), time=context.call("time_with_build", builder_field("time_with"))
+            )
+        ),
     )
 
 
@@ -452,46 +612,52 @@ def datetime_with_build(c):
 CASES = []
 
 
-def case(fn, *args):
-    CASES.append(Case(fn, list(args)))
+def case(function_name, *args):
+    CASES.append(Case(function_name, list(args)))
 
 
-def time(h, m, s, ns):
-    return {"hour": h, "minute": m, "second": s, "subsec_nanosecond": ns}
+def time(hour, minute, second, nanosecond):
+    return {"hour": hour, "minute": minute, "second": second, "subsec_nanosecond": nanosecond}
 
 
-def dt(d, t):
-    return {"date": d, "time": t}
+def datetime_value(date, time):
+    return {"date": date, "time": time}
 
 
 def time_with_value(original, **set_):
     out = {"original": original}
-    for n, _ in TIME_WITH_FIELDS:
-        out[n] = {"some": set_[n]} if n in set_ else NONE
+    for name, _ in TIME_WITH_FIELDS:
+        out[name] = {"some": set_[name]} if name in set_ else NONE
     return out
 
 
-NPD = NANOS_PER_CIVIL_DAY
+NANOSECONDS_PER_DAY = NANOSECONDS_PER_CIVIL_DAY
 TIMES = [time(0, 0, 0, 0), time(23, 59, 59, 999_999_999), time(12, 30, 45, 123_456_789), time(1, 2, 3, 4)]
-for args in [(0, 0, 0, 0), (23, 59, 59, 999_999_999), (24, 0, 0, 0), (-1, 0, 0, 0), (0, 60, 0, 0), (0, -1, 0, 0)]:
-    case("time_new", *args)
-for args in [(0, 0, 60, 0), (0, 0, -1, 0), (0, 0, 0, 1_000_000_000), (0, 0, 0, -1), (12, 30, 45, 123_456_789)]:
-    case("time_new", *args)
+for arguments in [(0, 0, 0, 0), (23, 59, 59, 999_999_999), (24, 0, 0, 0), (-1, 0, 0, 0), (0, 60, 0, 0), (0, -1, 0, 0)]:
+    case("time_new", *arguments)
+for arguments in [(0, 0, 60, 0), (0, 0, -1, 0), (0, 0, 0, 1_000_000_000), (0, 0, 0, -1), (12, 30, 45, 123_456_789)]:
+    case("time_new", *arguments)
 for name, *_ in TIME_CONSTANTS + DATETIME_CONSTANTS:
     case(name)
-for t in TIMES:
-    for f in ["time_millisecond", "time_microsecond", "time_nanosecond", "time_to_second", "time_to_nanosecond"]:
-        case(f, t)
-    case("time_with", t)
-for s in [0, 86399, 86400, -1, 3661, 45296]:
-    case("time_from_second", s)
-    if 0 <= s < 86400:
-        case("time_second_to_time", s)
-for ns in [0, NPD - 1, NPD, -1, 3_661_000_000_001, 45_296_123_456_789]:
-    case("time_from_nanosecond", ns)
-    if 0 <= ns < NPD:
-        case("time_nanosecond_to_time", ns)
-for s, n in [
+for case_time in TIMES:
+    for function_name in [
+        "time_millisecond",
+        "time_microsecond",
+        "time_nanosecond",
+        "time_to_second",
+        "time_to_nanosecond",
+    ]:
+        case(function_name, case_time)
+    case("time_with", case_time)
+for second in [0, 86399, 86400, -1, 3661, 45296]:
+    case("time_from_second", second)
+    if 0 <= second < 86400:
+        case("time_second_to_time", second)
+for nanosecond in [0, NANOSECONDS_PER_DAY - 1, NANOSECONDS_PER_DAY, -1, 3_661_000_000_001, 45_296_123_456_789]:
+    case("time_from_nanosecond", nanosecond)
+    if 0 <= nanosecond < NANOSECONDS_PER_DAY:
+        case("time_nanosecond_to_time", nanosecond)
+for second, amount in [
     (0, 0),
     (86399, 1),
     (0, -1),
@@ -501,42 +667,49 @@ for s, n in [
     (86399, -(2**31)),
     (45296, 259205),
 ]:
-    case("time_second_overflowing_add", s, n)
+    case("time_second_overflowing_add", second, amount)
 case("time_second_overflowing_add", 45296, -259205)
-for ns, n in [(0, 0), (NPD - 1, 1), (0, -1), (5, 2**53), (5, -(2**53)), (45_296_123_456_789, -5 * NPD - 7)]:
-    case("time_nanosecond_overflowing_add", ns, n)
-for t in TIMES[:3]:
-    for n in [0, 1, -1, NPD, -NPD, 2**53, -(2**53), 123_456_789_012]:
-        case("time_wrapping_add_nanoseconds", t, n)
-    for n in [0, 1, -1, 86400, -86401, 2**53, -(2**53)]:
-        case("time_wrapping_add_seconds", t, n)
+for nanosecond, amount in [
+    (0, 0),
+    (NANOSECONDS_PER_DAY - 1, 1),
+    (0, -1),
+    (5, 2**53),
+    (5, -(2**53)),
+    (45_296_123_456_789, -5 * NANOSECONDS_PER_DAY - 7),
+]:
+    case("time_nanosecond_overflowing_add", nanosecond, amount)
+for case_time in TIMES[:3]:
+    for amount in [0, 1, -1, NANOSECONDS_PER_DAY, -NANOSECONDS_PER_DAY, 2**53, -(2**53), 123_456_789_012]:
+        case("time_wrapping_add_nanoseconds", case_time, amount)
+    for amount in [0, 1, -1, 86400, -86401, 2**53, -(2**53)]:
+        case("time_wrapping_add_seconds", case_time, amount)
 for parts in [(1, 2, 3), (999, 999, 999), (1000, 0, 0), (0, 1000, 0), (0, 0, 1000), (-1, 0, 0)]:
     case("time_replace_subsec_parts", TIMES[2], *parts)
-for ns in [0, 999_999_999, 1_000_000_000, -1]:
-    case("time_replace_subsec_nanosecond", TIMES[2], ns)
+for nanosecond in [0, 999_999_999, 1_000_000_000, -1]:
+    case("time_replace_subsec_nanosecond", TIMES[2], nanosecond)
 
-D = date(2024, 2, 29)
-for t in TIMES[1:3]:
-    case("time_to_datetime", t, D)
-    case("date_to_datetime", D, t)
-    case("datetime_from_parts", D, t)
-for args in [(2024, 2, 29), (2023, 2, 29), (10000, 1, 1)]:
-    case("time_on", TIMES[2], *args)
-for args in [(1, 2, 3, 4), (24, 0, 0, 0), (0, 0, 0, 1_000_000_000)]:
-    case("date_at", D, *args)
-for args in [
+CASE_DATE = date(2024, 2, 29)
+for case_time in TIMES[1:3]:
+    case("time_to_datetime", case_time, CASE_DATE)
+    case("date_to_datetime", CASE_DATE, case_time)
+    case("datetime_from_parts", CASE_DATE, case_time)
+for arguments in [(2024, 2, 29), (2023, 2, 29), (10000, 1, 1)]:
+    case("time_on", TIMES[2], *arguments)
+for arguments in [(1, 2, 3, 4), (24, 0, 0, 0), (0, 0, 0, 1_000_000_000)]:
+    case("date_at", CASE_DATE, *arguments)
+for arguments in [
     (2024, 2, 29, 1, 2, 3, 4),
     (2023, 2, 29, 1, 2, 3, 4),
     (2024, 2, 29, 24, 0, 0, 0),
     (2023, 2, 29, 24, 0, 0, 0),
 ]:
-    case("datetime_new", *args)
+    case("datetime_new", *arguments)
 
-DTS = [
-    dt(D, TIMES[2]),
-    dt(date(9999, 12, 31), TIMES[1]),
-    dt(date(-9999, 1, 1), TIMES[0]),
-    dt(date(2023, 12, 31), TIMES[3]),
+DATETIMES = [
+    datetime_value(CASE_DATE, TIMES[2]),
+    datetime_value(date(9999, 12, 31), TIMES[1]),
+    datetime_value(date(-9999, 1, 1), TIMES[0]),
+    datetime_value(date(2023, 12, 31), TIMES[3]),
 ]
 DATETIME_UNARY = [
     "era_year",
@@ -548,22 +721,22 @@ DATETIME_UNARY = [
     "in_leap_year",
     "iso_week_date",
 ]
-DATETIME_UNARY += [n for n, _, _ in SUBSEC_PARTS]
+DATETIME_UNARY += [name for name, _, _ in SUBSEC_PARTS]
 DATETIME_UNARY += ["first_of_month", "last_of_month", "first_of_year", "last_of_year", "tomorrow", "yesterday"]
 DATETIME_UNARY += ["start_of_day", "end_of_day", "with"]
-for d in DTS:
+for case_datetime in DATETIMES:
     for name in DATETIME_UNARY:
-        case("datetime_" + name, d)
-    for nth, w in [(1, "monday"), (5, "friday"), (-1, "sunday"), (0, "monday")]:
-        case("datetime_nth_weekday_of_month", d, nth, w)
-    for nth, w in [(1, "friday"), (-1, "monday"), (2, "friday")]:
-        case("datetime_nth_weekday", d, nth, w)
-    for n in [0, 1, -1, 86400, -86400, 2**31 - 1, -(2**31), 3600]:
-        case("datetime_checked_add_seconds", d, n)
+        case("datetime_" + name, case_datetime)
+    for nth, weekday in [(1, "monday"), (5, "friday"), (-1, "sunday"), (0, "monday")]:
+        case("datetime_nth_weekday_of_month", case_datetime, nth, weekday)
+    for nth, weekday in [(1, "friday"), (-1, "monday"), (2, "friday")]:
+        case("datetime_nth_weekday", case_datetime, nth, weekday)
+    for amount in [0, 1, -1, 86400, -86400, 2**31 - 1, -(2**31), 3600]:
+        case("datetime_checked_add_seconds", case_datetime, amount)
 
-TW_BASE = time_with_value(TIMES[2])
-for n, _ in TIME_WITH_FIELDS:
-    case("time_with_" + n, TW_BASE, 7)
+TIME_WITH_BASE = time_with_value(TIMES[2])
+for field, _ in TIME_WITH_FIELDS:
+    case("time_with_" + field, TIME_WITH_BASE, 7)
 for set_ in [
     {},
     {"hour": 5},
@@ -583,18 +756,21 @@ for set_ in [
     case("time_with_build", time_with_value(TIMES[2], **set_))
 
 
-def datetime_with_value(d, t, date_set=None, time_set=None):
-    return {"date_with": date_with_value(d, **(date_set or {})), "time_with": time_with_value(t, **(time_set or {}))}
+def datetime_with_value(date, time, date_set=None, time_set=None):
+    return {
+        "date_with": date_with_value(date, **(date_set or {})),
+        "time_with": time_with_value(time, **(time_set or {})),
+    }
 
 
-DTW_BASE = datetime_with_value(D, TIMES[2])
-case("datetime_with_date", DTW_BASE, date(2023, 1, 1))
-case("datetime_with_date", datetime_with_value(D, TIMES[2], {"year": 5}), date(2023, 1, 1))
-case("datetime_with_time", datetime_with_value(D, TIMES[2], None, {"hour": 5}), TIMES[3])
-for name, params, _ in DATE_WITH_SETTERS:
-    case("datetime_with_" + name, DTW_BASE, *[{"era": "bce"}.get(n, 7) for n, _ in params])
-for n, _ in TIME_WITH_FIELDS:
-    case("datetime_with_" + n, DTW_BASE, 7)
+DATETIME_WITH_BASE = datetime_with_value(CASE_DATE, TIMES[2])
+case("datetime_with_date", DATETIME_WITH_BASE, date(2023, 1, 1))
+case("datetime_with_date", datetime_with_value(CASE_DATE, TIMES[2], {"year": 5}), date(2023, 1, 1))
+case("datetime_with_time", datetime_with_value(CASE_DATE, TIMES[2], None, {"hour": 5}), TIMES[3])
+for name, parameters, _ in DATE_WITH_SETTERS:
+    case("datetime_with_" + name, DATETIME_WITH_BASE, *[{"era": "bce"}.get(name, 7) for name, _ in parameters])
+for field, _ in TIME_WITH_FIELDS:
+    case("datetime_with_" + field, DATETIME_WITH_BASE, 7)
 for date_set, time_set in [
     (None, None),
     ({"year": 2023}, None),
@@ -603,27 +779,33 @@ for date_set, time_set in [
     ({"month": 13}, {"hour": 24}),
     ({"era_year": (5, "bce"), "day_of_year_no_leap": 60}, {"millisecond": 1, "nanosecond": 2}),
 ]:
-    case("datetime_with_build", datetime_with_value(D, TIMES[2], date_set, time_set))
+    case("datetime_with_build", datetime_with_value(CASE_DATE, TIMES[2], date_set, time_set))
 
 
 # --- the oracle (oracle.py) ---
 
 
-def _jiff_time(a):
-    return "jiff::civil::Time::new({a[hour]}, {a[minute]}, {a[second]}, {a[subsec_nanosecond]}).unwrap()".format(a=a)
+def _jiff_time(argument):
+    return "jiff::civil::Time::new({a[hour]}, {a[minute]}, {a[second]}, {a[subsec_nanosecond]}).unwrap()".format(
+        a=argument
+    )
 
 
-def _jiff_datetime(a):
-    return "jiff::civil::DateTime::from_parts({}, {})".format(jiff_date(a["date"]), _jiff_time(a["time"]))
+def _jiff_datetime(argument):
+    return "jiff::civil::DateTime::from_parts({}, {})".format(jiff_date(argument["date"]), _jiff_time(argument["time"]))
 
 
-def _time_with_setters(w):
-    return "".join(".{}({})".format(n, w[n]["some"]) for n, _ in TIME_WITH_FIELDS if "some" in w[n])
+def _time_with_setters(builder_value):
+    return "".join(
+        ".{}({})".format(name, builder_value[name]["some"])
+        for name, _ in TIME_WITH_FIELDS
+        if "some" in builder_value[name]
+    )
 
 
-def _jiff_datetime_with(w):
-    parts = jiff_date(w["date_with"]["original"]), _jiff_time(w["time_with"]["original"])
-    setters = date_with_setters(w["date_with"]) + _time_with_setters(w["time_with"])
+def _jiff_datetime_with(builder_value):
+    parts = jiff_date(builder_value["date_with"]["original"]), _jiff_time(builder_value["time_with"]["original"])
+    setters = date_with_setters(builder_value["date_with"]) + _time_with_setters(builder_value["time_with"])
     return "jiff::civil::DateTime::from_parts({}, {}).with()".format(*parts) + setters
 
 
@@ -665,19 +847,22 @@ ORACLE = {
     "datetime_with_era_year": "{DTW0}.era_year({a1}, jiff::civil::Era::{E2})",
     "datetime_with_build": "{DTW0}.build()",
 }
-for _name in [n for n, _, _ in SUBSEC_PARTS]:
+for _name in [name for name, _, _ in SUBSEC_PARTS]:
     ORACLE["time_" + _name] = "{T0}." + _name + "()"
 for _name in DATETIME_UNARY:
     ORACLE["datetime_" + _name] = "{DT0}." + _name + "()"
-for _n, _ in TIME_WITH_FIELDS:
-    ORACLE["time_with_" + _n] = "{TW0}." + _n + "({a1})"
-for _n in [n for n, _, _ in DATE_WITH_SETTERS if n != "era_year"] + [n for n, _ in TIME_WITH_FIELDS]:
-    ORACLE["datetime_with_" + _n] = "{DTW0}." + _n + "({a1})"
+for _field, _ in TIME_WITH_FIELDS:
+    ORACLE["time_with_" + _field] = "{TW0}." + _field + "({a1})"
+for _field in [name for name, _, _ in DATE_WITH_SETTERS if name != "era_year"] + [name for name, _ in TIME_WITH_FIELDS]:
+    ORACLE["datetime_with_" + _field] = "{DTW0}." + _field + "({a1})"
 
 ORACLE_ARGS = {
     "time": ("T", _jiff_time),
     "datetime": ("DT", _jiff_datetime),
-    "time_with_builder": ("TW", lambda w: _jiff_time(w["original"]) + ".with()" + _time_with_setters(w)),
+    "time_with_builder": (
+        "TW",
+        lambda builder_value: _jiff_time(builder_value["original"]) + ".with()" + _time_with_setters(builder_value),
+    ),
     "datetime_with_builder": ("DTW", _jiff_datetime_with),
 }
 

@@ -1,5 +1,0 @@
-{
-  "module": "../../code/numeric/math-test-wasm32-unknown-wasi.atz",
-  "mode": "run",
-  "stdout": "ok\n"
-}

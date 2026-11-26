@@ -1,6 +1,6 @@
-"""random-test.atz: an llvm app (built for Linux and WASI, a file per triple) printing random-llvm.atz's first
-three states after the seed 1 (one per line, the text library's `int_text`) and `ok` when each state's `r_unit` lies
-in [0, 1)."""
+"""random_test.atz: an llvm app (built for Linux and WASI, a file per triple) printing random_llvm.atz's first
+three states after the seed 1 (one per line, the text library's `int_text`) and `ok` when each state's `random_unit`
+lies in [0, 1)."""
 
 from ..llvm.kit import Kit
 from . import random, text_llvm, text_test_llvm
@@ -9,34 +9,53 @@ SEED = 1
 STEPS = 3
 
 
-def module(e):
-    k = Kit(e)
+def module(builder):
+    kit = Kit(builder)
     top = []
-    k.bind(top)
-    k.text(top, "nl", "\n")
-    k.text(top, "ok_s", "ok")
-    k.text(top, "bad_s", "bad")
-    v = e.v
+    kit.bind(top)
+    kit.text(top, "newline", "\n")
+    kit.text(top, "ok_text", "ok")
+    kit.text(top, "bad_text", "bad")
+    use = builder.use
 
-    def line(s):
-        return text_test_llvm.line(e, k, s)
+    def line(text):
+        return text_test_llvm.line(builder, kit, text)
 
-    def sconst(name):
-        return text_test_llvm.sconst(e, k, name)
+    def string_constant(name):
+        return text_test_llvm.string_constant(builder, kit, name)
 
-    def i32(n):
-        return k.num(n, "t_i32")
+    def i32(number):
+        return kit.number(number, "type_i32")
 
     body = [
-        e.let("out", k.call("bytes_new", e.tup())),
-        e.let("state", i32(SEED)),
-        e.let("good", i32(1)),
+        builder.let("out", kit.call("bytes_new", builder.tuple())),
+        builder.let("state", i32(SEED)),
+        builder.let("good", i32(1)),
     ]
     for _ in range(STEPS):
-        body.append(e.mb.set(v("state"), k.lib("random", "r_next", v("state"))))
-        body.append(line(k.lib("text", "int_text", e.mb.as_(v("out"), k.lo("bytes_mut")), v("state"))))
-        body.append(e.let("u", k.lib("random", "r_unit", v("state"))))
-        body.append(k.if_(k.or_(k.lt(v("u"), e.n(0.0)), k.ge(v("u"), e.n(1.0))), e.mb.set(v("good"), i32(0))))
-    body.append(line(k.if_else(k.ne(v("good"), e.n(0)), sconst("ok_s"), sconst("bad_s"))))
+        body.append(builder.module_builder.set(use("state"), kit.library_call("random", "random_next", use("state"))))
+        body.append(
+            line(
+                kit.library_call(
+                    "text", "int_text", builder.module_builder.as_(use("out"), kit.lower_use("bytes_mut")), use("state")
+                )
+            )
+        )
+        body.append(builder.let("unit", kit.library_call("random", "random_unit", use("state"))))
+        body.append(
+            kit.if_(
+                kit.or_(
+                    kit.less(use("unit"), builder.number(0.0)), kit.greater_equal(use("unit"), builder.number(1.0))
+                ),
+                builder.module_builder.set(use("good"), i32(0)),
+            )
+        )
+    body.append(
+        line(
+            kit.if_else(
+                kit.not_equal(use("good"), builder.number(0)), string_constant("ok_text"), string_constant("bad_text")
+            )
+        )
+    )
     imports = [("text", text_llvm.FILE, text_llvm.TYPE_EXPORTS), ("random", random.FILE, [])]
-    return text_test_llvm.app_main(e, k, top, imports, body)
+    return text_test_llvm.app_main(builder, kit, top, imports, body)

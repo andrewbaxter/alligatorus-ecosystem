@@ -1,0 +1,6 @@
+{
+  "module": "../../code/uv/executor_uv_destroy_test.atz",
+  "mode": "run",
+  "stdout": "",
+  "timeout": 30000
+}

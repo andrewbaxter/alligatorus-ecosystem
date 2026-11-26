@@ -1,12 +1,12 @@
 """calligraphy.atz: an editor for brush calligraphy, assembled from the editor components.
 
-A drawing area (editor-canvas.atz) and a list of four layers (editor-layers.atz), each with its controls:
+A drawing area (editor_canvas.atz) and a list of four layers (editor_layers.atz), each with its controls:
 
-1. Strokes (editor-record.atz): pen strokes with everything the pointer reports.
-2. Smoothing (editor-smooth.atz): each stroke smoothed into a spline with three channels: the speed, the pressure
+1. Strokes (editor_record.atz): pen strokes with everything the pointer reports.
+2. Smoothing (editor_smooth.atz): each stroke smoothed into a spline with three channels: the speed, the pressure
    and the tilt.
-3. Splines (editor-spline.atz): the splines edited; an edit is undone when the stroke's smoothing changes.
-4. Brush (editor-raster.atz): the splines painted with a bristle brush in inks mixing like pigments, the speed drying
+3. Splines (editor_spline.atz): the splines edited; an edit is undone when the stroke's smoothing changes.
+4. Brush (editor_raster.atz): the splines painted with a bristle brush in inks mixing like pigments, the speed drying
    the brush, the pressure spreading it and the tilt leaning it; the image is written to a PNG.
 
 The pointer on the drawing area goes to the selected layer (the middle and right buttons pan, the wheel zooms). The
@@ -14,7 +14,7 @@ document is `calligraphy.json` next to this module. The app record owns the list
 the layer list, the clear button and the canvas."""
 
 from .app import App
-from ..eco_mb import p
+from ..source_builder import entry
 from . import (
     editor_canvas,
     editor_layers,
@@ -25,18 +25,18 @@ from . import (
     vector_spline,
 )
 
-# The editor's file requests (the protocol's `req` tag): the raster's PNG write.
-FS_REQS = [("png", 1)]
-# The layers' ids (editor-layers.atz: not 0), in list order.
+# The editor's file requests (the protocol's `request` tag): the raster's PNG write.
+FILE_REQUESTS = [("png", 1)]
+# The layers' ids (editor_layers.atz: not 0), in list order.
 LAYER_STROKES, LAYER_SMOOTHING, LAYER_SPLINES, LAYER_BRUSH = 1, 2, 3, 4
 LAYERS = [
-    (LAYER_STROKES, "n_strokes"),
-    (LAYER_SMOOTHING, "n_smoothing"),
-    (LAYER_SPLINES, "n_splines"),
-    (LAYER_BRUSH, "n_brush"),
+    (LAYER_STROKES, "name_strokes"),
+    (LAYER_SMOOTHING, "name_smoothing"),
+    (LAYER_SPLINES, "name_splines"),
+    (LAYER_BRUSH, "name_brush"),
 ]
-# The splines' channels: (kind: editor-spline.atz's `chk`, slot, scale mm per unit, name, the selector smoothing
-# reads: editor-smooth.atz's `ssel`, the speed or a recorded field).
+# The splines' channels: (kind: editor_spline.atz's `channel_kind`, slot, scale mm per unit, name, the selector
+# smoothing reads: editor_smooth.atz's `channel_selector`, the speed or a recorded field).
 CHANNELS = [
     ("radius", 0, 0.01, "Speed (mm/s)", "speed"),
     ("radius", 1, 4.0, "Pressure", "pressure"),
@@ -44,38 +44,38 @@ CHANNELS = [
 ]
 TILT_Y_SELECTOR = "tilt_y"
 # The channels' slots, as the brush reads them (the tilt's y is the 2D channel's second slot).
-SLOT_SPEED, SLOT_PRESSURE, SLOT_TILT = (ch[1] for ch in CHANNELS)
+SLOT_SPEED, SLOT_PRESSURE, SLOT_TILT = (channel[1] for channel in CHANNELS)
 
 TEXTS = {
-    "s_div": "div",
-    "s_app": "ed_app",
-    "s_side": "ed_side",
-    "s_tabindex": "tabindex",
-    "s_zero": "0",
-    "k_layers": "layers",
-    "k_strokes": "strokes",
-    "k_smoothing": "smoothing",
-    "k_smoothing_layer": "smoothing_layer",
-    "k_splines": "splines",
-    "k_brush": "brush",
-    "n_strokes": "Strokes",
-    "n_smoothing": "Smoothing",
-    "n_splines": "Splines",
-    "n_brush": "Brush",
-    "t_clear": "Remove all strokes",
-    **{"c_name%d" % i: ch[3] for i, ch in enumerate(CHANNELS)},
+    "text_div": "div",
+    "class_app": "ed_app",
+    "class_side": "ed_side",
+    "text_tabindex": "tabindex",
+    "text_zero": "0",
+    "key_layers": "layers",
+    "key_strokes": "strokes",
+    "key_smoothing": "smoothing",
+    "key_smoothing_layer": "smoothing_layer",
+    "key_splines": "splines",
+    "key_brush": "brush",
+    "name_strokes": "Strokes",
+    "name_smoothing": "Smoothing",
+    "name_splines": "Splines",
+    "name_brush": "Brush",
+    "text_clear": "Remove all strokes",
+    **{"channel_name%d" % i: channel[3] for i, channel in enumerate(CHANNELS)},
 }
 
 
-def module(e):
+def module(builder):
     app = App(
-        e,
+        builder,
         "calligraphy.json",
         "3",
         [
             ("canvas", editor_canvas.FILE),
             ("layers", editor_layers.FILE),
-            ("rec", editor_record.FILE),
+            ("recorder", editor_record.FILE),
             ("smooth", editor_smooth.FILE),
             ("edit", editor_spline.FILE),
             ("raster", editor_raster.FILE),
@@ -84,282 +84,330 @@ def module(e):
         # Dropped in order: the key listener, then the layers (each borrowing the store, dropped last), the list,
         # the button, the canvas and the app's element.
         [
-            ("l_key", "listener_t"),
-            ("rs", "raster.rsc_t"),
-            ("ed", "edit.edc_t"),
-            ("sm", "smooth.smc_t"),
-            ("rec", "rec.rc_t"),
-            ("ll", "layers.llc_t"),
-            ("b_clear", "button_t"),
-            ("cv", "canvas.cvc_t"),
-            ("app_el", "el_t"),
+            ("key_listener", "listener_type"),
+            ("raster_component", "raster.raster_component_type"),
+            ("spline_editor_component", "edit.spline_editor_component_type"),
+            ("smooth_component", "smooth.smooth_component_type"),
+            ("recorder", "recorder.recorder_type"),
+            ("layers_component", "layers.layers_component_type"),
+            ("clear_button", "button_type"),
+            ("canvas_component", "canvas.canvas_component_type"),
+            ("app_element", "element_type"),
         ],
     )
-    k = app.k
-    v = e.v
-    f = k.f64
+    kit = app.kit
+    use = builder.use
+    f64 = kit.f64
     for name, text in TEXTS.items():
         app.text(name, text)
-    app.requests(FS_REQS)
+    app.requests(FILE_REQUESTS)
 
-    def lib(name):
-        return lambda fn, *args: k.lib(name, fn, *args)
+    def library_call(name):
+        return lambda function, *arguments: kit.library_call(name, function, *arguments)
 
-    def lib_constant(lib_, name, variant):
-        """The enumeration constant `variant` of `name`, exported by the library `lib_`."""
-        return e.call(e.lower(e.fld(e.v(lib_), name + "_" + variant)), e.tup())
+    def library_constant(library, name, variant):
+        """The enumeration constant `variant` of `name`, exported by the library `library`."""
+        return builder.call(builder.lower(builder.field(builder.use(library), name + "_" + variant)), builder.tuple())
 
-    CV0, LL0, REC0, SM0, ED0, RS0 = (lib(n) for n in ["canvas", "layers", "rec", "smooth", "edit", "raster"])
+    canvas_call, layers_call, recorder_call, smooth_call, spline_editor_call, raster_call = (
+        library_call(binding_name) for binding_name in ["canvas", "layers", "recorder", "smooth", "edit", "raster"]
+    )
 
-    def g(name):
-        return app.g(name)
+    def field(name):
+        return app.field(name)
 
     # The components' functions over the app's records.
-    def cvs():
+    def canvas_state():
         """The canvas's state (what the canvas operations take; the app owns the component)."""
-        return e.mb.as_(e.fld(g("cv"), "state"), e.lower(app._type("canvas.cv_sref")))
+        return builder.module_builder.as_(
+            builder.field(field("canvas_component"), "state"), builder.lower(app._type("canvas.canvas_shared_ref"))
+        )
 
-    def CV(fn, *args):
-        return CV0(fn, cvs(), *args)
+    def canvas_operation(function, *arguments):
+        return canvas_call(function, canvas_state(), *arguments)
 
-    def LL(fn, *args):
-        return LL0(fn, g("ll"), *args)
+    def layers_operation(function, *arguments):
+        return layers_call(function, field("layers_component"), *arguments)
 
-    def REC(fn, *args):
-        return REC0(fn, g("rec"), *args)
+    def recorder_operation(function, *arguments):
+        return recorder_call(function, field("recorder"), *arguments)
 
-    def state(name, lib_):
+    def component_state(name, library):
         """A component's state as a borrow of its owner (what its operations take, each holding the state's guard
         for the call; the app owns the component)."""
-        return e.mb.as_(e.fld(g(name), "state"), e.lower(app._type(lib_ + "_sref")))
+        return builder.module_builder.as_(
+            builder.field(field(name), "state"), builder.lower(app._type(library + "_shared_ref"))
+        )
 
-    def sms():
-        return state("sm", "smooth.sm")
+    def smooth_state():
+        return component_state("smooth_component", "smooth.smooth")
 
-    def eds():
-        return state("ed", "edit.ed")
+    def spline_editor_state():
+        return component_state("spline_editor_component", "edit.spline_editor")
 
-    def rss():
-        return state("rs", "raster.rs")
+    def raster_state():
+        return component_state("raster_component", "raster.raster")
 
-    def SM(fn, *args):
-        return SM0(fn, sms(), *args)
+    def smooth_operation(function, *arguments):
+        return smooth_call(function, smooth_state(), *arguments)
 
-    def ED(fn, *args):
-        return ED0(fn, eds(), *args)
+    def spline_editor_operation(function, *arguments):
+        return spline_editor_call(function, spline_editor_state(), *arguments)
 
-    def RS(fn, *args):
-        return RS0(fn, rss(), *args)
+    def raster_operation(function, *arguments):
+        return raster_call(function, raster_state(), *arguments)
 
-    refresh = e.seq(
-        LL("ll_sync"),
-        REC("rec_sync"),
-        SM("sm_sync", g("rec")),
-        ED("ed_sync", sms()),
-        RS("rs_sync"),
+    refresh = builder.sequence(
+        layers_operation("layers_sync"),
+        recorder_operation("recorder_sync"),
+        smooth_operation("smooth_sync", field("recorder")),
+        spline_editor_operation("spline_editor_sync", smooth_state()),
+        raster_operation("raster_sync"),
     )
 
     def changed():
         """A change of the document by the editor: an undo level, then everything follows it."""
-        return e.seq(app.commit(), refresh)
+        return builder.sequence(app.commit(), refresh)
 
-    def sel_is(layer):
+    def is_selected(layer):
         """Whether `layer` is the selected layer."""
-        return e.match_of(
-            LL("ll_selected"),
-            "__s",
+        return builder.match_of(
+            layers_operation("layers_selected"),
+            "__selected",
             None,
-            p("some", k.eq(v("__s"), e.n(layer))),
-            p("none", k.b(False)),
+            entry("some", kit.equal(use("__selected"), builder.number(layer))),
+            entry("none", kit.boolean(False)),
         )
 
     # the canvas's child: pointer events in the area the canvas did not take, to the selected layer's tool
-    pointer = e.seq(
-        k.if_(
-            sel_is(LAYER_STROKES),
-            e.match_of(
-                REC("rec_pointer", v("ptr")),
+    pointer = builder.sequence(
+        kit.if_(
+            is_selected(LAYER_STROKES),
+            builder.match_of(
+                recorder_operation("recorder_pointer", use("pointer")),
                 "_",
                 None,
-                p("some", changed()),
-                p("none", e.seq()),
+                entry("some", changed()),
+                entry("none", builder.sequence()),
             ),
         ),
-        k.if_(
-            sel_is(LAYER_SPLINES),
-            k.if_(ED("ed_pointer", sms(), cvs(), v("ptr")), changed()),
+        kit.if_(
+            is_selected(LAYER_SPLINES),
+            kit.if_(
+                spline_editor_operation("spline_editor_pointer", smooth_state(), canvas_state(), use("pointer")),
+                changed(),
+            ),
         ),
     )
 
     app.implement(
         "tool",
-        "canvas.cv_child_t",
+        "canvas.canvas_child_type",
         [
-            *[(kind, "ptr", "pointer_t", pointer) for kind in ["down", "move", "up"]],
+            *[(kind, "pointer", "pointer_type", pointer) for kind in ["down", "move", "up"]],
             (
                 "dblclick",
-                "ptr",
-                "pointer_t",
-                k.if_(
-                    sel_is(LAYER_SPLINES),
-                    k.if_(ED("ed_insert", sms(), cvs(), v("ptr")), changed()),
+                "pointer",
+                "pointer_type",
+                kit.if_(
+                    is_selected(LAYER_SPLINES),
+                    kit.if_(
+                        spline_editor_operation("spline_editor_insert", smooth_state(), canvas_state(), use("pointer")),
+                        changed(),
+                    ),
                 ),
             ),
         ],
     )
-    start = e.seq(
-        e.let("app_el", app.ui("el", v("root"), app.s("s_div"), app.s("s_app"))),
-        app.ui("attr", v("app_el"), app.s("s_tabindex"), app.s("s_zero")),
-        e.let(
-            "cv",
-            CV0(
-                "cv_new",
-                v("app_el"),
+    start = builder.sequence(
+        builder.let(
+            "app_element", app.ui_call("element", use("root"), app.string("text_div"), app.string("class_app"))
+        ),
+        app.ui_call("attribute", use("app_element"), app.string("text_tabindex"), app.string("text_zero")),
+        builder.let(
+            "canvas_component",
+            canvas_call(
+                "canvas_new",
+                use("app_element"),
                 app.handler("on_fit"),
                 app.child("tool"),
-                editor_canvas.default_opts(e, k, e.lower(app._type("canvas.cv_opts_t"))),
+                editor_canvas.default_options(builder, kit, builder.lower(app._type("canvas.canvas_options_type"))),
             ),
         ),
-        e.let("side", app.ui("el", v("app_el"), app.s("s_div"), app.s("s_side"))),
-        e.let(
-            "ll",
-            LL0("ll_new", v("st"), app.s("k_layers"), v("side"), app.handler("on_layer")),
+        builder.let(
+            "side", app.ui_call("element", use("app_element"), app.string("text_div"), app.string("class_side"))
         ),
-        *[LL0("ll_add", v("ll"), e.n(id_), app.s(n)) for id_, n in LAYERS],
-        e.let("rec", REC0("rec_new", v("st"), app.s("k_strokes"))),
-        e.let("props_strokes", LL0("ll_props", v("ll"), e.n(LAYER_STROKES))),
-        e.let(
-            "b_clear",
-            app.ui("button", v("props_strokes"), app.s("t_clear"), app.handler("on_clear")),
+        builder.let(
+            "layers_component",
+            layers_call("layers_new", use("store"), app.string("key_layers"), use("side"), app.handler("on_layer")),
         ),
         *[
-            e.let(name, LL0("ll_props", v("ll"), e.n(layer)))
+            layers_call("layers_add", use("layers_component"), builder.number(layer_id), app.string(binding_name))
+            for layer_id, binding_name in LAYERS
+        ],
+        builder.let("recorder", recorder_call("recorder_new", use("store"), app.string("key_strokes"))),
+        builder.let(
+            "strokes_properties",
+            layers_call("layers_properties", use("layers_component"), builder.number(LAYER_STROKES)),
+        ),
+        builder.let(
+            "clear_button",
+            app.ui_call("button", use("strokes_properties"), app.string("text_clear"), app.handler("on_clear")),
+        ),
+        *[
+            builder.let(name, layers_call("layers_properties", use("layers_component"), builder.number(layer)))
             for name, layer in [
-                ("props_smoothing", LAYER_SMOOTHING),
-                ("props_splines", LAYER_SPLINES),
-                ("props_brush", LAYER_BRUSH),
+                ("smoothing_properties", LAYER_SMOOTHING),
+                ("splines_properties", LAYER_SPLINES),
+                ("brush_properties", LAYER_BRUSH),
             ]
         ],
         # smoothing: the channels' recorded columns (the tilt's second slot from tilt_y)
-        e.let("map", k.lib("smooth", "ssels_new")),
+        builder.let("channel_selectors", kit.library_call("smooth", "channel_selectors_new")),
         *[
-            k.m(v("map"), "push", lib_constant("smooth", "ssel", sel))
-            for sel in [ch[4] for ch in CHANNELS] + [TILT_Y_SELECTOR]
+            kit.call_method(use("channel_selectors"), "push", library_constant("smooth", "channel_selector", selector))
+            for selector in [channel[4] for channel in CHANNELS] + [TILT_Y_SELECTOR]
         ],
-        e.let(
-            "sm",
-            SM0(
-                "sm_new",
-                v("st"),
-                app.s("k_smoothing"),
-                app.s("k_smoothing_layer"),
-                k.m(v("map"), "move", e.tup()),
-                v("props_smoothing"),
+        builder.let(
+            "smooth_component",
+            smooth_call(
+                "smooth_new",
+                use("store"),
+                app.string("key_smoothing"),
+                app.string("key_smoothing_layer"),
+                kit.call_method(use("channel_selectors"), "move", builder.tuple()),
+                use("smoothing_properties"),
                 app.handler("on_smooth"),
             ),
         ),
-        e.let("chans", k.lib("edit", "chds_new")),
+        builder.let("channel_descriptors", kit.library_call("edit", "channel_descriptors_new")),
         *[
-            k.m(
-                v("chans"),
+            kit.call_method(
+                use("channel_descriptors"),
                 "push",
-                ED0(
-                    "ed_chd",
-                    lib_constant("edit", "chk", kind),
-                    e.n(slot),
-                    f(scale),
-                    app.s("c_name%d" % i),
+                spline_editor_call(
+                    "spline_editor_channel_descriptor",
+                    library_constant("edit", "channel_kind", kind),
+                    builder.number(slot),
+                    f64(scale),
+                    app.string("channel_name%d" % i),
                 ),
             )
             for i, (kind, slot, scale, _, _) in enumerate(CHANNELS)
         ],
-        e.let(
-            "ed",
-            ED0(
-                "ed_new",
-                v("st"),
-                app.s("k_splines"),
-                k.m(v("chans"), "move", e.tup()),
-                v("props_splines"),
-                e.mb.as_(e.fld(v("sm"), "state"), e.lower(app._type("smooth.sm_sref"))),
+        builder.let(
+            "spline_editor_component",
+            spline_editor_call(
+                "spline_editor_new",
+                use("store"),
+                app.string("key_splines"),
+                kit.call_method(use("channel_descriptors"), "move", builder.tuple()),
+                use("splines_properties"),
+                builder.module_builder.as_(
+                    builder.field(use("smooth_component"), "state"),
+                    builder.lower(app._type("smooth.smooth_shared_ref")),
+                ),
                 app.handler("on_edit"),
             ),
         ),
         # the brush reads the pressure, speed and tilt slots
-        e.let(
-            "rs",
-            RS0(
-                "rs_new",
-                v("st"),
-                app.s("k_brush"),
-                k.call("opt_usize_some", e.n(SLOT_PRESSURE)),
-                k.call("opt_usize_some", e.n(SLOT_SPEED)),
-                k.call("opt_usize_some", e.n(SLOT_TILT)),
-                k.call("opt_usize_some", e.n(SLOT_TILT + 1)),
-                v("props_brush"),
+        builder.let(
+            "raster_component",
+            raster_call(
+                "raster_new",
+                use("store"),
+                app.string("key_brush"),
+                kit.call("option_usize_some", builder.number(SLOT_PRESSURE)),
+                kit.call("option_usize_some", builder.number(SLOT_SPEED)),
+                kit.call("option_usize_some", builder.number(SLOT_TILT)),
+                kit.call("option_usize_some", builder.number(SLOT_TILT + 1)),
+                use("brush_properties"),
                 app.handler("on_raster"),
             ),
         ),
-        e.let(
-            "l_key",
-            app.ui("listen_keydown", v("app_el"), app.handler("on_key")),
+        builder.let(
+            "key_listener",
+            app.ui_call("listen_keydown", use("app_element"), app.handler("on_key")),
         ),
     )
     fields = {
-        name: k.m(v(name), "move", e.tup())
-        for name in ["l_key", "rs", "ed", "sm", "rec", "ll", "b_clear", "cv", "app_el"]
+        name: kit.call_method(use(name), "move", builder.tuple())
+        for name in [
+            "key_listener",
+            "raster_component",
+            "spline_editor_component",
+            "smooth_component",
+            "recorder",
+            "layers_component",
+            "clear_button",
+            "canvas_component",
+            "app_element",
+        ]
     }
 
     app.event(
         "on_key",
-        k.if_(
-            sel_is(LAYER_SPLINES),
-            k.if_(ED("ed_key", sms(), v("ev")), app.ui("stop", v("ev")), changed()),
+        kit.if_(
+            is_selected(LAYER_SPLINES),
+            kit.if_(
+                spline_editor_operation("spline_editor_key", smooth_state(), use("event")),
+                app.ui_call("stop", use("event")),
+                changed(),
+            ),
         ),
-        "key_cb_t",
+        "key_callable_type",
     )
     # fit: the splines' extent
-    app.event("on_fit", CV("cv_fit", ED("ed_extent")))
+    app.event("on_fit", canvas_operation("canvas_fit", spline_editor_operation("spline_editor_extent")))
     # a layer's visibility or opacity changed (the list wrote it): an undo level
     app.event("on_layer", changed())
     # removing strokes or changing a smoothing amount drops what depended on it, in the same change
-    stale = e.seq(
-        REC("rec_sync"),
-        SM("sm_stale", g("rec")),
-        SM("sm_sync", g("rec")),
-        ED("ed_stale", sms()),
+    stale = builder.sequence(
+        recorder_operation("recorder_sync"),
+        smooth_operation("smooth_stale", field("recorder")),
+        smooth_operation("smooth_sync", field("recorder")),
+        spline_editor_operation("spline_editor_stale", smooth_state()),
     )
-    app.event("on_clear", e.seq(REC("rec_clear"), stale, changed()))
-    app.event("on_smooth", e.seq(stale, changed()))
+    app.event("on_clear", builder.sequence(recorder_operation("recorder_clear"), stale, changed()))
+    app.event("on_smooth", builder.sequence(stale, changed()))
     app.event("on_edit", changed())
     app.event("on_raster", changed())
 
     def visible(layer):
-        return LL("ll_visible", e.n(layer))
+        return layers_operation("layers_visible", builder.number(layer))
 
     def opacity(layer):
-        return LL("ll_opacity", e.n(layer))
+        return layers_operation("layers_opacity", builder.number(layer))
 
     app.frame(
-        e.seq(
-            CV("cv_begin"),
-            k.if_(visible(LAYER_BRUSH), RS("rs_draw", cvs(), opacity(LAYER_BRUSH))),
-            k.if_(visible(LAYER_STROKES), REC("rec_draw", cvs(), opacity(LAYER_STROKES))),
-            k.if_(visible(LAYER_SMOOTHING), SM("sm_draw", cvs(), opacity(LAYER_SMOOTHING))),
-            k.if_(visible(LAYER_SPLINES), ED("ed_draw", cvs(), opacity(LAYER_SPLINES))),
-            k.if_(
-                RS("rs_frame", eds(), cvs()),
-                e.let("path", RS("rs_path")),
-                e.let("png", RS("rs_png")),
-                k.call(
+        builder.sequence(
+            canvas_operation("canvas_begin"),
+            kit.if_(visible(LAYER_BRUSH), raster_operation("raster_draw", canvas_state(), opacity(LAYER_BRUSH))),
+            kit.if_(
+                visible(LAYER_STROKES), recorder_operation("recorder_draw", canvas_state(), opacity(LAYER_STROKES))
+            ),
+            kit.if_(
+                visible(LAYER_SMOOTHING), smooth_operation("smooth_draw", canvas_state(), opacity(LAYER_SMOOTHING))
+            ),
+            kit.if_(
+                visible(LAYER_SPLINES),
+                spline_editor_operation("spline_editor_draw", canvas_state(), opacity(LAYER_SPLINES)),
+            ),
+            kit.if_(
+                raster_operation("raster_frame", spline_editor_state(), canvas_state()),
+                builder.let("path", raster_operation("raster_path")),
+                builder.let("png", raster_operation("raster_png")),
+                kit.call(
                     "fs_write",
-                    app.fs_req_tag("png"),
-                    *k.sargs(k.bytes_str(v("path"))),
-                    *k.sargs(k.bytes_str(v("png"))),
+                    app.file_request_tag("png"),
+                    *kit.string_arguments(kit.bytes_string(use("path"))),
+                    *kit.string_arguments(kit.bytes_string(use("png"))),
                 ),
             ),
         )
     )
-    written = e.match_of(v("status"), "_", None, p("ok", k.b(True)), p("failed", k.b(False)))
-    fs = e.match_of(v("req"), "_", None, p("png", RS("rs_written", written)))
-    return app.finish(start, fields, refresh, fs, e.seq())
+    written = builder.match_of(
+        use("status"), "_", None, entry("ok", kit.boolean(True)), entry("failed", kit.boolean(False))
+    )
+    file_reply = builder.match_of(use("request"), "_", None, entry("png", raster_operation("raster_written", written)))
+    return app.finish(start, fields, refresh, file_reply, builder.sequence())

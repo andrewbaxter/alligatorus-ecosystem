@@ -1,0 +1,4 @@
+{
+  "module": "../../code/uv/coroutine_dynamic_uv_test_error_borrow.atz",
+  "mode": "build_fail"
+}

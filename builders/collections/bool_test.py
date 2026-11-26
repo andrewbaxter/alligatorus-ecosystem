@@ -1,61 +1,75 @@
-"""bool-test.atz: an llvm app exercising the target's boolean (the 1-bit integer comparisons yield
+"""bool_test.atz: an llvm app exercising the target's boolean (the 1-bit integer comparisons yield
 and `if` reads): `and` and `or` short-circuit (the right operand, a call counting into a cell, runs only when the
 left one does not decide), `not`, and a boolean bound, assigned and returned from a function. The app exits with the
 number of failed checks."""
 
-from .. import target_mb as tm
+from .. import target_builder
 from ..llvm.app import AppTest
 
 
-def _checks(e, lo, check, bump):
+def _checks(builder, lower_use, check, bump):
     """The checks: `bump()` adds one to the cell and yields 1 (so `bump() == 1` is a true boolean with an effect)."""
 
     def cell():
-        return tm.ptr_at(
-            e,
-            tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")),
-            e.n(0),
+        return target_builder.pointer_at(
+            builder,
+            target_builder.convert(
+                builder,
+                lower_use("pointer_cast"),
+                builder.call(lower_use("count"), builder.tuple()),
+                lower_use("type_pointer_i32"),
+            ),
+            builder.number(0),
         )
 
     def bumped():
-        return e.eq(e.call(bump, e.tup()), e.n(1))
+        return builder.equal(builder.call(bump, builder.tuple()), builder.number(1))
 
     return [
-        e.mb.set(cell(), e.n(0)),
-        e.let("one", e.mb.as_(e.n(1), lo("t_i32"))),
-        e.let("t", e.eq(e.v("one"), e.n(1))),
-        e.let("f", e.eq(e.v("one"), e.n(2))),
+        builder.module_builder.set(cell(), builder.number(0)),
+        builder.let("one", builder.module_builder.as_(builder.number(1), lower_use("type_i32"))),
+        builder.let("true_value", builder.equal(builder.use("one"), builder.number(1))),
+        builder.let("false_value", builder.equal(builder.use("one"), builder.number(2))),
         # the left operand decides: the right one does not run
-        check(e.not_(e.mb.operator_and(e.v("f"), bumped()))),
-        check(e.eq(cell(), e.n(0))),
-        check(e.mb.operator_or(e.v("t"), bumped())),
-        check(e.eq(cell(), e.n(0))),
+        check(builder.not_(builder.module_builder.operator_and(builder.use("false_value"), bumped()))),
+        check(builder.equal(cell(), builder.number(0))),
+        check(builder.module_builder.operator_or(builder.use("true_value"), bumped())),
+        check(builder.equal(cell(), builder.number(0))),
         # the left operand does not decide: the right one runs and decides
-        check(e.mb.operator_and(e.v("t"), bumped())),
-        check(e.eq(cell(), e.n(1))),
-        check(e.mb.operator_or(e.v("f"), bumped())),
-        check(e.eq(cell(), e.n(2))),
-        check(e.not_(e.not_(e.v("t")))),
-        e.mb.set(e.v("f"), e.v("t")),
-        check(e.v("f")),
+        check(builder.module_builder.operator_and(builder.use("true_value"), bumped())),
+        check(builder.equal(cell(), builder.number(1))),
+        check(builder.module_builder.operator_or(builder.use("false_value"), bumped())),
+        check(builder.equal(cell(), builder.number(2))),
+        check(builder.not_(builder.not_(builder.use("true_value")))),
+        builder.module_builder.set(builder.use("false_value"), builder.use("true_value")),
+        check(builder.use("false_value")),
     ]
 
 
-def _bump_body(e, cell):
-    return e.seq(
-        e.mb.set(cell, e.mb.operator_add(cell, e.n(1))),
-        e.ret(e.mb.as_(e.n(1), e.lower(e.v("t_i32")))),
+def _bump_body(builder, cell):
+    return builder.sequence(
+        builder.module_builder.set(cell, builder.module_builder.operator_add(cell, builder.number(1))),
+        builder.return_(builder.module_builder.as_(builder.number(1), builder.lower(builder.use("type_i32")))),
     )
 
 
-def module(e):
-    app = AppTest(e)
-    app.ptr("t_pi32", "t_i32")
-    app.let("ptr_cast", e.fld(app.lib_v(), "ptr_cast"))
-    app.block("count", "t_i32")
-    app.fn_type("bump_fn_t", [], "t_i32")
-    check = app.lower()
-    lo = app.lo
-    cell = tm.ptr_at(e, tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")), e.n(0))
-    app.func("bump", [], "bump_fn_t", _bump_body(e, cell))
-    return app.finish(_checks(e, lo, check, lo("bump")))
+def module(builder):
+    app = AppTest(builder)
+    app.pointer_type("type_pointer_i32", "type_i32")
+    app.let("pointer_cast", builder.field(app.target_use(), "pointer_cast"))
+    app.block("count", "type_i32")
+    app.function_type("bump_function_type", [], "type_i32")
+    check = app.top_start()
+    lower_use = app.lower_use
+    cell = target_builder.pointer_at(
+        builder,
+        target_builder.convert(
+            builder,
+            lower_use("pointer_cast"),
+            builder.call(lower_use("count"), builder.tuple()),
+            lower_use("type_pointer_i32"),
+        ),
+        builder.number(0),
+    )
+    app.function("bump", [], "bump_function_type", _bump_body(builder, cell))
+    return app.finish(_checks(builder, lower_use, check, lower_use("bump")))

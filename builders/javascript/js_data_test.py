@@ -1,276 +1,432 @@
-"""js-data-test.atz: a js app dir exercising the typed js target's data types (tests/javascript/js-data-test.att runs it
+"""js_data_test.atz: a js app dir exercising the typed js target's data types (tests/javascript/js_data_test.att runs it
 under node and compares its lines): an array from a tuple literal (`push`, `length`, `foreach`, elements read and set),
 a declared object type referring to itself through a `Point | null` union field, record literals as objects, `match` on
 unions, js's `Map` declared as an object type with a constructor and methods (`get` gives `number | undefined`), a
-`Uint8Array` declared as an indexed object (`js.index`: `b.at(i)` reads and sets `b[i]`), and a declared tagged union
-containing itself through an array (`js.tagged_declare` then `js.tagged_impl`), read with `match`.
+`Uint8Array` declared as an indexed object (`js.index`: `bytes.at(i)` reads and sets `bytes[i]`), and a declared tagged
+union containing itself through an array (`js.tagged_declare` then `js.tagged_implementation`), read with `match`.
 """
 
-from .. import target_mb as tm
+from .. import target_builder
 
 
-def _bytes_t(e):
-    return e.call(e.mb.types_array(), e.mb.types_byte())
+def _bytes_type(builder):
+    return builder.call(builder.module_builder.types_array(), builder.module_builder.types_byte())
 
 
-def _utf8(e, text):
-    return e.call(e.mb.eval_str_utf8(), text)
+def _utf8(builder, text):
+    return builder.call(builder.module_builder.eval_str_utf8(), text)
 
 
-def _jsf(e, name):
-    return e.fld(e.v("js"), name)
+def _js_field(builder, name):
+    return builder.field(builder.use("js"), name)
 
 
-def _def(e, kind, *fields):
-    return e.call(_jsf(e, kind), e.rec(*fields))
+def _js_define(builder, kind, *fields):
+    return builder.call(_js_field(builder, kind), builder.record(*fields))
 
 
-def _fn(e, params, ret):
-    return _def(e, "fn", e.p("params", e.tup(*params)), e.p("ret", ret))
-
-
-def _log(e, label, text):
-    return e.call(
-        e.lower(e.v("log")),
-        e.mb.operator_add(e.mb.as_(e.s(label + " "), e.lower(_jsf(e, "string"))), text),
+def _function_type(builder, parameters, return_type):
+    return _js_define(
+        builder,
+        "function",
+        builder.entry("parameters", builder.tuple(*parameters)),
+        builder.entry("return_type", return_type),
     )
 
 
-def _num(e, n):
-    return e.call(e.lower(e.v("str")), n)
+def _log(builder, label, text):
+    return builder.call(
+        builder.lower(builder.use("log")),
+        builder.module_builder.operator_add(
+            builder.module_builder.as_(builder.string(label + " "), builder.lower(_js_field(builder, "string"))), text
+        ),
+    )
 
 
-def module(e):
+def _to_string(builder, value):
+    return builder.call(builder.lower(builder.use("to_string")), value)
+
+
+def module(builder):
     top = []
-    top.append(e.let("js", e.import_local("js", "js-es2020.atz")))
-    top.append(e.let("m", e.call(_jsf(e, "new"), e.tup())))
-    number, string = _jsf(e, "number"), _jsf(e, "string")
-    top.append(e.let("nums", _def(e, "array", e.p("elem", number))))
-    top.append(e.let("point", _def(e, "object", e.p("name", e.s("Point")))))
+    top.append(builder.let("js", builder.import_local("js", "js_es2020.atz")))
+    top.append(builder.let("js_module", builder.call(_js_field(builder, "new"), builder.tuple())))
+    number, string = _js_field(builder, "number"), _js_field(builder, "string")
+    top.append(builder.let("numbers", _js_define(builder, "array", builder.entry("element", number))))
+    top.append(builder.let("point", _js_define(builder, "object", builder.entry("name", builder.string("Point")))))
     top.append(
-        e.let(
-            "next_t",
-            _def(e, "union", e.p("p", e.v("point")), e.p("none", _jsf(e, "null"))),
-        )
-    )
-    top.append(
-        _def(
-            e,
-            "members",
-            e.p("object", e.v("point")),
-            e.p(
-                "fields",
-                e.rec(e.p("x", number), e.p("y", number), e.p("next", e.v("next_t"))),
+        builder.let(
+            "next_type",
+            _js_define(
+                builder,
+                "union",
+                builder.entry("point", builder.use("point")),
+                builder.entry("none", _js_field(builder, "null")),
             ),
-            e.p("methods", e.rec()),
-        )
-    )
-    top.append(e.let("map_t", _def(e, "object", e.p("name", e.s("Map")))))
-    top.append(
-        e.let(
-            "got_t",
-            _def(e, "union", e.p("n", number), e.p("missing", _jsf(e, "undefined"))),
         )
     )
     top.append(
-        _def(
-            e,
+        _js_define(
+            builder,
             "members",
-            e.p("object", e.v("map_t")),
-            e.p("fields", e.rec(e.p("size", number))),
-            e.p(
+            builder.entry("object", builder.use("point")),
+            builder.entry(
+                "fields",
+                builder.record(
+                    builder.entry("x", number),
+                    builder.entry("y", number),
+                    builder.entry("next", builder.use("next_type")),
+                ),
+            ),
+            builder.entry("methods", builder.record()),
+        )
+    )
+    top.append(builder.let("map_type", _js_define(builder, "object", builder.entry("name", builder.string("Map")))))
+    top.append(
+        builder.let(
+            "get_result_type",
+            _js_define(
+                builder,
+                "union",
+                builder.entry("number", number),
+                builder.entry("missing", _js_field(builder, "undefined")),
+            ),
+        )
+    )
+    top.append(
+        _js_define(
+            builder,
+            "members",
+            builder.entry("object", builder.use("map_type")),
+            builder.entry("fields", builder.record(builder.entry("size", number))),
+            builder.entry(
                 "methods",
-                e.rec(
-                    e.p("set", _fn(e, [string, number], e.v("map_t"))),
-                    e.p("get", _fn(e, [string], e.v("got_t"))),
+                builder.record(
+                    builder.entry("set", _function_type(builder, [string, number], builder.use("map_type"))),
+                    builder.entry("get", _function_type(builder, [string], builder.use("get_result_type"))),
                 ),
             ),
         )
     )
-    top.append(e.let("u8_t", _def(e, "object", e.p("name", e.s("Uint8Array")))))
     top.append(
-        _def(
-            e,
-            "members",
-            e.p("object", e.v("u8_t")),
-            e.p("fields", e.rec(e.p("length", number))),
-            e.p("methods", e.rec()),
+        builder.let(
+            "uint8_array_type", _js_define(builder, "object", builder.entry("name", builder.string("Uint8Array")))
         )
     )
-    top.append(_def(e, "index", e.p("object", e.v("u8_t")), e.p("elem", number)))
-    top.append(e.let("expr_t", _def(e, "tagged_declare", e.p("name", e.s("Expr")))))
     top.append(
-        _def(
-            e,
-            "tagged_impl",
-            e.p("ty", e.v("expr_t")),
-            e.p(
+        _js_define(
+            builder,
+            "members",
+            builder.entry("object", builder.use("uint8_array_type")),
+            builder.entry("fields", builder.record(builder.entry("length", number))),
+            builder.entry("methods", builder.record()),
+        )
+    )
+    top.append(
+        _js_define(
+            builder, "index", builder.entry("object", builder.use("uint8_array_type")), builder.entry("element", number)
+        )
+    )
+    top.append(
+        builder.let(
+            "expression_type", _js_define(builder, "tagged_declare", builder.entry("name", builder.string("Expr")))
+        )
+    )
+    top.append(
+        _js_define(
+            builder,
+            "tagged_implementation",
+            builder.entry("type", builder.use("expression_type")),
+            builder.entry(
                 "variants",
-                e.rec(e.p("lit", number), e.p("add", _def(e, "array", e.p("elem", e.v("expr_t"))))),
+                builder.record(
+                    builder.entry("literal", number),
+                    builder.entry(
+                        "add", _js_define(builder, "array", builder.entry("element", builder.use("expression_type")))
+                    ),
+                ),
             ),
         )
     )
-    top.append(e.let("exprs_t", _def(e, "array", e.p("elem", e.v("expr_t")))))
-    for k in ["lit", "add"]:
-        top.append(e.let("expr_" + k, _def(e, "variant", e.p("ty", e.v("expr_t")), e.p("key", e.s(k)))))
-    for name, js_name, ty_ in [
+    top.append(
+        builder.let(
+            "expressions_type", _js_define(builder, "array", builder.entry("element", builder.use("expression_type")))
+        )
+    )
+    for variant_key in ["literal", "add"]:
+        top.append(
+            builder.let(
+                "expression_" + variant_key,
+                _js_define(
+                    builder,
+                    "variant",
+                    builder.entry("type", builder.use("expression_type")),
+                    builder.entry("key", builder.string(variant_key)),
+                ),
+            )
+        )
+    for name, js_name, type_ in [
         (
-            "u8_new",
+            "uint8_array_new",
             "Uint8Array",
-            _def(e, "ctor", e.p("params", e.tup(number)), e.p("ret", e.v("u8_t"))),
+            _js_define(
+                builder,
+                "constructor",
+                builder.entry("parameters", builder.tuple(number)),
+                builder.entry("return_type", builder.use("uint8_array_type")),
+            ),
         ),
-        ("log", "console.log", _fn(e, [string], _jsf(e, "void"))),
-        ("str", "String", _fn(e, [number], string)),
-        ("json", "JSON.stringify", _fn(e, [e.v("point")], string)),
+        ("log", "console.log", _function_type(builder, [string], _js_field(builder, "void"))),
+        ("to_string", "String", _function_type(builder, [number], string)),
+        ("json", "JSON.stringify", _function_type(builder, [builder.use("point")], string)),
         (
             "map_new",
             "Map",
-            _def(e, "ctor", e.p("params", e.tup()), e.p("ret", e.v("map_t"))),
+            _js_define(
+                builder,
+                "constructor",
+                builder.entry("parameters", builder.tuple()),
+                builder.entry("return_type", builder.use("map_type")),
+            ),
         ),
     ]:
-        top.append(e.let(name, _def(e, "global_fn", e.p("name", e.s(js_name)), e.p("ty", ty_))))
+        top.append(
+            builder.let(
+                name,
+                _js_define(
+                    builder,
+                    "global_function",
+                    builder.entry("name", builder.string(js_name)),
+                    builder.entry("type", type_),
+                ),
+            )
+        )
     top.append(
-        e.let(
+        builder.let(
             "total",
-            _def(
-                e,
-                "var_fn",
-                e.p("mod", e.v("m")),
-                e.p("name", e.s("total")),
-                e.p("ty", number),
+            _js_define(
+                builder,
+                "variable_function",
+                builder.entry("module", builder.use("js_module")),
+                builder.entry("name", builder.string("total")),
+                builder.entry("type", number),
             ),
         )
     )
-    mb = e.mb
-    total = e.lower(e.v("total"))
+    module_builder = builder.module_builder
+    total = builder.lower(builder.use("total"))
 
-    def next_of(p_, label):
-        return e.match_of(
-            e.fld(p_, "next"),
-            "n",
+    def next_of(point, label):
+        return builder.match_of(
+            builder.field(point, "next"),
+            "next_point",
             None,
-            ("p", _log(e, label, _num(e, e.fld(e.v("n"), "x")))),
+            ("point", _log(builder, label, _to_string(builder, builder.field(builder.use("next_point"), "x")))),
             (
                 "none",
-                e.call(e.lower(e.v("log")), mb.as_(e.s(label + " none"), e.lower(string))),
+                builder.call(
+                    builder.lower(builder.use("log")),
+                    module_builder.as_(builder.string(label + " none"), builder.lower(string)),
+                ),
             ),
         )
 
     def got(key):
-        return e.match_of(
-            e.call(e.fld(e.v("mp"), "get"), e.s(key)),
-            "g",
+        return builder.match_of(
+            builder.call(builder.field(builder.use("number_map"), "get"), builder.string(key)),
+            "found",
             None,
-            ("n", _log(e, "map " + key, _num(e, e.v("g")))),
+            ("number", _log(builder, "map " + key, _to_string(builder, builder.use("found")))),
             (
                 "missing",
-                e.call(
-                    e.lower(e.v("log")),
-                    mb.as_(e.s("map " + key + " missing"), e.lower(string)),
+                builder.call(
+                    builder.lower(builder.use("log")),
+                    module_builder.as_(builder.string("map " + key + " missing"), builder.lower(string)),
                 ),
             ),
         )
 
-    staged = e.seq(
-        e.let("a", mb.as_(e.tup(e.n(1), e.n(2), e.n(3)), e.lower(e.v("nums")))),
-        e.call(e.fld(e.v("a"), "push"), e.n(4)),
-        _log(e, "len", _num(e, e.fld(e.v("a"), "length"))),
-        mb.set(total, e.n(0)),
-        e.foreach(e.v("a"), "el", mb.set(total, mb.operator_add(total, e.v("el")))),
-        _log(e, "sum", _num(e, total)),
-        _log(e, "elem", _num(e, e.call(e.fld(e.v("a"), "at"), e.mb.as_(e.n(1), e.lower(number))))),
-        mb.set(e.call(e.fld(e.v("a"), "at"), mb.as_(e.n(0), e.lower(number))), e.n(9)),
-        _log(e, "set", _num(e, e.call(e.fld(e.v("a"), "at"), mb.as_(e.n(0), e.lower(number))))),
-        e.let(
-            "p",
-            mb.as_(
-                e.rec(e.p("x", e.n(1)), e.p("y", e.n(2)), e.p("next", e.tup())),
-                e.lower(e.v("point")),
+    staged = builder.sequence(
+        builder.let(
+            "number_array",
+            module_builder.as_(
+                builder.tuple(builder.number(1), builder.number(2), builder.number(3)),
+                builder.lower(builder.use("numbers")),
             ),
         ),
-        e.let(
-            "q",
-            mb.as_(
-                e.rec(e.p("x", e.n(3)), e.p("y", e.n(4)), e.p("next", e.v("p"))),
-                e.lower(e.v("point")),
+        builder.call(builder.field(builder.use("number_array"), "push"), builder.number(4)),
+        _log(builder, "len", _to_string(builder, builder.field(builder.use("number_array"), "length"))),
+        module_builder.set(total, builder.number(0)),
+        builder.foreach(
+            builder.use("number_array"),
+            "element",
+            module_builder.set(total, module_builder.operator_add(total, builder.use("element"))),
+        ),
+        _log(builder, "sum", _to_string(builder, total)),
+        _log(
+            builder,
+            "elem",
+            _to_string(
+                builder,
+                builder.call(
+                    builder.field(builder.use("number_array"), "at"),
+                    builder.module_builder.as_(builder.number(1), builder.lower(number)),
+                ),
+            ),
+        ),
+        module_builder.set(
+            builder.call(
+                builder.field(builder.use("number_array"), "at"),
+                module_builder.as_(builder.number(0), builder.lower(number)),
+            ),
+            builder.number(9),
+        ),
+        _log(
+            builder,
+            "set",
+            _to_string(
+                builder,
+                builder.call(
+                    builder.field(builder.use("number_array"), "at"),
+                    module_builder.as_(builder.number(0), builder.lower(number)),
+                ),
+            ),
+        ),
+        builder.let(
+            "first_point",
+            module_builder.as_(
+                builder.record(
+                    builder.entry("x", builder.number(1)),
+                    builder.entry("y", builder.number(2)),
+                    builder.entry("next", builder.tuple()),
+                ),
+                builder.lower(builder.use("point")),
+            ),
+        ),
+        builder.let(
+            "second_point",
+            module_builder.as_(
+                builder.record(
+                    builder.entry("x", builder.number(3)),
+                    builder.entry("y", builder.number(4)),
+                    builder.entry("next", builder.use("first_point")),
+                ),
+                builder.lower(builder.use("point")),
             ),
         ),
         _log(
-            e,
+            builder,
             "point",
-            _num(e, mb.operator_add(e.fld(e.v("p"), "x"), e.fld(e.v("p"), "y"))),
-        ),
-        _log(e, "json", e.call(e.lower(e.v("json")), e.v("p"))),
-        next_of(e.v("q"), "q.next"),
-        next_of(e.v("p"), "p.next"),
-        e.let("mp", e.call(e.lower(e.v("map_new")), e.tup())),
-        e.call(e.fld(e.v("mp"), "set"), e.tup(e.s("a"), e.n(5))),
-        got("a"),
-        got("zz"),
-        _log(e, "size", _num(e, e.fld(e.v("mp"), "size"))),
-        e.let("b", e.call(e.lower(e.v("u8_new")), e.n(3))),
-        mb.set(e.call(e.fld(e.v("b"), "at"), mb.as_(e.n(1), e.lower(number))), e.n(7)),
-        _log(e, "u8", _num(e, e.call(e.fld(e.v("b"), "at"), mb.as_(e.n(1), e.lower(number))))),
-        _log(e, "u8 len", _num(e, e.fld(e.v("b"), "length"))),
-        e.let(
-            "ex",
-            e.call(
-                e.lower(e.v("expr_add")),
-                mb.as_(
-                    e.tup(e.call(e.lower(e.v("expr_lit")), e.n(2)), e.call(e.lower(e.v("expr_lit")), e.n(3))),
-                    e.lower(e.v("exprs_t")),
+            _to_string(
+                builder,
+                module_builder.operator_add(
+                    builder.field(builder.use("first_point"), "x"), builder.field(builder.use("first_point"), "y")
                 ),
             ),
         ),
-        mb.set(total, e.n(0)),
-        e.match_of(
-            e.v("ex"),
-            "xa",
+        _log(builder, "json", builder.call(builder.lower(builder.use("json")), builder.use("first_point"))),
+        next_of(builder.use("second_point"), "q.next"),
+        next_of(builder.use("first_point"), "p.next"),
+        builder.let("number_map", builder.call(builder.lower(builder.use("map_new")), builder.tuple())),
+        builder.call(
+            builder.field(builder.use("number_map"), "set"), builder.tuple(builder.string("a"), builder.number(5))
+        ),
+        got("a"),
+        got("zz"),
+        _log(builder, "size", _to_string(builder, builder.field(builder.use("number_map"), "size"))),
+        builder.let("bytes", builder.call(builder.lower(builder.use("uint8_array_new")), builder.number(3))),
+        module_builder.set(
+            builder.call(
+                builder.field(builder.use("bytes"), "at"), module_builder.as_(builder.number(1), builder.lower(number))
+            ),
+            builder.number(7),
+        ),
+        _log(
+            builder,
+            "u8",
+            _to_string(
+                builder,
+                builder.call(
+                    builder.field(builder.use("bytes"), "at"),
+                    module_builder.as_(builder.number(1), builder.lower(number)),
+                ),
+            ),
+        ),
+        _log(builder, "u8 len", _to_string(builder, builder.field(builder.use("bytes"), "length"))),
+        builder.let(
+            "expression",
+            builder.call(
+                builder.lower(builder.use("expression_add")),
+                module_builder.as_(
+                    builder.tuple(
+                        builder.call(builder.lower(builder.use("expression_literal")), builder.number(2)),
+                        builder.call(builder.lower(builder.use("expression_literal")), builder.number(3)),
+                    ),
+                    builder.lower(builder.use("expressions_type")),
+                ),
+            ),
+        ),
+        module_builder.set(total, builder.number(0)),
+        builder.match_of(
+            builder.use("expression"),
+            "payload",
             None,
-            ("lit", mb.set(total, e.v("xa"))),
+            ("literal", module_builder.set(total, builder.use("payload"))),
             (
                 "add",
-                e.foreach(
-                    e.v("xa"),
-                    "xe",
-                    e.match_of(
-                        e.v("xe"),
-                        "xl",
+                builder.foreach(
+                    builder.use("payload"),
+                    "operand",
+                    builder.match_of(
+                        builder.use("operand"),
+                        "operand_value",
                         None,
-                        ("lit", mb.set(total, mb.operator_add(total, e.v("xl")))),
-                        ("add", e.seq()),
+                        (
+                            "literal",
+                            module_builder.set(total, module_builder.operator_add(total, builder.use("operand_value"))),
+                        ),
+                        ("add", builder.sequence()),
                     ),
                 ),
             ),
         ),
-        _log(e, "expr", _num(e, total)),
+        _log(builder, "expr", _to_string(builder, total)),
     )
-    top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(staged))))
     top.append(
-        e.let(
+        target_builder.module_must(builder, builder.call_method(builder.use("js_module"), "run", builder.stage(staged)))
+    )
+    top.append(
+        builder.let(
             "out",
-            tm.module_must(e, e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json"))))),
+            target_builder.module_must(
+                builder,
+                builder.call_method(
+                    builder.use("js_module"),
+                    "render",
+                    builder.record(builder.entry("frames", builder.string("frames.json"))),
+                ),
+            ),
         )
     )
     top.append(
-        e.ret(
-            e.call(
-                e.mb.builtin("dir"),
-                e.map_new(
-                    e.mb.types_string(),
-                    _bytes_t(e),
-                    e.p(
+        builder.return_(
+            builder.call(
+                builder.module_builder.builtin("dir"),
+                builder.map_new(
+                    builder.module_builder.types_string(),
+                    _bytes_type(builder),
+                    builder.entry(
                         "main.js",
                         _utf8(
-                            e,
-                            e.cat(
-                                e.fld(e.v("out"), "js"),
-                                e.s("//# sourceMappingURL=main.js.map\n"),
+                            builder,
+                            builder.concatenate(
+                                builder.field(builder.use("out"), "js"),
+                                builder.string("//# sourceMappingURL=main.js.map\n"),
                             ),
                         ),
                     ),
-                    e.p("main.js.map", _utf8(e, e.fld(e.v("out"), "map"))),
-                    e.p("frames.json", _utf8(e, e.fld(e.v("out"), "frames"))),
+                    builder.entry("main.js.map", _utf8(builder, builder.field(builder.use("out"), "map"))),
+                    builder.entry("frames.json", _utf8(builder, builder.field(builder.use("out"), "frames"))),
                 ),
             )
         )

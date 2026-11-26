@@ -21,7 +21,7 @@ placeholders, no fallbacks, one type has one representation, errors are panics (
   `InsnWideIinc`, `newarray_index` -> `newarray_type`, `short_frame` -> `same_frame` (the 0..127 variant).
 - Dedupe: `u`/`fields`/`_n` live once (in `iby_mirror` or a shared helper used by classfile, jar and
   postgres/proto); `run_multi` and `run_parts` share one implementation; the bytes->list(ubyte) loop and the
-  tests' exec/check helpers exist once (`jvm/test_util.py`).
+  tests' exec/check helpers exist once (`jvm/test_utilities.py`).
 - Test fixture extended so every modeled attribute round-trips (`throws`, a generic local and `Signature`, a
   `record`, a nested class with `NestHost`/`NestMembers`/`InnerClasses`/`EnclosingMethod`, `sealed`/
   `PermittedSubclasses`, `-parameters`/`MethodParameters`, an annotation -> `Other`), still byte-identical.

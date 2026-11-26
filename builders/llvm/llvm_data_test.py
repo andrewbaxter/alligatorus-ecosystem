@@ -1,76 +1,87 @@
-"""llvm-data-test.atz: an app checking the llvm target's data globals (`const_def`, `global_def`, `const_list`,
-`global_list`) with every initializer form: an integer and a float scalar read and written in memory, byte, unsigned
-byte, integer, float and pointer lists, a struct mixing an integer and a pointer, an array zeroed, a null pointer;
-a constant's declaration is a pointer to its data, a global's the data in memory. The exit status is the number of
-failed checks."""
+"""llvm_data_test.atz: an app checking the llvm target's data globals (`constant_definition`,
+`global_variable_definition`, `const_list`, `global_list`) with every initializer form: an integer and a float scalar
+read and written in memory, byte, unsigned byte, integer, float and pointer lists, a struct mixing an integer and a
+pointer, an array zeroed, a null pointer; a constant's declaration is a pointer to its data, a global's the data in
+memory. The exit status is the number of failed checks."""
 
-from .. import target_mb as tm
+from .. import target_builder
 
 from ..root_mode import APP, root_mode_finish
 from .app import fails_check, llvm_setup
 
 
-def module(e):
+def module(builder):
     top = []
-    llvm_setup(e, top)
+    llvm_setup(builder, top)
 
     def llvm(name):
-        return e.fld(e.v("llvm"), name)
+        return builder.field(builder.use("llvm"), name)
 
-    def init(form, *args):
-        return e.call(llvm("init_" + form), args[0] if args else e.tup())
+    def initializer(form, *args):
+        return builder.call(llvm("initializer_" + form), args[0] if args else builder.tuple())
 
-    def data(factory, name, ty, init_):
+    def data(factory, name, type_, initializer_value):
         key = "values" if factory.endswith("_list") else "init"
-        slot = "elem" if factory.endswith("_list") else "ty"
+        slot = "element" if factory.endswith("_list") else "type"
         top.append(
-            e.let(
+            builder.let(
                 name,
-                e.call(
+                builder.call(
                     llvm(factory),
-                    e.rec(
-                        e.p("mod", e.v("ll")),
-                        e.p("name", e.s(name)),
-                        e.p(slot, ty),
-                        e.p(key, init_),
+                    builder.record(
+                        builder.entry("module", builder.use("llvm_module")),
+                        builder.entry("name", builder.string(name)),
+                        builder.entry(slot, type_),
+                        builder.entry(key, initializer_value),
                     ),
                 ),
             )
         )
 
-    for name, base in [("t_i8", "i8"), ("t_u8", "u8"), ("t_f64", "f64")]:
-        top.append(e.let(name, llvm(base)))
+    for name, base in [("type_i8", "i8"), ("type_u8", "u8"), ("type_f64", "f64")]:
+        top.append(builder.let(name, llvm(base)))
     for name, to in [
-        ("p_i8", "t_i8"),
-        ("p_u8", "t_u8"),
-        ("p_i32", "t_i32"),
-        ("p_f64", "t_f64"),
+        ("pointer_i8", "type_i8"),
+        ("pointer_u8", "type_u8"),
+        ("pointer_i32", "type_i32"),
+        ("pointer_f64", "type_f64"),
     ]:
-        top.append(e.let(name, e.call(llvm("ptr"), e.v(to))))
-    top.append(e.let("p_p_i32", e.call(llvm("ptr"), e.v("p_i32"))))
+        top.append(builder.let(name, builder.call(llvm("pointer"), builder.use(to))))
+    top.append(builder.let("pointer_pointer_i32", builder.call(llvm("pointer"), builder.use("pointer_i32"))))
     top.append(
-        e.let(
-            "arr3_t",
-            e.call(llvm("array"), e.rec(e.p("elem", e.v("t_i32")), e.p("count", e.n(3)))),
+        builder.let(
+            "array_3_type",
+            builder.call(
+                llvm("array"),
+                builder.record(
+                    builder.entry("element", builder.use("type_i32")), builder.entry("count", builder.number(3))
+                ),
+            ),
         )
     )
     top.append(
-        e.let(
-            "pt_t",
-            e.call(
+        builder.let(
+            "point_type",
+            builder.call(
                 llvm("struct"),
-                e.rec(
-                    e.p("name", e.s("pt")),
-                    e.p(
+                builder.record(
+                    builder.entry("name", builder.string("point")),
+                    builder.entry(
                         "fields",
-                        e.tup(
-                            e.call(
+                        builder.tuple(
+                            builder.call(
                                 llvm("field"),
-                                e.rec(e.p("key", e.s("x")), e.p("ty", e.v("t_i32"))),
+                                builder.record(
+                                    builder.entry("key", builder.string("number")),
+                                    builder.entry("type", builder.use("type_i32")),
+                                ),
                             ),
-                            e.call(
+                            builder.call(
                                 llvm("field"),
-                                e.rec(e.p("key", e.s("p")), e.p("ty", e.v("p_i32"))),
+                                builder.record(
+                                    builder.entry("key", builder.string("pointer")),
+                                    builder.entry("type", builder.use("pointer_i32")),
+                                ),
                             ),
                         ),
                     ),
@@ -79,102 +90,147 @@ def module(e):
         )
     )
     top.append(
-        e.let(
-            "main_fn_t",
-            e.call(llvm("fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32")))),
-        )
-    )
-    top.append(
-        e.let(
-            "null_i32",
-            e.call(llvm("ref_fn"), e.rec(e.p("ref", e.s("null")), e.p("ty", e.v("p_i32")))),
-        )
-    )
-    data("global_def", "g_i", e.v("t_i32"), init("int", e.n(7)))
-    data("global_def", "g_f", e.v("t_f64"), init("float", e.n(2.5)))
-    data("const_list", "c_b", e.v("t_i8"), init("bytes", e.s("ab")))
-    data(
-        "const_list",
-        "c_ub",
-        e.v("t_u8"),
-        init("ubytes", e.list_new(e.mb.builtin("types", "ubyte"), e.n(200))),
-    )
-    data(
-        "global_list",
-        "g_ints",
-        e.v("t_i32"),
-        init("ints", e.list_new(e.mb.types_long(), e.n(3), e.n(4), e.n(5))),
-    )
-    data(
-        "const_list",
-        "c_fl",
-        e.v("t_f64"),
-        init("floats", e.list_new(e.types_double(), e.n(1.5), e.n(2.5))),
-    )
-    data(
-        "const_list",
-        "c_ptrs",
-        e.v("p_i32"),
-        init("ptrs", e.list_new(e.mb.eval_value(), e.v("g_i"))),
-    )
-    data(
-        "const_def",
-        "c_pt",
-        e.v("pt_t"),
-        init(
-            "agg",
-            e.list_new(llvm("init_t"), init("int", e.n(9)), init("ptr", e.v("g_i"))),
-        ),
-    )
-    data("const_def", "c_z", e.v("arr3_t"), init("zero"))
-    data("const_def", "c_n", e.v("p_i32"), init("null"))
-
-    def lo(name):
-        return e.lower(e.v(name))
-
-    def at(value, to, i):
-        """Element `i` of the data `value` points to, as `to` (a pointer type binding)."""
-        return tm.ptr_at(
-            e,
-            e.call(lo("ptr_cast"), e.rec(e.p("value", value), e.p("to", lo(to)))),
-            e.n(i),
-        )
-
-    def i32(n):
-        return e.mb.as_(e.n(n), lo("t_i32"))
-
-    top.append(e.let("ptr_cast", llvm("ptr_cast")))
-    check = fails_check(e)
-    body = e.seq(
-        e.let("fails", i32(0)),
-        check(e.eq(lo("g_i"), e.n(7))),
-        e.mb.set(lo("g_i"), i32(8)),
-        check(e.eq(lo("g_i"), e.n(8))),
-        check(e.eq(lo("g_f"), e.n(2.5))),
-        check(e.eq(at(lo("c_b"), "p_i8", 1), e.n(98))),
-        check(e.eq(at(lo("c_ub"), "p_u8", 0), e.n(200))),
-        check(e.eq(at(lo("g_ints"), "p_i32", 2), e.n(5))),
-        check(e.eq(at(lo("c_fl"), "p_f64", 1), e.n(2.5))),
-        check(e.eq(tm.ptr_at(e, at(lo("c_ptrs"), "p_p_i32", 0), e.n(0)), e.n(8))),
-        check(e.eq(at(lo("c_pt"), "p_i32", 0), e.n(9))),
-        check(e.eq(tm.ptr_at(e, at(lo("c_pt"), "p_p_i32", 1), e.n(0)), e.n(8))),
-        check(e.eq(at(lo("c_z"), "p_i32", 2), e.n(0))),
-        check(e.eq(at(lo("c_n"), "p_p_i32", 0), lo("null_i32"))),
-        e.ret(e.v("fails")),
-    )
-    top.append(
-        e.let(
-            "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    e.p("mod", e.v("ll")),
-                    e.p("params", e.tup()),
-                    e.p("ty", e.v("main_fn_t")),
-                    e.p("body", e.stage(body)),
+        builder.let(
+            "main_function_type",
+            builder.call(
+                llvm("function"),
+                builder.record(
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
+    top.append(
+        builder.let(
+            "null_i32",
+            builder.call(
+                llvm("reference_function"),
+                builder.record(
+                    builder.entry("ref", builder.string("null")), builder.entry("type", builder.use("pointer_i32"))
+                ),
+            ),
+        )
+    )
+    data(
+        "global_variable_definition",
+        "global_integer",
+        builder.use("type_i32"),
+        initializer("integer", builder.number(7)),
+    )
+    data(
+        "global_variable_definition", "global_float", builder.use("type_f64"), initializer("float", builder.number(2.5))
+    )
+    data("const_list", "constant_bytes", builder.use("type_i8"), initializer("bytes", builder.string("ab")))
+    data(
+        "const_list",
+        "constant_unsigned_bytes",
+        builder.use("type_u8"),
+        initializer(
+            "unsigned_bytes", builder.list_new(builder.module_builder.builtin("types", "ubyte"), builder.number(200))
+        ),
+    )
+    data(
+        "global_list",
+        "global_integers",
+        builder.use("type_i32"),
+        initializer(
+            "integers",
+            builder.list_new(
+                builder.module_builder.types_long(), builder.number(3), builder.number(4), builder.number(5)
+            ),
+        ),
+    )
+    data(
+        "const_list",
+        "constant_floats",
+        builder.use("type_f64"),
+        initializer("floats", builder.list_new(builder.types_double(), builder.number(1.5), builder.number(2.5))),
+    )
+    data(
+        "const_list",
+        "constant_pointers",
+        builder.use("pointer_i32"),
+        initializer("pointers", builder.list_new(builder.module_builder.eval_value(), builder.use("global_integer"))),
+    )
+    data(
+        "constant_definition",
+        "constant_point",
+        builder.use("point_type"),
+        initializer(
+            "aggregate",
+            builder.list_new(
+                llvm("initializer_type"),
+                initializer("integer", builder.number(9)),
+                initializer("pointer", builder.use("global_integer")),
+            ),
+        ),
+    )
+    data("constant_definition", "constant_zero", builder.use("array_3_type"), initializer("zero"))
+    data("constant_definition", "constant_null", builder.use("pointer_i32"), initializer("null"))
+
+    def lower_use(name):
+        return builder.lower(builder.use(name))
+
+    def at(value, to, index):
+        """Element `i` of the data `value` points to, as `to` (a pointer type binding)."""
+        return target_builder.pointer_at(
+            builder,
+            builder.call(
+                lower_use("pointer_cast"),
+                builder.record(builder.entry("value", value), builder.entry("to", lower_use(to))),
+            ),
+            builder.number(index),
+        )
+
+    def i32(value):
+        return builder.module_builder.as_(builder.number(value), lower_use("type_i32"))
+
+    top.append(builder.let("pointer_cast", llvm("pointer_cast")))
+    check = fails_check(builder)
+    body = builder.sequence(
+        builder.let("fails", i32(0)),
+        check(builder.equal(lower_use("global_integer"), builder.number(7))),
+        builder.module_builder.set(lower_use("global_integer"), i32(8)),
+        check(builder.equal(lower_use("global_integer"), builder.number(8))),
+        check(builder.equal(lower_use("global_float"), builder.number(2.5))),
+        check(builder.equal(at(lower_use("constant_bytes"), "pointer_i8", 1), builder.number(98))),
+        check(builder.equal(at(lower_use("constant_unsigned_bytes"), "pointer_u8", 0), builder.number(200))),
+        check(builder.equal(at(lower_use("global_integers"), "pointer_i32", 2), builder.number(5))),
+        check(builder.equal(at(lower_use("constant_floats"), "pointer_f64", 1), builder.number(2.5))),
+        check(
+            builder.equal(
+                target_builder.pointer_at(
+                    builder, at(lower_use("constant_pointers"), "pointer_pointer_i32", 0), builder.number(0)
+                ),
+                builder.number(8),
+            )
+        ),
+        check(builder.equal(at(lower_use("constant_point"), "pointer_i32", 0), builder.number(9))),
+        check(
+            builder.equal(
+                target_builder.pointer_at(
+                    builder, at(lower_use("constant_point"), "pointer_pointer_i32", 1), builder.number(0)
+                ),
+                builder.number(8),
+            )
+        ),
+        check(builder.equal(at(lower_use("constant_zero"), "pointer_i32", 2), builder.number(0))),
+        check(builder.equal(at(lower_use("constant_null"), "pointer_pointer_i32", 0), lower_use("null_i32"))),
+        builder.return_(builder.use("fails")),
+    )
+    top.append(
+        builder.let(
+            "main",
+            builder.call(
+                builder.field(builder.use("platform"), "main_function"),
+                builder.record(
+                    builder.entry("module", builder.use("llvm_module")),
+                    builder.entry("parameters", builder.tuple()),
+                    builder.entry("type", builder.use("main_function_type")),
+                    builder.entry("body", builder.stage(body)),
+                ),
+            ),
+        )
+    )
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

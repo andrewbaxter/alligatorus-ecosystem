@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/local_test_error_plain_field.atz",
+  "mode": "build_fail"
+}

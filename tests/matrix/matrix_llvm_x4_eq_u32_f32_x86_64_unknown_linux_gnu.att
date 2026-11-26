@@ -1,0 +1,4 @@
+{
+  "module": "../../code/matrix/matrix_llvm_x4_eq_u32_f32_x86_64_unknown_linux_gnu.atz",
+  "mode": "build_fail"
+}

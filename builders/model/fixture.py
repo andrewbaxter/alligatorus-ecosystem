@@ -1,105 +1,139 @@
 """The test model the model tests share: shapes (structs, a union, containers, self reference and mutual
-recursion), built by `shapes(e, top, tm)` into the binding `m` (the handles bound by name: `point`, `shape`,
-`circle`, `polygon`, `node`, `a_`, `b_`; `extra` the field handle of Polygon's last field)."""
+recursion), built by `shapes(builder, top, themodel_binding)` into the binding `m` (the handles bound by name:
+`point`, `shape`, `circle`, `polygon`, `node`, `a_`, `b_`; `extra` the field handle of Polygon's last field)."""
 
 
 class BuilderModel:
-    """Statements building a themodel.atz model as `m` into `top` (`tm` the themodel import binding): `declare(name,
-    bind)` a type bound as `bind`; `struct(h)`/`union(h)` its kind; `field(h, name, type_)`, `variant(h, name,
-    payload)` (None: carrying nothing); `finish()`; refs by `r(tag, arg)`, `int_(signed, bits)`, `f64()`."""
+    """Statements building a themodel.atz model as `m` into `top` (`themodel_binding` the themodel import binding):
+    `declare(name, bind)` a type bound as `bind`; `struct(handle)`/`union(handle)` its kind; `field(handle, name,
+    type_)`, `variant(handle, name, payload)` (None: carrying nothing); `finish()`; refs by `make_ref(tag, argument)`,
+    `int_(signed, bits)`, `f64()`."""
 
-    def __init__(self, e, top, tm):
-        self.e = e
+    def __init__(self, builder, top, themodel_binding):
+        self.builder = builder
         self.top = top
-        self.ref = e.fld(e.v(tm), "ref")
-        top.append(e.let("m", e.call(e.fld(e.v(tm), "model", "new"), e.tup())))
-
-    def r(self, tag, arg=None):
-        return self.e.call(self.e.fld(self.ref, tag), self.e.tup() if arg is None else arg)
-
-    def int_(self, signed, bits):
-        e = self.e
-        return self.r(
-            "int", e.rec(e.p("signed", e.mb.as_(e.b(signed), e.mb.types_bool())), e.p("bits", e.int_of(bits)))
-        )
-
-    def f64(self):
-        return self.r("float", self.e.rec(self.e.p("bits", self.e.int_of(64))))
-
-    def declare(self, name, bind, description=""):
-        e = self.e
-        self.top.append(
-            e.let(
-                bind,
-                e.call_m(e.v("m"), "declare", e.rec(e.p("name", e.s(name)), e.p("description", e.s(description)))),
+        self.ref = builder.field(builder.use(themodel_binding), "ref")
+        top.append(
+            builder.let(
+                "m", builder.call(builder.field(builder.use(themodel_binding), "model", "new"), builder.tuple())
             )
         )
 
-    def struct(self, h):
-        self.top.append(self.e.call_m(self.e.v(h), "struct", self.e.tup()))
-
-    def union(self, h):
-        self.top.append(self.e.call_m(self.e.v(h), "union", self.e.tup()))
-
-    def field(self, h, name, type_, description="", bind=None):
-        e = self.e
-        call = e.call_m(
-            e.v(h),
-            "field",
-            e.rec(e.p("name", e.s(name)), e.p("description", e.s(description)), e.p("type", type_)),
+    def make_ref(self, tag, argument=None):
+        return self.builder.call(
+            self.builder.field(self.ref, tag), self.builder.tuple() if argument is None else argument
         )
-        self.top.append(call if bind is None else e.let(bind, call))
 
-    def variant(self, h, name, payload, description=""):
-        e = self.e
-        opt = e.call(e.mb.types_option(), e.fld(self.ref, "type"))
-        payload = e.call_m(opt, "none", e.tup()) if payload is None else e.call_m(opt, "some", payload)
+    def int_(self, signed, bits):
+        builder = self.builder
+        return self.make_ref(
+            "int",
+            builder.record(
+                builder.entry(
+                    "signed", builder.module_builder.as_(builder.boolean(signed), builder.module_builder.types_bool())
+                ),
+                builder.entry("bits", builder.int_of(bits)),
+            ),
+        )
+
+    def f64(self):
+        return self.make_ref("float", self.builder.record(self.builder.entry("bits", self.builder.int_of(64))))
+
+    def declare(self, name, bind, description=""):
+        builder = self.builder
         self.top.append(
-            e.call_m(
-                e.v(h),
+            builder.let(
+                bind,
+                builder.call_method(
+                    builder.use("m"),
+                    "declare",
+                    builder.record(
+                        builder.entry("name", builder.string(name)),
+                        builder.entry("description", builder.string(description)),
+                    ),
+                ),
+            )
+        )
+
+    def struct(self, handle):
+        self.top.append(self.builder.call_method(self.builder.use(handle), "struct", self.builder.tuple()))
+
+    def union(self, handle):
+        self.top.append(self.builder.call_method(self.builder.use(handle), "union", self.builder.tuple()))
+
+    def field(self, handle, name, type_, description="", bind=None):
+        builder = self.builder
+        call = builder.call_method(
+            builder.use(handle),
+            "field",
+            builder.record(
+                builder.entry("name", builder.string(name)),
+                builder.entry("description", builder.string(description)),
+                builder.entry("type", type_),
+            ),
+        )
+        self.top.append(call if bind is None else builder.let(bind, call))
+
+    def variant(self, handle, name, payload, description=""):
+        builder = self.builder
+        option_type = builder.call(builder.module_builder.types_option(), builder.field(self.ref, "type"))
+        payload = (
+            builder.call_method(option_type, "none", builder.tuple())
+            if payload is None
+            else builder.call_method(option_type, "some", payload)
+        )
+        self.top.append(
+            builder.call_method(
+                builder.use(handle),
                 "variant",
-                e.rec(e.p("name", e.s(name)), e.p("description", e.s(description)), e.p("payload", payload)),
+                builder.record(
+                    builder.entry("name", builder.string(name)),
+                    builder.entry("description", builder.string(description)),
+                    builder.entry("payload", payload),
+                ),
             )
         )
 
     def finish(self):
-        self.top.append(self.e.call_m(self.e.v("m"), "finish", self.e.tup()))
+        self.top.append(self.builder.call_method(self.builder.use("m"), "finish", self.builder.tuple()))
 
 
-def shapes(e, top, tm, unions=True, string_keys=True):
-    """Appends to `top` the statements building the shapes model as `m`, `tm` the themodel import binding;
+def shapes(builder, top, themodel_binding, unions=True, string_keys=True):
+    """Appends to `top` the statements building the shapes model as `m`, `themodel_binding` the themodel import binding;
     `unions`: with the Shape union (else the structs alone); `string_keys`: Polygon's `tags` map is keyed by strings
     (else by i32: llvm's byte vec has no hash, so a string cannot key a map there)."""
-    b = BuilderModel(e, top, tm)
-    r, int_, f64 = b.r, b.int_, b.f64
-    b.declare("Point", "point", "a position")
+    model = BuilderModel(builder, top, themodel_binding)
+    ref, int_, f64 = model.make_ref, model.int_, model.f64
+    model.declare("Point", "point", "a position")
     if unions:
-        b.declare("Shape", "shape")
-    b.declare("Circle", "circle")
-    b.declare("Polygon", "polygon")
-    b.declare("Node", "node", "a linked list")
-    b.declare("A", "a_")
-    b.declare("B", "b_")
-    for h in ["point", "circle", "polygon", "node", "a_", "b_"]:
-        b.struct(h)
-    b.field("point", "x", f64(), "horizontal")
-    b.field("point", "y", f64())
+        model.declare("Shape", "shape")
+    model.declare("Circle", "circle")
+    model.declare("Polygon", "polygon")
+    model.declare("Node", "node", "a linked list")
+    model.declare("A", "a_")
+    model.declare("B", "b_")
+    for handle in ["point", "circle", "polygon", "node", "a_", "b_"]:
+        model.struct(handle)
+    model.field("point", "x", f64(), "horizontal")
+    model.field("point", "y", f64())
     if unions:
-        b.union("shape")
-        b.variant("shape", "circle", r("named", e.v("circle")), "round")
-        b.variant("shape", "poly", r("named", e.v("polygon")))
-        b.variant("shape", "empty", None, "nothing")
-    b.field("circle", "center", r("named", e.v("point")))
-    b.field("circle", "radius", f64())
-    b.field("polygon", "points", r("list", r("named", e.v("point"))))
-    b.field("polygon", "name", r("option", r("string")))
-    b.field("polygon", "tags", r("map", e.tup(r("string") if string_keys else int_(True, 32), int_(True, 32))))
-    b.field("polygon", "raw", r("bytes"))
-    b.field("polygon", "flag", r("bool"))
-    b.field("polygon", "sizes", r("list", int_(False, 8)))
-    b.field("polygon", "extra", r("bool"), bind="extra")
-    b.field("node", "value", int_(True, 64))
-    b.field("node", "next", r("option", r("named", e.v("node"))))
-    b.field("a_", "b", r("option", r("named", e.v("b_"))))
-    b.field("b_", "a", r("option", r("named", e.v("a_"))))
-    b.finish()
+        model.union("shape")
+        model.variant("shape", "circle", ref("named", builder.use("circle")), "round")
+        model.variant("shape", "poly", ref("named", builder.use("polygon")))
+        model.variant("shape", "empty", None, "nothing")
+    model.field("circle", "center", ref("named", builder.use("point")))
+    model.field("circle", "radius", f64())
+    model.field("polygon", "points", ref("list", ref("named", builder.use("point"))))
+    model.field("polygon", "name", ref("option", ref("string")))
+    model.field(
+        "polygon", "tags", ref("map", builder.tuple(ref("string") if string_keys else int_(True, 32), int_(True, 32)))
+    )
+    model.field("polygon", "raw", ref("bytes"))
+    model.field("polygon", "flag", ref("bool"))
+    model.field("polygon", "sizes", ref("list", int_(False, 8)))
+    model.field("polygon", "extra", ref("bool"), bind="extra")
+    model.field("node", "value", int_(True, 64))
+    model.field("node", "next", ref("option", ref("named", builder.use("node"))))
+    model.field("a_", "b", ref("option", ref("named", builder.use("b_"))))
+    model.field("b_", "a", ref("option", ref("named", builder.use("a_"))))
+    model.finish()

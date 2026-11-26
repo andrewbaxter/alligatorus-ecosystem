@@ -1,0 +1,10 @@
+{
+  "module": "../../code/json/json_two_ir_x86_64_unknown_linux_gnu.atz",
+  "mode": "build",
+  "log": "app.ll",
+  "check": [
+    "sh",
+    "../tools/ir_lines.sh",
+    "x86_64-unknown-linux-gnu"
+  ]
+}

@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/loans_test_error_wrap_bound.atz",
+  "mode": "build_fail"
+}

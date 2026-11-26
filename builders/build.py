@@ -4,8 +4,8 @@
 
 Writes each module whose JSON changed (unchanged files are left untouched). With `--check`, writes nothing and
 exits non-zero if any file's JSON differs from what the builders produce, if the sys gate admits a builder outside
-the sys layers to a sys-only module (`eco_mb.sys_gate_check`), or if the builders hold duplicate functions
-(`dupcheck`); `--dups` prints the duplicate report alone. FILE arguments restrict the run. A module
+the sys layers to a sys-only module (`source_builder.sys_gate_check`), or if the builders hold duplicate functions
+(`duplicate_check`); `--dups` prints the duplicate report alone. FILE arguments restrict the run. A module
 whose builder package is not present (a project kept outside the repository) is skipped.
 """
 
@@ -15,9 +15,9 @@ import pathlib
 import subprocess
 import sys
 
-from . import dupcheck, fails
-from .eco_mb import EcoMb, sys_gate_check
-from .mb import module_json
+from . import duplicate_check, fails
+from .source_builder import SourceBuilder, sys_gate_check
+from .module_builder import module_json
 from .registry import modules
 
 ZSTD_LEVEL = 19
@@ -42,14 +42,14 @@ def build_text(file):
         if known_file == file:
             name = __package__ + "." + project + "." + module_name
             try:
-                builder = importlib.import_module(name)
-            except ModuleNotFoundError as e:
-                if e.name not in (name, __package__ + "." + project):
+                builder_module = importlib.import_module(name)
+            except ModuleNotFoundError as error:
+                if error.name not in (name, __package__ + "." + project):
                     raise
                 return None
-            e = EcoMb(project, build, module_name, registered)
-            exprs = builder.module(e, *builder_args)
-            return module_json(fails.resolve(e, exprs))
+            builder = SourceBuilder(project, build, module_name, registered)
+            exprs = builder_module.module(builder, *builder_args)
+            return module_json(fails.resolve(builder, exprs))
     raise KeyError(file)
 
 
@@ -58,18 +58,18 @@ def main():
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--dups", action="store_true")
     parser.add_argument("files", nargs="*")
-    args = parser.parse_args()
-    if args.dups:
-        dupcheck.main()
+    arguments = parser.parse_args()
+    if arguments.dups:
+        duplicate_check.main()
         return
     known = {file for _, file, _, _, _, _ in modules()}
-    unknown = [f for f in args.files if f not in known]
+    unknown = [file_name for file_name in arguments.files if file_name not in known]
     if unknown:
         parser.error("unknown module file(s): " + ", ".join(unknown))
     code = pathlib.Path(__file__).resolve().parent.parent / "code"
     mismatched = []
     for project, file, _, _, _, _ in modules():
-        if args.files and file not in args.files:
+        if arguments.files and file not in arguments.files:
             continue
         text = build_text(file)
         path = code / project / file
@@ -78,7 +78,7 @@ def main():
             continue
         if path.exists() and _decompress(path) == text:
             continue
-        if args.check:
+        if arguments.check:
             mismatched.append(file)
             print(f"differs: {file}", file=sys.stderr)
         else:
@@ -86,6 +86,6 @@ def main():
             print(f"wrote: {file}")
     if mismatched:
         sys.exit(1)
-    if args.check:
+    if arguments.check:
         sys_gate_check()
-        dupcheck.main()
+        duplicate_check.main()

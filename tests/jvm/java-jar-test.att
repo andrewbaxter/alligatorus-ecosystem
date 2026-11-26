@@ -1,6 +1,0 @@
-{
-  "module": "../../code/jvm/java-jar-test.atz",
-  "mode": "run",
-  "stdout": "42\n8\n10\n10\n7\nbase\nhi z\nyo x\nyo y\n1\nyo q\n7\n8\n8\n6\nhey w\n3\n0\nhttps://repo1.maven.org/maven2/org/example/lib/thing/1.2.3/thing-1.2.3.jar\n",
-  "status": 0
-}

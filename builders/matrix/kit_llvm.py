@@ -1,24 +1,28 @@
-"""The matrix kit of the llvm target: a case's checks run in a native app's `main` (its platform's `main_fn`), and a
-failed check returns its index (1-based, in the order roots.py stages them) as the exit status; passing every check
+"""The matrix kit of the llvm target: a case's checks run in a native app's `main` (its platform's `main_function`), and
+a failed check returns its index (1-based, in the order roots.py stages them) as the exit status; passing every check
 returns 0. A struct is an `llvm.record` (a named aggregate value, made by casting a record literal); an interface an
-`iface-tagged-llvm` interface (kit_native)."""
+`interface_tagged_llvm` interface (kit_native)."""
 
 from ..root_mode import APP, platform_let, root_mode_finish
 from . import kit_native, kits
 
 NATIVE = kit_native.Native(
-    lib="llvm-ir-22.atz",
-    mod="ll",
-    entry=lambda e, fields: e.call(e.fld(e.v("platform"), "main_fn"), e.rec(*fields)),
-    entry_ret="i32",
-    prims=kits.LLVM.types["int"] + kits.LLVM.types["uint"] + kits.LLVM.types["float"] + ["i1", "void"],
-    libraries={"option": "option-llvm.atz", "union": "union-llvm.atz", "iface": "iface-tagged-llvm.atz"},
-    fail=lambda e, body, index: e.ret(e.mb.as_(e.n(index), body.ty("i32"))),
-    exit_ok=lambda e, body: [e.ret(e.mb.as_(e.n(0), body.ty("i32")))],
-    imports=lambda e, top: top.append(platform_let(e)),
-    finish=lambda e: root_mode_finish(APP, e, e.v("platform"), e.v("ll")),
+    library_file="llvm_ir_22.atz",
+    module_binding="llvm_module",
+    entry=lambda builder, fields: builder.call(
+        builder.field(builder.use("platform"), "main_function"), builder.record(*fields)
+    ),
+    entry_return="i32",
+    primitives=kits.LLVM.types["int"] + kits.LLVM.types["uint"] + kits.LLVM.types["float"] + ["i1", "void"],
+    libraries={"option": "option_llvm.atz", "union": "union_llvm.atz", "interface": "interface_tagged_llvm.atz"},
+    fail=lambda builder, body, index: builder.return_(
+        builder.module_builder.as_(builder.number(index), body.type_("i32"))
+    ),
+    exit_ok=lambda builder, body: [builder.return_(builder.module_builder.as_(builder.number(0), body.type_("i32")))],
+    imports=lambda builder, top: top.append(platform_let(builder)),
+    finish=lambda builder: root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")),
 )
 
 
-def program(e, matrix_file, decls, fns, stmts):
-    return kit_native.program(NATIVE, e, matrix_file, decls, fns, stmts)
+def program(builder, matrix_file, declarations, functions, statements):
+    return kit_native.program(NATIVE, builder, matrix_file, declarations, functions, statements)

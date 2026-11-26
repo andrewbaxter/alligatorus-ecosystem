@@ -1,16 +1,16 @@
-"""editor-hello-test.atz: an editor on the llvm target (a browser app on wasm32), on the raw protocol of
-merman-editor.atz: `_start` puts a paragraph into the pane's element and opens the document `hello.txt`; an empty
+"""editor_hello_test.atz: an editor on the llvm target (a browser app on wasm32), on the raw protocol of
+merman_editor.atz: `_start` puts a paragraph into the pane's element and opens the document `hello.txt`; an empty
 document is edited to `edited` (an undo level), whose text the paragraph shows and which is written to `out.txt`; undo
 and redo of that level swap the two texts; `stop` shows `stopped` and releases the handles (the root's and the
 paragraph's, owned by the state the one global holds: a static block holding an option of the owned record, none again
 after `stop`). The host reads the document's text from the module's memory at `doc_ptr()` for `doc_len()` bytes and
-hands bytes in at what `alloc` returns (editor-mem.atz's `mem_alloc`: the protocol's raw-buffer boundary, the one
-declared sys layer for it), each buffer the module's to free (`mem_free`): a level's at once (its bytes are not
-read), the document's when the text changes or at `stop` (tests/merman/editor-hello-test.att)."""
+hands bytes in at what `alloc` returns (editor_memory.atz's `memory_allocate`: the protocol's raw-buffer boundary, the
+one declared sys layer for it), each buffer the module's to free (`memory_free`): a level's at once (its bytes are not
+read), the document's when the text changes or at `stop` (tests/merman/editor_hello_test.att)."""
 
-from .. import target_mb as tm
+from .. import target_builder
 from ..collections import record as record_lib
-from ..editor import editor_mem
+from ..editor import editor_memory
 from ..llvm.kit import Kit
 from ..root_mode import platform_let
 from .merman_editor import FILE as EDITOR_FILE
@@ -18,200 +18,325 @@ from .merman_editor import FILE as EDITOR_FILE
 EDITED = "edited"
 HOST = ["doc_open", "doc_edit", "fs_write", "log"]
 TEXTS = [
-    ("s_p", "p"),
-    ("s_hello", "hello"),
-    ("s_doc", "hello.txt"),
-    ("s_key", "1"),
-    ("s_edited", EDITED),
-    ("s_level", "L"),
-    ("s_out", "out.txt"),
-    ("s_fs", "fs done"),
-    ("s_stopped", "stopped"),
+    ("text_p", "p"),
+    ("text_hello", "hello"),
+    ("text_document_name", "hello.txt"),
+    ("text_document_key", "1"),
+    ("text_edited", EDITED),
+    ("text_level", "L"),
+    ("text_output_path", "out.txt"),
+    ("text_file_done", "fs done"),
+    ("text_stopped", "stopped"),
 ]
 
 
-def module(e):
+def module(builder):
     top = []
-    k = Kit(e)
-    k.bind(top)
-    v = e.v
-    top.append(e.let("m", e.call(k.llvm("new"), e.tup())))
-    top.append(e.let("wasm32", e.import_local("wasm32", "llvm-wasm32.atz")))
-    top.append(platform_let(e))
-    top.append(e.let("editor", e.import_local("editor", EDITOR_FILE)))
-    top.append(e.let("webidl", e.import_local("webidl", "webidl-llvm.atz")))
-    top.append(e.let("mem", e.import_local("mem", editor_mem.FILE)))
-    top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
-    top.append(e.let("record", e.import_local("record", record_lib.FILE)))
+    kit = Kit(builder)
+    kit.bind(top)
+    use = builder.use
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
+    top.append(builder.let("wasm32", builder.import_local("wasm32", "llvm_wasm32.atz")))
+    top.append(platform_let(builder))
+    top.append(builder.let("editor", builder.import_local("editor", EDITOR_FILE)))
+    top.append(builder.let("webidl", builder.import_local("webidl", "webidl_llvm.atz")))
+    top.append(builder.let("memory", builder.import_local("memory", editor_memory.FILE)))
+    top.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
+    top.append(builder.let("record", builder.import_local("record", record_lib.FILE)))
     # the option of a hook's optional text argument
-    top.append(e.let("opt_bytes", e.call(e.fld(v("option"), "type"), e.fld(v("webidl"), "bytes_t"))))
-    for name, iface in [("root_h", "HTMLElement"), ("p_h", "Element")]:
-        top.append(e.let(name, e.call(e.fld(v("webidl"), "handle"), e.s(iface))))
-    for bind, kind, iface, member in [
-        ("h_owner", "get", "Node", "ownerDocument"),
-        ("h_create", "op", "Document", "createElement"),
-        ("h_append", "op", "Node", "appendChild"),
-        ("h_text", "set", "Node", "textContent"),
+    top.append(
+        builder.let(
+            "option_bytes",
+            builder.call(builder.field(use("option"), "type"), builder.field(use("webidl"), "bytes_type")),
+        )
+    )
+    for name, interface in [("root_handle_definition", "HTMLElement"), ("paragraph_handle_definition", "Element")]:
+        top.append(builder.let(name, builder.call(builder.field(use("webidl"), "handle"), builder.string(interface))))
+    for binding, kind, interface, member in [
+        ("host_owner_document", "get", "Node", "ownerDocument"),
+        ("host_create_element", "op", "Document", "createElement"),
+        ("host_append_child", "op", "Node", "appendChild"),
+        ("host_set_text_content", "set", "Node", "textContent"),
     ]:
         top.append(
-            e.let(bind, e.call(e.fld(v("webidl"), kind), e.rec(e.p("iface", e.s(iface)), e.p("member", e.s(member)))))
+            builder.let(
+                binding,
+                builder.call(
+                    builder.field(use("webidl"), kind),
+                    builder.record(
+                        builder.entry("iface", builder.string(interface)),
+                        builder.entry("member", builder.string(member)),
+                    ),
+                ),
+            )
         )
     types = {
-        "void_t": ([], "t_void"),
-        "alloc_t": (["t_usize"], "t_pu8"),
-        "ret_ptr_t": ([], "t_pu8"),
-        "ret_len_t": ([], "t_usize"),
-        "doc_t": (["t_pu8", "t_usize"], "t_void"),
-        "level_t": (["t_pu8", "t_usize", "t_i32"], "t_void"),
-        "fs_t": (["t_i32", "t_i32", "t_pu8", "t_usize"], "t_void"),
+        "function_void_type": ([], "type_void"),
+        "function_allocate_type": (["type_usize"], "type_pointer_u8"),
+        "function_return_pointer_type": ([], "type_pointer_u8"),
+        "function_return_length_type": ([], "type_usize"),
+        "function_document_type": (["type_pointer_u8", "type_usize"], "type_void"),
+        "function_level_type": (["type_pointer_u8", "type_usize", "type_i32"], "type_void"),
+        "function_file_type": (["type_i32", "type_i32", "type_pointer_u8", "type_usize"], "type_void"),
     }
-    for name, (params, ret) in types.items():
-        top.append(e.let(name, k.fn_t(params, ret)))
+    for name, (parameters, result) in types.items():
+        top.append(builder.let(name, kit.function_type(parameters, result)))
     # `_start` takes the pane's element owned.
-    top.append(e.let("t_root", e.fld(v("root_h"), "type")))
-    top.append(e.let("start_t", k.fn_t(["t_root"], "t_void")))
+    top.append(builder.let("root_type", builder.field(use("root_handle_definition"), "type")))
+    top.append(builder.let("function_start_type", kit.function_type(["root_type"], "type_void")))
     for name in HOST:
         top.append(
-            e.let(
+            builder.let(
                 name,
-                e.call(
-                    e.fld(v("wasm32"), "import_fn"),
-                    e.rec(
-                        e.p("module", e.fld(v("editor"), "module")),
-                        e.p("name", e.s(name)),
-                        e.p("ty", e.fld(e.fld(v("editor"), "fn_types"), name)),
+                builder.call(
+                    builder.field(use("wasm32"), "import_function"),
+                    builder.record(
+                        builder.entry("module", builder.field(use("editor"), "module")),
+                        builder.entry("name", builder.string(name)),
+                        builder.entry("type", builder.field(builder.field(use("editor"), "function_types"), name)),
                     ),
                 ),
             )
         )
     for name, text in TEXTS:
-        k.text(top, name, text)
+        kit.text(top, name, text)
     # the cells: the document's text (pointer and length) and the host's buffer the module owns (the delivered
     # document the text is, else null: freed when the text changes and at stop)
-    top.append(e.let("t_cells", k.struct_t("cells", [("doc", "t_pu8"), ("len", "t_usize"), ("held", "t_pu8")])))
-    k.global_(top, "cells", "t_cells")
-    # the state: the root's and the paragraph's handles, owned; the global holds an option of it
     top.append(
-        e.let(
-            "st_r",
-            e.call(
-                e.fld(v("record"), "type"),
-                e.rec(e.p("fields", e.rec(e.p("root", v("t_root")), e.p("para", e.fld(v("p_h"), "type"))))),
+        builder.let(
+            "cells_type",
+            kit.struct_type(
+                "cells", [("document", "type_pointer_u8"), ("length", "type_usize"), ("held", "type_pointer_u8")]
             ),
         )
     )
-    top.append(e.let("st_new", e.fld(v("st_r"), "new")))
-    top.append(e.let("st_opt", e.call(e.fld(v("option"), "type"), e.fld(v("st_r"), "type"))))
-    top.append(e.let("keep_s", e.call(k.llvm("record"), e.rec(e.p("st", e.fld(v("st_opt"), "type"))))))
-    top.append(e.let("keep_raw", e.fld(e.call(e.fld(v("record"), "over"), v("keep_s")), "raw")))
-    top.append(e.let("keep", e.call(k.llvm("alloc_dep"), e.rec(e.p("name", e.s("keep")), e.p("ty", v("keep_s"))))))
+    kit.global_zeroed(top, "cells", "cells_type")
+    # the state: the root's and the paragraph's handles, owned; the global holds an option of it
+    top.append(
+        builder.let(
+            "state_definition",
+            builder.call(
+                builder.field(use("record"), "type"),
+                builder.record(
+                    builder.entry(
+                        "fields",
+                        builder.record(
+                            builder.entry("root", use("root_type")),
+                            builder.entry("paragraph", builder.field(use("paragraph_handle_definition"), "type")),
+                        ),
+                    )
+                ),
+            ),
+        )
+    )
+    top.append(builder.let("state_new", builder.field(use("state_definition"), "new")))
+    top.append(
+        builder.let(
+            "state_option",
+            builder.call(builder.field(use("option"), "type"), builder.field(use("state_definition"), "type")),
+        )
+    )
+    top.append(
+        builder.let(
+            "keep_struct",
+            builder.call(
+                kit.llvm("record"), builder.record(builder.entry("state", builder.field(use("state_option"), "type")))
+            ),
+        )
+    )
+    top.append(
+        builder.let(
+            "keep_raw", builder.field(builder.call(builder.field(use("record"), "over"), use("keep_struct")), "raw")
+        )
+    )
+    top.append(
+        builder.let(
+            "keep",
+            builder.call(
+                kit.llvm("allocation_dependency"),
+                builder.record(
+                    builder.entry("name", builder.string("keep")), builder.entry("type", use("keep_struct"))
+                ),
+            ),
+        )
+    )
 
     def cell(name):
-        return k.fld(k.gptr("cells"), name)
+        return kit.field(kit.global_pointer("cells"), name)
 
     def kept():
         """The global's place: the option of the state."""
-        return e.fld(e.mb.as_(k.gptr("keep"), k.lo("keep_raw")), "st")
+        return builder.field(builder.module_builder.as_(kit.global_pointer("keep"), kit.lower_use("keep_raw")), "state")
 
     def length(text):
-        return k.num(len(text.encode()), "t_usize")
+        return kit.number(len(text.encode()), "type_usize")
 
-    def show(ptr, len_):
-        """Sets the paragraph's text to the `len_` bytes at `ptr` (the state is set by `_start`; none traps)."""
-        return e.match_of(
+    def show(pointer, byte_count):
+        """Sets the paragraph's text to the `byte_count` bytes at `pointer` (the state is set by `_start`; none
+        traps)."""
+        return builder.match_of(
             kept(),
-            "st",
+            "state",
             None,
-            e.p("some", k.call("h_text", e.fld(v("st"), "para"), k.some("opt_bytes", e.tup(ptr, len_)))),
-            e.p("none", e.call(k.lof("llvm", "trap"), e.tup())),
+            builder.entry(
+                "some",
+                kit.call(
+                    "host_set_text_content",
+                    builder.field(use("state"), "paragraph"),
+                    kit.some("option_bytes", builder.tuple(pointer, byte_count)),
+                ),
+            ),
+            builder.entry("none", builder.call(kit.lower_field("llvm", "trap"), builder.tuple())),
         )
 
-    start = e.seq(
-        e.let("root", e.call(e.fld(v("r"), "move"), e.tup())),
+    start = builder.sequence(
+        builder.let("root", builder.call(builder.field(use("root_handle"), "move"), builder.tuple())),
         # the root's document (nullable in the spec: an attached element has one; none traps)
-        e.match_of(
-            k.call("h_owner", v("root")),
-            "doc",
+        builder.match_of(
+            kit.call("host_owner_document", use("root")),
+            "document",
             None,
-            e.p("none", e.call(k.lof("llvm", "trap"), e.tup())),
-            e.p(
+            builder.entry("none", builder.call(kit.lower_field("llvm", "trap"), builder.tuple())),
+            builder.entry(
                 "some",
-                e.seq(
-                    e.let("para", k.call("h_create", v("doc"), k.cstr("s_p"), e.n(1), k.none("opt_bytes"))),
-                    k.call("h_text", v("para"), k.some("opt_bytes", e.tup(k.cstr("s_hello"), e.n(len("hello"))))),
-                    k.call("h_append", v("root"), v("para")),
-                    e.let(
-                        "st",
-                        e.call(
-                            k.lo("st_new"),
-                            e.rec(
-                                e.p("root", e.call(e.fld(v("root"), "move"), e.tup())),
-                                e.p("para", e.call(e.fld(v("para"), "move"), e.tup())),
+                builder.sequence(
+                    builder.let(
+                        "paragraph",
+                        kit.call(
+                            "host_create_element",
+                            use("document"),
+                            kit.c_string("text_p"),
+                            builder.number(1),
+                            kit.none("option_bytes"),
+                        ),
+                    ),
+                    kit.call(
+                        "host_set_text_content",
+                        use("paragraph"),
+                        kit.some(
+                            "option_bytes", builder.tuple(kit.c_string("text_hello"), builder.number(len("hello")))
+                        ),
+                    ),
+                    kit.call("host_append_child", use("root"), use("paragraph")),
+                    builder.let(
+                        "state",
+                        builder.call(
+                            kit.lower_use("state_new"),
+                            builder.record(
+                                builder.entry(
+                                    "root", builder.call(builder.field(use("root"), "move"), builder.tuple())
+                                ),
+                                builder.entry(
+                                    "paragraph", builder.call(builder.field(use("paragraph"), "move"), builder.tuple())
+                                ),
                             ),
                         ),
                     ),
-                    k.set(kept(), e.call(k.lof("st_opt", "some"), e.call(e.fld(v("st"), "move"), e.tup()))),
+                    kit.set(
+                        kept(),
+                        builder.call(
+                            kit.lower_field("state_option", "some"),
+                            builder.call(builder.field(use("state"), "move"), builder.tuple()),
+                        ),
+                    ),
                 ),
             ),
         ),
-        k.call("doc_open", k.cstr("s_doc"), length("hello.txt"), k.cstr("s_key"), length("1")),
+        kit.call(
+            "doc_open",
+            kit.c_string("text_document_name"),
+            length("hello.txt"),
+            kit.c_string("text_document_key"),
+            length("1"),
+        ),
     )
 
     def release():
         """Frees the held host buffer (none: null, free does nothing)."""
-        return e.seq(k.lib("mem", "mem_free", cell("held")), k.set(cell("held"), k.null("t_pu8")))
+        return builder.sequence(
+            kit.library_call("memory", "memory_free", cell("held")), kit.set(cell("held"), kit.null("type_pointer_u8"))
+        )
 
-    on_doc = e.seq(
+    on_doc = builder.sequence(
         release(),
-        k.set(cell("held"), v("ptr")),
-        k.set(cell("doc"), v("ptr")),
-        k.set(cell("len"), v("len")),
-        k.if_(
-            k.eq(v("len"), e.n(0)),
-            k.set(cell("doc"), k.cstr("s_edited")),
-            k.set(cell("len"), length(EDITED)),
-            k.call("doc_edit", k.cstr("s_level"), length("L")),
+        kit.set(cell("held"), use("pointer")),
+        kit.set(cell("document"), use("pointer")),
+        kit.set(cell("length"), use("length")),
+        kit.if_(
+            kit.equal(use("length"), builder.number(0)),
+            kit.set(cell("document"), kit.c_string("text_edited")),
+            kit.set(cell("length"), length(EDITED)),
+            kit.call("doc_edit", kit.c_string("text_level"), length("L")),
         ),
-        show(cell("doc"), cell("len")),
-        k.call("fs_write", k.num(7, "t_i32"), k.cstr("s_out"), length("out.txt"), cell("doc"), cell("len")),
+        show(cell("document"), cell("length")),
+        kit.call(
+            "fs_write",
+            kit.number(7, "type_i32"),
+            kit.c_string("text_output_path"),
+            length("out.txt"),
+            cell("document"),
+            cell("length"),
+        ),
     )
     # the level's bytes are not read: freed at once
-    on_level = e.seq(
-        k.lib("mem", "mem_free", v("ptr")),
+    on_level = builder.sequence(
+        kit.library_call("memory", "memory_free", use("pointer")),
         release(),
-        k.set(cell("doc"), k.cstr("s_edited")),
-        k.set(cell("len"), e.if_else(k.eq(v("redo"), e.n(0)), k.num(0, "t_usize"), length(EDITED))),
-        show(cell("doc"), cell("len")),
+        kit.set(cell("document"), kit.c_string("text_edited")),
+        kit.set(
+            cell("length"),
+            builder.if_else(kit.equal(use("redo"), builder.number(0)), kit.number(0, "type_usize"), length(EDITED)),
+        ),
+        show(cell("document"), cell("length")),
     )
-    stop = e.seq(
-        show(k.cstr("s_stopped"), length("stopped")),
+    stop = builder.sequence(
+        show(kit.c_string("text_stopped"), length("stopped")),
         # assigning none drops the state: the handles are released
-        k.set(kept(), e.call(k.lof("st_opt", "none"), e.tup())),
+        kit.set(kept(), builder.call(kit.lower_field("state_option", "none"), builder.tuple())),
         release(),
     )
     exports = [
-        ("stop", [], "void_t", stop),
-        ("alloc", ["n"], "alloc_t", e.ret(k.lib("mem", "mem_alloc", v("n")))),
-        ("doc_ptr", [], "ret_ptr_t", e.ret(cell("doc"))),
-        ("doc_len", [], "ret_len_t", e.ret(cell("len"))),
-        ("on_doc", ["ptr", "len"], "doc_t", on_doc),
-        ("on_level", ["ptr", "len", "redo"], "level_t", on_level),
-        ("on_fs", ["req", "status", "ptr", "len"], "fs_t", k.call("log", k.cstr("s_fs"), length("fs done"))),
+        ("stop", [], "function_void_type", stop),
+        (
+            "alloc",
+            ["size"],
+            "function_allocate_type",
+            builder.return_(kit.library_call("memory", "memory_allocate", use("size"))),
+        ),
+        ("doc_ptr", [], "function_return_pointer_type", builder.return_(cell("document"))),
+        ("doc_len", [], "function_return_length_type", builder.return_(cell("length"))),
+        ("on_doc", ["pointer", "length"], "function_document_type", on_doc),
+        ("on_level", ["pointer", "length", "redo"], "function_level_type", on_level),
+        (
+            "on_fs",
+            ["request", "status", "pointer", "length"],
+            "function_file_type",
+            kit.call("log", kit.c_string("text_file_done"), length("fs done")),
+        ),
     ]
-    # the entry point `_start` (the platform's `main_fn`), then the exports
+    # the entry point `_start` (the platform's `main_function`), then the exports
     top.append(
-        e.call(
-            e.fld(v("platform"), "main_fn"),
-            e.rec(
-                e.p("mod", v("m")),
-                e.p("params", e.tup(e.s("r"))),
-                e.p("ty", v("start_t")),
-                e.p("body", e.stage(e.seq(start))),
+        builder.call(
+            builder.field(use("platform"), "main_function"),
+            builder.record(
+                builder.entry("module", use("llvm_module")),
+                builder.entry("parameters", builder.tuple(builder.string("root_handle"))),
+                builder.entry("type", use("function_start_type")),
+                builder.entry("body", builder.stage(builder.sequence(start))),
             ),
         )
     )
-    for name, params, ty_, body_ in exports:
-        fields = tm.fn_def_fields(e, v("m"), name, params, v(ty_), e.seq(body_))
-        top.append(e.call(e.fld(v("wasm32"), "export_host_fn"), e.rec(*fields)))
-    top.append(e.ret(e.call(e.fld(v("editor"), "build"), tm.module_must(e, e.call_m0(v("m"), "render")))))
+    for name, parameters, type_name, body_ in exports:
+        fields = target_builder.function_definition_fields(
+            builder, use("llvm_module"), name, parameters, use(type_name), builder.sequence(body_)
+        )
+        top.append(builder.call(builder.field(use("wasm32"), "export_host_function"), builder.record(*fields)))
+    top.append(
+        builder.return_(
+            builder.call(
+                builder.field(use("editor"), "build"),
+                target_builder.module_must(builder, builder.call_method_no_argument(use("llvm_module"), "render")),
+            )
+        )
+    )
     return top

@@ -1,4 +1,0 @@
-{
-  "module": "../../code/memory/reborrow-test-err-ref-mut.atz",
-  "mode": "build_fail"
-}

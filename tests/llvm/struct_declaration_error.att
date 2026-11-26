@@ -1,0 +1,4 @@
+{
+  "module": "../../code/llvm/struct_declaration_error.atz",
+  "mode": "build_fail"
+}

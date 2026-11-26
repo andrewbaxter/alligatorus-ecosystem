@@ -1,7 +1,7 @@
-"""union-test.atz: an llvm app exercising union-llvm.atz over the target's tuple values: a union of a unit
+"""union_test.atz: an llvm app exercising union_llvm.atz over the target's tuple values: a union of a unit
 variant, an i32 variant and a pair variant made by its constructors, read with `match` (exhaustive and with a fallback),
 passed to and returned from a function, assigned through its binding; and a union over an owned block (destructor.atz, a
-destroy counting into a cell) beside a unit variant, declared and implemented with a type made at runtime: a consumed
+destroy counting into a cell) beside a unit variant, declared and implemented with a type made dynamically: a consumed
 temporary's payload is destroyed with the case binding, a bound union destroys its payload at its scope's end, `.move()`
 consumes, an unmatched union destroys its payload when dropped or assigned over, a unit variant destroys nothing, a
 match without `.move()` reads the payload in place, and a match through a shared borrow yields its payload out of the
@@ -9,11 +9,11 @@ arm (a reborrow of the matched place, used after the match: Rust's `match &o { S
 a call, put in a tuple literal (before or after a plain value) whose element is bound and used in a loop past a branch
 that traps, and matched through a borrow of a bound tuple's element; and a union whose
 variants lay out differently, each variant read back bound and through a function. The app exits with the number of
-failed checks. The `ERR_*` apps must fail to compile.
+failed checks. The `ERROR_*` apps must fail to compile.
 """
 
-from .. import target_mb as tm
-from ..llvm.app import typed_func_dep
+from .. import target_builder
+from ..llvm.app import typed_function_dependency
 from ..memory.counted import owned_block
 from ..root_mode import APP
 from .option_test import OWNED_DESTROYS, app_module, eat_lets, owned_checks
@@ -22,389 +22,589 @@ CHECKS = 68
 # The apps that must fail to compile, each the app with one refused use of an owned union (`_bad`): dropped while
 # borrowed, used after a drop, its payload moved by a match in one branch of an `if` and not the other, taken whole
 # or borrowed after a match moved its payload.
-ERR_DROP_BORROWED = "err_drop_borrowed"
-ERR_DROP_USE = "err_drop_use"
-ERR_IF_MOVED = "err_if_moved"
-ERR_TAKE_MOVED = "err_take_moved"
-ERR_BORROW_MOVED = "err_borrow_moved"
+ERROR_DROP_BORROWED = "error_drop_borrowed"
+ERROR_DROP_USE = "error_drop_use"
+ERROR_IF_MOVED = "error_if_moved"
+ERROR_TAKE_MOVED = "error_take_moved"
+ERROR_BORROW_MOVED = "error_borrow_moved"
 # The payload yielded out of a match through a shared borrow (`yielded`) outliving the matched value: dropped, or moved
 # into `eat_own`, while it is used after.
-ERR_YIELD_DROP = "err_yield_drop"
-ERR_YIELD_MOVE = "err_yield_move"
-# The union cast to a mutable borrow and moved, the two arguments of one call (`ou_mut_eat`): the borrow would outlive
-# the move.
-ERR_CAST_MOVE = "err_cast_move"
+ERROR_YIELD_DROP = "error_yield_drop"
+ERROR_YIELD_MOVE = "error_yield_move"
+# The union cast to a mutable borrow and moved, the two arguments of one call (`owned_union_mut_eat`): the borrow would
+# outlive the move.
+ERROR_CAST_MOVE = "error_cast_move"
 # The layout union: variants of different shapes, each payload's components with the type binding they are made of;
-# each is the one storage, sized for the largest (`r`).
+# each is the one storage, sized for the largest (`floats_int`).
 LAYOUT = [
-    ("p", [(3, "t_i32"), (2.5, "lay_f64")]),
-    ("q", [(5000000000, "lay_i64"), (-4, "t_i32")]),
-    ("r", [(1.25, "lay_f64"), (-0.5, "lay_f64"), (7, "t_i32")]),
+    ("int_float", [(3, "type_i32"), (2.5, "layout_f64")]),
+    ("long_int", [(5000000000, "layout_i64"), (-4, "type_i32")]),
+    ("floats_int", [(1.25, "layout_f64"), (-0.5, "layout_f64"), (7, "type_i32")]),
 ]
 
 
-def _checks(e, lo, check, bump):
-    """The checks over `bump`, the function mapping `b(v)` to `b(v + 1)`, `c((x, y))` to `c((y, x))`, `a` to itself."""
+def _checks(builder, lower_use, check, bump):
+    """The checks over `bump`, the function mapping `number(payload)` to `number(payload + 1)`, `pair((x, y))` to
+    `pair((y, x))`, `nothing` to itself."""
 
-    def i32(n):
-        return e.mb.as_(e.n(n), lo("t_i32"))
+    def i32(number):
+        return builder.module_builder.as_(builder.number(number), lower_use("type_i32"))
 
-    def value_of(u):
-        """The payload as a number: -1 for `a`, the number of `b`, the second of `c`'s pair."""
-        return e.match_of(
-            u,
-            "v",
+    def value_of(union):
+        """The payload as a number: -1 for `nothing`, the number of `number`, the second of `pair`'s pair."""
+        return builder.match_of(
+            union,
+            "payload",
             None,
-            e.p("a", i32(-1)),
-            e.p("b", e.v("v")),
-            e.p("c", e.mb.field(e.v("v"), e.n(1))),
+            builder.entry("nothing", i32(-1)),
+            builder.entry("number", builder.use("payload")),
+            builder.entry("pair", builder.module_builder.field(builder.use("payload"), builder.number(1))),
         )
 
-    def b_or(u, dflt):
-        """`b`'s number, or `dflt` from the fallback arm."""
-        return e.match_of(u, "v", i32(dflt), e.p("b", e.v("v")))
+    def number_or(union, default):
+        """`number`'s payload, or `default` from the fallback arm."""
+        return builder.match_of(union, "payload", i32(default), builder.entry("number", builder.use("payload")))
 
-    def a():
-        return e.call(lo("u_a"), e.tup())
+    def variant_nothing():
+        return builder.call(lower_use("variants_nothing"), builder.tuple())
 
-    def b(v):
-        return e.call(lo("u_b"), v)
+    def variant_number(value):
+        return builder.call(lower_use("variants_number"), value)
 
-    def c(x, y):
-        return e.call(lo("u_c"), e.tup(i32(x), i32(y)))
+    def variant_pair(first, second):
+        return builder.call(lower_use("variants_pair"), builder.tuple(i32(first), i32(second)))
 
     return [
-        e.let("x", b(e.n(10))),
-        check(e.eq(value_of(e.v("x")), e.n(10))),
-        e.let("y", a()),
-        check(e.eq(value_of(e.v("y")), e.n(-1))),
-        check(e.eq(b_or(e.v("y"), -2), e.n(-2))),
-        e.let("z", c(3, 4)),
-        check(e.eq(value_of(e.v("z")), e.n(4))),
-        check(e.eq(b_or(e.v("z"), -3), e.n(-3))),
+        builder.let("number_value", variant_number(builder.number(10))),
+        check(builder.equal(value_of(builder.use("number_value")), builder.number(10))),
+        builder.let("nothing_value", variant_nothing()),
+        check(builder.equal(value_of(builder.use("nothing_value")), builder.number(-1))),
+        check(builder.equal(number_or(builder.use("nothing_value"), -2), builder.number(-2))),
+        builder.let("pair_value", variant_pair(3, 4)),
+        check(builder.equal(value_of(builder.use("pair_value")), builder.number(4))),
+        check(builder.equal(number_or(builder.use("pair_value"), -3), builder.number(-3))),
         # through a function
-        check(e.eq(value_of(e.call(bump, e.v("x"))), e.n(11))),
-        check(e.eq(value_of(e.call(bump, e.v("y"))), e.n(-1))),
-        check(e.eq(value_of(e.call(bump, e.v("z"))), e.n(3))),
+        check(builder.equal(value_of(builder.call(bump, builder.use("number_value"))), builder.number(11))),
+        check(builder.equal(value_of(builder.call(bump, builder.use("nothing_value"))), builder.number(-1))),
+        check(builder.equal(value_of(builder.call(bump, builder.use("pair_value"))), builder.number(3))),
         # assigned over, each variant in turn
-        e.mb.set(e.v("x"), a()),
-        check(e.eq(value_of(e.v("x")), e.n(-1))),
-        e.mb.set(e.v("x"), c(7, 8)),
-        check(e.eq(value_of(e.v("x")), e.n(8))),
-        e.mb.set(e.v("x"), b(e.n(9))),
-        check(e.eq(value_of(e.v("x")), e.n(9))),
+        builder.module_builder.set(builder.use("number_value"), variant_nothing()),
+        check(builder.equal(value_of(builder.use("number_value")), builder.number(-1))),
+        builder.module_builder.set(builder.use("number_value"), variant_pair(7, 8)),
+        check(builder.equal(value_of(builder.use("number_value")), builder.number(8))),
+        builder.module_builder.set(builder.use("number_value"), variant_number(builder.number(9))),
+        check(builder.equal(value_of(builder.use("number_value")), builder.number(9))),
         # returned through a labeled block
-        e.let("w", e.mb.labeled("w", e.seq(e.mb.return_to("w", e.call(bump, b(e.n(20))))))),
-        check(e.eq(value_of(e.v("w")), e.n(21))),
-        *_layout_checks(e, lo, check),
+        builder.let(
+            "labeled",
+            builder.module_builder.labeled(
+                "labeled",
+                builder.sequence(
+                    builder.module_builder.return_to("labeled", builder.call(bump, variant_number(builder.number(20))))
+                ),
+            ),
+        ),
+        check(builder.equal(value_of(builder.use("labeled")), builder.number(21))),
+        *_layout_checks(builder, lower_use, check),
     ]
 
 
-def _layout_checks(e, lo, check):
-    """Every variant of the layout union made and read back component by component, bound and through `lay_id`;
+def _layout_checks(builder, lower_use, check):
+    """Every variant of the layout union made and read back component by component, bound and through `layout_id`;
     matched for the next variant it takes the fallback."""
 
-    def miss(t_):
-        return -1.5 if t_ == "lay_f64" else -1
+    def missing(type_name):
+        return -1.5 if type_name == "layout_f64" else -1
 
-    def comp(u, key, i, t_):
-        return e.match_of(u, "v", e.mb.as_(e.n(miss(t_)), lo(t_)), e.p(key, e.mb.field(e.v("v"), e.n(i))))
+    def component(union, key, index, type_name):
+        return builder.match_of(
+            union,
+            "payload",
+            builder.module_builder.as_(builder.number(missing(type_name)), lower_use(type_name)),
+            builder.entry(key, builder.module_builder.field(builder.use("payload"), builder.number(index))),
+        )
 
     out = []
-    for vi, (key, parts) in enumerate(LAYOUT):
-        name = "lay_v" + key
-        out.append(e.let(name, e.call(lo("lay_" + key), e.tup(*[e.mb.as_(e.n(v), lo(t_)) for v, t_ in parts]))))
-        for u in [e.v(name), e.call(lo("lay_id"), e.v(name))]:
-            for i, (v, t_) in enumerate(parts):
-                out.append(check(e.eq(comp(u, key, i, t_), e.n(v))))
-        other, other_parts = LAYOUT[(vi + 1) % len(LAYOUT)]
-        t0 = other_parts[0][1]
-        out.append(check(e.eq(comp(e.v(name), other, 0, t0), e.n(miss(t0)))))
+    for variant_index, (key, parts) in enumerate(LAYOUT):
+        name = "layout_value_" + key
+        out.append(
+            builder.let(
+                name,
+                builder.call(
+                    lower_use("layout_" + key),
+                    builder.tuple(
+                        *[
+                            builder.module_builder.as_(builder.number(value), lower_use(type_name))
+                            for value, type_name in parts
+                        ]
+                    ),
+                ),
+            )
+        )
+        for union in [builder.use(name), builder.call(lower_use("layout_id"), builder.use(name))]:
+            for i, (value, type_name) in enumerate(parts):
+                out.append(check(builder.equal(component(union, key, i, type_name), builder.number(value))))
+        other, other_parts = LAYOUT[(variant_index + 1) % len(LAYOUT)]
+        first_type = other_parts[0][1]
+        out.append(
+            check(
+                builder.equal(component(builder.use(name), other, 0, first_type), builder.number(missing(first_type)))
+            )
+        )
     return out
 
 
-def _bump_body(e, lo):
+def _bump_body(builder, lower_use):
     """bump(u): b(v + 1) for b(v), c((y, x)) for c((x, y)), a for a."""
-    return e.match_of(
-        e.v("u"),
-        "v",
+    return builder.match_of(
+        builder.use("input"),
+        "payload",
         None,
-        e.p("a", e.call(lo("u_a"), e.tup())),
-        e.p("b", e.call(lo("u_b"), e.mb.operator_add(e.v("v"), e.n(1)))),
-        e.p(
-            "c",
-            e.call(
-                lo("u_c"),
-                e.tup(e.mb.field(e.v("v"), e.n(1)), e.mb.field(e.v("v"), e.n(0))),
+        builder.entry("nothing", builder.call(lower_use("variants_nothing"), builder.tuple())),
+        builder.entry(
+            "number",
+            builder.call(
+                lower_use("variants_number"),
+                builder.module_builder.operator_add(builder.use("payload"), builder.number(1)),
+            ),
+        ),
+        builder.entry(
+            "pair",
+            builder.call(
+                lower_use("variants_pair"),
+                builder.tuple(
+                    builder.module_builder.field(builder.use("payload"), builder.number(1)),
+                    builder.module_builder.field(builder.use("payload"), builder.number(0)),
+                ),
             ),
         ),
     )
 
 
-def _owned(e, lo, check, mode):
+def _owned(builder, lower_use, check, mode):
     def cell():
-        return tm.ptr_at(e, tm.conv(e, lo("ptr_cast"), e.call(lo("count"), e.tup()), lo("t_pi32")), e.n(0))
+        return target_builder.pointer_at(
+            builder,
+            target_builder.convert(
+                builder,
+                lower_use("pointer_cast"),
+                builder.call(lower_use("count"), builder.tuple()),
+                lower_use("type_pointer_i32"),
+            ),
+            builder.number(0),
+        )
 
-    def blk(ctor):
-        return e.call(lo(ctor), owned_block(e, lo))
+    def block_variant(constructor):
+        return builder.call(lower_use(constructor), owned_block(builder, lower_use))
 
-    def drop(o):
-        return e.call(e.fld(o, "drop"), e.tup())
+    def drop(union):
+        return builder.call(builder.field(union, "drop"), builder.tuple())
 
     def eat_case(name):
-        return e.seq(e.let(name, e.call(lo("eat_blk"), e.v("x"))))
+        return builder.sequence(builder.let(name, builder.call(lower_use("eat_block"), builder.use("payload"))))
 
-    def yield_of(o):
-        """`yield_at` the bound union `o`."""
-        return yield_at(e.v(o))
+    def yield_of(binding):
+        """`yield_at` the bound union `binding`."""
+        return yield_at(builder.use(binding))
 
     def yield_at(place):
         """The payload of the union at `place` (holding a block) matched through its shared borrow and yielded out of
         the arm: a borrow of the place (`empty` traps)."""
-        return e.match_of(
-            e.mb.as_(place, lo("ou_ref")),
-            "x",
+        return builder.match_of(
+            builder.module_builder.as_(place, lower_use("owned_union_ref")),
+            "payload",
             None,
-            e.p("blk", e.v("x")),
-            e.p("empty", e.call(e.lower(e.fld(e.v("llvm"), "trap")), e.tup())),
+            builder.entry("block", builder.use("payload")),
+            builder.entry(
+                "empty", builder.call(builder.lower(builder.field(builder.use("llvm"), "trap")), builder.tuple())
+            ),
         )
 
-    def yielded(name, o):
-        """`yield_of(o)` bound as `name`."""
-        return e.let(name, yield_of(o))
+    def yielded(name, binding):
+        """`yield_of(binding)` bound as `name`."""
+        return builder.let(name, yield_of(binding))
 
-    n = OWNED_DESTROYS
-    out = owned_checks(e, lo, check, "ou_blk", "ou_empty", "blk", "empty") + [
-        # a bound value matched through a shared borrow in a function (`ou_tag`): read in place, nothing moves or
-        # drops; the value drops with its scope
-        e.seq(
-            e.let("o6", blk("ou_blk")),
-            check(e.eq(e.call(lo("ou_tag"), e.v("o6")), e.n(1))),
-            check(e.eq(cell(), e.n(n))),
+    destroys = OWNED_DESTROYS
+    out = owned_checks(builder, lower_use, check, "owned_union_block", "owned_union_empty", "block", "empty") + [
+        # a bound value matched through a shared borrow in a function (`owned_union_tag`): read in place, nothing moves
+        # or drops; the value drops with its scope
+        builder.sequence(
+            builder.let("tagged", block_variant("owned_union_block")),
+            check(builder.equal(builder.call(lower_use("owned_union_tag"), builder.use("tagged")), builder.number(1))),
+            check(builder.equal(cell(), builder.number(destroys))),
         ),
-        check(e.eq(cell(), e.n(n + 1))),
-        # the payload yielded out of a match through a shared borrow is used after the match (`blk_live`); nothing
+        check(builder.equal(cell(), builder.number(destroys + 1))),
+        # the payload yielded out of a match through a shared borrow is used after the match (`block_live`); nothing
         # moves or drops until the value's scope ends
-        e.seq(
-            e.let("o7", blk("ou_blk")),
-            yielded("h7", "o7"),
-            check(e.eq(e.call(lo("blk_live"), e.v("h7")), e.n(1))),
-            check(e.eq(cell(), e.n(n + 1))),
+        builder.sequence(
+            builder.let("yielding", block_variant("owned_union_block")),
+            yielded("yielded", "yielding"),
+            check(builder.equal(builder.call(lower_use("block_live"), builder.use("yielded")), builder.number(1))),
+            check(builder.equal(cell(), builder.number(destroys + 1))),
         ),
-        check(e.eq(cell(), e.n(n + 2))),
+        check(builder.equal(cell(), builder.number(destroys + 2))),
         # the yielded payload passed straight to a call
-        e.seq(
-            e.let("o8", blk("ou_blk")),
-            check(e.eq(e.call(lo("blk_live"), yield_of("o8")), e.n(1))),
-            check(e.eq(cell(), e.n(n + 2))),
+        builder.sequence(
+            builder.let("passed", block_variant("owned_union_block")),
+            check(builder.equal(builder.call(lower_use("block_live"), yield_of("passed")), builder.number(1))),
+            check(builder.equal(cell(), builder.number(destroys + 2))),
         ),
-        check(e.eq(cell(), e.n(n + 3))),
+        check(builder.equal(cell(), builder.number(destroys + 3))),
         # the yielded payload put in a tuple literal, the tuple bound, its element used
-        e.seq(
-            e.let("o9", blk("ou_blk")),
-            e.let("t9", e.tup(yield_of("o9"), e.mb.as_(e.n(1), lo("t_i32")))),
-            check(e.eq(e.call(lo("blk_live"), e.mb.field(e.v("t9"), e.n(0))), e.n(1))),
-            check(e.eq(cell(), e.n(n + 3))),
+        builder.sequence(
+            builder.let("tupled", block_variant("owned_union_block")),
+            builder.let(
+                "yield_tuple",
+                builder.tuple(yield_of("tupled"), builder.module_builder.as_(builder.number(1), lower_use("type_i32"))),
+            ),
+            check(
+                builder.equal(
+                    builder.call(
+                        lower_use("block_live"),
+                        builder.module_builder.field(builder.use("yield_tuple"), builder.number(0)),
+                    ),
+                    builder.number(1),
+                )
+            ),
+            check(builder.equal(cell(), builder.number(destroys + 3))),
         ),
-        check(e.eq(cell(), e.n(n + 4))),
+        check(builder.equal(cell(), builder.number(destroys + 4))),
         # matched through a shared borrow of a field of a bound tuple: the payload yielded bound, passed to a call,
         # put in a tuple
-        e.seq(
-            e.let("r10", e.tup(blk("ou_blk"), e.mb.as_(e.n(1), lo("t_i32")))),
-            e.let("h10", yield_at(e.mb.field(e.v("r10"), e.n(0)))),
-            check(e.eq(e.call(lo("blk_live"), e.v("h10")), e.n(1))),
-            check(e.eq(e.call(lo("blk_live"), yield_at(e.mb.field(e.v("r10"), e.n(0)))), e.n(1))),
-            e.let("t10", e.tup(yield_at(e.mb.field(e.v("r10"), e.n(0))), e.mb.as_(e.n(1), lo("t_i32")))),
-            e.let("u10", e.mb.field(e.v("t10"), e.n(0))),
-            check(e.eq(e.call(lo("blk_live"), e.v("u10")), e.n(1))),
+        builder.sequence(
+            builder.let(
+                "block_tuple",
+                builder.tuple(
+                    block_variant("owned_union_block"),
+                    builder.module_builder.as_(builder.number(1), lower_use("type_i32")),
+                ),
+            ),
+            builder.let(
+                "field_yielded", yield_at(builder.module_builder.field(builder.use("block_tuple"), builder.number(0)))
+            ),
+            check(
+                builder.equal(builder.call(lower_use("block_live"), builder.use("field_yielded")), builder.number(1))
+            ),
+            check(
+                builder.equal(
+                    builder.call(
+                        lower_use("block_live"),
+                        yield_at(builder.module_builder.field(builder.use("block_tuple"), builder.number(0))),
+                    ),
+                    builder.number(1),
+                )
+            ),
+            builder.let(
+                "field_yield_tuple",
+                builder.tuple(
+                    yield_at(builder.module_builder.field(builder.use("block_tuple"), builder.number(0))),
+                    builder.module_builder.as_(builder.number(1), lower_use("type_i32")),
+                ),
+            ),
+            builder.let(
+                "field_yield_element", builder.module_builder.field(builder.use("field_yield_tuple"), builder.number(0))
+            ),
+            check(
+                builder.equal(
+                    builder.call(lower_use("block_live"), builder.use("field_yield_element")), builder.number(1)
+                )
+            ),
             # used in a loop and past a branch that traps (the bindings fork and merge)
-            e.let("i10", e.mb.as_(e.n(0), lo("t_i32"))),
-            e.let("k10", e.mb.as_(e.n(0), lo("t_i32"))),
-            e.mb.labeled(
-                "l10",
-                e.foreach(
-                    e.lower(e.fld(e.v("llvm"), "loop")),
+            builder.let("loop_index", builder.module_builder.as_(builder.number(0), lower_use("type_i32"))),
+            builder.let("loop_sum", builder.module_builder.as_(builder.number(0), lower_use("type_i32"))),
+            builder.module_builder.labeled(
+                "uses",
+                builder.foreach(
+                    builder.lower(builder.field(builder.use("llvm"), "loop")),
                     "_",
-                    e.seq(
-                        e.if_only(e.not_(e.mb.operator_lt(e.v("i10"), e.n(3))), e.mb.return_label("l10")),
-                        e.mb.set(e.v("k10"), e.mb.operator_add(e.v("k10"), e.call(lo("blk_live"), e.v("u10")))),
-                        e.if_only(e.eq(e.v("k10"), e.n(0)), e.call(e.lower(e.fld(e.v("llvm"), "trap")), e.tup())),
-                        e.mb.set(e.v("i10"), e.mb.operator_add(e.v("i10"), e.n(1))),
+                    builder.sequence(
+                        builder.if_only(
+                            builder.not_(
+                                builder.module_builder.operator_lt(builder.use("loop_index"), builder.number(3))
+                            ),
+                            builder.module_builder.return_label("uses"),
+                        ),
+                        builder.module_builder.set(
+                            builder.use("loop_sum"),
+                            builder.module_builder.operator_add(
+                                builder.use("loop_sum"),
+                                builder.call(lower_use("block_live"), builder.use("field_yield_element")),
+                            ),
+                        ),
+                        builder.if_only(
+                            builder.equal(builder.use("loop_sum"), builder.number(0)),
+                            builder.call(builder.lower(builder.field(builder.use("llvm"), "trap")), builder.tuple()),
+                        ),
+                        builder.module_builder.set(
+                            builder.use("loop_index"),
+                            builder.module_builder.operator_add(builder.use("loop_index"), builder.number(1)),
+                        ),
                     ),
                 ),
             ),
-            check(e.eq(e.v("k10"), e.n(3))),
+            check(builder.equal(builder.use("loop_sum"), builder.number(3))),
             # after a plain value in a tuple
-            e.let("t11", e.tup(e.mb.as_(e.n(1), lo("t_i32")), yield_at(e.mb.field(e.v("r10"), e.n(0))))),
-            e.let("u11", e.mb.field(e.v("t11"), e.n(1))),
-            check(e.eq(e.call(lo("blk_live"), e.v("u11")), e.n(1))),
-            check(e.eq(cell(), e.n(n + 4))),
+            builder.let(
+                "after_plain_tuple",
+                builder.tuple(
+                    builder.module_builder.as_(builder.number(1), lower_use("type_i32")),
+                    yield_at(builder.module_builder.field(builder.use("block_tuple"), builder.number(0))),
+                ),
+            ),
+            builder.let(
+                "after_plain_element", builder.module_builder.field(builder.use("after_plain_tuple"), builder.number(1))
+            ),
+            check(
+                builder.equal(
+                    builder.call(lower_use("block_live"), builder.use("after_plain_element")), builder.number(1)
+                )
+            ),
+            check(builder.equal(cell(), builder.number(destroys + 4))),
         ),
-        check(e.eq(cell(), e.n(n + 5))),
+        check(builder.equal(cell(), builder.number(destroys + 5))),
     ]
     if mode == APP:
         return out
 
-    def moved_by_match(o):
-        return e.match_of(e.v(o), "x", None, e.p("blk", eat_case("rb")), e.p("empty", e.seq()))
+    def moved_by_match(binding):
+        return builder.match_of(
+            builder.use(binding),
+            "payload",
+            None,
+            builder.entry("block", eat_case("eaten")),
+            builder.entry("empty", builder.sequence()),
+        )
 
     bad = {
-        ERR_DROP_BORROWED: [
-            e.let("rb", e.mb.as_(e.v("ob"), lo("ou_ref"))),
-            drop(e.v("ob")),
-            e.let("tb", e.call(lo("ou_tag"), e.v("rb"))),
+        ERROR_DROP_BORROWED: [
+            builder.let("union_borrow", builder.module_builder.as_(builder.use("owned"), lower_use("owned_union_ref"))),
+            drop(builder.use("owned")),
+            builder.let("result_value", builder.call(lower_use("owned_union_tag"), builder.use("union_borrow"))),
         ],
-        ERR_DROP_USE: [
-            drop(e.v("ob")),
-            e.let(
-                "tb",
-                e.match_of(
-                    e.v("ob"),
-                    "x",
+        ERROR_DROP_USE: [
+            drop(builder.use("owned")),
+            builder.let(
+                "result_value",
+                builder.match_of(
+                    builder.use("owned"),
+                    "payload",
                     None,
-                    e.p("blk", e.mb.as_(e.n(1), lo("t_i32"))),
-                    e.p("empty", e.mb.as_(e.n(0), lo("t_i32"))),
+                    builder.entry("block", builder.module_builder.as_(builder.number(1), lower_use("type_i32"))),
+                    builder.entry("empty", builder.module_builder.as_(builder.number(0), lower_use("type_i32"))),
                 ),
             ),
         ],
-        ERR_IF_MOVED: [e.if_only(e.eq(cell(), e.n(0)), e.seq(moved_by_match("ob")))],
-        ERR_TAKE_MOVED: [moved_by_match("ob"), e.let("tb", e.call(lo("eat_own"), e.v("ob")))],
-        ERR_BORROW_MOVED: [moved_by_match("ob"), e.let("tb", e.call(lo("ou_tag"), e.v("ob")))],
-        ERR_YIELD_DROP: [yielded("hb", "ob"), drop(e.v("ob")), e.let("tb", e.call(lo("blk_live"), e.v("hb")))],
-        ERR_YIELD_MOVE: [
-            yielded("hb", "ob"),
-            e.let("ub", e.call(lo("eat_own"), e.v("ob"))),
-            e.let("tb", e.call(lo("blk_live"), e.v("hb"))),
+        ERROR_IF_MOVED: [
+            builder.if_only(builder.equal(cell(), builder.number(0)), builder.sequence(moved_by_match("owned")))
         ],
-        ERR_CAST_MOVE: [
-            e.let(
-                "tb",
-                e.call(
-                    lo("ou_mut_eat"),
-                    e.tup(e.mb.as_(e.v("ob"), lo("ou_mut")), e.call(e.fld(e.v("ob"), "move"), e.tup())),
+        ERROR_TAKE_MOVED: [
+            moved_by_match("owned"),
+            builder.let("result_value", builder.call(lower_use("eat_own"), builder.use("owned"))),
+        ],
+        ERROR_BORROW_MOVED: [
+            moved_by_match("owned"),
+            builder.let("result_value", builder.call(lower_use("owned_union_tag"), builder.use("owned"))),
+        ],
+        ERROR_YIELD_DROP: [
+            yielded("yielded_payload", "owned"),
+            drop(builder.use("owned")),
+            builder.let("result_value", builder.call(lower_use("block_live"), builder.use("yielded_payload"))),
+        ],
+        ERROR_YIELD_MOVE: [
+            yielded("yielded_payload", "owned"),
+            builder.let("eaten_union", builder.call(lower_use("eat_own"), builder.use("owned"))),
+            builder.let("result_value", builder.call(lower_use("block_live"), builder.use("yielded_payload"))),
+        ],
+        ERROR_CAST_MOVE: [
+            builder.let(
+                "result_value",
+                builder.call(
+                    lower_use("owned_union_mut_eat"),
+                    builder.tuple(
+                        builder.module_builder.as_(builder.use("owned"), lower_use("owned_union_mut")),
+                        builder.call(builder.field(builder.use("owned"), "move"), builder.tuple()),
+                    ),
                 ),
             ),
         ],
     }[mode]
-    return out + [e.seq(e.let("ob", blk("ou_blk")), *bad)]
+    return out + [builder.sequence(builder.let("owned", block_variant("owned_union_block")), *bad)]
 
 
-def _union(e, top, bind, names, payloads):
+def _union(builder, top, bind, names, payloads):
     """Declares and implements the union `bind` of `names` (a tuple) with `payloads` ((name, type expression)
     pairs): binds `<bind>_t` (the type) and `<bind>_<name>` (each constructor)."""
     top.append(
-        e.let(
-            bind + "_d",
-            e.call(e.fld(e.v("union"), "declare"), e.tup(*[e.s(n) for n in names])),
+        builder.let(
+            bind + "_declaration",
+            builder.call(
+                builder.field(builder.use("union"), "declare"), builder.tuple(*[builder.string(name) for name in names])
+            ),
         )
     )
     top.append(
-        e.let(
+        builder.let(
             bind,
-            e.call(
-                e.fld(e.v("union"), "impl"),
-                e.rec(
-                    e.p("union", e.fld(e.v(bind + "_d"), "raw")),
-                    e.p("payloads", e.rec(*[e.p(n, t) for n, t in payloads])),
+            builder.call(
+                builder.field(builder.use("union"), "implement"),
+                builder.record(
+                    builder.entry("union", builder.field(builder.use(bind + "_declaration"), "raw")),
+                    builder.entry(
+                        "payloads", builder.record(*[builder.entry(name, type_) for name, type_ in payloads])
+                    ),
                 ),
             ),
         )
     )
-    top.append(e.let(bind + "_t", e.fld(e.v(bind), "type")))
-    for n in names:
-        top.append(e.let(bind + "_" + n, e.call_m(e.fld(e.v(bind), "make"), "get", e.s(n))))
+    top.append(builder.let(bind + "_type", builder.field(builder.use(bind), "type")))
+    for name in names:
+        top.append(
+            builder.let(
+                bind + "_" + name,
+                builder.call_method(builder.field(builder.use(bind), "make"), "get", builder.string(name)),
+            )
+        )
 
 
-def _union_lets(e, top, lib):
-    """Binds the union type `u_t` of `{a: unit, b: i32, c: (i32, i32)}` and its constructors `u_a`, `u_b`, `u_c`."""
+def _union_lets(builder, top, library):
+    """Binds the union type `variants_type` of `{nothing: unit, number: i32, pair: (i32, i32)}` and its constructors
+    `variants_nothing`, `variants_number`, `variants_pair`."""
     top.append(
-        e.let(
-            "pair_t",
-            e.call(e.fld(e.v(lib), "tuple"), e.tup(e.v("t_i32"), e.v("t_i32"))),
+        builder.let(
+            "pair_type",
+            builder.call(
+                builder.field(builder.use(library), "tuple"),
+                builder.tuple(builder.use("type_i32"), builder.use("type_i32")),
+            ),
         )
     )
     _union(
-        e,
+        builder,
         top,
-        "u",
-        ("a", "b", "c"),
-        [("a", e.fld(e.v(lib), "unit")), ("b", e.v("t_i32")), ("c", e.v("pair_t"))],
+        "variants",
+        ("nothing", "number", "pair"),
+        [
+            ("nothing", builder.field(builder.use(library), "unit")),
+            ("number", builder.use("type_i32")),
+            ("pair", builder.use("pair_type")),
+        ],
     )
-    # the layout union `lay_t` and `lay_id`, its identity function
-    for n in ["i64", "f64"]:
-        top.append(e.let("lay_" + n, e.fld(e.v(lib), n)))
+    # the layout union `layout_type` and `layout_id`, its identity function
+    for type_name in ["i64", "f64"]:
+        top.append(builder.let("layout_" + type_name, builder.field(builder.use(library), type_name)))
     payloads = []
     for key, parts in LAYOUT:
-        top.append(e.let("lay_" + key + "_t", e.call(e.fld(e.v(lib), "tuple"), e.tup(*[e.v(t_) for _, t_ in parts]))))
-        payloads.append((key, e.v("lay_" + key + "_t")))
-    _union(e, top, "lay", tuple(k for k, _ in LAYOUT), payloads)
-    top.append(typed_func_dep(e, e.v(lib), "lay_id", ["u"], ["lay_t"], "lay_t", e.seq(e.ret(e.v("u")))))
+        top.append(
+            builder.let(
+                "layout_" + key + "_type",
+                builder.call(
+                    builder.field(builder.use(library), "tuple"),
+                    builder.tuple(*[builder.use(type_name) for _, type_name in parts]),
+                ),
+            )
+        )
+        payloads.append((key, builder.use("layout_" + key + "_type")))
+    _union(builder, top, "layout", tuple(key for key, _ in LAYOUT), payloads)
+    top.append(
+        typed_function_dependency(
+            builder,
+            builder.use(library),
+            "layout_id",
+            ["input"],
+            ["layout_type"],
+            "layout_type",
+            builder.sequence(builder.return_(builder.use("input"))),
+        )
+    )
 
 
-def _owned_union_lets(e, top, lib):
-    """Top-level statements: the union of an owned block or nothing (from the lowered block type: a type made at
-    runtime, so `impl` takes its host-runtime twin), its constructors and consumers (`eat_lets`); a union over
+def _owned_union_lets(builder, top, library):
+    """Top-level statements: the union of an owned block or nothing (from the lowered block type: a type made
+    dynamically, so `implement` takes its host-dynamic twin), its constructors and consumers (`eat_lets`); a union over
     an llvm array (a type with no zero: the storage holds a payload whole, so a payload needs none)."""
     _union(
-        e,
+        builder,
         top,
-        "ou",
-        ("empty", "blk"),
-        [("empty", e.fld(e.v(lib), "unit")), ("blk", e.v("blk_type"))],
+        "owned_union",
+        ("empty", "block"),
+        [("empty", builder.field(builder.use(library), "unit")), ("block", builder.use("block_type"))],
     )
-    eat_lets(e, top, lib, "ou_t")
-    arr = e.call(e.fld(e.v(lib), "array"), e.rec(e.p("elem", e.v("t_i32")), e.p("count", e.n(2))))
-    _union(e, top, "zu", ("a",), [("a", arr)])
-    top.append(e.let("ou_ref", e.fld(e.v("ou"), "ref")))
-    top.append(e.let("ou_mut", e.fld(e.v("ou"), "mut")))
-    top.append(e.let("blk_ref", e.fld(e.v("blk"), "ref")))
+    eat_lets(builder, top, library, "owned_union_type")
+    array_type = builder.call(
+        builder.field(builder.use(library), "array"),
+        builder.record(builder.entry("element", builder.use("type_i32")), builder.entry("count", builder.number(2))),
+    )
+    _union(builder, top, "array_union", ("array",), [("array", array_type)])
+    top.append(builder.let("owned_union_ref", builder.field(builder.use("owned_union"), "ref")))
+    top.append(builder.let("owned_union_mut", builder.field(builder.use("owned_union"), "mut")))
+    top.append(builder.let("block_ref", builder.field(builder.use("block"), "ref")))
     # 1 for a block taken by shared borrow (a use of the borrow)
     top.append(
-        typed_func_dep(
-            e, e.v(lib), "blk_live", ["b"], ["blk_ref"], "t_i32", e.seq(e.ret(e.mb.as_(e.n(1), e.lower(e.v("t_i32")))))
+        typed_function_dependency(
+            builder,
+            builder.use(library),
+            "block_live",
+            ["block_borrow"],
+            ["block_ref"],
+            "type_i32",
+            builder.sequence(
+                builder.return_(builder.module_builder.as_(builder.number(1), builder.lower(builder.use("type_i32"))))
+            ),
         )
     )
     # a union taken by mutable borrow beside one taken whole (which drops at the end): 1
     top.append(
-        typed_func_dep(
-            e,
-            e.v(lib),
-            "ou_mut_eat",
-            ["m", "w"],
-            ["ou_mut", "ou_t"],
-            "t_i32",
-            e.seq(e.ret(e.mb.as_(e.n(1), e.lower(e.v("t_i32"))))),
+        typed_function_dependency(
+            builder,
+            builder.use(library),
+            "owned_union_mut_eat",
+            ["borrowed", "whole"],
+            ["owned_union_mut", "owned_union_type"],
+            "type_i32",
+            builder.sequence(
+                builder.return_(builder.module_builder.as_(builder.number(1), builder.lower(builder.use("type_i32"))))
+            ),
         )
     )
     # the tag of a union taken by shared borrow: 1 for the block, 0 for nothing
     top.append(
-        typed_func_dep(
-            e,
-            e.v(lib),
-            "ou_tag",
-            ["s"],
-            ["ou_ref"],
-            "t_i32",
-            e.seq(
-                e.match_of(
-                    e.v("s"),
-                    "x",
+        typed_function_dependency(
+            builder,
+            builder.use(library),
+            "owned_union_tag",
+            ["shared"],
+            ["owned_union_ref"],
+            "type_i32",
+            builder.sequence(
+                builder.match_of(
+                    builder.use("shared"),
+                    "payload",
                     None,
-                    e.p("blk", e.ret(e.mb.as_(e.n(1), e.lower(e.v("t_i32"))))),
-                    e.p("empty", e.ret(e.mb.as_(e.n(0), e.lower(e.v("t_i32"))))),
+                    builder.entry(
+                        "block",
+                        builder.return_(
+                            builder.module_builder.as_(builder.number(1), builder.lower(builder.use("type_i32")))
+                        ),
+                    ),
+                    builder.entry(
+                        "empty",
+                        builder.return_(
+                            builder.module_builder.as_(builder.number(0), builder.lower(builder.use("type_i32")))
+                        ),
+                    ),
                 )
             ),
         )
     )
 
 
-def module(e, mode=APP):
+def module(builder, mode=APP):
     return app_module(
-        e,
+        builder,
         "union",
         _union_lets,
         _owned_union_lets,
-        ("bump", "u", "u_t", _bump_body),
+        ("bump", "input", "variants_type", _bump_body),
         _checks,
-        lambda e_, lo, check: _owned(e_, lo, check, mode),
+        lambda inner_builder, lo, check: _owned(inner_builder, lo, check, mode),
     )

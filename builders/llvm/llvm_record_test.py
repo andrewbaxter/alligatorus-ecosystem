@@ -1,150 +1,195 @@
-"""llvm-record-test.atz: an app checking the llvm target's composites: a record literal whose fields are llvm values
+"""llvm_record_test.atz: an app checking the llvm target's composites: a record literal whose fields are llvm values
 is an `llvm.record` value (a named aggregate: bound, projected by name, passed and returned whole), a literal mixing
 llvm values and constants holds the constants in its type, a constant record casts to a record type, and a tuple
 literal of llvm values is an `llvm.tuple` value without a cast; the exit status is the number of failed checks.
 """
 
 from ..root_mode import APP, root_mode_finish
-from ..target_mb import lib_func_impl
+from ..target_builder import library_function_implementation
 from .app import fails_check, llvm_setup
 
 
-def module(e):
+def module(builder):
     top = []
-    llvm_setup(e, top)
+    llvm_setup(builder, top)
     top.append(
-        e.let(
-            "pt_t",
-            e.call(
-                e.fld(e.v("llvm"), "record"),
-                e.rec(e.p("x", e.v("t_i32")), e.p("y", e.v("t_i32"))),
+        builder.let(
+            "point_type",
+            builder.call(
+                builder.field(builder.use("llvm"), "record"),
+                builder.record(
+                    builder.entry("first", builder.use("type_i32")), builder.entry("second", builder.use("type_i32"))
+                ),
             ),
         )
     )
     top.append(
-        e.let(
-            "pair_t",
-            e.call(e.fld(e.v("llvm"), "tuple"), e.tup(e.v("t_i32"), e.v("t_i32"))),
+        builder.let(
+            "pair_type",
+            builder.call(
+                builder.field(builder.use("llvm"), "tuple"),
+                builder.tuple(builder.use("type_i32"), builder.use("type_i32")),
+            ),
         )
     )
-    for name, params, ret in [
-        ("mk_fn_t", ["t_i32"], "pt_t"),
-        ("sum_fn_t", ["pt_t"], "t_i32"),
-        ("diff_fn_t", ["pair_t"], "t_i32"),
-        ("main_fn_t", [], "t_i32"),
+    for name, parameter_types, result_type in [
+        ("make_point_function_type", ["type_i32"], "point_type"),
+        ("sum_function_type", ["point_type"], "type_i32"),
+        ("difference_function_type", ["pair_type"], "type_i32"),
+        ("main_function_type", [], "type_i32"),
     ]:
         top.append(
-            e.let(
+            builder.let(
                 name,
-                e.call(
-                    e.fld(e.v("llvm"), "fn"),
-                    e.rec(
-                        e.p("params", e.tup(*[e.v(pn) for pn in params])),
-                        e.p("ret", e.v(ret)),
+                builder.call(
+                    builder.field(builder.use("llvm"), "function"),
+                    builder.record(
+                        builder.entry("parameters", builder.tuple(*[builder.use(pn) for pn in parameter_types])),
+                        builder.entry("return_type", builder.use(result_type)),
                     ),
                 ),
             )
         )
-    for name, param, fn_t in [
-        ("mk", "n", "mk_fn_t"),
-        ("sum", "p", "sum_fn_t"),
-        ("diff", "q", "diff_fn_t"),
+    for name, parameter, function_type in [
+        ("make_point", "number", "make_point_function_type"),
+        ("sum", "point", "sum_function_type"),
+        ("difference", "pair", "difference_function_type"),
     ]:
         top.append(
-            e.let(
+            builder.let(
                 name,
-                e.call(
-                    e.fld(e.v("llvm"), "func_declare"),
-                    e.rec(
-                        e.p("name", e.s(name)),
-                        e.p("params", e.tup(e.s(param))),
-                        e.p("ty", e.v(fn_t)),
+                builder.call(
+                    builder.field(builder.use("llvm"), "function_declare"),
+                    builder.record(
+                        builder.entry("name", builder.string(name)),
+                        builder.entry("parameters", builder.tuple(builder.string(parameter))),
+                        builder.entry("type", builder.use(function_type)),
                     ),
                 ),
             )
         )
 
-    def lo(name):
-        return e.lower(e.v(name))
+    def lower_use(name):
+        return builder.lower(builder.use(name))
 
-    def impl(name, body):
-        lib_func_impl(e, top, e.v("llvm"), name, body)
+    def implement_record(name, body):
+        library_function_implementation(builder, top, builder.use("llvm"), name, body)
 
-    def fld(base, name):
-        return e.mb.field(base, e.s(name))
+    def field_of(base, name):
+        return builder.module_builder.field(base, builder.string(name))
 
-    def i32(n):
-        return e.mb.as_(e.n(n), lo("t_i32"))
+    def i32(value):
+        return builder.module_builder.as_(builder.number(value), lower_use("type_i32"))
 
-    n = e.v("n")
-    # mk(n) = {x: n, y: n + 2} (the literal names y first: the record's layout is by name); sum(p) = p.x + p.y;
-    # diff(q) = q.1 - q.0.
-    impl(
-        "mk",
-        e.mb.as_(e.rec(e.p("y", e.mb.operator_add(n, e.n(2))), e.p("x", n)), lo("pt_t")),
-    )
-    impl("sum", e.mb.operator_add(fld(e.v("p"), "x"), fld(e.v("p"), "y")))
-    impl(
-        "diff",
-        e.mb.operator_sub(e.mb.field(e.v("q"), e.n(1)), e.mb.field(e.v("q"), e.n(0))),
-    )
-
-    check = fails_check(e)
-
-    def mk(k):
-        return e.call(lo("mk"), i32(k))
-
-    body = e.seq(
-        e.let("fails", i32(0)),
-        e.let("r", mk(5)),
-        check(e.eq(fld(e.v("r"), "x"), e.n(5))),
-        check(e.eq(fld(e.v("r"), "y"), e.n(7))),
-        check(e.eq(e.call(lo("sum"), mk(10)), e.n(22))),
-        e.let("m", i32(3)),
-        e.let(
-            "s",
-            e.rec(e.p("x", e.v("m")), e.p("y", e.mb.operator_mul(e.v("m"), e.n(4)))),
+    number = builder.use("number")
+    # make_point(number) = {first: number, second: number + 2} (the literal names second first: the record's layout is
+    # by name); sum(point) = point.first + point.second;
+    # difference(pair) = pair.1 - pair.0.
+    implement_record(
+        "make_point",
+        builder.module_builder.as_(
+            builder.record(
+                builder.entry("second", builder.module_builder.operator_add(number, builder.number(2))),
+                builder.entry("first", number),
+            ),
+            lower_use("point_type"),
         ),
-        check(e.eq(fld(e.v("s"), "y"), e.n(12))),
-        check(e.eq(e.call(lo("sum"), e.v("s")), e.n(15))),
-        e.let("h", e.rec(e.p("x", e.v("m")), e.p("y", e.n(100)))),
-        check(e.eq(fld(e.v("h"), "y"), e.n(100))),
-        check(e.eq(e.call(lo("sum"), e.v("h")), e.n(103))),
+    )
+    implement_record(
+        "sum",
+        builder.module_builder.operator_add(
+            field_of(builder.use("point"), "first"), field_of(builder.use("point"), "second")
+        ),
+    )
+    implement_record(
+        "difference",
+        builder.module_builder.operator_sub(
+            builder.module_builder.field(builder.use("pair"), builder.number(1)),
+            builder.module_builder.field(builder.use("pair"), builder.number(0)),
+        ),
+    )
+
+    check = fails_check(builder)
+
+    def make_point(value):
+        return builder.call(lower_use("make_point"), i32(value))
+
+    body = builder.sequence(
+        builder.let("fails", i32(0)),
+        builder.let("made", make_point(5)),
+        check(builder.equal(field_of(builder.use("made"), "first"), builder.number(5))),
+        check(builder.equal(field_of(builder.use("made"), "second"), builder.number(7))),
+        check(builder.equal(builder.call(lower_use("sum"), make_point(10)), builder.number(22))),
+        builder.let("base", i32(3)),
+        builder.let(
+            "scaled",
+            builder.record(
+                builder.entry("first", builder.use("base")),
+                builder.entry("second", builder.module_builder.operator_mul(builder.use("base"), builder.number(4))),
+            ),
+        ),
+        check(builder.equal(field_of(builder.use("scaled"), "second"), builder.number(12))),
+        check(builder.equal(builder.call(lower_use("sum"), builder.use("scaled")), builder.number(15))),
+        builder.let(
+            "mixed",
+            builder.record(builder.entry("first", builder.use("base")), builder.entry("second", builder.number(100))),
+        ),
+        check(builder.equal(field_of(builder.use("mixed"), "second"), builder.number(100))),
+        check(builder.equal(builder.call(lower_use("sum"), builder.use("mixed")), builder.number(103))),
         check(
-            e.eq(
-                e.call(
-                    lo("sum"),
-                    e.mb.as_(e.rec(e.p("x", e.n(1)), e.p("y", e.n(2))), lo("pt_t")),
+            builder.equal(
+                builder.call(
+                    lower_use("sum"),
+                    builder.module_builder.as_(
+                        builder.record(
+                            builder.entry("first", builder.number(1)), builder.entry("second", builder.number(2))
+                        ),
+                        lower_use("point_type"),
+                    ),
                 ),
-                e.n(3),
+                builder.number(3),
             )
         ),
-        e.let("t", e.tup(e.v("m"), e.mb.operator_add(e.v("m"), e.n(2)))),
-        check(e.eq(e.mb.field(e.v("t"), e.n(1)), e.n(5))),
-        check(e.eq(e.call(lo("diff"), e.v("t")), e.n(2))),
+        builder.let(
+            "tuple_value",
+            builder.tuple(
+                builder.use("base"), builder.module_builder.operator_add(builder.use("base"), builder.number(2))
+            ),
+        ),
+        check(
+            builder.equal(
+                builder.module_builder.field(builder.use("tuple_value"), builder.number(1)), builder.number(5)
+            )
+        ),
+        check(builder.equal(builder.call(lower_use("difference"), builder.use("tuple_value")), builder.number(2))),
         # A bound record and a bound tuple reassigned whole (the new value lands component by component), and a
         # bound record's field reassigned through the projection.
-        e.mb.set(e.v("r"), mk(20)),
-        check(e.eq(fld(e.v("r"), "y"), e.n(22))),
-        e.mb.set(e.v("t"), e.tup(e.v("m"), e.mb.operator_mul(e.v("m"), e.n(5)))),
-        check(e.eq(e.call(lo("diff"), e.v("t")), e.n(12))),
-        e.mb.set(fld(e.v("r"), "x"), i32(1)),
-        check(e.eq(e.call(lo("sum"), e.v("r")), e.n(23))),
-        e.ret(e.v("fails")),
+        builder.module_builder.set(builder.use("made"), make_point(20)),
+        check(builder.equal(field_of(builder.use("made"), "second"), builder.number(22))),
+        builder.module_builder.set(
+            builder.use("tuple_value"),
+            builder.tuple(
+                builder.use("base"), builder.module_builder.operator_mul(builder.use("base"), builder.number(5))
+            ),
+        ),
+        check(builder.equal(builder.call(lower_use("difference"), builder.use("tuple_value")), builder.number(12))),
+        builder.module_builder.set(field_of(builder.use("made"), "first"), i32(1)),
+        check(builder.equal(builder.call(lower_use("sum"), builder.use("made")), builder.number(23))),
+        builder.return_(builder.use("fails")),
     )
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    e.p("mod", e.v("ll")),
-                    e.p("params", e.tup()),
-                    e.p("ty", e.v("main_fn_t")),
-                    e.p("body", e.stage(body)),
+            builder.call(
+                builder.field(builder.use("platform"), "main_function"),
+                builder.record(
+                    builder.entry("module", builder.use("llvm_module")),
+                    builder.entry("parameters", builder.tuple()),
+                    builder.entry("type", builder.use("main_function_type")),
+                    builder.entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

@@ -1,13 +1,13 @@
-"""jvm-jar-test.atz: a class compiled by javac packed as an executable jar (jvm-jar.atz's `app_bytes`), run with
+"""jvm_jar_test.atz: a class compiled by javac packed as an executable jar (jvm_jar.atz's `app_bytes`), run with
 `java -jar` as the module compiles (its output logged), and exported as the module's app (`jar.app`), which
-tests/jvm/jvm-jar-test.att runs: the shell line before the archive must leave it a jar. The class name makes the
+tests/jvm/jvm_jar_test.att runs: the shell line before the archive must leave it a jar. The class name makes the
 manifest's `Main-Class` line longer than 72 bytes: `java` finds the class only if the line is continued as the JAR
 specification says."""
 
-from ..eco_mb import p
+from ..source_builder import entry
 from ..model import inarybay_dynamic
 from . import jar
-from .test_util import class_bytes, check, exec_
+from .test_utilities import class_bytes, check, exec_
 
 CLASS = "HelloFromAJarWhoseNameMakesTheManifestMainClassLineLongerThanSeventyTwoBytes"
 JAVA = r"""
@@ -19,56 +19,84 @@ public class %s {
 """ % CLASS
 
 
-def module(e):
+def module(builder):
     body = [
-        e.let("r", exec_(e, "javac", [CLASS + ".java"], [(CLASS + ".java", e.call(e.mb.eval_str_utf8(), e.s(JAVA)))])),
-        check(e, e.v("r"), "javac"),
-        e.let("bytes", class_bytes(e, e.v("r"), CLASS)),
-        e.let(
-            "args",
-            e.mb.as_(
-                e.rec(
-                    p("main_class", e.s(CLASS)),
-                    p(
+        builder.let(
+            "javac_run",
+            exec_(
+                builder,
+                "javac",
+                [CLASS + ".java"],
+                [(CLASS + ".java", builder.call(builder.module_builder.eval_str_utf8(), builder.string(JAVA)))],
+            ),
+        ),
+        check(builder, builder.use("javac_run"), "javac"),
+        builder.let("bytes", class_bytes(builder, builder.use("javac_run"), CLASS)),
+        builder.let(
+            "arguments",
+            builder.module_builder.as_(
+                builder.record(
+                    entry("main_class", builder.string(CLASS)),
+                    entry(
                         "entries",
-                        e.list_new(
-                            e.fld(e.v("jar"), "entry_type"),
-                            e.call(e.fld(e.v("jar"), "class_entry"), e.tup(e.s(CLASS), e.v("bytes"))),
+                        builder.list_new(
+                            builder.field(builder.use("jar"), "entry_type"),
+                            builder.call(
+                                builder.field(builder.use("jar"), "class_entry"),
+                                builder.tuple(builder.string(CLASS), builder.use("bytes")),
+                            ),
                         ),
                     ),
                 ),
-                e.fld(e.v("jar"), "args_type"),
+                builder.field(builder.use("jar"), "arguments_type"),
             ),
         ),
-        e.let("app_list", e.list_new(e.mb.types_byte())),
-        e.foreach(
-            e.call(e.fld(e.v("jar"), "app_bytes"), e.v("args")),
-            "b",
-            e.push(e.v("app_list"), e.call_m(e.v("b"), "wrap", e.mb.types_byte())),
+        builder.let("app_list", builder.list_new(builder.module_builder.types_byte())),
+        builder.foreach(
+            builder.call(builder.field(builder.use("jar"), "app_bytes"), builder.use("arguments")),
+            "byte",
+            builder.push(
+                builder.use("app_list"),
+                builder.call_method(builder.use("byte"), "wrap", builder.module_builder.types_byte()),
+            ),
         ),
-        e.let("app_arr", e.call(e.eval_builtin("bytes_from_list"), e.v("app_list"))),
-        e.let("run", exec_(e, "java", ["-jar", "app.jar", "one", "two"], [("app.jar", e.v("app_arr"))])),
-        check(e, e.v("run"), "java -jar"),
-        e.call(e.mb.log(), e.cat(e.s("java -jar: "), e.call_m0(e.v("run"), "stdout"))),
-        e.ret(e.call(e.fld(e.v("jar"), "app"), e.v("args"))),
+        builder.let("app_array", builder.call(builder.eval_builtin("bytes_from_list"), builder.use("app_list"))),
+        builder.let(
+            "run", exec_(builder, "java", ["-jar", "app.jar", "one", "two"], [("app.jar", builder.use("app_array"))])
+        ),
+        check(builder, builder.use("run"), "java -jar"),
+        builder.call(
+            builder.module_builder.log(),
+            builder.concatenate(
+                builder.string("java -jar: "), builder.call_method_no_argument(builder.use("run"), "stdout")
+            ),
+        ),
+        builder.return_(builder.call(builder.field(builder.use("jar"), "app"), builder.use("arguments"))),
     ]
     # the jar functions throw the codec's error: caught in the block, which panics with its text
     block = [
-        e.let("jar", e.import_local("jar", jar.FILE)),
-        e.let("ibd", e.import_local("ibd", inarybay_dynamic.FILE)),
-        e.ret(
-            e.mb.try_catch_finally(
-                e.seq(*body),
+        builder.let("jar", builder.import_local("jar", jar.FILE)),
+        builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
+        builder.return_(
+            builder.module_builder.try_catch_finally(
+                builder.sequence(*body),
                 (
-                    "err",
-                    e.fld(e.v("ibd"), "error", "type"),
-                    e.mb.panic(e.cat(e.s("jar error: "), e.call(e.fld(e.v("ibd"), "error", "text"), e.v("err")))),
+                    "error",
+                    builder.field(builder.use("inarybay_dynamic"), "error", "type"),
+                    builder.module_builder.panic(
+                        builder.concatenate(
+                            builder.string("jar error: "),
+                            builder.call(
+                                builder.field(builder.use("inarybay_dynamic"), "error", "text"), builder.use("error")
+                            ),
+                        )
+                    ),
                 ),
                 None,
             )
         ),
     ]
     return [
-        e.let("k", e.lower(e.seq(*block))),
-        e.ret(e.v("k")),
+        builder.let("result", builder.lower(builder.sequence(*block))),
+        builder.return_(builder.use("result")),
     ]

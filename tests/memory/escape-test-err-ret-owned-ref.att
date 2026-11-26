@@ -1,4 +1,0 @@
-{
-  "module": "../../code/memory/escape-test-err-ret-owned-ref.atz",
-  "mode": "build_fail"
-}

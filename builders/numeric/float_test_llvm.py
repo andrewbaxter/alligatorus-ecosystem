@@ -1,13 +1,13 @@
-"""float-test.atz: an llvm app (built for Linux and WASI, a file per triple) exercising text-llvm.atz's
-doubles: each of `FLOATS` printed by `f64_text` (the shortest round-trip text in ECMAScript's layout), then parsed
-back by `f64_parse` and printed again; then each text of `FPARSES` parsed and printed, or `none` (a refused text: not
-a JSON number, or past the f64 range). A module of its own beside text-test: one module-level body per group
-keeps each within what the JVM root method holds."""
+"""float_test.atz: an llvm app (built for Linux and WASI, a file per triple) exercising text_llvm.atz's doubles: each of
+`FLOATS` printed by `f64_text` (the shortest round-trip text in ECMAScript's layout), then parsed back by `f64_parse`
+and printed again; then each text of `FLOAT_PARSES` parsed and printed, or `none` (a refused text: not a JSON number, or
+past the f64 range). A module of its own beside text_test: one module-level body per group keeps each within what the
+JVM root method holds."""
 
-from ..eco_mb import p
+from ..source_builder import entry
 from ..llvm.kit import Kit
 from . import text_llvm
-from .text_test_llvm import app_main, line, sconst
+from .text_test_llvm import app_main, line, string_constant
 
 # The doubles printed (shortest round-trip text, ECMAScript layout), each parsed back and printed again.
 FLOATS = [
@@ -33,83 +33,91 @@ FLOATS = [
     2.2250738585072011e-308,
 ]
 # Texts parsed as doubles (`none` for a refused one): refusals, the hard cases, a halfway value and its neighbours.
-FPARSES = [
-    ("fnan", "NaN"),
-    ("finf", "Infinity"),
-    ("fbig", "1e999"),
-    ("fdot", ".5"),
-    ("ftrail", "1."),
-    ("fminus", "-"),
-    ("fempty", ""),
-    ("fphp", "2.2250738585072011e-308"),
-    ("f53", "9007199254740993"),
-    ("fe1", "0.1e1"),
-    ("ftiny", "1e-400"),
-    ("f123", "123e-2"),
-    ("fE", "1E+2"),
-    ("fm0", "-0"),
-    ("fhalf", "1.00000000000000011102230246251565404236316680908203125"),
-    ("fbelow", "1.00000000000000011102230246251565404236316680908203124"),
-    ("fabove", "1.00000000000000011102230246251565404236316680908203126"),
+FLOAT_PARSES = [
+    ("parse_nan", "NaN"),
+    ("parse_infinity", "Infinity"),
+    ("parse_huge", "1e999"),
+    ("parse_leading_dot", ".5"),
+    ("parse_trailing_dot", "1."),
+    ("parse_minus", "-"),
+    ("parse_empty", ""),
+    ("parse_php_hang", "2.2250738585072011e-308"),
+    ("parse_two_to_53_plus_one", "9007199254740993"),
+    ("parse_exponent_one", "0.1e1"),
+    ("parse_tiny", "1e-400"),
+    ("parse_negative_exponent", "123e-2"),
+    ("parse_capital_exponent", "1E+2"),
+    ("parse_minus_zero", "-0"),
+    ("parse_halfway", "1.00000000000000011102230246251565404236316680908203125"),
+    ("parse_below_halfway", "1.00000000000000011102230246251565404236316680908203124"),
+    ("parse_above_halfway", "1.00000000000000011102230246251565404236316680908203126"),
 ]
 
 
-def module(e):
+def module(builder):
     top = []
-    k = Kit(e)
-    k.bind(top)
-    v = e.v
-    for name, text in FPARSES:
-        k.text(top, name, text)
-    k.text(top, "nl", "\n")
-    k.text(top, "none_s", "none")
+    kit = Kit(builder)
+    kit.bind(top)
+    use = builder.use
+    for name, text in FLOAT_PARSES:
+        kit.text(top, name, text)
+    kit.text(top, "newline", "\n")
+    kit.text(top, "none_text", "none")
 
-    def f64_text(x, out="out"):
-        return k.lib("text", "f64_text", e.mb.as_(v(out), k.lo("bytes_mut")), x)
+    def f64_text(value, out="out"):
+        return kit.library_call(
+            "text", "f64_text", builder.module_builder.as_(use(out), kit.lower_use("bytes_mut")), value
+        )
 
     def fresh(name="out"):
-        return e.let(name, k.call("bytes_new", e.tup()))
+        return builder.let(name, kit.call("bytes_new", builder.tuple()))
 
-    def parsed_line(s):
-        return e.match_of(
-            k.lib("text", "f64_parse", s),
-            "fv",
+    def parsed_line(text):
+        return builder.match_of(
+            kit.library_call("text", "f64_parse", text),
+            "parsed",
             None,
-            p("some", line(e, k, f64_text(v("fv")))),
-            p("none", line(e, k, sconst(e, k, "none_s"))),
+            entry("some", line(builder, kit, f64_text(use("parsed")))),
+            entry("none", line(builder, kit, string_constant(builder, kit, "none_text"))),
         )
 
     # `show(x)` prints the double's text and the text parsed back; `show_parse(s)` prints what the text parses to;
     # `show_fields(x)` prints a str made of the projections of two unbound call results (each into a buffer of its
     # own: the second's growth would move the first's text)
     extra = []
-    k.dep(
+    kit.dependency(
         extra,
         "show",
-        ["x"],
-        ["t_f64"],
-        "t_void",
+        ["value"],
+        ["type_f64"],
+        "type_void",
         fresh(),
-        e.let("ft", f64_text(v("x"))),
-        line(e, k, v("ft")),
-        parsed_line(v("ft")),
+        builder.let("text", f64_text(use("value"))),
+        line(builder, kit, use("text")),
+        parsed_line(use("text")),
     )
-    k.dep(extra, "show_parse", ["s"], ["str_t"], "t_void", fresh(), parsed_line(v("s")))
-    k.dep(
+    kit.dependency(extra, "show_parse", ["text"], ["string_type"], "type_void", fresh(), parsed_line(use("text")))
+    kit.dependency(
         extra,
         "show_fields",
-        ["x"],
-        ["t_f64"],
-        "t_void",
+        ["value"],
+        ["type_f64"],
+        "type_void",
         fresh(),
-        fresh("out2"),
+        fresh("out_second"),
         line(
-            e,
-            k,
-            e.mb.as_(e.tup(e.fld(f64_text(v("x")), "data"), e.fld(f64_text(v("x"), "out2"), "len")), k.lo("str_of")),
+            builder,
+            kit,
+            builder.module_builder.as_(
+                builder.tuple(
+                    builder.field(f64_text(use("value")), "data"),
+                    builder.field(f64_text(use("value"), "out_second"), "len"),
+                ),
+                kit.lower_use("string_of"),
+            ),
         ),
     )
-    body = [k.call("show_fields", k.num(4.35, "t_f64"))]
-    body += [k.call("show", k.num(x, "t_f64")) for x in FLOATS]
-    body += [k.call("show_parse", sconst(e, k, name)) for name, _ in FPARSES]
-    return app_main(e, k, top, [("text", text_llvm.FILE, text_llvm.TYPE_EXPORTS)], body, extra)
+    body = [kit.call("show_fields", kit.number(4.35, "type_f64"))]
+    body += [kit.call("show", kit.number(value, "type_f64")) for value in FLOATS]
+    body += [kit.call("show_parse", string_constant(builder, kit, name)) for name, _ in FLOAT_PARSES]
+    return app_main(builder, kit, top, [("text", text_llvm.FILE, text_llvm.TYPE_EXPORTS)], body, extra)

@@ -1,5 +1,0 @@
-{
-  "module": "../../code/jiff/jiff-llvm-test-zic-1-wasm32-unknown-wasi.atz",
-  "mode": "run",
-  "stdout": ""
-}

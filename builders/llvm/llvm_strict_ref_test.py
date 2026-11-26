@@ -1,77 +1,109 @@
-"""llvm-strict-ref-test.atz / llvm-strict-ref-test-ir.atz: a function dependency taken as a value (`fn_to_ptr`, then
-called through `ptr_to_fn`) is defined with its own strictness: `strict_half` (`func_dep_strict`) carries `strictfp` and
-constrains its division, `plain_half` (`func_dep`) does neither. The app exits with the number of failed checks; its
-`-ir` variant logs the IR (tests/llvm/llvm-strict-ref-test-ir.sh checks each definition).
+"""llvm_strict_ref_test.atz / llvm_strict_ref_test_ir.atz: a function dependency taken as a value
+(`function_to_pointer`, then called through `pointer_to_function`) is defined with its own strictness: `strict_half`
+(`function_dependency_strict`) carries `strictfp` and constrains its division, `plain_half` (`function_dependency`) does
+neither. The app exits with the number of failed checks; its `-ir` variant logs the IR
+(tests/llvm/llvm_strict_ref_test_ir.sh checks each definition).
 """
 
 from .app import fails_check, llvm_setup
 from ..root_mode import APP, root_mode_finish
 
 # (binding, factory): the dependencies taken as values.
-DEPS = [("strict_half", "func_dep_strict"), ("plain_half", "func_dep")]
+DEPENDENCIES = [("strict_half", "function_dependency_strict"), ("plain_half", "function_dependency")]
 
 
-def module(e, mode=APP):
+def module(builder, mode=APP):
     top = []
-    llvm_setup(e, top)
-    top.append(e.let("t_f64", e.fld(e.v("llvm"), "f64")))
-    top.append(e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "void"))))
-    for name, params, ret in [("half_fn_t", ["t_f64"], "t_f64"), ("main_fn_t", [], "t_i32")]:
-        top.append(
-            e.let(
-                name,
-                e.call(
-                    e.fld(e.v("llvm"), "fn"),
-                    e.rec(e.p("params", e.tup(*[e.v(pn) for pn in params])), e.p("ret", e.v(ret))),
-                ),
-            )
+    llvm_setup(builder, top)
+    top.append(builder.let("type_f64", builder.field(builder.use("llvm"), "f64")))
+    top.append(
+        builder.let(
+            "type_pointer_void",
+            builder.call(builder.field(builder.use("llvm"), "pointer"), builder.field(builder.use("llvm"), "void")),
         )
-
-    def lo(name):
-        return e.lower(e.v(name))
-
-    def lof(base, name):
-        return e.lower(e.fld(e.v(base), name))
-
-    def conv(fn, value, to):
-        return e.call(lof("llvm", fn), e.rec(e.p("value", value), e.p("to", to)))
-
-    for name, factory in DEPS:
+    )
+    for name, parameter_types, result_type in [
+        ("half_function_type", ["type_f64"], "type_f64"),
+        ("main_function_type", [], "type_i32"),
+    ]:
         top.append(
-            e.let(
+            builder.let(
                 name,
-                e.call(
-                    e.fld(e.v("llvm"), factory),
-                    e.rec(
-                        e.p("name", e.s(name)),
-                        e.p("params", e.tup(e.s("x"))),
-                        e.p("ty", e.v("half_fn_t")),
-                        e.p("body", e.stage(e.seq(e.ret(e.mb.operator_div(e.v("x"), e.n(2)))))),
+                builder.call(
+                    builder.field(builder.use("llvm"), "function"),
+                    builder.record(
+                        builder.entry("parameters", builder.tuple(*[builder.use(pn) for pn in parameter_types])),
+                        builder.entry("return_type", builder.use(result_type)),
                     ),
                 ),
             )
         )
-    check = fails_check(e)
+
+    def lower_use(name):
+        return builder.lower(builder.use(name))
+
+    def lower_field(base, name):
+        return builder.lower(builder.field(builder.use(base), name))
+
+    def convert(function_name, value, to):
+        return builder.call(
+            lower_field("llvm", function_name), builder.record(builder.entry("value", value), builder.entry("to", to))
+        )
+
+    for name, factory in DEPENDENCIES:
+        top.append(
+            builder.let(
+                name,
+                builder.call(
+                    builder.field(builder.use("llvm"), factory),
+                    builder.record(
+                        builder.entry("name", builder.string(name)),
+                        builder.entry("parameters", builder.tuple(builder.string("value"))),
+                        builder.entry("type", builder.use("half_function_type")),
+                        builder.entry(
+                            "body",
+                            builder.stage(
+                                builder.sequence(
+                                    builder.return_(
+                                        builder.module_builder.operator_div(builder.use("value"), builder.number(2))
+                                    )
+                                )
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        )
+    check = fails_check(builder)
     checks = []
-    for name, _ in DEPS:
-        ptr = name + "_p"
-        checks.append(e.let(ptr, conv("fn_to_ptr", lo(name), lo("t_pv"))))
-        called = e.call(conv("ptr_to_fn", e.v(ptr), lo("half_fn_t")), e.mb.as_(e.n(5), lo("t_f64")))
-        checks.append(check(e.eq(called, e.n(2.5))))
-    body = e.seq(e.let("fails", e.mb.as_(e.n(0), lo("t_i32"))), *checks, e.ret(e.v("fails")))
+    for name, _ in DEPENDENCIES:
+        pointer_name = name + "_pointer"
+        checks.append(
+            builder.let(pointer_name, convert("function_to_pointer", lower_use(name), lower_use("type_pointer_void")))
+        )
+        called = builder.call(
+            convert("pointer_to_function", builder.use(pointer_name), lower_use("half_function_type")),
+            builder.module_builder.as_(builder.number(5), lower_use("type_f64")),
+        )
+        checks.append(check(builder.equal(called, builder.number(2.5))))
+    body = builder.sequence(
+        builder.let("fails", builder.module_builder.as_(builder.number(0), lower_use("type_i32"))),
+        *checks,
+        builder.return_(builder.use("fails"))
+    )
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    e.p("mod", e.v("ll")),
-                    e.p("params", e.tup()),
-                    e.p("ty", e.v("main_fn_t")),
-                    e.p("body", e.stage(body)),
+            builder.call(
+                builder.field(builder.use("platform"), "main_function"),
+                builder.record(
+                    builder.entry("module", builder.use("llvm_module")),
+                    builder.entry("parameters", builder.tuple()),
+                    builder.entry("type", builder.use("main_function_type")),
+                    builder.entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(mode, e, e.v("platform"), e.v("ll")))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

@@ -9,39 +9,39 @@ inside that feature's syntax reaches.
 
 Values are component values (`value`), made through the component types with `as`:
 
-    3 as css.px, 1.5 as css.em, 50 as css.pct (a percentage), 2 as css.int, 0.5 as css.num,
-    "auto" as css.ident, "Helvetica Neue" as css.str (a quoted string), "a.png" as css.url, "#0af" as css.hex,
+    3 as css.px, 1.5 as css.em, 50 as css.percentage (a percentage), 2 as css.integer, 0.5 as css.number,
+    "auto" as css.ident, "Helvetica Neue" as css.string (a quoted string), "a.png" as css.url, "#0af" as css.hex,
     "/" as css.delim (a delimiter: `,` `/` `+` `-` `*` `:` `=` `<` `>` `!` `[` `]` `|` `~` `$` `^` `.`),
     "U+0-7F" as css.urange (a unicode range), "@media" as css.at_keyword, "#main" as css.id (an ID)
 
-Every CSS dimension unit is a type of its own (`UNITS`). Numbers convert from constants and from runtime numbers,
-the text types from constant and runtime strings; a runtime value is checked when it converts (a malformed
+Every CSS dimension unit is a type of its own (`UNITS`). Numbers convert from constants and from dynamic numbers,
+the text types from constant and dynamic strings; a dynamic value is checked when it converts (a malformed
 identifier, a non-finite number), the error located at the conversion. A component type converts to `value`, so a
-tuple of components converts to `list(value)`. `fn((name, args))` is a function value (`rgb(...)`, `calc(...)`),
-`parens(args)` a parenthesized block (`( <calc-sum> )`); `args` and a declaration's values are component lists,
-separated by spaces when rendered, a `,` delimiter written after the component before it.
+tuple of components converts to `list(value)`. `function((name, arguments))` is a function value (`rgb(...)`,
+`calc(...)`), `parentheses(arguments)` a parenthesized block (`( <calc-sum> )`); `arguments` and a declaration's values
+are component lists, separated by spaces when rendered, a `,` delimiter written after the component before it.
 
 Declarations and rules record where they were written (the const functions take the caller's location):
 
-    decl((name, values))            a declaration; `important((name, values))` the same with `!important`
+    declaration((name, values))            a declaration; `important((name, values))` the same with `!important`
     sheet(())                       a stylesheet (its root node)
-    rule((parent, selector, decls)) a style rule under `parent` (the sheet, an at-rule, or a rule: nesting), its
+    rule((parent, selector, declarations)) a style rule under `parent` (the sheet, an at-rule, or a rule: nesting), its
                                     declarations checked as properties; yields the rule, for nested rules
     at((parent, name, prelude))     a block at-rule holding rules (`@media`, `@supports`, `@layer`, `@container`,
                                     `@scope`, `@keyframes`, ...); yields its node
-    at_decls((parent, name, prelude, decls))
+    at_declarations((parent, name, prelude, declarations))
                                     a block at-rule holding declarations (`@font-face`, `@property`, `@page`,
                                     `@counter-style`, ...), checked as the at-rule's descriptors; yields its node
-    at_stmt((parent, name, prelude)) a statement at-rule (`@import`, `@namespace`, `@layer a, b`)
+    at_statement((parent, name, prelude)) a statement at-rule (`@import`, `@namespace`, `@layer a, b`)
     node.render({frames})           {css, map, frames}: the text, its source map v3 (naming the frame sidecar
-                                    `frames` its source, srcmap.atz's) and the sidecar itself
+                                    `frames` its source, source_map.atz's) and the sidecar itself
 
-`ident_ok(s)` is whether `s` is a CSS identifier. `decl_loc`, `rule_loc`, `at_loc`, `at_decls_loc`, `at_stmt_loc` are
-the const functions' implementations, their arguments a record with an explicit `loc` (a library building rules
-for its callers passes its own caller's location). An at-rule name must be the spec's, and of the form used (a
-block of rules, a block of declarations, a statement). A declaration's name is a property of the spec or a custom
-property (`--name`, any value); the value may also be a CSS-wide keyword alone (`inherit`, `initial`, `unset`,
-`revert`, `revert-layer`), and a value holding an arbitrary substitution function (`var()`, `env()`, `attr()`,
+`identifier_ok(s)` is whether `s` is a CSS identifier. `declaration_loc`, `rule_loc`, `at_loc`, `at_declarations_loc`,
+`at_statement_loc` are the const functions' implementations, their arguments a record with an explicit `loc` (a library
+building rules for its callers passes its own caller's location). An at-rule name must be the spec's, and of the form
+used (a block of rules, a block of declarations, a statement). A declaration's name is a property of the spec or a
+custom property (`--name`, any value); the value may also be a CSS-wide keyword alone (`inherit`, `initial`, `unset`,
+`revert`, `revert-layer`), and a value holding an arbitrary substitution function (`var()`, `env()`, `attribute()`,
 `if()`, `inherit()`) is valid as written (CSS checks it once substituted). Selectors and at-rule preludes are
 written as given.
 
@@ -62,58 +62,58 @@ compile, the error at the hand-written entry: the hand-written definition is to 
 the spec gives no grammar fails to match, and the error names that type.
 """
 
-from ..core import srcmap, values
-from ..eco_mb import p
+from ..core import source_map, values
+from ..source_builder import entry
 from ..memory import borrows
-from ..target_mb import (
-    a,
-    acc,
+from ..target_builder import (
+    argument,
+    aspect_call,
     accessor,
-    and_b,
-    asp_id,
+    and_bool,
+    aspect_id,
     body,
-    bool_t,
+    bool_type,
     cast_value,
-    errs_t,
+    errors_type,
     const_eval_in,
-    const_fn,
-    cve_t,
-    cve_type,
-    def_iface,
-    def_obj,
-    dfalse,
-    dtrue,
+    const_function,
+    code_value_type,
+    code_value_value_type,
+    define_interface,
+    define_object,
+    bool_false,
+    bool_true,
     graft,
-    has,
-    has_b,
-    in_,
-    int_t,
+    has_aspect,
+    has_aspect_type,
+    inner_field,
+    int_type,
     is_const,
     is_equal,
     loc,
-    lt,
-    lv,
+    lowered_object_type,
+    lower_use,
     method,
-    mk,
-    ok_cve,
-    or_b,
+    construct,
+    ok_code_value,
+    or_bool,
     outer,
     push,
-    ret_m,
+    return_method,
     self_type,
-    str_,
-    t,
-    as_er,
+    string_type,
+    object_type,
+    as_eresult,
     type_aspect,
-    ubytes,
-    ustr,
-    unwrap_cve_m,
+    unsigned_bytes,
+    unsigned_string,
+    unwrap_code_value_method,
     xx,
 )
 
 FILE = "css.atz"
 
-SPEC_REPO = "https://github.com/w3c/webref"
+SPEC_REPOSITORY = "https://github.com/w3c/webref"
 
 # The `@webref/css@latest` release branch: the consolidated `ed/css.json`.
 SPEC_COMMIT = "bb927df3d6cc86f1c0beca204844a170a0843a18"
@@ -182,11 +182,11 @@ UNITS = {
 
 # The component types beside the units: name -> category (how a value of it is made).
 COMPONENT_TYPES = {
-    "pct": "pct",
-    "num": "num",
-    "int": "int",
+    "percentage": "percentage",
+    "number": "number",
+    "integer": "integer",
     "ident": "ident",
-    "str": "str",
+    "string": "string",
     "url": "url",
     "hex": "hex",
     "delim": "delim",
@@ -269,9 +269,9 @@ MATH_FUNCTIONS = [
 # css-values-5's arbitrary substitution functions: a value holding one is valid as written.
 SUBSTITUTION_FUNCTIONS = ["var", "env", "attr", "if", "inherit"]
 
-CSS_WIDE = ["inherit", "initial", "unset", "revert", "revert-layer"]
+CSS_WIDE_KEYWORDS = ["inherit", "initial", "unset", "revert", "revert-layer"]
 
-DELIMS = [",", "/", "+", "-", "*", ":", "=", "<", ">", "!", "[", "]", "|", "~", "$", "^", "."]
+DELIMITERS = [",", "/", "+", "-", "*", ":", "=", "<", ">", "!", "[", "]", "|", "~", "$", "^", "."]
 
 # Basic types matched on a component's kind alone: type name -> kinds.
 KIND_TYPES = {
@@ -314,139 +314,149 @@ RENDER_INDENT = "  "
 # ---- expression shorthands ----
 
 
-def _ch(e, c):
-    return e.n(ord(c))
+def _character(builder, character):
+    return builder.number(ord(character))
 
 
-def _is(e, x, c):
-    return e.eq(x, _ch(e, c))
+def _is_character(builder, code, character):
+    return builder.equal(code, _character(builder, character))
 
 
-def _rng(e, x, lo, hi):
-    return and_b(e, e.mb.operator_ge(x, _ch(e, lo)), e.mb.operator_le(x, _ch(e, hi)))
+def _between(builder, code, low, high):
+    return and_bool(
+        builder,
+        builder.module_builder.operator_ge(code, _character(builder, low)),
+        builder.module_builder.operator_le(code, _character(builder, high)),
+    )
 
 
-def _any(e, *conds):
-    out = conds[-1]
-    for c in reversed(conds[:-1]):
-        out = or_b(e, c, out)
+def _any(builder, *conditions):
+    out = conditions[-1]
+    for condition in reversed(conditions[:-1]):
+        out = or_bool(builder, condition, out)
     return out
 
 
-def _all(e, *conds):
-    out = conds[-1]
-    for c in reversed(conds[:-1]):
-        out = and_b(e, c, out)
+def _all(builder, *conditions):
+    out = conditions[-1]
+    for condition in reversed(conditions[:-1]):
+        out = and_bool(builder, condition, out)
     return out
 
 
-def _add(e, x, y):
-    return e.mb.operator_add(x, y)
+def _add(builder, left, right):
+    return builder.module_builder.operator_add(left, right)
 
 
-def _sub(e, x, y):
-    return e.mb.operator_sub(x, y)
+def _subtract(builder, left, right):
+    return builder.module_builder.operator_sub(left, right)
 
 
-def _lt(e, x, y):
-    return e.mb.operator_lt(x, y)
+def _less_than(builder, left, right):
+    return builder.module_builder.operator_lt(left, right)
 
 
-def _get(e, list_, i):
-    return e.call_m(list_, "get", i)
+def _get(builder, list_, i):
+    return builder.call_method(list_, "get", i)
 
 
-def _len(e, list_):
-    return e.fld(list_, "len")
+def _length(builder, list_):
+    return builder.field(list_, "len")
 
 
-def _i(e, n):
-    return e.int_of(n)
+def _integer(builder, value):
+    return builder.int_of(value)
 
 
-def _m0(e, obj, name):
-    return e.call_m(obj, name, e.tup())
+def _call_method_no_argument(builder, object_, name):
+    return builder.call_method(object_, name, builder.tuple())
 
 
-def _while(e, label, cond, *stmts):
-    return e.mb.labeled(
+def _while(builder, label, condition, *statements):
+    return builder.module_builder.labeled(
         label,
-        e.mb.loop(e.seq(e.if_only(e.not_(cond), e.mb.return_label(label)), *stmts)),
+        builder.module_builder.loop(
+            builder.sequence(
+                builder.if_only(builder.not_(condition), builder.module_builder.return_label(label)), *statements
+            )
+        ),
     )
 
 
-def _str_eq_any(e, x, words):
-    return _any(e, *[e.eq(x, e.s(w)) for w in words])
+def _string_equal_any(builder, value, words):
+    return _any(builder, *[builder.equal(value, builder.string(word)) for word in words])
 
 
-def _fail(e, loc_, msg):
-    """Throws the compile error `msg` at `loc_` to the module's top level (a statement: control ends)."""
-    return e.match_er(
-        e.eresult_err(str_(e), loc_, msg),
-        "__x",
-        e.mb.panic(e.s("css: an error result held no error")),
-        e.mb.throw_(e.v("__x")),
+def _fail(builder, loc_, message):
+    """Throws the compile error `message` at `loc_` to the module's top level (a statement: control ends)."""
+    return builder.match_eresult(
+        builder.eresult_error(string_type(builder), loc_, message),
+        "__errors",
+        builder.module_builder.panic(builder.string("css: an error result held no error")),
+        builder.module_builder.throw_(builder.use("__errors")),
     )
 
 
-def _opt_t(e, typ):
-    return e.call(e.mb.types_option(), typ)
+def _option_type(builder, type_):
+    return builder.call(builder.module_builder.types_option(), type_)
 
 
-def _tuple_t(e, *types):
-    return e.call(e.mb.builtin("types", "tuple"), e.list_new(e.mb.eval_type(), *types))
+def _tuple_type(builder, *types):
+    return builder.call(
+        builder.module_builder.builtin("types", "tuple"), builder.list_new(builder.module_builder.eval_type(), *types)
+    )
 
 
-def _dbl(e):
-    return e.types_double()
+def _double(builder):
+    return builder.types_double()
 
 
-def _loc_t(e):
-    return e.types_loc()
+def _loc_type(builder):
+    return builder.types_loc()
 
 
-def _utf8(e, bytes_):
+def _utf8(builder, bytes_):
     """The string of the UTF-8 bytes `bytes_` (a `list(byte)`); the bytes are always a slice of a string at ASCII
     boundaries, so they decode."""
-    return e.match_of(
-        e.call(e.eval_builtin("str_from_utf8"), bytes_),
-        "__s",
+    return builder.match_of(
+        builder.call(builder.eval_builtin("str_from_utf8"), bytes_),
+        "__string",
         None,
-        p("some", e.v("__s")),
-        p("none", e.mb.panic(e.s("css: a slice of a string is not UTF-8"))),
+        entry("some", builder.use("__string")),
+        entry("none", builder.module_builder.panic(builder.string("css: a slice of a string is not UTF-8"))),
     )
 
 
 # ---- function declarations: every function is declared before any body, so bodies call each other ----
 
 
-FUNCS = {}
+FUNCTION_DECLARATIONS = {}
 
 
-def _decl_fn(e, x, name):
-    x.append(e.let(name + "_b", e.def_func(e.v("d"), "css." + name)))
-    x.append(e.let(name, e.fld(e.v(name + "_b"), "func")))
+def _declare_function(builder, statements, name):
+    statements.append(builder.let(name + "_builder", builder.define_function(builder.use("definer"), "css." + name)))
+    statements.append(builder.let(name, builder.field(builder.use(name + "_builder"), "func")))
 
 
-def _impl_fn(e, x, name, arg, ret, body_):
+def _implement_function(builder, statements, name, argument_type, return_type, body_):
     """The set's function `name`. Its exception type is decided once every body is built (`_declare_throws`): a
     function that fails (`_fail`), or calls one that does, throws its compile errors to the module's top level
     (`list(expr_err)`; the functions run in module-level code, the const functions' stages too)."""
-    exc = e.option_type_none()
-    _FN_BODIES.append((name, body_, exc))
-    x.append(
-        e.func_impl(
-            e.v(name + "_b"),
-            arg,
-            e.option_type_none() if ret is None else e.option_type_some(ret),
-            exc,
-            e.stage(body_),
+    exception_type = builder.option_type_none()
+    _FUNCTION_BODIES.append((name, body_, exception_type))
+    statements.append(
+        builder.function_implementation(
+            builder.use(name + "_builder"),
+            argument_type,
+            builder.option_type_none() if return_type is None else builder.option_type_some(return_type),
+            exception_type,
+            builder.stage(body_),
         )
     )
 
 
-# (name, body, exception type node) of every `_impl_fn` of the module being built
-_FN_BODIES = []
+# (name, body, exception type node) of every `_implement_function` of the module being built
+_FUNCTION_BODIES = []
 
 
 def _body_throws(node, throwing):
@@ -455,222 +465,328 @@ def _body_throws(node, throwing):
     if isinstance(node, dict):
         variant = node.get("variant")
         if isinstance(variant, dict) and len(variant) == 1:
-            ((kind, v),) = variant.items()
-            if kind == "field" and v["key"]["variant"].get("literal", {}).get("str") == "throw":
-                ((bk, bv),) = v["base"]["variant"].items()
-                if bk == "scope_use" and bv["variant"].get("literal", {}).get("str") == "builtins":
+            ((kind, payload),) = variant.items()
+            if kind == "field" and payload["key"]["variant"].get("literal", {}).get("str") == "throw":
+                ((base_kind, base_value),) = payload["base"]["variant"].items()
+                if base_kind == "scope_use" and base_value["variant"].get("literal", {}).get("str") == "builtins":
                     return True
-            if kind == "lower" and isinstance(v, dict):
-                ((uk, uv),) = v["variant"].items()
-                if uk == "scope_use" and uv["variant"].get("literal", {}).get("str") in throwing:
+            if kind == "lower" and isinstance(payload, dict):
+                ((use_kind, use_value),) = payload["variant"].items()
+                if use_kind == "scope_use" and use_value["variant"].get("literal", {}).get("str") in throwing:
                     return True
-        return any(_body_throws(x, throwing) for x in node.values())
+        return any(_body_throws(child, throwing) for child in node.values())
     if isinstance(node, list):
-        return any(_body_throws(x, throwing) for x in node)
+        return any(_body_throws(child, throwing) for child in node)
     return False
 
 
-def _declare_throws(e):
-    """Sets the exception type of every `_impl_fn` that fails, directly or through the set's functions it calls."""
+def _declare_throws(builder):
+    """Sets the exception type of every `_implement_function` that fails, directly or through the set's functions it
+    calls."""
     throwing = set()
     changed = True
     while changed:
         changed = False
-        for name, body_, _ in _FN_BODIES:
+        for name, body_, _ in _FUNCTION_BODIES:
             if name not in throwing and _body_throws(body_, throwing):
                 throwing.add(name)
                 changed = True
-    for name, _, exc in _FN_BODIES:
+    for name, _, exception_type in _FUNCTION_BODIES:
         if name in throwing:
-            exc.clear()
-            exc.update(e.mb.opt_some_type(errs_t(e)))
-    _FN_BODIES.clear()
+            exception_type.clear()
+            exception_type.update(builder.module_builder.option_some_type(errors_type(builder)))
+    _FUNCTION_BODIES.clear()
     return throwing
 
 
-def _f(e, name, arg):
+def _call(builder, name, argument_value):
     """A call of the set's function `name` from a body."""
-    return e.call(lv(e, name), arg)
+    return builder.call(lower_use(builder, name), argument_value)
 
 
-def _fr(e, name, *fields):
-    return _f(e, name, e.rec(*fields))
+def _call_record(builder, name, *fields):
+    return _call(builder, name, builder.record(*fields))
 
 
 # ---- the spec tables, read when the module compiles ----
 
 
-def _spec(e, x):
-    """Binds `props`, `types`, `fns`, `ats`, `descs` (name -> syntax text, "" for a feature without one; a scoped
-    function under `name() for <scope>` as well as its own name when unscoped) and `unit_cat` (unit -> category)."""
-    for m in ["props", "types", "fns", "ats", "descs", "unit_cat"]:
-        x.append(e.let(m, e.map_new(str_(e), str_(e))))
-    for cat, units in UNITS.items():
-        for u in units:
-            x.append(e.call_m(e.v("unit_cat"), "put", e.tup(e.s(u), e.s(cat))))
-    x.append(e.let("jd", e.import_local("jd", "json-dynamic.atz")))
-    x.append(e.let("bytes", ubytes(e, e.file_bytes(e.open_git(SPEC_REPO, SPEC_COMMIT, "ed/css.json")))))
-    x.append(
-        e.let(
-            "jp",
-            e.call(
-                e.fld(e.fld(e.v("jd"), "parser"), "new"),
-                e.call(
-                    e.fld(e.fld(e.v("jd"), "reader"), "new"),
-                    e.rec(p("bytes", e.v("bytes")), p("pos", e.int_of(0))),
+def _spec(builder, statements):
+    """Binds `property_table`, `type_table`, `function_table`, `at_rule_table`, `descriptor_table` (name -> syntax text,
+    "" for a feature without one; a scoped function under `name() for <scope>` as well as its own name when unscoped)
+    and `unit_category` (unit -> category).
+    """
+    for table in [
+        "property_table",
+        "type_table",
+        "function_table",
+        "at_rule_table",
+        "descriptor_table",
+        "unit_category",
+    ]:
+        statements.append(builder.let(table, builder.map_new(string_type(builder), string_type(builder))))
+    for category, units in UNITS.items():
+        for unit in units:
+            statements.append(
+                builder.call_method(
+                    builder.use("unit_category"), "put", builder.tuple(builder.string(unit), builder.string(category))
+                )
+            )
+    statements.append(builder.let("json_dynamic", builder.import_local("json_dynamic", "json_dynamic.atz")))
+    statements.append(
+        builder.let(
+            "bytes",
+            unsigned_bytes(builder, builder.file_bytes(builder.open_git(SPEC_REPOSITORY, SPEC_COMMIT, "ed/css.json"))),
+        )
+    )
+    statements.append(
+        builder.let(
+            "json_parser",
+            builder.call(
+                builder.field(builder.field(builder.use("json_dynamic"), "parser"), "new"),
+                builder.call(
+                    builder.field(builder.field(builder.use("json_dynamic"), "reader"), "new"),
+                    builder.record(entry("bytes", builder.use("bytes")), entry("position", builder.int_of(0))),
                 ),
             ),
         )
     )
     # The walk: depth 1 the document, 2 a section's array, 3 a feature, 4 a feature's array (`for`, `descriptors`),
     # 5 a descriptor.
-    x.append(
-        e.let(
-            "st",
-            e.rec(
-                p("depth", e.int_of(0)),
-                p("section", e.dstr("")),
-                p("key3", e.dstr("")),
-                p("key5", e.dstr("")),
-                p("name", e.dstr("")),
-                p("syntax", e.dstr("")),
-                p("dname", e.dstr("")),
-                p("dsyntax", e.dstr("")),
-                p("fstart", e.int_of(0)),
-                p("dstart", e.int_of(0)),
+    statements.append(
+        builder.let(
+            "walk",
+            builder.record(
+                entry("depth", builder.int_of(0)),
+                entry("section", builder.string_constant("")),
+                entry("feature_key", builder.string_constant("")),
+                entry("descriptor_key", builder.string_constant("")),
+                entry("name", builder.string_constant("")),
+                entry("syntax", builder.string_constant("")),
+                entry("descriptor_name", builder.string_constant("")),
+                entry("descriptor_syntax", builder.string_constant("")),
+                entry("scope_start", builder.int_of(0)),
+                entry("descriptor_start", builder.int_of(0)),
             ),
         )
     )
-    # every feature's `for` scopes and descriptors, in order: a feature's own start at its index `fstart`/`dstart`
-    x.append(e.let("fors", e.str_list()))
-    x.append(e.let("dnames", e.str_list()))
-    x.append(e.let("dsyntaxes", e.str_list()))
+    # every feature's `for` scopes and descriptors, in order: a feature's own start at its index
+    # `scope_start`/`descriptor_start`
+    statements.append(builder.let("scopes", builder.string_list()))
+    statements.append(builder.let("descriptor_names", builder.string_list()))
+    statements.append(builder.let("descriptor_syntaxes", builder.string_list()))
 
-    def st(f):
-        return e.fld(e.v("st"), f)
+    def walk_field(field):
+        return builder.field(builder.use("walk"), field)
 
-    def depth_is(n):
-        return e.eq(st("depth"), e.n(n))
+    def depth_is(depth):
+        return builder.equal(walk_field("depth"), builder.number(depth))
 
-    commit = e.seq(
-        e.if_only(
-            e.eq(st("section"), e.s("properties")), e.call_m(e.v("props"), "put", e.tup(st("name"), st("syntax")))
+    commit = builder.sequence(
+        builder.if_only(
+            builder.equal(walk_field("section"), builder.string("properties")),
+            builder.call_method(
+                builder.use("property_table"), "put", builder.tuple(walk_field("name"), walk_field("syntax"))
+            ),
         ),
-        e.if_only(e.eq(st("section"), e.s("types")), e.call_m(e.v("types"), "put", e.tup(st("name"), st("syntax")))),
-        e.if_only(
-            e.eq(st("section"), e.s("functions")),
-            e.seq(
-                e.if_only(
-                    e.eq(_len(e, e.v("fors")), st("fstart")),
-                    e.call_m(e.v("fns"), "put", e.tup(st("name"), st("syntax"))),
-                ),
-                e.let("fi", st("fstart")),
-                _while(
-                    e,
-                    "cf",
-                    _lt(e, e.v("fi"), _len(e, e.v("fors"))),
-                    e.call_m(
-                        e.v("fns"),
-                        "put",
-                        e.tup(e.cat(st("name"), e.s(" for "), _get(e, e.v("fors"), e.v("fi"))), st("syntax")),
+        builder.if_only(
+            builder.equal(walk_field("section"), builder.string("types")),
+            builder.call_method(
+                builder.use("type_table"), "put", builder.tuple(walk_field("name"), walk_field("syntax"))
+            ),
+        ),
+        builder.if_only(
+            builder.equal(walk_field("section"), builder.string("functions")),
+            builder.sequence(
+                builder.if_only(
+                    builder.equal(_length(builder, builder.use("scopes")), walk_field("scope_start")),
+                    builder.call_method(
+                        builder.use("function_table"), "put", builder.tuple(walk_field("name"), walk_field("syntax"))
                     ),
-                    e.incr(e.v("fi")),
+                ),
+                builder.let("scope_index", walk_field("scope_start")),
+                _while(
+                    builder,
+                    "function_scope_loop",
+                    _less_than(builder, builder.use("scope_index"), _length(builder, builder.use("scopes"))),
+                    builder.call_method(
+                        builder.use("function_table"),
+                        "put",
+                        builder.tuple(
+                            builder.concatenate(
+                                walk_field("name"),
+                                builder.string(" for "),
+                                _get(builder, builder.use("scopes"), builder.use("scope_index")),
+                            ),
+                            walk_field("syntax"),
+                        ),
+                    ),
+                    builder.increment(builder.use("scope_index")),
                 ),
             ),
         ),
-        e.if_only(
-            e.eq(st("section"), e.s("atrules")),
-            e.seq(
-                e.call_m(e.v("ats"), "put", e.tup(st("name"), st("syntax"))),
-                e.let("di", st("dstart")),
+        builder.if_only(
+            builder.equal(walk_field("section"), builder.string("atrules")),
+            builder.sequence(
+                builder.call_method(
+                    builder.use("at_rule_table"), "put", builder.tuple(walk_field("name"), walk_field("syntax"))
+                ),
+                builder.let("descriptor_index", walk_field("descriptor_start")),
                 _while(
-                    e,
-                    "cd",
-                    _lt(e, e.v("di"), _len(e, e.v("dnames"))),
-                    e.call_m(
-                        e.v("descs"),
+                    builder,
+                    "descriptor_loop",
+                    _less_than(
+                        builder, builder.use("descriptor_index"), _length(builder, builder.use("descriptor_names"))
+                    ),
+                    builder.call_method(
+                        builder.use("descriptor_table"),
                         "put",
-                        e.tup(
-                            e.cat(st("name"), e.s(" "), _get(e, e.v("dnames"), e.v("di"))),
-                            _get(e, e.v("dsyntaxes"), e.v("di")),
+                        builder.tuple(
+                            builder.concatenate(
+                                walk_field("name"),
+                                builder.string(" "),
+                                _get(builder, builder.use("descriptor_names"), builder.use("descriptor_index")),
+                            ),
+                            _get(builder, builder.use("descriptor_syntaxes"), builder.use("descriptor_index")),
                         ),
                     ),
-                    e.incr(e.v("di")),
+                    builder.increment(builder.use("descriptor_index")),
                 ),
             ),
         ),
     )
-    x.append(
-        e.mb.labeled(
-            "doc",
-            e.mb.loop(
-                e.match_of(
-                    e.call_m(e.v("jp"), "next", e.tup()),
-                    "ev",
-                    e.seq(),
-                    p("end", e.mb.return_label("doc")),
-                    p("error", e.mb.panic(e.s("css: the spec's css.json is not json"))),
-                    p(
+    statements.append(
+        builder.module_builder.labeled(
+            "document",
+            builder.module_builder.loop(
+                builder.match_of(
+                    builder.call_method(builder.use("json_parser"), "next", builder.tuple()),
+                    "event",
+                    builder.sequence(),
+                    entry("end", builder.module_builder.return_label("document")),
+                    entry(
+                        "error", builder.module_builder.panic(builder.string("css: the spec's css.json is not json"))
+                    ),
+                    entry(
                         "object_begin",
-                        e.seq(
-                            e.incr(st("depth")),
-                            e.if_only(
+                        builder.sequence(
+                            builder.increment(walk_field("depth")),
+                            builder.if_only(
                                 depth_is(3),
-                                e.seq(
-                                    e.mb.set(st("name"), e.dstr("")),
-                                    e.mb.set(st("syntax"), e.dstr("")),
-                                    e.mb.set(st("fstart"), _len(e, e.v("fors"))),
-                                    e.mb.set(st("dstart"), _len(e, e.v("dnames"))),
+                                builder.sequence(
+                                    builder.module_builder.set(walk_field("name"), builder.string_constant("")),
+                                    builder.module_builder.set(walk_field("syntax"), builder.string_constant("")),
+                                    builder.module_builder.set(
+                                        walk_field("scope_start"), _length(builder, builder.use("scopes"))
+                                    ),
+                                    builder.module_builder.set(
+                                        walk_field("descriptor_start"),
+                                        _length(builder, builder.use("descriptor_names")),
+                                    ),
                                 ),
                             ),
-                            e.if_only(
+                            builder.if_only(
                                 depth_is(5),
-                                e.seq(e.mb.set(st("dname"), e.dstr("")), e.mb.set(st("dsyntax"), e.dstr(""))),
-                            ),
-                        ),
-                    ),
-                    p(
-                        "object_end",
-                        e.seq(
-                            e.if_only(depth_is(3), commit),
-                            e.if_only(
-                                and_b(e, depth_is(5), e.eq(st("key3"), e.s("descriptors"))),
-                                e.seq(push(e, e.v("dnames"), st("dname")), push(e, e.v("dsyntaxes"), st("dsyntax"))),
-                            ),
-                            e.mb.set(st("depth"), _sub(e, st("depth"), e.int_of(1))),
-                        ),
-                    ),
-                    p("array_begin", e.incr(st("depth"))),
-                    p("array_end", e.mb.set(st("depth"), _sub(e, st("depth"), e.int_of(1)))),
-                    p(
-                        "key",
-                        e.seq(
-                            e.let("kk", ustr(e, e.v("ev"), "css")),
-                            e.if_only(depth_is(1), e.mb.set(st("section"), e.v("kk"))),
-                            e.if_only(depth_is(3), e.mb.set(st("key3"), e.v("kk"))),
-                            e.if_only(depth_is(5), e.mb.set(st("key5"), e.v("kk"))),
-                        ),
-                    ),
-                    p(
-                        "string",
-                        e.seq(
-                            e.let("sv", ustr(e, e.v("ev"), "css")),
-                            e.if_only(
-                                depth_is(3),
-                                e.seq(
-                                    e.if_only(e.eq(st("key3"), e.s("name")), e.mb.set(st("name"), e.v("sv"))),
-                                    e.if_only(e.eq(st("key3"), e.s("syntax")), e.mb.set(st("syntax"), e.v("sv"))),
+                                builder.sequence(
+                                    builder.module_builder.set(
+                                        walk_field("descriptor_name"), builder.string_constant("")
+                                    ),
+                                    builder.module_builder.set(
+                                        walk_field("descriptor_syntax"), builder.string_constant("")
+                                    ),
                                 ),
                             ),
-                            e.if_only(
-                                and_b(e, depth_is(4), e.eq(st("key3"), e.s("for"))),
-                                push(e, e.v("fors"), e.v("sv")),
+                        ),
+                    ),
+                    entry(
+                        "object_end",
+                        builder.sequence(
+                            builder.if_only(depth_is(3), commit),
+                            builder.if_only(
+                                and_bool(
+                                    builder,
+                                    depth_is(5),
+                                    builder.equal(walk_field("feature_key"), builder.string("descriptors")),
+                                ),
+                                builder.sequence(
+                                    push(builder, builder.use("descriptor_names"), walk_field("descriptor_name")),
+                                    push(builder, builder.use("descriptor_syntaxes"), walk_field("descriptor_syntax")),
+                                ),
                             ),
-                            e.if_only(
-                                and_b(e, depth_is(5), e.eq(st("key3"), e.s("descriptors"))),
-                                e.seq(
-                                    e.if_only(e.eq(st("key5"), e.s("name")), e.mb.set(st("dname"), e.v("sv"))),
-                                    e.if_only(e.eq(st("key5"), e.s("syntax")), e.mb.set(st("dsyntax"), e.v("sv"))),
+                            builder.module_builder.set(
+                                walk_field("depth"), _subtract(builder, walk_field("depth"), builder.int_of(1))
+                            ),
+                        ),
+                    ),
+                    entry("array_begin", builder.increment(walk_field("depth"))),
+                    entry(
+                        "array_end",
+                        builder.module_builder.set(
+                            walk_field("depth"), _subtract(builder, walk_field("depth"), builder.int_of(1))
+                        ),
+                    ),
+                    entry(
+                        "key",
+                        builder.sequence(
+                            builder.let("key_string", unsigned_string(builder, builder.use("event"), "css")),
+                            builder.if_only(
+                                depth_is(1),
+                                builder.module_builder.set(walk_field("section"), builder.use("key_string")),
+                            ),
+                            builder.if_only(
+                                depth_is(3),
+                                builder.module_builder.set(walk_field("feature_key"), builder.use("key_string")),
+                            ),
+                            builder.if_only(
+                                depth_is(5),
+                                builder.module_builder.set(walk_field("descriptor_key"), builder.use("key_string")),
+                            ),
+                        ),
+                    ),
+                    entry(
+                        "string",
+                        builder.sequence(
+                            builder.let("string_value", unsigned_string(builder, builder.use("event"), "css")),
+                            builder.if_only(
+                                depth_is(3),
+                                builder.sequence(
+                                    builder.if_only(
+                                        builder.equal(walk_field("feature_key"), builder.string("name")),
+                                        builder.module_builder.set(walk_field("name"), builder.use("string_value")),
+                                    ),
+                                    builder.if_only(
+                                        builder.equal(walk_field("feature_key"), builder.string("syntax")),
+                                        builder.module_builder.set(walk_field("syntax"), builder.use("string_value")),
+                                    ),
+                                ),
+                            ),
+                            builder.if_only(
+                                and_bool(
+                                    builder,
+                                    depth_is(4),
+                                    builder.equal(walk_field("feature_key"), builder.string("for")),
+                                ),
+                                push(builder, builder.use("scopes"), builder.use("string_value")),
+                            ),
+                            builder.if_only(
+                                and_bool(
+                                    builder,
+                                    depth_is(5),
+                                    builder.equal(walk_field("feature_key"), builder.string("descriptors")),
+                                ),
+                                builder.sequence(
+                                    builder.if_only(
+                                        builder.equal(walk_field("descriptor_key"), builder.string("name")),
+                                        builder.module_builder.set(
+                                            walk_field("descriptor_name"), builder.use("string_value")
+                                        ),
+                                    ),
+                                    builder.if_only(
+                                        builder.equal(walk_field("descriptor_key"), builder.string("syntax")),
+                                        builder.module_builder.set(
+                                            walk_field("descriptor_syntax"), builder.use("string_value")
+                                        ),
+                                    ),
                                 ),
                             ),
                         ),
@@ -681,8 +797,8 @@ def _spec(e, x):
     )
 
 
-# The types the matcher handles by rule rather than by a grammar of the spec (`single`, `single_c`): each must stay
-# without a syntax in the spec, or have exactly the syntax pinned here (one the rule implements more precisely than
+# The types the matcher handles by rule rather than by a grammar of the spec (`single`, `single_component`): each must
+# stay without a syntax in the spec, or have exactly the syntax pinned here (one the rule implements more precisely than
 # the grammar can say: an integer is a number token whose type flag is integer).
 RULE_TYPES = {
     **{name: "" for name in KIND_TYPES},
@@ -701,537 +817,794 @@ RULE_TYPES = {
 }
 
 
-def _hand_written(e, x):
+def _hand_written(builder, statements):
     """Fills `PROSE_TYPES` into the type table, and fails the module's compile for every hand-written type the spec
     now defines (a prose type with a syntax of its own, a rule type with a syntax other than the pinned one): its
     hand-written definition is to be removed. Each error is located at the hand-written entry."""
-    expr_err_t = e.mb.builtin("types", "expr_err")
-    x.append(e.let("hw_errs", e.list_new(expr_err_t)))
+    expr_err_type = builder.module_builder.builtin("types", "expr_err")
+    statements.append(builder.let("hand_written_errors", builder.list_new(expr_err_type)))
 
     def spec_syntax(name):
-        return e.call_m(e.v("types"), "get", e.s(name))
+        return builder.call_method(builder.use("type_table"), "get", builder.string(name))
 
     def spec_has(name):
-        return and_b(
-            e,
-            e.call_m(e.v("types"), "has", e.s(name)),
-            e.not_(e.eq(spec_syntax(name), e.s(""))),
+        return and_bool(
+            builder,
+            builder.call_method(builder.use("type_table"), "has", builder.string(name)),
+            builder.not_(builder.equal(spec_syntax(name), builder.string(""))),
         )
 
-    def err(entry, msg):
-        return e.match_er(
-            e.eresult_err(str_(e), e.call(e.eval_builtin("expr_loc"), e.stage(e.s(entry))), msg),
-            "__x",
-            e.mb.panic(e.s("css: an error result held no error")),
-            e.foreach(e.v("__x"), "__e", push(e, e.v("hw_errs"), e.v("__e"))),
+    def error(entry, message):
+        return builder.match_eresult(
+            builder.eresult_error(
+                string_type(builder),
+                builder.call(builder.eval_builtin("expr_loc"), builder.stage(builder.string(entry))),
+                message,
+            ),
+            "__errors",
+            builder.module_builder.panic(builder.string("css: an error result held no error")),
+            builder.foreach(
+                builder.use("__errors"),
+                "__error",
+                push(builder, builder.use("hand_written_errors"), builder.use("__error")),
+            ),
         )
 
     for name, syntax in PROSE_TYPES.items():
-        x.append(
-            e.if_else(
+        statements.append(
+            builder.if_else(
                 spec_has(name),
-                err(
+                error(
                     syntax,
-                    e.cat(
-                        e.s("css: the spec now defines <" + name + "> as `"),
+                    builder.concatenate(
+                        builder.string("css: the spec now defines <" + name + "> as `"),
                         spec_syntax(name),
-                        e.s("`: remove its hand-written grammar (css.py PROSE_TYPES)"),
+                        builder.string("`: remove its hand-written grammar (css.py PROSE_TYPES)"),
                     ),
                 ),
-                e.call_m(e.v("types"), "put", e.tup(e.s(name), e.s(syntax))),
+                builder.call_method(
+                    builder.use("type_table"), "put", builder.tuple(builder.string(name), builder.string(syntax))
+                ),
             )
         )
     for name, pinned in RULE_TYPES.items():
-        x.append(
-            e.if_only(
-                and_b(e, spec_has(name), e.not_(e.eq(spec_syntax(name), e.s(pinned)))),
-                err(
+        statements.append(
+            builder.if_only(
+                and_bool(
+                    builder, spec_has(name), builder.not_(builder.equal(spec_syntax(name), builder.string(pinned)))
+                ),
+                error(
                     name,
-                    e.cat(
-                        e.s("css: the spec now defines <" + name + "> as `"),
+                    builder.concatenate(
+                        builder.string("css: the spec now defines <" + name + "> as `"),
                         spec_syntax(name),
-                        e.s("`: match it by that grammar instead of by rule (css.py RULE_TYPES)"),
+                        builder.string("`: match it by that grammar instead of by rule (css.py RULE_TYPES)"),
                     ),
                 ),
             )
         )
-    x.append(e.if_only(e.mb.operator_gt(_len(e, e.v("hw_errs")), _i(e, 0)), e.mb.throw_(e.v("hw_errs"))))
+    statements.append(
+        builder.if_only(
+            builder.module_builder.operator_gt(
+                _length(builder, builder.use("hand_written_errors")), _integer(builder, 0)
+            ),
+            builder.module_builder.throw_(builder.use("hand_written_errors")),
+        )
+    )
 
 
 # ---- objects ----
 
 
-def _vmethod(e, x, obj, name, arg_type, body_):
+def _void_method(builder, statements, object_name, name, arg_type, body_):
     """A method yielding nothing."""
-    x.append(e.method_impl(e.v(obj), name, arg_type, e.option_type_none(), e.mb.opt_none_type(), e.stage(body_)))
+    statements.append(
+        builder.method_implementation(
+            builder.use(object_name),
+            name,
+            arg_type,
+            builder.option_type_none(),
+            builder.module_builder.option_none_type(),
+            builder.stage(body_),
+        )
+    )
 
 
-def _objects(e, x):
-    l_ = e.list_type
-    def_obj(
-        e,
-        x,
-        "cval",
+def _objects(builder, statements):
+    list_type = builder.list_type
+    define_object(
+        builder,
+        statements,
+        "component_value",
         "css component value",
-        e.rec(
-            p("kind", str_(e)),
-            p("text", str_(e)),
-            p("num", _dbl(e)),
-            p("unit", str_(e)),
-            p("name", str_(e)),
-            p("args", l_(t(e, "cval"))),
+        builder.record(
+            entry("kind", string_type(builder)),
+            entry("text", string_type(builder)),
+            entry("number", _double(builder)),
+            entry("unit", string_type(builder)),
+            entry("name", string_type(builder)),
+            entry("arguments", list_type(object_type(builder, "component_value"))),
         ),
     )
-    for f, ft in [("kind", str_), ("text", str_), ("num", _dbl), ("unit", str_), ("name", str_)]:
-        accessor(e, x, "cval", f, ft(e))
-    accessor(e, x, "cval", "args", l_(t(e, "cval")))
-    def_obj(
-        e,
-        x,
-        "decl",
+    for field, field_type in [
+        ("kind", string_type),
+        ("text", string_type),
+        ("number", _double),
+        ("unit", string_type),
+        ("name", string_type),
+    ]:
+        accessor(builder, statements, "component_value", field, field_type(builder))
+    accessor(builder, statements, "component_value", "arguments", list_type(object_type(builder, "component_value")))
+    define_object(
+        builder,
+        statements,
+        "declaration",
         "css declaration",
-        e.rec(
-            p("name", str_(e)),
-            p("values", l_(t(e, "cval"))),
-            p("important", bool_t(e)),
-            p("loc", _loc_t(e)),
+        builder.record(
+            entry("name", string_type(builder)),
+            entry("values", list_type(object_type(builder, "component_value"))),
+            entry("important", bool_type(builder)),
+            entry("loc", _loc_type(builder)),
         ),
     )
-    accessor(e, x, "decl", "name", str_(e))
-    accessor(e, x, "decl", "values", l_(t(e, "cval")))
-    accessor(e, x, "decl", "important", bool_t(e))
-    accessor(e, x, "decl", "loc", _loc_t(e))
-    def_obj(
-        e,
-        x,
+    accessor(builder, statements, "declaration", "name", string_type(builder))
+    accessor(builder, statements, "declaration", "values", list_type(object_type(builder, "component_value")))
+    accessor(builder, statements, "declaration", "important", bool_type(builder))
+    accessor(builder, statements, "declaration", "loc", _loc_type(builder))
+    define_object(
+        builder,
+        statements,
         "node",
         "css rule node",
-        e.rec(
-            p("kind", str_(e)),
-            p("head", str_(e)),
-            p("decls", l_(t(e, "decl"))),
-            p("kids", l_(t(e, "node"))),
-            p("loc", _opt_t(e, _loc_t(e))),
+        builder.record(
+            entry("kind", string_type(builder)),
+            entry("head", string_type(builder)),
+            entry("declarations", list_type(object_type(builder, "declaration"))),
+            entry("children", list_type(object_type(builder, "node"))),
+            entry("loc", _option_type(builder, _loc_type(builder))),
         ),
     )
-    for f in ["kind", "head"]:
-        accessor(e, x, "node", f, str_(e))
-    accessor(e, x, "node", "decls", l_(t(e, "decl")))
-    accessor(e, x, "node", "kids", l_(t(e, "node")))
-    accessor(e, x, "node", "loc", _opt_t(e, _loc_t(e)))
-    _vmethod(e, x, "node", "add_kid", t(e, "node"), push(e, in_(e, "kids"), e.v("arg")))
-    def_obj(e, x, "gtok", "css syntax token", e.rec(p("kind", str_(e)), p("text", str_(e))))
-    accessor(e, x, "gtok", "kind", str_(e))
-    accessor(e, x, "gtok", "text", str_(e))
-    def_obj(
-        e,
-        x,
-        "gnode",
+    for field in ["kind", "head"]:
+        accessor(builder, statements, "node", field, string_type(builder))
+    accessor(builder, statements, "node", "declarations", list_type(object_type(builder, "declaration")))
+    accessor(builder, statements, "node", "children", list_type(object_type(builder, "node")))
+    accessor(builder, statements, "node", "loc", _option_type(builder, _loc_type(builder)))
+    _void_method(
+        builder,
+        statements,
+        "node",
+        "add_child",
+        object_type(builder, "node"),
+        push(builder, inner_field(builder, "children"), builder.use("arg")),
+    )
+    define_object(
+        builder,
+        statements,
+        "syntax_token",
+        "css syntax token",
+        builder.record(entry("kind", string_type(builder)), entry("text", string_type(builder))),
+    )
+    accessor(builder, statements, "syntax_token", "kind", string_type(builder))
+    accessor(builder, statements, "syntax_token", "text", string_type(builder))
+    define_object(
+        builder,
+        statements,
+        "syntax_node",
         "css syntax node",
-        e.rec(
-            p("kind", str_(e)),
-            p("name", str_(e)),
-            p("min", int_t(e)),
-            p("max", int_t(e)),
-            p("hash", bool_t(e)),
-            p("bang", bool_t(e)),
-            p("kids", l_(t(e, "gnode"))),
-            p("ranged", bool_t(e)),
-            p("lo", _dbl(e)),
-            p("hi", _dbl(e)),
+        builder.record(
+            entry("kind", string_type(builder)),
+            entry("name", string_type(builder)),
+            entry("min", int_type(builder)),
+            entry("max", int_type(builder)),
+            entry("hash", bool_type(builder)),
+            entry("bang", bool_type(builder)),
+            entry("children", list_type(object_type(builder, "syntax_node"))),
+            entry("ranged", bool_type(builder)),
+            entry("low", _double(builder)),
+            entry("high", _double(builder)),
         ),
     )
-    for f in ["kind", "name"]:
-        accessor(e, x, "gnode", f, str_(e))
-    for f in ["min", "max"]:
-        accessor(e, x, "gnode", f, int_t(e))
-    for f in ["hash", "bang", "ranged"]:
-        accessor(e, x, "gnode", f, bool_t(e))
-    for f in ["lo", "hi"]:
-        accessor(e, x, "gnode", f, _dbl(e))
-    accessor(e, x, "gnode", "kids", l_(t(e, "gnode")))
+    for field in ["kind", "name"]:
+        accessor(builder, statements, "syntax_node", field, string_type(builder))
+    for field in ["min", "max"]:
+        accessor(builder, statements, "syntax_node", field, int_type(builder))
+    for field in ["hash", "bang", "ranged"]:
+        accessor(builder, statements, "syntax_node", field, bool_type(builder))
+    for field in ["low", "high"]:
+        accessor(builder, statements, "syntax_node", field, _double(builder))
+    accessor(builder, statements, "syntax_node", "children", list_type(object_type(builder, "syntax_node")))
     # A parse in progress: the tokens and the position.
-    def_obj(e, x, "gp", "css syntax parse", e.rec(p("toks", l_(t(e, "gtok"))), p("pos", int_t(e))))
-    accessor(e, x, "gp", "pos", int_t(e))
-    method(
-        e,
-        x,
-        "gp",
-        "peek",
-        e.tup(),
-        str_(e),
-        e.if_else(
-            _lt(e, in_(e, "pos"), _len(e, in_(e, "toks"))),
-            _m0(e, _get(e, in_(e, "toks"), in_(e, "pos")), "kind"),
-            e.dstr("end"),
+    define_object(
+        builder,
+        statements,
+        "syntax_parser",
+        "css syntax parse",
+        builder.record(
+            entry("tokens", list_type(object_type(builder, "syntax_token"))), entry("position", int_type(builder))
         ),
     )
-    method(e, x, "gp", "text", e.tup(), str_(e), _m0(e, _get(e, in_(e, "toks"), in_(e, "pos")), "text"))
-    _vmethod(e, x, "gp", "adv", e.tup(), e.incr(in_(e, "pos")))
+    accessor(builder, statements, "syntax_parser", "position", int_type(builder))
     method(
-        e,
-        x,
-        "gp",
+        builder,
+        statements,
+        "syntax_parser",
+        "peek",
+        builder.tuple(),
+        string_type(builder),
+        builder.if_else(
+            _less_than(builder, inner_field(builder, "position"), _length(builder, inner_field(builder, "tokens"))),
+            _call_method_no_argument(
+                builder, _get(builder, inner_field(builder, "tokens"), inner_field(builder, "position")), "kind"
+            ),
+            builder.string_constant("end"),
+        ),
+    )
+    method(
+        builder,
+        statements,
+        "syntax_parser",
+        "text",
+        builder.tuple(),
+        string_type(builder),
+        _call_method_no_argument(
+            builder, _get(builder, inner_field(builder, "tokens"), inner_field(builder, "position")), "text"
+        ),
+    )
+    _void_method(
+        builder,
+        statements,
+        "syntax_parser",
+        "advance",
+        builder.tuple(),
+        builder.increment(inner_field(builder, "position")),
+    )
+    method(
+        builder,
+        statements,
+        "syntax_parser",
         "next_kind",
-        e.tup(),
-        str_(e),
-        e.if_else(
-            _lt(e, _add(e, in_(e, "pos"), _i(e, 1)), _len(e, in_(e, "toks"))),
-            _m0(e, _get(e, in_(e, "toks"), _add(e, in_(e, "pos"), _i(e, 1))), "kind"),
-            e.dstr("end"),
+        builder.tuple(),
+        string_type(builder),
+        builder.if_else(
+            _less_than(
+                builder,
+                _add(builder, inner_field(builder, "position"), _integer(builder, 1)),
+                _length(builder, inner_field(builder, "tokens")),
+            ),
+            _call_method_no_argument(
+                builder,
+                _get(
+                    builder,
+                    inner_field(builder, "tokens"),
+                    _add(builder, inner_field(builder, "position"), _integer(builder, 1)),
+                ),
+                "kind",
+            ),
+            builder.string_constant("end"),
         ),
     )
     # A match in progress: the syntaxes parsed so far (by table and name) and the types reached without a grammar.
-    def_obj(
-        e,
-        x,
-        "mctx",
+    define_object(
+        builder,
+        statements,
+        "match_state",
         "css match",
-        e.rec(p("cache", e.map_type(str_(e), t(e, "gnode"))), p("missing", l_(str_(e)))),
+        builder.record(
+            entry("cache", builder.map_type(string_type(builder), object_type(builder, "syntax_node"))),
+            entry("missing", list_type(string_type(builder))),
+        ),
     )
-    accessor(e, x, "mctx", "cache", e.map_type(str_(e), t(e, "gnode")))
-    accessor(e, x, "mctx", "missing", l_(str_(e)))
+    accessor(
+        builder,
+        statements,
+        "match_state",
+        "cache",
+        builder.map_type(string_type(builder), object_type(builder, "syntax_node")),
+    )
+    accessor(builder, statements, "match_state", "missing", list_type(string_type(builder)))
 
 
 # ---- text utilities ----
 
 
-def _text_fns(e, x):
+def _text_functions(builder, statements):
     # codes(s): the bytes of `s` as integers (negative for the bytes of a non-ASCII character)
-    _impl_fn(
-        e,
-        x,
+    _implement_function(
+        builder,
+        statements,
         "codes",
-        str_(e),
-        e.list_type(int_t(e)),
-        e.seq(
-            e.let("out", e.list_new(int_t(e))),
-            e.foreach(
-                e.call(e.mb.eval_str_utf8(), e.v("arg")),
-                "b",
-                push(e, e.v("out"), e.mb.as_(e.v("b"), int_t(e))),
+        string_type(builder),
+        builder.list_type(int_type(builder)),
+        builder.sequence(
+            builder.let("out", builder.list_new(int_type(builder))),
+            builder.foreach(
+                builder.call(builder.module_builder.eval_str_utf8(), builder.use("arg")),
+                "byte",
+                push(builder, builder.use("out"), builder.module_builder.as_(builder.use("byte"), int_type(builder))),
             ),
-            e.ret(e.v("out")),
+            builder.return_(builder.use("out")),
         ),
     )
-    # slice({cs, from, to}): the text of the codes `cs[from..to)`
-    _impl_fn(
-        e,
-        x,
+    # slice({character_codes, from, to}): the text of the codes `character_codes[from..to)`
+    _implement_function(
+        builder,
+        statements,
         "slice",
-        e.rec(p("cs", e.list_type(int_t(e))), p("from", int_t(e)), p("to", int_t(e))),
-        str_(e),
-        e.seq(
-            e.let("bs", e.list_new(e.mb.types_byte())),
-            e.let("i", a(e, "from")),
+        builder.record(
+            entry("character_codes", builder.list_type(int_type(builder))),
+            entry("from", int_type(builder)),
+            entry("to", int_type(builder)),
+        ),
+        string_type(builder),
+        builder.sequence(
+            builder.let("byte_list", builder.list_new(builder.module_builder.types_byte())),
+            builder.let("i", argument(builder, "from")),
             _while(
-                e,
-                "sl",
-                _lt(e, e.v("i"), a(e, "to")),
-                push(e, e.v("bs"), e.call_m(_get(e, a(e, "cs"), e.v("i")), "wrap", e.mb.types_byte())),
-                e.incr(e.v("i")),
+                builder,
+                "slice_loop",
+                _less_than(builder, builder.use("i"), argument(builder, "to")),
+                push(
+                    builder,
+                    builder.use("byte_list"),
+                    builder.call_method(
+                        _get(builder, argument(builder, "character_codes"), builder.use("i")),
+                        "wrap",
+                        builder.module_builder.types_byte(),
+                    ),
+                ),
+                builder.increment(builder.use("i")),
             ),
-            e.ret(_utf8(e, e.v("bs"))),
+            builder.return_(_utf8(builder, builder.use("byte_list"))),
         ),
     )
-    # starts({s, prefix})
-    _impl_fn(
-        e,
-        x,
+    # starts({text, prefix})
+    _implement_function(
+        builder,
+        statements,
         "starts",
-        e.rec(p("s", str_(e)), p("prefix", str_(e))),
-        bool_t(e),
-        e.seq(
-            e.let("sc", _f(e, "codes", a(e, "s"))),
-            e.let("pc", _f(e, "codes", a(e, "prefix"))),
-            e.ret(
-                and_b(
-                    e,
-                    e.mb.operator_ge(_len(e, e.v("sc")), _len(e, e.v("pc"))),
-                    e.eq(
-                        _fr(e, "slice", p("cs", e.v("sc")), p("from", _i(e, 0)), p("to", _len(e, e.v("pc")))),
-                        a(e, "prefix"),
+        builder.record(entry("text", string_type(builder)), entry("prefix", string_type(builder))),
+        bool_type(builder),
+        builder.sequence(
+            builder.let("text_codes", _call(builder, "codes", argument(builder, "text"))),
+            builder.let("prefix_codes", _call(builder, "codes", argument(builder, "prefix"))),
+            builder.return_(
+                and_bool(
+                    builder,
+                    builder.module_builder.operator_ge(
+                        _length(builder, builder.use("text_codes")), _length(builder, builder.use("prefix_codes"))
+                    ),
+                    builder.equal(
+                        _call_record(
+                            builder,
+                            "slice",
+                            entry("character_codes", builder.use("text_codes")),
+                            entry("from", _integer(builder, 0)),
+                            entry("to", _length(builder, builder.use("prefix_codes"))),
+                        ),
+                        argument(builder, "prefix"),
                     ),
                 )
             ),
         ),
     )
     # finite(n): neither infinite nor NaN
-    _impl_fn(
-        e,
-        x,
+    _implement_function(
+        builder,
+        statements,
         "finite",
-        _dbl(e),
-        bool_t(e),
-        e.seq(e.ret(e.eq(_sub(e, e.v("arg"), e.v("arg")), e.mb.as_(e.n(0), _dbl(e))))),
+        _double(builder),
+        bool_type(builder),
+        builder.sequence(
+            builder.return_(
+                builder.equal(
+                    _subtract(builder, builder.use("arg"), builder.use("arg")),
+                    builder.module_builder.as_(builder.number(0), _double(builder)),
+                )
+            )
+        ),
     )
-    # fmt(n): a finite number as CSS writes it (an integral value without a fraction, else the shortest text that
-    # reads back, its exponent marked `e`)
-    _impl_fn(
-        e,
-        x,
-        "fmt",
-        _dbl(e),
-        str_(e),
-        e.seq(
-            e.let("l", e.call_m(e.v("arg"), "trunc", e.mb.types_long())),
-            e.ret(
-                e.if_else(
-                    and_b(
-                        e,
-                        e.eq(e.call_m(e.v("l"), "to_float", _dbl(e)), e.v("arg")),
-                        and_b(
-                            e,
-                            _lt(e, e.v("arg"), e.mb.as_(e.n(1e15), _dbl(e))),
-                            e.mb.operator_gt(e.v("arg"), e.mb.as_(e.n(-1e15), _dbl(e))),
+    # format_number(n): a finite number as CSS writes it (an integral value without a fraction, else the shortest text
+    # that reads back, its exponent marked `e`)
+    _implement_function(
+        builder,
+        statements,
+        "format_number",
+        _double(builder),
+        string_type(builder),
+        builder.sequence(
+            builder.let(
+                "truncated", builder.call_method(builder.use("arg"), "trunc", builder.module_builder.types_long())
+            ),
+            builder.return_(
+                builder.if_else(
+                    and_bool(
+                        builder,
+                        builder.equal(
+                            builder.call_method(builder.use("truncated"), "to_float", _double(builder)),
+                            builder.use("arg"),
+                        ),
+                        and_bool(
+                            builder,
+                            _less_than(
+                                builder,
+                                builder.use("arg"),
+                                builder.module_builder.as_(builder.number(1e15), _double(builder)),
+                            ),
+                            builder.module_builder.operator_gt(
+                                builder.use("arg"), builder.module_builder.as_(builder.number(-1e15), _double(builder))
+                            ),
                         ),
                     ),
-                    e.to_str(e.v("l")),
-                    e.call_m(e.to_str(e.v("arg")), "toLowerCase", e.tup()),
+                    builder.to_string(builder.use("truncated")),
+                    builder.call_method(builder.to_string(builder.use("arg")), "toLowerCase", builder.tuple()),
                 )
             ),
         ),
     )
     # quoted(s): `s` as a CSS string (double quotes; `"`, `\\` and line breaks escaped)
-    _impl_fn(
-        e,
-        x,
+    _implement_function(
+        builder,
+        statements,
         "quoted",
-        str_(e),
-        str_(e),
-        e.seq(
-            e.let("bs", e.list_new(e.mb.types_byte())),
-            e.let("q", e.mb.as_(_ch(e, '"'), e.mb.types_byte())),
-            push(e, e.v("bs"), e.v("q")),
-            e.foreach(
-                e.call(e.mb.eval_str_utf8(), e.v("arg")),
-                "b",
-                e.seq(
-                    e.let("n", e.mb.as_(e.v("b"), int_t(e))),
-                    e.if_else(
-                        or_b(e, _is(e, e.v("n"), '"'), _is(e, e.v("n"), "\\")),
-                        e.seq(
-                            push(e, e.v("bs"), e.mb.as_(_ch(e, "\\"), e.mb.types_byte())),
-                            push(e, e.v("bs"), e.v("b")),
+        string_type(builder),
+        string_type(builder),
+        builder.sequence(
+            builder.let("byte_list", builder.list_new(builder.module_builder.types_byte())),
+            builder.let(
+                "quote", builder.module_builder.as_(_character(builder, '"'), builder.module_builder.types_byte())
+            ),
+            push(builder, builder.use("byte_list"), builder.use("quote")),
+            builder.foreach(
+                builder.call(builder.module_builder.eval_str_utf8(), builder.use("arg")),
+                "byte",
+                builder.sequence(
+                    builder.let("byte_value", builder.module_builder.as_(builder.use("byte"), int_type(builder))),
+                    builder.if_else(
+                        or_bool(
+                            builder,
+                            _is_character(builder, builder.use("byte_value"), '"'),
+                            _is_character(builder, builder.use("byte_value"), "\\"),
                         ),
-                        e.if_else(
-                            or_b(e, _is(e, e.v("n"), "\n"), _is(e, e.v("n"), "\r")),
-                            e.foreach(
-                                e.call(e.mb.eval_str_utf8(), e.s("\\a ")),
-                                "eb",
-                                push(e, e.v("bs"), e.v("eb")),
+                        builder.sequence(
+                            push(
+                                builder,
+                                builder.use("byte_list"),
+                                builder.module_builder.as_(
+                                    _character(builder, "\\"), builder.module_builder.types_byte()
+                                ),
                             ),
-                            push(e, e.v("bs"), e.v("b")),
+                            push(builder, builder.use("byte_list"), builder.use("byte")),
+                        ),
+                        builder.if_else(
+                            or_bool(
+                                builder,
+                                _is_character(builder, builder.use("byte_value"), "\n"),
+                                _is_character(builder, builder.use("byte_value"), "\r"),
+                            ),
+                            builder.foreach(
+                                builder.call(builder.module_builder.eval_str_utf8(), builder.string("\\a ")),
+                                "escape_byte",
+                                push(builder, builder.use("byte_list"), builder.use("escape_byte")),
+                            ),
+                            push(builder, builder.use("byte_list"), builder.use("byte")),
                         ),
                     ),
                 ),
             ),
-            push(e, e.v("bs"), e.v("q")),
-            e.ret(_utf8(e, e.v("bs"))),
+            push(builder, builder.use("byte_list"), builder.use("quote")),
+            builder.return_(_utf8(builder, builder.use("byte_list"))),
         ),
     )
 
-    # ident_ok(s): `s` is a CSS identifier: a name start (a letter, `_`, a non-ASCII character), or `-` followed by
+    # identifier_ok(s): `s` is a CSS identifier: a name start (a letter, `_`, a non-ASCII character), or `-` followed by
     # one or by `-`, then name characters (those, digits, `-`)
-    def name_start(c):
-        return _any(e, _rng(e, c, "a", "z"), _rng(e, c, "A", "Z"), _is(e, c, "_"), _lt(e, c, e.n(0)))
+    def name_start(code):
+        return _any(
+            builder,
+            _between(builder, code, "a", "z"),
+            _between(builder, code, "A", "Z"),
+            _is_character(builder, code, "_"),
+            _less_than(builder, code, builder.number(0)),
+        )
 
-    def name_char(c):
-        return _any(e, name_start(c), _rng(e, c, "0", "9"), _is(e, c, "-"))
+    def name_char(code):
+        return _any(builder, name_start(code), _between(builder, code, "0", "9"), _is_character(builder, code, "-"))
 
-    _impl_fn(
-        e,
-        x,
-        "ident_ok",
-        str_(e),
-        bool_t(e),
+    _implement_function(
+        builder,
+        statements,
+        "identifier_ok",
+        string_type(builder),
+        bool_type(builder),
         body(
-            e,
-            e.let("cs", _f(e, "codes", e.v("arg"))),
-            e.let("n", _len(e, e.v("cs"))),
-            e.if_only(e.eq(e.v("n"), e.n(0)), ret_m(e, dfalse(e))),
-            e.let("c0", _get(e, e.v("cs"), _i(e, 0))),
-            e.let("start", _i(e, 1)),
-            e.if_else(
-                _is(e, e.v("c0"), "-"),
-                e.seq(
-                    e.if_only(e.eq(e.v("n"), e.n(1)), ret_m(e, dfalse(e))),
-                    e.let("c1", _get(e, e.v("cs"), _i(e, 1))),
-                    e.if_only(
-                        e.not_(or_b(e, name_start(e.v("c1")), _is(e, e.v("c1"), "-"))),
-                        ret_m(e, dfalse(e)),
+            builder,
+            builder.let("character_codes", _call(builder, "codes", builder.use("arg"))),
+            builder.let("count", _length(builder, builder.use("character_codes"))),
+            builder.if_only(
+                builder.equal(builder.use("count"), builder.number(0)), return_method(builder, bool_false(builder))
+            ),
+            builder.let("first_code", _get(builder, builder.use("character_codes"), _integer(builder, 0))),
+            builder.let("start", _integer(builder, 1)),
+            builder.if_else(
+                _is_character(builder, builder.use("first_code"), "-"),
+                builder.sequence(
+                    builder.if_only(
+                        builder.equal(builder.use("count"), builder.number(1)),
+                        return_method(builder, bool_false(builder)),
                     ),
-                    e.mb.set(e.v("start"), _i(e, 2)),
+                    builder.let("second_code", _get(builder, builder.use("character_codes"), _integer(builder, 1))),
+                    builder.if_only(
+                        builder.not_(
+                            or_bool(
+                                builder,
+                                name_start(builder.use("second_code")),
+                                _is_character(builder, builder.use("second_code"), "-"),
+                            )
+                        ),
+                        return_method(builder, bool_false(builder)),
+                    ),
+                    builder.module_builder.set(builder.use("start"), _integer(builder, 2)),
                 ),
-                e.if_only(e.not_(name_start(e.v("c0"))), ret_m(e, dfalse(e))),
+                builder.if_only(
+                    builder.not_(name_start(builder.use("first_code"))), return_method(builder, bool_false(builder))
+                ),
             ),
-            e.let("i", e.v("start")),
+            builder.let("i", builder.use("start")),
             _while(
-                e,
-                "ic",
-                _lt(e, e.v("i"), e.v("n")),
-                e.if_only(e.not_(name_char(_get(e, e.v("cs"), e.v("i")))), ret_m(e, dfalse(e))),
-                e.incr(e.v("i")),
+                builder,
+                "name_loop",
+                _less_than(builder, builder.use("i"), builder.use("count")),
+                builder.if_only(
+                    builder.not_(name_char(_get(builder, builder.use("character_codes"), builder.use("i")))),
+                    return_method(builder, bool_false(builder)),
+                ),
+                builder.increment(builder.use("i")),
             ),
-            e.ret(dtrue(e)),
+            builder.return_(bool_true(builder)),
         ),
     )
 
-    # urange_ok(s)
-    def hexd(c):
-        return _any(e, _rng(e, c, "0", "9"), _rng(e, c, "a", "f"), _rng(e, c, "A", "F"))
+    # unicode_range_ok(s)
+    def hex_digit(code):
+        return _any(
+            builder,
+            _between(builder, code, "0", "9"),
+            _between(builder, code, "a", "f"),
+            _between(builder, code, "A", "F"),
+        )
 
-    _impl_fn(
-        e,
-        x,
-        "urange_ok",
-        str_(e),
-        bool_t(e),
+    _implement_function(
+        builder,
+        statements,
+        "unicode_range_ok",
+        string_type(builder),
+        bool_type(builder),
         body(
-            e,
-            e.let("cs", _f(e, "codes", e.v("arg"))),
-            e.let("n", _len(e, e.v("cs"))),
-            e.if_only(_lt(e, e.v("n"), _i(e, 3)), ret_m(e, dfalse(e))),
-            e.if_only(
-                e.not_(
-                    and_b(
-                        e,
-                        or_b(e, _is(e, _get(e, e.v("cs"), _i(e, 0)), "U"), _is(e, _get(e, e.v("cs"), _i(e, 0)), "u")),
-                        _is(e, _get(e, e.v("cs"), _i(e, 1)), "+"),
+            builder,
+            builder.let("character_codes", _call(builder, "codes", builder.use("arg"))),
+            builder.let("count", _length(builder, builder.use("character_codes"))),
+            builder.if_only(
+                _less_than(builder, builder.use("count"), _integer(builder, 3)),
+                return_method(builder, bool_false(builder)),
+            ),
+            builder.if_only(
+                builder.not_(
+                    and_bool(
+                        builder,
+                        or_bool(
+                            builder,
+                            _is_character(
+                                builder, _get(builder, builder.use("character_codes"), _integer(builder, 0)), "U"
+                            ),
+                            _is_character(
+                                builder, _get(builder, builder.use("character_codes"), _integer(builder, 0)), "u"
+                            ),
+                        ),
+                        _is_character(
+                            builder, _get(builder, builder.use("character_codes"), _integer(builder, 1)), "+"
+                        ),
                     )
                 ),
-                ret_m(e, dfalse(e)),
+                return_method(builder, bool_false(builder)),
             ),
             # the first part: digits, then `?`s
-            e.let("i", _i(e, 2)),
-            e.let("digits", _i(e, 0)),
-            e.let("qs", _i(e, 0)),
+            builder.let("i", _integer(builder, 2)),
+            builder.let("digits", _integer(builder, 0)),
+            builder.let("wildcards", _integer(builder, 0)),
             _while(
-                e,
-                "u1",
-                and_b(
-                    e,
-                    _lt(e, e.v("i"), e.v("n")),
-                    and_b(e, e.eq(e.v("qs"), _i(e, 0)), hexd(_get(e, e.v("cs"), e.v("i")))),
+                builder,
+                "first_digits_loop",
+                and_bool(
+                    builder,
+                    _less_than(builder, builder.use("i"), builder.use("count")),
+                    and_bool(
+                        builder,
+                        builder.equal(builder.use("wildcards"), _integer(builder, 0)),
+                        hex_digit(_get(builder, builder.use("character_codes"), builder.use("i"))),
+                    ),
                 ),
-                e.incr(e.v("digits")),
-                e.incr(e.v("i")),
+                builder.increment(builder.use("digits")),
+                builder.increment(builder.use("i")),
             ),
             _while(
-                e,
-                "u2",
-                and_b(e, _lt(e, e.v("i"), e.v("n")), _is(e, _get(e, e.v("cs"), e.v("i")), "?")),
-                e.incr(e.v("qs")),
-                e.incr(e.v("i")),
+                builder,
+                "first_wildcards_loop",
+                and_bool(
+                    builder,
+                    _less_than(builder, builder.use("i"), builder.use("count")),
+                    _is_character(builder, _get(builder, builder.use("character_codes"), builder.use("i")), "?"),
+                ),
+                builder.increment(builder.use("wildcards")),
+                builder.increment(builder.use("i")),
             ),
-            e.let("first", _add(e, e.v("digits"), e.v("qs"))),
-            e.if_only(
-                or_b(e, e.eq(e.v("first"), _i(e, 0)), e.mb.operator_gt(e.v("first"), _i(e, 6))),
-                ret_m(e, dfalse(e)),
+            builder.let("first", _add(builder, builder.use("digits"), builder.use("wildcards"))),
+            builder.if_only(
+                or_bool(
+                    builder,
+                    builder.equal(builder.use("first"), _integer(builder, 0)),
+                    builder.module_builder.operator_gt(builder.use("first"), _integer(builder, 6)),
+                ),
+                return_method(builder, bool_false(builder)),
             ),
-            e.if_only(e.eq(e.v("i"), e.v("n")), ret_m(e, dtrue(e))),
+            builder.if_only(
+                builder.equal(builder.use("i"), builder.use("count")), return_method(builder, bool_true(builder))
+            ),
             # a range end: only after a first part without `?`s
-            e.if_only(
-                or_b(e, e.mb.operator_gt(e.v("qs"), _i(e, 0)), e.not_(_is(e, _get(e, e.v("cs"), e.v("i")), "-"))),
-                ret_m(e, dfalse(e)),
+            builder.if_only(
+                or_bool(
+                    builder,
+                    builder.module_builder.operator_gt(builder.use("wildcards"), _integer(builder, 0)),
+                    builder.not_(
+                        _is_character(builder, _get(builder, builder.use("character_codes"), builder.use("i")), "-")
+                    ),
+                ),
+                return_method(builder, bool_false(builder)),
             ),
-            e.incr(e.v("i")),
-            e.let("second", _i(e, 0)),
+            builder.increment(builder.use("i")),
+            builder.let("second", _integer(builder, 0)),
             _while(
-                e,
-                "u3",
-                and_b(e, _lt(e, e.v("i"), e.v("n")), hexd(_get(e, e.v("cs"), e.v("i")))),
-                e.incr(e.v("second")),
-                e.incr(e.v("i")),
+                builder,
+                "second_digits_loop",
+                and_bool(
+                    builder,
+                    _less_than(builder, builder.use("i"), builder.use("count")),
+                    hex_digit(_get(builder, builder.use("character_codes"), builder.use("i"))),
+                ),
+                builder.increment(builder.use("second")),
+                builder.increment(builder.use("i")),
             ),
-            e.ret(
+            builder.return_(
                 _all(
-                    e,
-                    e.eq(e.v("i"), e.v("n")),
-                    e.mb.operator_gt(e.v("second"), _i(e, 0)),
-                    e.mb.operator_le(e.v("second"), _i(e, 6)),
+                    builder,
+                    builder.equal(builder.use("i"), builder.use("count")),
+                    builder.module_builder.operator_gt(builder.use("second"), _integer(builder, 0)),
+                    builder.module_builder.operator_le(builder.use("second"), _integer(builder, 6)),
                 )
             ),
         ),
     )
-    # replace({s, part, with}): `s` with every `part` replaced by `with`
-    _impl_fn(
-        e,
-        x,
+    # replace({text, part, with}): `text` with every `part` replaced by `with`
+    _implement_function(
+        builder,
+        statements,
         "replace",
-        e.rec(p("s", str_(e)), p("part", str_(e)), p("with", str_(e))),
-        str_(e),
-        e.seq(
-            e.let("sc", _f(e, "codes", a(e, "s"))),
-            e.let("pn", _len(e, _f(e, "codes", a(e, "part")))),
-            e.let("out", e.str_list()),
-            e.let("i", _i(e, 0)),
-            e.let("from", _i(e, 0)),
+        builder.record(
+            entry("text", string_type(builder)),
+            entry("part", string_type(builder)),
+            entry("with", string_type(builder)),
+        ),
+        string_type(builder),
+        builder.sequence(
+            builder.let("text_codes", _call(builder, "codes", argument(builder, "text"))),
+            builder.let("part_length", _length(builder, _call(builder, "codes", argument(builder, "part")))),
+            builder.let("out", builder.string_list()),
+            builder.let("i", _integer(builder, 0)),
+            builder.let("from", _integer(builder, 0)),
             _while(
-                e,
-                "rp",
-                e.mb.operator_le(_add(e, e.v("i"), e.v("pn")), _len(e, e.v("sc"))),
-                e.if_else(
-                    e.eq(
-                        _fr(e, "slice", p("cs", e.v("sc")), p("from", e.v("i")), p("to", _add(e, e.v("i"), e.v("pn")))),
-                        a(e, "part"),
-                    ),
-                    e.seq(
-                        push(
-                            e,
-                            e.v("out"),
-                            _fr(e, "slice", p("cs", e.v("sc")), p("from", e.v("from")), p("to", e.v("i"))),
+                builder,
+                "replace_loop",
+                builder.module_builder.operator_le(
+                    _add(builder, builder.use("i"), builder.use("part_length")),
+                    _length(builder, builder.use("text_codes")),
+                ),
+                builder.if_else(
+                    builder.equal(
+                        _call_record(
+                            builder,
+                            "slice",
+                            entry("character_codes", builder.use("text_codes")),
+                            entry("from", builder.use("i")),
+                            entry("to", _add(builder, builder.use("i"), builder.use("part_length"))),
                         ),
-                        push(e, e.v("out"), a(e, "with")),
-                        e.mb.set(e.v("i"), _add(e, e.v("i"), e.v("pn"))),
-                        e.mb.set(e.v("from"), e.v("i")),
+                        argument(builder, "part"),
                     ),
-                    e.incr(e.v("i")),
+                    builder.sequence(
+                        push(
+                            builder,
+                            builder.use("out"),
+                            _call_record(
+                                builder,
+                                "slice",
+                                entry("character_codes", builder.use("text_codes")),
+                                entry("from", builder.use("from")),
+                                entry("to", builder.use("i")),
+                            ),
+                        ),
+                        push(builder, builder.use("out"), argument(builder, "with")),
+                        builder.module_builder.set(
+                            builder.use("i"), _add(builder, builder.use("i"), builder.use("part_length"))
+                        ),
+                        builder.module_builder.set(builder.use("from"), builder.use("i")),
+                    ),
+                    builder.increment(builder.use("i")),
                 ),
             ),
             push(
-                e, e.v("out"), _fr(e, "slice", p("cs", e.v("sc")), p("from", e.v("from")), p("to", _len(e, e.v("sc"))))
+                builder,
+                builder.use("out"),
+                _call_record(
+                    builder,
+                    "slice",
+                    entry("character_codes", builder.use("text_codes")),
+                    entry("from", builder.use("from")),
+                    entry("to", _length(builder, builder.use("text_codes"))),
+                ),
             ),
-            e.ret(e.join(e.v("out"), "")),
+            builder.return_(builder.join(builder.use("out"), "")),
         ),
     )
     # join(values): components separated by spaces, a `,` delimiter written after the component before it
-    _impl_fn(
-        e,
-        x,
+    _implement_function(
+        builder,
+        statements,
         "join",
-        e.list_type(t(e, "cval")),
-        str_(e),
-        e.seq(
-            e.let("parts", e.str_list()),
-            e.foreach(
-                e.v("arg"),
-                "c",
-                e.seq(
-                    e.let("tx", _m0(e, e.v("c"), "text")),
-                    e.if_else(
-                        and_b(
-                            e,
-                            e.eq(_m0(e, e.v("c"), "kind"), e.s("delim")),
-                            and_b(
-                                e,
-                                e.eq(_m0(e, e.v("c"), "name"), e.s(",")),
-                                e.mb.operator_gt(_len(e, e.v("parts")), _i(e, 0)),
+        builder.list_type(object_type(builder, "component_value")),
+        string_type(builder),
+        builder.sequence(
+            builder.let("parts", builder.string_list()),
+            builder.foreach(
+                builder.use("arg"),
+                "component",
+                builder.sequence(
+                    builder.let("component_text", _call_method_no_argument(builder, builder.use("component"), "text")),
+                    builder.if_else(
+                        and_bool(
+                            builder,
+                            builder.equal(
+                                _call_method_no_argument(builder, builder.use("component"), "kind"),
+                                builder.string("delim"),
+                            ),
+                            and_bool(
+                                builder,
+                                builder.equal(
+                                    _call_method_no_argument(builder, builder.use("component"), "name"),
+                                    builder.string(","),
+                                ),
+                                builder.module_builder.operator_gt(
+                                    _length(builder, builder.use("parts")), _integer(builder, 0)
+                                ),
                             ),
                         ),
-                        e.seq(
-                            e.let("last", _sub(e, _len(e, e.v("parts")), _i(e, 1))),
-                            e.call_m(
-                                e.v("parts"),
+                        builder.sequence(
+                            builder.let(
+                                "last", _subtract(builder, _length(builder, builder.use("parts")), _integer(builder, 1))
+                            ),
+                            builder.call_method(
+                                builder.use("parts"),
                                 "set",
-                                e.tup(e.v("last"), e.cat(_get(e, e.v("parts"), e.v("last")), e.s(","))),
+                                builder.tuple(
+                                    builder.use("last"),
+                                    builder.concatenate(
+                                        _get(builder, builder.use("parts"), builder.use("last")), builder.string(",")
+                                    ),
+                                ),
                             ),
                         ),
-                        push(e, e.v("parts"), e.v("tx")),
+                        push(builder, builder.use("parts"), builder.use("component_text")),
                     ),
                 ),
             ),
-            e.ret(e.join(e.v("parts"), " ")),
+            builder.return_(builder.join(builder.use("parts"), " ")),
         ),
     )
 
@@ -1239,179 +1612,249 @@ def _text_fns(e, x):
 # ---- component values ----
 
 
-def _cval(e, kind, text, num=None, unit=None, name=None, args=None):
-    return mk(
-        e,
-        "cval",
-        p("kind", kind),
-        p("text", text),
-        p("num", e.mb.as_(e.n(0), _dbl(e)) if num is None else num),
-        p("unit", e.dstr("") if unit is None else unit),
-        p("name", e.dstr("") if name is None else name),
-        p("args", e.list_new(lt(e, "cval")) if args is None else args),
+def _component_value(builder, kind, text, number=None, unit=None, name=None, arguments=None):
+    return construct(
+        builder,
+        "component_value",
+        entry("kind", kind),
+        entry("text", text),
+        entry("number", builder.module_builder.as_(builder.number(0), _double(builder)) if number is None else number),
+        entry("unit", builder.string_constant("") if unit is None else unit),
+        entry("name", builder.string_constant("") if name is None else name),
+        entry(
+            "arguments",
+            builder.list_new(lowered_object_type(builder, "component_value")) if arguments is None else arguments,
+        ),
     )
 
 
-def _value_fns(e, x):
-    loc_f = p("loc", _loc_t(e))
-    finite_check = e.if_only(
-        e.not_(_f(e, "finite", a(e, "n"))),
-        _fail(e, a(e, "loc"), e.s("css: a CSS number must be finite")),
+def _value_functions(builder, statements):
+    loc_field = entry("loc", _loc_type(builder))
+    finite_check = builder.if_only(
+        builder.not_(_call(builder, "finite", argument(builder, "number"))),
+        _fail(builder, argument(builder, "loc"), builder.string("css: a CSS number must be finite")),
     )
-    # mk_num({n, int, loc}): a number (an integer when `int`)
-    _impl_fn(
-        e,
-        x,
-        "mk_num",
-        e.rec(p("n", _dbl(e)), p("int", bool_t(e)), loc_f),
-        t(e, "cval"),
-        e.seq(
+    # make_number({number, integer, loc}): a number (an integer when `integer`)
+    _implement_function(
+        builder,
+        statements,
+        "make_number",
+        builder.record(entry("number", _double(builder)), entry("integer", bool_type(builder)), loc_field),
+        object_type(builder, "component_value"),
+        builder.sequence(
             finite_check,
-            e.ret(
-                _cval(
-                    e,
-                    e.if_else(a(e, "int"), e.dstr("integer"), e.dstr("number")),
-                    _f(e, "fmt", a(e, "n")),
-                    num=a(e, "n"),
-                )
-            ),
-        ),
-    )
-    # mk_dim({n, unit, loc}): a dimension, a percentage for the unit `%`
-    _impl_fn(
-        e,
-        x,
-        "mk_dim",
-        e.rec(p("n", _dbl(e)), p("unit", str_(e)), loc_f),
-        t(e, "cval"),
-        e.seq(
-            finite_check,
-            e.ret(
-                _cval(
-                    e,
-                    e.if_else(e.eq(a(e, "unit"), e.s("%")), e.dstr("percentage"), e.dstr("dimension")),
-                    e.cat(_f(e, "fmt", a(e, "n")), a(e, "unit")),
-                    num=a(e, "n"),
-                    unit=a(e, "unit"),
-                )
-            ),
-        ),
-    )
-    # mk_text({cat, s, loc}): a component of a text category (ident, str, url, hex, delim) from its text
-    _impl_fn(
-        e,
-        x,
-        "mk_text",
-        e.rec(p("cat", str_(e)), p("s", str_(e)), loc_f),
-        t(e, "cval"),
-        body(
-            e,
-            e.let("s", a(e, "s")),
-            e.if_only(
-                e.eq(a(e, "cat"), e.s("ident")),
-                e.seq(
-                    e.if_only(
-                        e.not_(_f(e, "ident_ok", e.v("s"))),
-                        _fail(e, a(e, "loc"), e.cat(e.s("css: not a CSS identifier: "), e.v("s"))),
+            builder.return_(
+                _component_value(
+                    builder,
+                    builder.if_else(
+                        argument(builder, "integer"),
+                        builder.string_constant("integer"),
+                        builder.string_constant("number"),
                     ),
-                    ret_m(e, _cval(e, e.dstr("ident"), e.v("s"), name=e.v("s"))),
+                    _call(builder, "format_number", argument(builder, "number")),
+                    number=argument(builder, "number"),
+                )
+            ),
+        ),
+    )
+    # make_dimension({number, unit, loc}): a dimension, a percentage for the unit `%`
+    _implement_function(
+        builder,
+        statements,
+        "make_dimension",
+        builder.record(entry("number", _double(builder)), entry("unit", string_type(builder)), loc_field),
+        object_type(builder, "component_value"),
+        builder.sequence(
+            finite_check,
+            builder.return_(
+                _component_value(
+                    builder,
+                    builder.if_else(
+                        builder.equal(argument(builder, "unit"), builder.string("%")),
+                        builder.string_constant("percentage"),
+                        builder.string_constant("dimension"),
+                    ),
+                    builder.concatenate(
+                        _call(builder, "format_number", argument(builder, "number")), argument(builder, "unit")
+                    ),
+                    number=argument(builder, "number"),
+                    unit=argument(builder, "unit"),
+                )
+            ),
+        ),
+    )
+    # make_text({category, text, loc}): a component of a text category (ident, string, url, hex, delim) from its text
+    _implement_function(
+        builder,
+        statements,
+        "make_text",
+        builder.record(entry("category", string_type(builder)), entry("text", string_type(builder)), loc_field),
+        object_type(builder, "component_value"),
+        body(
+            builder,
+            builder.let("text", argument(builder, "text")),
+            builder.if_only(
+                builder.equal(argument(builder, "category"), builder.string("ident")),
+                builder.sequence(
+                    builder.if_only(
+                        builder.not_(_call(builder, "identifier_ok", builder.use("text"))),
+                        _fail(
+                            builder,
+                            argument(builder, "loc"),
+                            builder.concatenate(builder.string("css: not a CSS identifier: "), builder.use("text")),
+                        ),
+                    ),
+                    return_method(
+                        builder,
+                        _component_value(
+                            builder, builder.string_constant("ident"), builder.use("text"), name=builder.use("text")
+                        ),
+                    ),
                 ),
             ),
-            e.if_only(
-                e.eq(a(e, "cat"), e.s("str")),
-                ret_m(e, _cval(e, e.dstr("string"), _f(e, "quoted", e.v("s")), name=e.v("s"))),
+            builder.if_only(
+                builder.equal(argument(builder, "category"), builder.string("string")),
+                return_method(
+                    builder,
+                    _component_value(
+                        builder,
+                        builder.string_constant("string"),
+                        _call(builder, "quoted", builder.use("text")),
+                        name=builder.use("text"),
+                    ),
+                ),
             ),
             # a URL is the function `url(<string>)`, matched by the spec's `<url>` (`<url()> | <src()>`)
-            e.if_only(
-                e.eq(a(e, "cat"), e.s("url")),
-                ret_m(
-                    e,
-                    _cval(
-                        e,
-                        e.dstr("function"),
-                        e.cat(e.s("url("), _f(e, "quoted", e.v("s")), e.s(")")),
-                        name=e.dstr("url"),
-                        args=e.list_new(
-                            lt(e, "cval"),
-                            _cval(e, e.dstr("string"), _f(e, "quoted", e.v("s")), name=e.v("s")),
+            builder.if_only(
+                builder.equal(argument(builder, "category"), builder.string("url")),
+                return_method(
+                    builder,
+                    _component_value(
+                        builder,
+                        builder.string_constant("function"),
+                        builder.concatenate(
+                            builder.string("url("), _call(builder, "quoted", builder.use("text")), builder.string(")")
+                        ),
+                        name=builder.string_constant("url"),
+                        arguments=builder.list_new(
+                            lowered_object_type(builder, "component_value"),
+                            _component_value(
+                                builder,
+                                builder.string_constant("string"),
+                                _call(builder, "quoted", builder.use("text")),
+                                name=builder.use("text"),
+                            ),
                         ),
                     ),
                 ),
             ),
-            e.if_only(
-                e.eq(a(e, "cat"), e.s("hex")),
-                e.seq(
-                    e.let("cs", _f(e, "codes", e.v("s"))),
-                    e.let("n", _len(e, e.v("cs"))),
-                    e.let(
+            builder.if_only(
+                builder.equal(argument(builder, "category"), builder.string("hex")),
+                builder.sequence(
+                    builder.let("character_codes", _call(builder, "codes", builder.use("text"))),
+                    builder.let("count", _length(builder, builder.use("character_codes"))),
+                    builder.let(
                         "ok",
-                        and_b(
-                            e,
-                            _any(e, *[e.eq(e.v("n"), e.n(k)) for k in (4, 5, 7, 9)]),
-                            _is(e, _get(e, e.v("cs"), _i(e, 0)), "#"),
+                        and_bool(
+                            builder,
+                            _any(
+                                builder,
+                                *[
+                                    builder.equal(builder.use("count"), builder.number(length))
+                                    for length in (4, 5, 7, 9)
+                                ],
+                            ),
+                            _is_character(
+                                builder, _get(builder, builder.use("character_codes"), _integer(builder, 0)), "#"
+                            ),
                         ),
                     ),
-                    e.let("i", _i(e, 1)),
+                    builder.let("i", _integer(builder, 1)),
                     _while(
-                        e,
-                        "hx",
-                        and_b(e, e.v("ok"), _lt(e, e.v("i"), e.v("n"))),
-                        e.let("c", _get(e, e.v("cs"), e.v("i"))),
-                        e.if_only(
-                            e.not_(
+                        builder,
+                        "hex_loop",
+                        and_bool(
+                            builder, builder.use("ok"), _less_than(builder, builder.use("i"), builder.use("count"))
+                        ),
+                        builder.let("code", _get(builder, builder.use("character_codes"), builder.use("i"))),
+                        builder.if_only(
+                            builder.not_(
                                 _any(
-                                    e,
-                                    _rng(e, e.v("c"), "0", "9"),
-                                    _rng(e, e.v("c"), "a", "f"),
-                                    _rng(e, e.v("c"), "A", "F"),
+                                    builder,
+                                    _between(builder, builder.use("code"), "0", "9"),
+                                    _between(builder, builder.use("code"), "a", "f"),
+                                    _between(builder, builder.use("code"), "A", "F"),
                                 )
                             ),
-                            e.mb.set(e.v("ok"), dfalse(e)),
+                            builder.module_builder.set(builder.use("ok"), bool_false(builder)),
                         ),
-                        e.incr(e.v("i")),
+                        builder.increment(builder.use("i")),
                     ),
-                    e.if_only(
-                        e.not_(e.v("ok")),
+                    builder.if_only(
+                        builder.not_(builder.use("ok")),
                         _fail(
-                            e,
-                            a(e, "loc"),
-                            e.cat(e.s("css: not a hex color (#rgb, #rgba, #rrggbb, #rrggbbaa): "), e.v("s")),
+                            builder,
+                            argument(builder, "loc"),
+                            builder.concatenate(
+                                builder.string("css: not a hex color (#rgb, #rgba, #rrggbb, #rrggbbaa): "),
+                                builder.use("text"),
+                            ),
                         ),
                     ),
-                    ret_m(e, _cval(e, e.dstr("hex"), e.v("s"), name=e.v("s"))),
+                    return_method(
+                        builder,
+                        _component_value(
+                            builder, builder.string_constant("hex"), builder.use("text"), name=builder.use("text")
+                        ),
+                    ),
                 ),
             ),
             # an ID (`#name`) or an at-keyword (`@name`): the sign, then an identifier
             *[
-                e.if_only(
-                    e.eq(a(e, "cat"), e.s(cat)),
-                    e.seq(
-                        e.let("cs", _f(e, "codes", e.v("s"))),
-                        e.if_only(
-                            e.not_(
-                                and_b(
-                                    e,
-                                    and_b(
-                                        e,
-                                        e.mb.operator_gt(_len(e, e.v("cs")), _i(e, 1)),
-                                        _is(e, _get(e, e.v("cs"), _i(e, 0)), sign),
+                builder.if_only(
+                    builder.equal(argument(builder, "category"), builder.string(cat)),
+                    builder.sequence(
+                        builder.let("character_codes", _call(builder, "codes", builder.use("text"))),
+                        builder.if_only(
+                            builder.not_(
+                                and_bool(
+                                    builder,
+                                    and_bool(
+                                        builder,
+                                        builder.module_builder.operator_gt(
+                                            _length(builder, builder.use("character_codes")), _integer(builder, 1)
+                                        ),
+                                        _is_character(
+                                            builder,
+                                            _get(builder, builder.use("character_codes"), _integer(builder, 0)),
+                                            sign,
+                                        ),
                                     ),
-                                    _f(
-                                        e,
-                                        "ident_ok",
-                                        _fr(
-                                            e,
+                                    _call(
+                                        builder,
+                                        "identifier_ok",
+                                        _call_record(
+                                            builder,
                                             "slice",
-                                            p("cs", e.v("cs")),
-                                            p("from", _i(e, 1)),
-                                            p("to", _len(e, e.v("cs"))),
+                                            entry("character_codes", builder.use("character_codes")),
+                                            entry("from", _integer(builder, 1)),
+                                            entry("to", _length(builder, builder.use("character_codes"))),
                                         ),
                                     ),
                                 )
                             ),
-                            _fail(e, a(e, "loc"), e.cat(e.s("css: not " + what + ": "), e.v("s"))),
+                            _fail(
+                                builder,
+                                argument(builder, "loc"),
+                                builder.concatenate(builder.string("css: not " + what + ": "), builder.use("text")),
+                            ),
                         ),
-                        ret_m(e, _cval(e, e.dstr(kind), e.v("s"), name=e.v("s"))),
+                        return_method(
+                            builder,
+                            _component_value(
+                                builder, builder.string_constant(kind), builder.use("text"), name=builder.use("text")
+                            ),
+                        ),
                     ),
                 )
                 for cat, sign, kind, what in [
@@ -1421,61 +1864,95 @@ def _value_fns(e, x):
             ],
             # a unicode range: `U+` then 1-6 hex digits, trailing `?`s standing for any digit, or a second
             # 1-6 digits after a `-`
-            e.if_only(
-                e.eq(a(e, "cat"), e.s("urange")),
-                e.seq(
-                    e.if_only(
-                        e.not_(_f(e, "urange_ok", e.v("s"))),
-                        _fail(e, a(e, "loc"), e.cat(e.s("css: not a unicode range (U+0-7F, U+4??): "), e.v("s"))),
+            builder.if_only(
+                builder.equal(argument(builder, "category"), builder.string("urange")),
+                builder.sequence(
+                    builder.if_only(
+                        builder.not_(_call(builder, "unicode_range_ok", builder.use("text"))),
+                        _fail(
+                            builder,
+                            argument(builder, "loc"),
+                            builder.concatenate(
+                                builder.string("css: not a unicode range (U+0-7F, U+4??): "), builder.use("text")
+                            ),
+                        ),
                     ),
-                    ret_m(e, _cval(e, e.dstr("urange"), e.v("s"), name=e.v("s"))),
+                    return_method(
+                        builder,
+                        _component_value(
+                            builder, builder.string_constant("urange"), builder.use("text"), name=builder.use("text")
+                        ),
+                    ),
                 ),
             ),
             # a delimiter
-            e.if_only(
-                e.not_(_str_eq_any(e, e.v("s"), DELIMS)),
-                _fail(e, a(e, "loc"), e.cat(e.s("css: not a CSS delimiter: "), e.v("s"))),
+            builder.if_only(
+                builder.not_(_string_equal_any(builder, builder.use("text"), DELIMITERS)),
+                _fail(
+                    builder,
+                    argument(builder, "loc"),
+                    builder.concatenate(builder.string("css: not a CSS delimiter: "), builder.use("text")),
+                ),
             ),
-            e.ret(_cval(e, e.dstr("delim"), e.v("s"), name=e.v("s"))),
-        ),
-    )
-    # fn_loc({name, args, loc}): the function value `name(args)`
-    _impl_fn(
-        e,
-        x,
-        "fn_loc",
-        e.rec(p("name", str_(e)), p("args", e.list_type(t(e, "cval"))), loc_f),
-        t(e, "cval"),
-        e.seq(
-            e.if_only(
-                e.not_(_f(e, "ident_ok", a(e, "name"))),
-                _fail(e, a(e, "loc"), e.cat(e.s("css: not a CSS function name: "), a(e, "name"))),
-            ),
-            e.ret(
-                _cval(
-                    e,
-                    e.dstr("function"),
-                    e.cat(a(e, "name"), e.s("("), _f(e, "join", a(e, "args")), e.s(")")),
-                    name=a(e, "name"),
-                    args=a(e, "args"),
+            builder.return_(
+                _component_value(
+                    builder, builder.string_constant("delim"), builder.use("text"), name=builder.use("text")
                 )
             ),
         ),
     )
-    # parens(args): the block `(args)`
-    _impl_fn(
-        e,
-        x,
-        "parens",
-        e.list_type(t(e, "cval")),
-        t(e, "cval"),
-        e.seq(
-            e.ret(
-                _cval(
-                    e,
-                    e.dstr("block"),
-                    e.cat(e.s("("), _f(e, "join", e.v("arg")), e.s(")")),
-                    args=e.v("arg"),
+    # function_loc({name, arguments, loc}): the function value `name(arguments)`
+    _implement_function(
+        builder,
+        statements,
+        "function_loc",
+        builder.record(
+            entry("name", string_type(builder)),
+            entry("arguments", builder.list_type(object_type(builder, "component_value"))),
+            loc_field,
+        ),
+        object_type(builder, "component_value"),
+        builder.sequence(
+            builder.if_only(
+                builder.not_(_call(builder, "identifier_ok", argument(builder, "name"))),
+                _fail(
+                    builder,
+                    argument(builder, "loc"),
+                    builder.concatenate(builder.string("css: not a CSS function name: "), argument(builder, "name")),
+                ),
+            ),
+            builder.return_(
+                _component_value(
+                    builder,
+                    builder.string_constant("function"),
+                    builder.concatenate(
+                        argument(builder, "name"),
+                        builder.string("("),
+                        _call(builder, "join", argument(builder, "arguments")),
+                        builder.string(")"),
+                    ),
+                    name=argument(builder, "name"),
+                    arguments=argument(builder, "arguments"),
+                )
+            ),
+        ),
+    )
+    # parentheses(arguments): the block `(arguments)`
+    _implement_function(
+        builder,
+        statements,
+        "parentheses",
+        builder.list_type(object_type(builder, "component_value")),
+        object_type(builder, "component_value"),
+        builder.sequence(
+            builder.return_(
+                _component_value(
+                    builder,
+                    builder.string_constant("block"),
+                    builder.concatenate(
+                        builder.string("("), _call(builder, "join", builder.use("arg")), builder.string(")")
+                    ),
+                    arguments=builder.use("arg"),
                 )
             )
         ),
@@ -1485,153 +1962,210 @@ def _value_fns(e, x):
 # ---- the value definition syntax: lexing and parsing ----
 
 
-def _gtok(e, kind, text):
-    return mk(e, "gtok", p("kind", kind), p("text", text))
+def _syntax_token(builder, kind, text):
+    return construct(builder, "syntax_token", entry("kind", kind), entry("text", text))
 
 
-def _syntax_fns(e, x):
-    cs = e.v("cs")
+def _syntax_functions(builder, statements):
+    codes = builder.use("character_codes")
 
-    def c_at(i):
-        return _get(e, cs, i)
+    def code_at(i):
+        return _get(builder, codes, i)
 
-    ln = _len(e, cs)
+    codes_length = _length(builder, codes)
 
-    def word_char(c):
-        return _any(e, _rng(e, c, "a", "z"), _rng(e, c, "A", "Z"), _rng(e, c, "0", "9"), _is(e, c, "-"), _is(e, c, "_"))
+    def word_char(code):
+        return _any(
+            builder,
+            _between(builder, code, "a", "z"),
+            _between(builder, code, "A", "Z"),
+            _between(builder, code, "0", "9"),
+            _is_character(builder, code, "-"),
+            _is_character(builder, code, "_"),
+        )
 
-    def tok(kind, text):
-        return push(e, e.v("out"), _gtok(e, e.dstr(kind), text))
+    def token(kind, text):
+        return push(builder, builder.use("out"), _syntax_token(builder, builder.string_constant(kind), text))
 
     def text_to(end):
-        return _fr(e, "slice", p("cs", cs), p("from", e.v("i")), p("to", end))
+        return _call_record(
+            builder, "slice", entry("character_codes", codes), entry("from", builder.use("i")), entry("to", end)
+        )
 
-    # glex(s): the tokens of a syntax text: `<...>` references (kind `ref`, the text inside the brackets, nested
-    # brackets kept), `word(` (kind `func`, the name), words (`word`: keywords, numbers with units), `'x'` quoted
-    # literals and other single characters (`sym`: delimiters), and the combinators `||`, `&&` (`sym`)
-    _impl_fn(
-        e,
-        x,
-        "glex",
-        str_(e),
-        e.list_type(t(e, "gtok")),
-        e.seq(
-            e.let("cs", _f(e, "codes", e.v("arg"))),
-            e.let("out", e.list_new(lt(e, "gtok"))),
-            e.let("i", _i(e, 0)),
+    # syntax_lex(s): the tokens of a syntax text: `<...>` references (kind `reference`, the text inside the brackets,
+    # nested brackets kept), `word(` (kind `function`, the name), words (`word`: keywords, numbers with units), `'x'`
+    # quoted literals and other single characters (`symbol`: delimiters), and the combinators `||`, `&&` (`symbol`)
+    _implement_function(
+        builder,
+        statements,
+        "syntax_lex",
+        string_type(builder),
+        builder.list_type(object_type(builder, "syntax_token")),
+        builder.sequence(
+            builder.let("character_codes", _call(builder, "codes", builder.use("arg"))),
+            builder.let("out", builder.list_new(lowered_object_type(builder, "syntax_token"))),
+            builder.let("i", _integer(builder, 0)),
             _while(
-                e,
-                "lx",
-                _lt(e, e.v("i"), ln),
-                e.let("c", c_at(e.v("i"))),
-                e.if_else(
-                    _any(e, _is(e, e.v("c"), " "), _is(e, e.v("c"), "\n"), _is(e, e.v("c"), "\t")),
-                    e.incr(e.v("i")),
-                    e.if_else(
-                        _is(e, e.v("c"), "<"),
-                        e.seq(
-                            e.let("dep", _i(e, 1)),
-                            e.let("j", _add(e, e.v("i"), _i(e, 1))),
+                builder,
+                "lex_loop",
+                _less_than(builder, builder.use("i"), codes_length),
+                builder.let("code", code_at(builder.use("i"))),
+                builder.if_else(
+                    _any(
+                        builder,
+                        _is_character(builder, builder.use("code"), " "),
+                        _is_character(builder, builder.use("code"), "\n"),
+                        _is_character(builder, builder.use("code"), "\t"),
+                    ),
+                    builder.increment(builder.use("i")),
+                    builder.if_else(
+                        _is_character(builder, builder.use("code"), "<"),
+                        builder.sequence(
+                            builder.let("bracket_depth", _integer(builder, 1)),
+                            builder.let("j", _add(builder, builder.use("i"), _integer(builder, 1))),
                             _while(
-                                e,
-                                "lr",
-                                and_b(e, _lt(e, e.v("j"), ln), e.mb.operator_gt(e.v("dep"), _i(e, 0))),
-                                e.if_only(_is(e, c_at(e.v("j")), "<"), e.incr(e.v("dep"))),
-                                e.if_only(
-                                    _is(e, c_at(e.v("j")), ">"),
-                                    e.mb.set(e.v("dep"), _sub(e, e.v("dep"), _i(e, 1))),
+                                builder,
+                                "reference_loop",
+                                and_bool(
+                                    builder,
+                                    _less_than(builder, builder.use("j"), codes_length),
+                                    builder.module_builder.operator_gt(
+                                        builder.use("bracket_depth"), _integer(builder, 0)
+                                    ),
                                 ),
-                                e.incr(e.v("j")),
+                                builder.if_only(
+                                    _is_character(builder, code_at(builder.use("j")), "<"),
+                                    builder.increment(builder.use("bracket_depth")),
+                                ),
+                                builder.if_only(
+                                    _is_character(builder, code_at(builder.use("j")), ">"),
+                                    builder.module_builder.set(
+                                        builder.use("bracket_depth"),
+                                        _subtract(builder, builder.use("bracket_depth"), _integer(builder, 1)),
+                                    ),
+                                ),
+                                builder.increment(builder.use("j")),
                             ),
-                            tok(
-                                "ref",
-                                _fr(
-                                    e,
+                            token(
+                                "reference",
+                                _call_record(
+                                    builder,
                                     "slice",
-                                    p("cs", cs),
-                                    p("from", _add(e, e.v("i"), _i(e, 1))),
-                                    p("to", _sub(e, e.v("j"), _i(e, 1))),
+                                    entry("character_codes", codes),
+                                    entry("from", _add(builder, builder.use("i"), _integer(builder, 1))),
+                                    entry("to", _subtract(builder, builder.use("j"), _integer(builder, 1))),
                                 ),
                             ),
-                            e.mb.set(e.v("i"), e.v("j")),
+                            builder.module_builder.set(builder.use("i"), builder.use("j")),
                         ),
-                        e.if_else(
-                            _is(e, e.v("c"), "'"),
-                            e.seq(
-                                e.let("j", _add(e, e.v("i"), _i(e, 1))),
+                        builder.if_else(
+                            _is_character(builder, builder.use("code"), "'"),
+                            builder.sequence(
+                                builder.let("j", _add(builder, builder.use("i"), _integer(builder, 1))),
                                 _while(
-                                    e,
-                                    "lq",
-                                    and_b(e, _lt(e, e.v("j"), ln), e.not_(_is(e, c_at(e.v("j")), "'"))),
-                                    e.incr(e.v("j")),
+                                    builder,
+                                    "quoted_loop",
+                                    and_bool(
+                                        builder,
+                                        _less_than(builder, builder.use("j"), codes_length),
+                                        builder.not_(_is_character(builder, code_at(builder.use("j")), "'")),
+                                    ),
+                                    builder.increment(builder.use("j")),
                                 ),
-                                tok(
-                                    "sym",
-                                    _fr(
-                                        e,
+                                token(
+                                    "symbol",
+                                    _call_record(
+                                        builder,
                                         "slice",
-                                        p("cs", cs),
-                                        p("from", _add(e, e.v("i"), _i(e, 1))),
-                                        p("to", e.v("j")),
+                                        entry("character_codes", codes),
+                                        entry("from", _add(builder, builder.use("i"), _integer(builder, 1))),
+                                        entry("to", builder.use("j")),
                                     ),
                                 ),
-                                e.mb.set(e.v("i"), _add(e, e.v("j"), _i(e, 1))),
+                                builder.module_builder.set(
+                                    builder.use("i"), _add(builder, builder.use("j"), _integer(builder, 1))
+                                ),
                             ),
-                            e.if_else(
+                            builder.if_else(
                                 _any(
-                                    e,
-                                    word_char(e.v("c")),
-                                    _is(e, e.v("c"), "@"),
-                                    _is(e, e.v("c"), "."),
-                                    e.mb.operator_lt(e.v("c"), e.n(0)),
+                                    builder,
+                                    word_char(builder.use("code")),
+                                    _is_character(builder, builder.use("code"), "@"),
+                                    _is_character(builder, builder.use("code"), "."),
+                                    builder.module_builder.operator_lt(builder.use("code"), builder.number(0)),
                                 ),
-                                e.seq(
-                                    e.let("j", _add(e, e.v("i"), _i(e, 1))),
+                                builder.sequence(
+                                    builder.let("j", _add(builder, builder.use("i"), _integer(builder, 1))),
                                     _while(
-                                        e,
-                                        "lw",
-                                        and_b(
-                                            e,
-                                            _lt(e, e.v("j"), ln),
+                                        builder,
+                                        "word_loop",
+                                        and_bool(
+                                            builder,
+                                            _less_than(builder, builder.use("j"), codes_length),
                                             _any(
-                                                e,
-                                                word_char(c_at(e.v("j"))),
-                                                _is(e, c_at(e.v("j")), "."),
-                                                _lt(e, c_at(e.v("j")), e.n(0)),
+                                                builder,
+                                                word_char(code_at(builder.use("j"))),
+                                                _is_character(builder, code_at(builder.use("j")), "."),
+                                                _less_than(builder, code_at(builder.use("j")), builder.number(0)),
                                             ),
                                         ),
-                                        e.incr(e.v("j")),
+                                        builder.increment(builder.use("j")),
                                     ),
-                                    e.if_else(
-                                        and_b(e, _lt(e, e.v("j"), ln), _is(e, c_at(e.v("j")), "(")),
-                                        e.seq(
-                                            tok("func", text_to(e.v("j"))),
-                                            e.mb.set(e.v("i"), _add(e, e.v("j"), _i(e, 1))),
+                                    builder.if_else(
+                                        and_bool(
+                                            builder,
+                                            _less_than(builder, builder.use("j"), codes_length),
+                                            _is_character(builder, code_at(builder.use("j")), "("),
                                         ),
-                                        e.seq(tok("word", text_to(e.v("j"))), e.mb.set(e.v("i"), e.v("j"))),
+                                        builder.sequence(
+                                            token("function", text_to(builder.use("j"))),
+                                            builder.module_builder.set(
+                                                builder.use("i"), _add(builder, builder.use("j"), _integer(builder, 1))
+                                            ),
+                                        ),
+                                        builder.sequence(
+                                            token("word", text_to(builder.use("j"))),
+                                            builder.module_builder.set(builder.use("i"), builder.use("j")),
+                                        ),
                                     ),
                                 ),
-                                e.if_else(
-                                    and_b(
-                                        e,
-                                        _lt(e, _add(e, e.v("i"), _i(e, 1)), ln),
-                                        or_b(
-                                            e,
-                                            and_b(
-                                                e, _is(e, e.v("c"), "|"), _is(e, c_at(_add(e, e.v("i"), _i(e, 1))), "|")
+                                builder.if_else(
+                                    and_bool(
+                                        builder,
+                                        _less_than(
+                                            builder, _add(builder, builder.use("i"), _integer(builder, 1)), codes_length
+                                        ),
+                                        or_bool(
+                                            builder,
+                                            and_bool(
+                                                builder,
+                                                _is_character(builder, builder.use("code"), "|"),
+                                                _is_character(
+                                                    builder,
+                                                    code_at(_add(builder, builder.use("i"), _integer(builder, 1))),
+                                                    "|",
+                                                ),
                                             ),
-                                            and_b(
-                                                e, _is(e, e.v("c"), "&"), _is(e, c_at(_add(e, e.v("i"), _i(e, 1))), "&")
+                                            and_bool(
+                                                builder,
+                                                _is_character(builder, builder.use("code"), "&"),
+                                                _is_character(
+                                                    builder,
+                                                    code_at(_add(builder, builder.use("i"), _integer(builder, 1))),
+                                                    "&",
+                                                ),
                                             ),
                                         ),
                                     ),
-                                    e.seq(
-                                        tok("sym", text_to(_add(e, e.v("i"), _i(e, 2)))),
-                                        e.mb.set(e.v("i"), _add(e, e.v("i"), _i(e, 2))),
+                                    builder.sequence(
+                                        token("symbol", text_to(_add(builder, builder.use("i"), _integer(builder, 2)))),
+                                        builder.module_builder.set(
+                                            builder.use("i"), _add(builder, builder.use("i"), _integer(builder, 2))
+                                        ),
                                     ),
-                                    e.seq(
-                                        tok("sym", text_to(_add(e, e.v("i"), _i(e, 1)))),
-                                        e.incr(e.v("i")),
+                                    builder.sequence(
+                                        token("symbol", text_to(_add(builder, builder.use("i"), _integer(builder, 1)))),
+                                        builder.increment(builder.use("i")),
                                     ),
                                 ),
                             ),
@@ -1639,434 +2173,740 @@ def _syntax_fns(e, x):
                     ),
                 ),
             ),
-            e.ret(e.v("out")),
+            builder.return_(builder.use("out")),
         ),
     )
 
-    def gnode(kind, name, kids, min_=1, max_=1, ranged=None):
-        lo, hi, rg = (e.mb.as_(e.n(0), _dbl(e)), e.mb.as_(e.n(0), _dbl(e)), dfalse(e)) if ranged is None else ranged
-        return mk(
-            e,
-            "gnode",
-            p("kind", kind),
-            p("name", name),
-            p("min", _i(e, min_) if isinstance(min_, int) else min_),
-            p("max", _i(e, max_) if isinstance(max_, int) else max_),
-            p("hash", dfalse(e)),
-            p("bang", dfalse(e)),
-            p("kids", kids),
-            p("ranged", rg),
-            p("lo", lo),
-            p("hi", hi),
+    def syntax_node(kind, name, kids, min_=1, max_=1, ranged=None):
+        low, high, ranged_flag = (
+            (
+                builder.module_builder.as_(builder.number(0), _double(builder)),
+                builder.module_builder.as_(builder.number(0), _double(builder)),
+                bool_false(builder),
+            )
+            if ranged is None
+            else ranged
+        )
+        return construct(
+            builder,
+            "syntax_node",
+            entry("kind", kind),
+            entry("name", name),
+            entry("min", _integer(builder, min_) if isinstance(min_, int) else min_),
+            entry("max", _integer(builder, max_) if isinstance(max_, int) else max_),
+            entry("hash", bool_false(builder)),
+            entry("bang", bool_false(builder)),
+            entry("children", kids),
+            entry("ranged", ranged_flag),
+            entry("low", low),
+            entry("high", high),
         )
 
-    def gnode_with(g, **over):
+    def syntax_node_with(node, **over):
         fields = {}
-        for f in ["kind", "name", "min", "max", "hash", "bang", "kids", "ranged", "lo", "hi"]:
-            fields[f] = over[f] if f in over else _m0(e, g, f)
-        return mk(e, "gnode", *[p(f, v) for f, v in fields.items()])
+        for field in ["kind", "name", "min", "max", "hash", "bang", "children", "ranged", "low", "high"]:
+            fields[field] = over[field] if field in over else _call_method_no_argument(builder, node, field)
+        return construct(builder, "syntax_node", *[entry(field, value) for field, value in fields.items()])
 
-    gp = e.v("arg")
-    peek = _m0(e, gp, "peek")
-    text = _m0(e, gp, "text")
-    adv = _m0(e, gp, "adv")
+    parser = builder.use("arg")
+    peek = _call_method_no_argument(builder, parser, "peek")
+    text = _call_method_no_argument(builder, parser, "text")
+    advance = _call_method_no_argument(builder, parser, "advance")
 
-    def gnodes(*xs):
-        return e.list_new(lt(e, "gnode"), *xs)
+    def syntax_nodes(*nodes):
+        return builder.list_new(lowered_object_type(builder, "syntax_node"), *nodes)
 
-    def at_sym(s):
-        return and_b(e, e.eq(peek, e.s("sym")), e.eq(text, e.s(s)))
+    def at_symbol(symbol):
+        return and_bool(
+            builder, builder.equal(peek, builder.string("symbol")), builder.equal(text, builder.string(symbol))
+        )
 
     # The combinator levels, loosest first: `|`, `||`, `&&`, juxtaposition. A level of one operand is the operand.
-    for name, op, kind, next_ in [
-        ("gp_one", "|", "one", "gp_any"),
-        ("gp_any", "||", "any", "gp_all"),
-        ("gp_all", "&&", "all", "gp_seq"),
+    for name, operator, kind, next_ in [
+        ("syntax_parse_one", "|", "one", "syntax_parse_any"),
+        ("syntax_parse_any", "||", "any", "syntax_parse_all"),
+        ("syntax_parse_all", "&&", "all", "syntax_parse_sequence"),
     ]:
-        _impl_fn(
-            e,
-            x,
+        _implement_function(
+            builder,
+            statements,
             name,
-            t(e, "gp"),
-            t(e, "gnode"),
-            e.seq(
-                e.let("kids", gnodes(_f(e, next_, gp))),
-                _while(e, "lv", at_sym(op), adv, push(e, e.v("kids"), _f(e, next_, gp))),
-                e.ret(
-                    e.if_else(
-                        e.eq(_len(e, e.v("kids")), _i(e, 1)),
-                        _get(e, e.v("kids"), _i(e, 0)),
-                        gnode(e.dstr(kind), e.dstr(""), e.v("kids")),
+            object_type(builder, "syntax_parser"),
+            object_type(builder, "syntax_node"),
+            builder.sequence(
+                builder.let("children", syntax_nodes(_call(builder, next_, parser))),
+                _while(
+                    builder,
+                    "level_loop",
+                    at_symbol(operator),
+                    advance,
+                    push(builder, builder.use("children"), _call(builder, next_, parser)),
+                ),
+                builder.return_(
+                    builder.if_else(
+                        builder.equal(_length(builder, builder.use("children")), _integer(builder, 1)),
+                        _get(builder, builder.use("children"), _integer(builder, 0)),
+                        syntax_node(
+                            builder.string_constant(kind), builder.string_constant(""), builder.use("children")
+                        ),
                     )
                 ),
             ),
         )
     # A term starts at anything but a closing bracket, a combinator or the end.
-    term_starts = e.not_(
+    term_starts = builder.not_(
         _any(
-            e,
-            e.eq(peek, e.s("end")),
-            at_sym("]"),
-            at_sym(")"),
-            at_sym("}"),
-            at_sym("|"),
-            at_sym("||"),
-            at_sym("&&"),
+            builder,
+            builder.equal(peek, builder.string("end")),
+            at_symbol("]"),
+            at_symbol(")"),
+            at_symbol("}"),
+            at_symbol("|"),
+            at_symbol("||"),
+            at_symbol("&&"),
         )
     )
-    _impl_fn(
-        e,
-        x,
-        "gp_seq",
-        t(e, "gp"),
-        t(e, "gnode"),
-        e.seq(
-            e.let("kids", gnodes()),
-            _while(e, "ls", term_starts, push(e, e.v("kids"), _f(e, "gp_term", gp))),
-            e.ret(
-                e.if_else(
-                    e.eq(_len(e, e.v("kids")), _i(e, 1)),
-                    _get(e, e.v("kids"), _i(e, 0)),
-                    gnode(e.dstr("seq"), e.dstr(""), e.v("kids")),
+    _implement_function(
+        builder,
+        statements,
+        "syntax_parse_sequence",
+        object_type(builder, "syntax_parser"),
+        object_type(builder, "syntax_node"),
+        builder.sequence(
+            builder.let("children", syntax_nodes()),
+            _while(
+                builder,
+                "sequence_loop",
+                term_starts,
+                push(builder, builder.use("children"), _call(builder, "syntax_parse_term", parser)),
+            ),
+            builder.return_(
+                builder.if_else(
+                    builder.equal(_length(builder, builder.use("children")), _integer(builder, 1)),
+                    _get(builder, builder.use("children"), _integer(builder, 0)),
+                    syntax_node(
+                        builder.string_constant("sequence"), builder.string_constant(""), builder.use("children")
+                    ),
                 )
             ),
         ),
     )
-    # gp_int(gp): a non-negative integer word, or -1 for none (an open bound)
-    _impl_fn(
-        e,
-        x,
-        "gp_int",
-        t(e, "gp"),
-        int_t(e),
+    # syntax_parse_integer(parser): a non-negative integer word, or -1 for none (an open bound)
+    _implement_function(
+        builder,
+        statements,
+        "syntax_parse_integer",
+        object_type(builder, "syntax_parser"),
+        int_type(builder),
         body(
-            e,
-            e.if_only(e.not_(e.eq(peek, e.s("word"))), ret_m(e, _i(e, -1))),
-            e.let("cs", _f(e, "codes", text)),
-            e.let("v", _i(e, 0)),
-            e.foreach(
-                e.v("cs"),
-                "c",
-                e.mb.set(e.v("v"), _add(e, e.mb.operator_mul(e.v("v"), _i(e, 10)), _sub(e, e.v("c"), _ch(e, "0")))),
+            builder,
+            builder.if_only(
+                builder.not_(builder.equal(peek, builder.string("word"))), return_method(builder, _integer(builder, -1))
             ),
-            adv,
-            e.ret(e.v("v")),
+            builder.let("character_codes", _call(builder, "codes", text)),
+            builder.let("parsed", _integer(builder, 0)),
+            builder.foreach(
+                builder.use("character_codes"),
+                "code",
+                builder.module_builder.set(
+                    builder.use("parsed"),
+                    _add(
+                        builder,
+                        builder.module_builder.operator_mul(builder.use("parsed"), _integer(builder, 10)),
+                        _subtract(builder, builder.use("code"), _character(builder, "0")),
+                    ),
+                ),
+            ),
+            advance,
+            builder.return_(builder.use("parsed")),
         ),
     )
 
     # A multiplier wraps a node that has one already (`<x>#?`): the outer one applies to the inner repetition.
-    def rewrap(mn, mx):
-        return e.call_m(
-            e.v("gc"),
+    def rewrap(minimum, maximum):
+        return builder.call_method(
+            builder.use("term"),
             "set",
-            e.tup(
-                _i(e, 0),
-                e.if_else(
-                    and_b(
-                        e,
-                        e.eq(_m0(e, _get(e, e.v("gc"), _i(e, 0)), "min"), _i(e, 1)),
-                        and_b(
-                            e,
-                            e.eq(_m0(e, _get(e, e.v("gc"), _i(e, 0)), "max"), _i(e, 1)),
-                            e.not_(_m0(e, _get(e, e.v("gc"), _i(e, 0)), "hash")),
+            builder.tuple(
+                _integer(builder, 0),
+                builder.if_else(
+                    and_bool(
+                        builder,
+                        builder.equal(
+                            _call_method_no_argument(
+                                builder, _get(builder, builder.use("term"), _integer(builder, 0)), "min"
+                            ),
+                            _integer(builder, 1),
+                        ),
+                        and_bool(
+                            builder,
+                            builder.equal(
+                                _call_method_no_argument(
+                                    builder, _get(builder, builder.use("term"), _integer(builder, 0)), "max"
+                                ),
+                                _integer(builder, 1),
+                            ),
+                            builder.not_(
+                                _call_method_no_argument(
+                                    builder, _get(builder, builder.use("term"), _integer(builder, 0)), "hash"
+                                )
+                            ),
                         ),
                     ),
-                    gnode_with(_get(e, e.v("gc"), _i(e, 0)), min=mn, max=mx),
-                    gnode(e.dstr("seq"), e.dstr(""), gnodes(_get(e, e.v("gc"), _i(e, 0))), mn, mx),
+                    syntax_node_with(
+                        _get(builder, builder.use("term"), _integer(builder, 0)), min=minimum, max=maximum
+                    ),
+                    syntax_node(
+                        builder.string_constant("sequence"),
+                        builder.string_constant(""),
+                        syntax_nodes(_get(builder, builder.use("term"), _integer(builder, 0))),
+                        minimum,
+                        maximum,
+                    ),
                 ),
             ),
         )
 
     # `{` opens a multiplier's bounds when a number follows; otherwise it is a block
-    bounds_next = and_b(e, at_sym("{"), e.eq(_m0(e, gp, "next_kind"), e.s("word")))
-    _impl_fn(
-        e,
-        x,
-        "gp_term",
-        t(e, "gp"),
-        t(e, "gnode"),
-        e.seq(
-            e.let("gc", e.list_new(lt(e, "gnode"), _f(e, "gp_atom", gp))),
+    bounds_next = and_bool(
+        builder,
+        at_symbol("{"),
+        builder.equal(_call_method_no_argument(builder, parser, "next_kind"), builder.string("word")),
+    )
+    _implement_function(
+        builder,
+        statements,
+        "syntax_parse_term",
+        object_type(builder, "syntax_parser"),
+        object_type(builder, "syntax_node"),
+        builder.sequence(
+            builder.let(
+                "term",
+                builder.list_new(
+                    lowered_object_type(builder, "syntax_node"), _call(builder, "syntax_parse_atom", parser)
+                ),
+            ),
             _while(
-                e,
-                "lm",
-                _any(e, at_sym("?"), at_sym("*"), at_sym("+"), at_sym("#"), at_sym("!"), bounds_next),
-                e.let("m", text),
-                adv,
-                e.if_only(e.eq(e.v("m"), e.s("?")), rewrap(_i(e, 0), _i(e, 1))),
-                e.if_only(e.eq(e.v("m"), e.s("*")), rewrap(_i(e, 0), _i(e, -1))),
-                e.if_only(e.eq(e.v("m"), e.s("+")), rewrap(_i(e, 1), _i(e, -1))),
-                e.if_only(
-                    e.eq(e.v("m"), e.s("!")),
-                    e.call_m(
-                        e.v("gc"), "set", e.tup(_i(e, 0), gnode_with(_get(e, e.v("gc"), _i(e, 0)), bang=dtrue(e)))
+                builder,
+                "multiplier_loop",
+                _any(
+                    builder, at_symbol("?"), at_symbol("*"), at_symbol("+"), at_symbol("#"), at_symbol("!"), bounds_next
+                ),
+                builder.let("multiplier", text),
+                advance,
+                builder.if_only(
+                    builder.equal(builder.use("multiplier"), builder.string("?")),
+                    rewrap(_integer(builder, 0), _integer(builder, 1)),
+                ),
+                builder.if_only(
+                    builder.equal(builder.use("multiplier"), builder.string("*")),
+                    rewrap(_integer(builder, 0), _integer(builder, -1)),
+                ),
+                builder.if_only(
+                    builder.equal(builder.use("multiplier"), builder.string("+")),
+                    rewrap(_integer(builder, 1), _integer(builder, -1)),
+                ),
+                builder.if_only(
+                    builder.equal(builder.use("multiplier"), builder.string("!")),
+                    builder.call_method(
+                        builder.use("term"),
+                        "set",
+                        builder.tuple(
+                            _integer(builder, 0),
+                            syntax_node_with(
+                                _get(builder, builder.use("term"), _integer(builder, 0)), bang=bool_true(builder)
+                            ),
+                        ),
                     ),
                 ),
-                e.if_only(
-                    e.eq(e.v("m"), e.s("#")),
-                    e.seq(
-                        rewrap(_i(e, 1), _i(e, -1)),
-                        e.call_m(
-                            e.v("gc"), "set", e.tup(_i(e, 0), gnode_with(_get(e, e.v("gc"), _i(e, 0)), hash=dtrue(e)))
+                builder.if_only(
+                    builder.equal(builder.use("multiplier"), builder.string("#")),
+                    builder.sequence(
+                        rewrap(_integer(builder, 1), _integer(builder, -1)),
+                        builder.call_method(
+                            builder.use("term"),
+                            "set",
+                            builder.tuple(
+                                _integer(builder, 0),
+                                syntax_node_with(
+                                    _get(builder, builder.use("term"), _integer(builder, 0)), hash=bool_true(builder)
+                                ),
+                            ),
                         ),
                         # `#{a,b}`: the comma list's bounds
-                        e.if_only(
+                        builder.if_only(
                             bounds_next,
-                            e.seq(
-                                adv,
-                                e.let("mn", _f(e, "gp_int", gp)),
-                                e.let("mx", e.v("mn")),
-                                e.if_only(at_sym(","), e.seq(adv, e.mb.set(e.v("mx"), _f(e, "gp_int", gp)))),
-                                adv,
-                                e.call_m(
-                                    e.v("gc"),
+                            builder.sequence(
+                                advance,
+                                builder.let("minimum", _call(builder, "syntax_parse_integer", parser)),
+                                builder.let("maximum", builder.use("minimum")),
+                                builder.if_only(
+                                    at_symbol(","),
+                                    builder.sequence(
+                                        advance,
+                                        builder.module_builder.set(
+                                            builder.use("maximum"), _call(builder, "syntax_parse_integer", parser)
+                                        ),
+                                    ),
+                                ),
+                                advance,
+                                builder.call_method(
+                                    builder.use("term"),
                                     "set",
-                                    e.tup(
-                                        _i(e, 0), gnode_with(_get(e, e.v("gc"), _i(e, 0)), min=e.v("mn"), max=e.v("mx"))
+                                    builder.tuple(
+                                        _integer(builder, 0),
+                                        syntax_node_with(
+                                            _get(builder, builder.use("term"), _integer(builder, 0)),
+                                            min=builder.use("minimum"),
+                                            max=builder.use("maximum"),
+                                        ),
                                     ),
                                 ),
                             ),
                         ),
                     ),
                 ),
-                e.if_only(
-                    e.eq(e.v("m"), e.s("{")),
-                    e.seq(
-                        e.let("mn", _f(e, "gp_int", gp)),
-                        e.let("mx", e.v("mn")),
-                        e.if_only(at_sym(","), e.seq(adv, e.mb.set(e.v("mx"), _f(e, "gp_int", gp)))),
-                        adv,
-                        rewrap(e.v("mn"), e.v("mx")),
+                builder.if_only(
+                    builder.equal(builder.use("multiplier"), builder.string("{")),
+                    builder.sequence(
+                        builder.let("minimum", _call(builder, "syntax_parse_integer", parser)),
+                        builder.let("maximum", builder.use("minimum")),
+                        builder.if_only(
+                            at_symbol(","),
+                            builder.sequence(
+                                advance,
+                                builder.module_builder.set(
+                                    builder.use("maximum"), _call(builder, "syntax_parse_integer", parser)
+                                ),
+                            ),
+                        ),
+                        advance,
+                        rewrap(builder.use("minimum"), builder.use("maximum")),
                     ),
                 ),
             ),
-            e.ret(_get(e, e.v("gc"), _i(e, 0))),
+            builder.return_(_get(builder, builder.use("term"), _integer(builder, 0))),
         ),
     )
 
     # A group closed by `close`: its node (the empty sequence when nothing is inside).
     def group(close):
         return [
-            e.let("inner", e.if_else(at_sym(close), gnode(e.dstr("seq"), e.dstr(""), gnodes()), _f(e, "gp_one", gp))),
-            adv,
-        ]
-
-    _impl_fn(
-        e,
-        x,
-        "gp_atom",
-        t(e, "gp"),
-        t(e, "gnode"),
-        body(
-            e,
-            e.let("k", peek),
-            e.let("tx", text),
-            adv,
-            e.if_only(
-                and_b(e, e.eq(e.v("k"), e.s("sym")), e.eq(e.v("tx"), e.s("["))),
-                e.seq(*group("]"), ret_m(e, e.v("inner"))),
-            ),
-            e.if_only(
-                and_b(e, e.eq(e.v("k"), e.s("sym")), e.eq(e.v("tx"), e.s("("))),
-                e.seq(*group(")"), ret_m(e, gnode(e.dstr("parens"), e.dstr(""), gnodes(e.v("inner"))))),
-            ),
-            e.if_only(
-                and_b(e, e.eq(e.v("k"), e.s("sym")), e.eq(e.v("tx"), e.s("{"))),
-                e.seq(*group("}"), ret_m(e, gnode(e.dstr("curly"), e.dstr(""), gnodes(e.v("inner"))))),
-            ),
-            e.if_only(
-                e.eq(e.v("k"), e.s("func")),
-                e.seq(
-                    *group(")"),
-                    ret_m(e, gnode(e.dstr("func"), e.call_m(e.v("tx"), "toLowerCase", e.tup()), gnodes(e.v("inner")))),
+            builder.let(
+                "inner",
+                builder.if_else(
+                    at_symbol(close),
+                    syntax_node(builder.string_constant("sequence"), builder.string_constant(""), syntax_nodes()),
+                    _call(builder, "syntax_parse_one", parser),
                 ),
             ),
-            # `<function-token> ... )`: any function whose arguments match what is inside
-            e.if_only(
-                and_b(e, e.eq(e.v("k"), e.s("ref")), e.eq(e.v("tx"), e.s("function-token"))),
-                e.seq(*group(")"), ret_m(e, gnode(e.dstr("anyfunc"), e.dstr(""), gnodes(e.v("inner"))))),
+            advance,
+        ]
+
+    _implement_function(
+        builder,
+        statements,
+        "syntax_parse_atom",
+        object_type(builder, "syntax_parser"),
+        object_type(builder, "syntax_node"),
+        body(
+            builder,
+            builder.let("token_kind", peek),
+            builder.let("token_text", text),
+            advance,
+            builder.if_only(
+                and_bool(
+                    builder,
+                    builder.equal(builder.use("token_kind"), builder.string("symbol")),
+                    builder.equal(builder.use("token_text"), builder.string("[")),
+                ),
+                builder.sequence(*group("]"), return_method(builder, builder.use("inner"))),
             ),
-            e.if_only(e.eq(e.v("k"), e.s("ref")), ret_m(e, _f(e, "gref", e.v("tx")))),
-            e.if_only(
-                e.eq(e.v("k"), e.s("word")),
-                e.seq(
-                    e.let("wc", _get(e, _f(e, "codes", e.v("tx")), _i(e, 0))),
-                    ret_m(
-                        e,
-                        e.if_else(
-                            or_b(e, _rng(e, e.v("wc"), "0", "9"), _is(e, e.v("wc"), "-")),
-                            gnode(e.dstr("lit"), e.call_m(e.v("tx"), "toLowerCase", e.tup()), gnodes()),
-                            gnode(e.dstr("kw"), e.call_m(e.v("tx"), "toLowerCase", e.tup()), gnodes()),
+            builder.if_only(
+                and_bool(
+                    builder,
+                    builder.equal(builder.use("token_kind"), builder.string("symbol")),
+                    builder.equal(builder.use("token_text"), builder.string("(")),
+                ),
+                builder.sequence(
+                    *group(")"),
+                    return_method(
+                        builder,
+                        syntax_node(
+                            builder.string_constant("parentheses"),
+                            builder.string_constant(""),
+                            syntax_nodes(builder.use("inner")),
                         ),
                     ),
                 ),
             ),
-            e.ret(gnode(e.dstr("delim"), e.v("tx"), gnodes())),
-        ),
-    )
-    # num_of(s): the number a range bound's text starts with (`0`, `-90deg`, `∞`, `-∞`, `1.5`)
-    _impl_fn(
-        e,
-        x,
-        "num_of",
-        str_(e),
-        _dbl(e),
-        body(
-            e,
-            e.let("cs", _f(e, "codes", e.v("arg"))),
-            e.let("neg", dfalse(e)),
-            e.let("i", _i(e, 0)),
-            e.if_only(
-                and_b(e, _lt(e, _i(e, 0), _len(e, e.v("cs"))), _is(e, _get(e, e.v("cs"), _i(e, 0)), "-")),
-                e.seq(e.mb.set(e.v("neg"), dtrue(e)), e.incr(e.v("i"))),
+            builder.if_only(
+                and_bool(
+                    builder,
+                    builder.equal(builder.use("token_kind"), builder.string("symbol")),
+                    builder.equal(builder.use("token_text"), builder.string("{")),
+                ),
+                builder.sequence(
+                    *group("}"),
+                    return_method(
+                        builder,
+                        syntax_node(
+                            builder.string_constant("curly"),
+                            builder.string_constant(""),
+                            syntax_nodes(builder.use("inner")),
+                        ),
+                    ),
+                ),
             ),
-            e.let("v", e.mb.as_(e.n(0), _dbl(e))),
-            e.if_else(
-                and_b(e, _lt(e, e.v("i"), _len(e, e.v("cs"))), _lt(e, _get(e, e.v("cs"), e.v("i")), e.n(0))),
-                # the one non-ASCII bound is `∞`
-                e.mb.set(e.v("v"), e.mb.operator_div(e.mb.as_(e.n(1), _dbl(e)), e.mb.as_(e.n(0), _dbl(e)))),
-                e.seq(
-                    e.let("scale", e.mb.as_(e.n(0), _dbl(e))),
-                    _while(
-                        e,
-                        "nd",
-                        and_b(
-                            e,
-                            _lt(e, e.v("i"), _len(e, e.v("cs"))),
-                            or_b(
-                                e,
-                                _rng(e, _get(e, e.v("cs"), e.v("i")), "0", "9"),
-                                _is(e, _get(e, e.v("cs"), e.v("i")), "."),
+            builder.if_only(
+                builder.equal(builder.use("token_kind"), builder.string("function")),
+                builder.sequence(
+                    *group(")"),
+                    return_method(
+                        builder,
+                        syntax_node(
+                            builder.string_constant("function"),
+                            builder.call_method(builder.use("token_text"), "toLowerCase", builder.tuple()),
+                            syntax_nodes(builder.use("inner")),
+                        ),
+                    ),
+                ),
+            ),
+            # `<function-token> ... )`: any function whose arguments match what is inside
+            builder.if_only(
+                and_bool(
+                    builder,
+                    builder.equal(builder.use("token_kind"), builder.string("reference")),
+                    builder.equal(builder.use("token_text"), builder.string("function-token")),
+                ),
+                builder.sequence(
+                    *group(")"),
+                    return_method(
+                        builder,
+                        syntax_node(
+                            builder.string_constant("any_function"),
+                            builder.string_constant(""),
+                            syntax_nodes(builder.use("inner")),
+                        ),
+                    ),
+                ),
+            ),
+            builder.if_only(
+                builder.equal(builder.use("token_kind"), builder.string("reference")),
+                return_method(builder, _call(builder, "syntax_reference", builder.use("token_text"))),
+            ),
+            builder.if_only(
+                builder.equal(builder.use("token_kind"), builder.string("word")),
+                builder.sequence(
+                    builder.let(
+                        "word_code",
+                        _get(builder, _call(builder, "codes", builder.use("token_text")), _integer(builder, 0)),
+                    ),
+                    return_method(
+                        builder,
+                        builder.if_else(
+                            or_bool(
+                                builder,
+                                _between(builder, builder.use("word_code"), "0", "9"),
+                                _is_character(builder, builder.use("word_code"), "-"),
+                            ),
+                            syntax_node(
+                                builder.string_constant("literal"),
+                                builder.call_method(builder.use("token_text"), "toLowerCase", builder.tuple()),
+                                syntax_nodes(),
+                            ),
+                            syntax_node(
+                                builder.string_constant("keyword"),
+                                builder.call_method(builder.use("token_text"), "toLowerCase", builder.tuple()),
+                                syntax_nodes(),
                             ),
                         ),
-                        e.let("c", _get(e, e.v("cs"), e.v("i"))),
-                        e.if_else(
-                            _is(e, e.v("c"), "."),
-                            e.mb.set(e.v("scale"), e.mb.as_(e.n(1), _dbl(e))),
-                            e.seq(
-                                e.let("dg", e.call_m(_sub(e, e.v("c"), _ch(e, "0")), "to_float", _dbl(e))),
-                                e.if_else(
-                                    e.eq(e.v("scale"), e.mb.as_(e.n(0), _dbl(e))),
-                                    e.mb.set(
-                                        e.v("v"),
-                                        _add(e, e.mb.operator_mul(e.v("v"), e.mb.as_(e.n(10), _dbl(e))), e.v("dg")),
+                    ),
+                ),
+            ),
+            builder.return_(syntax_node(builder.string_constant("delim"), builder.use("token_text"), syntax_nodes())),
+        ),
+    )
+    # number_of(s): the number a range bound's text starts with (`0`, `-90deg`, `∞`, `-∞`, `1.5`)
+    _implement_function(
+        builder,
+        statements,
+        "number_of",
+        string_type(builder),
+        _double(builder),
+        body(
+            builder,
+            builder.let("character_codes", _call(builder, "codes", builder.use("arg"))),
+            builder.let("negative", bool_false(builder)),
+            builder.let("i", _integer(builder, 0)),
+            builder.if_only(
+                and_bool(
+                    builder,
+                    _less_than(builder, _integer(builder, 0), _length(builder, builder.use("character_codes"))),
+                    _is_character(builder, _get(builder, builder.use("character_codes"), _integer(builder, 0)), "-"),
+                ),
+                builder.sequence(
+                    builder.module_builder.set(builder.use("negative"), bool_true(builder)),
+                    builder.increment(builder.use("i")),
+                ),
+            ),
+            builder.let("parsed", builder.module_builder.as_(builder.number(0), _double(builder))),
+            builder.if_else(
+                and_bool(
+                    builder,
+                    _less_than(builder, builder.use("i"), _length(builder, builder.use("character_codes"))),
+                    _less_than(
+                        builder, _get(builder, builder.use("character_codes"), builder.use("i")), builder.number(0)
+                    ),
+                ),
+                # the one non-ASCII bound is `∞`
+                builder.module_builder.set(
+                    builder.use("parsed"),
+                    builder.module_builder.operator_div(
+                        builder.module_builder.as_(builder.number(1), _double(builder)),
+                        builder.module_builder.as_(builder.number(0), _double(builder)),
+                    ),
+                ),
+                builder.sequence(
+                    builder.let("scale", builder.module_builder.as_(builder.number(0), _double(builder))),
+                    _while(
+                        builder,
+                        "digit_loop",
+                        and_bool(
+                            builder,
+                            _less_than(builder, builder.use("i"), _length(builder, builder.use("character_codes"))),
+                            or_bool(
+                                builder,
+                                _between(
+                                    builder, _get(builder, builder.use("character_codes"), builder.use("i")), "0", "9"
+                                ),
+                                _is_character(
+                                    builder, _get(builder, builder.use("character_codes"), builder.use("i")), "."
+                                ),
+                            ),
+                        ),
+                        builder.let("code", _get(builder, builder.use("character_codes"), builder.use("i"))),
+                        builder.if_else(
+                            _is_character(builder, builder.use("code"), "."),
+                            builder.module_builder.set(
+                                builder.use("scale"), builder.module_builder.as_(builder.number(1), _double(builder))
+                            ),
+                            builder.sequence(
+                                builder.let(
+                                    "digit",
+                                    builder.call_method(
+                                        _subtract(builder, builder.use("code"), _character(builder, "0")),
+                                        "to_float",
+                                        _double(builder),
                                     ),
-                                    e.seq(
-                                        e.mb.set(
-                                            e.v("scale"), e.mb.operator_div(e.v("scale"), e.mb.as_(e.n(10), _dbl(e)))
+                                ),
+                                builder.if_else(
+                                    builder.equal(
+                                        builder.use("scale"),
+                                        builder.module_builder.as_(builder.number(0), _double(builder)),
+                                    ),
+                                    builder.module_builder.set(
+                                        builder.use("parsed"),
+                                        _add(
+                                            builder,
+                                            builder.module_builder.operator_mul(
+                                                builder.use("parsed"),
+                                                builder.module_builder.as_(builder.number(10), _double(builder)),
+                                            ),
+                                            builder.use("digit"),
                                         ),
-                                        e.mb.set(
-                                            e.v("v"), _add(e, e.v("v"), e.mb.operator_mul(e.v("dg"), e.v("scale")))
+                                    ),
+                                    builder.sequence(
+                                        builder.module_builder.set(
+                                            builder.use("scale"),
+                                            builder.module_builder.operator_div(
+                                                builder.use("scale"),
+                                                builder.module_builder.as_(builder.number(10), _double(builder)),
+                                            ),
+                                        ),
+                                        builder.module_builder.set(
+                                            builder.use("parsed"),
+                                            _add(
+                                                builder,
+                                                builder.use("parsed"),
+                                                builder.module_builder.operator_mul(
+                                                    builder.use("digit"), builder.use("scale")
+                                                ),
+                                            ),
                                         ),
                                     ),
                                 ),
                             ),
                         ),
-                        e.incr(e.v("i")),
+                        builder.increment(builder.use("i")),
                     ),
                 ),
             ),
-            e.ret(e.if_else(e.v("neg"), e.mb.operator_neg(e.v("v")), e.v("v"))),
+            builder.return_(
+                builder.if_else(
+                    builder.use("negative"),
+                    builder.module_builder.operator_neg(builder.use("parsed")),
+                    builder.use("parsed"),
+                )
+            ),
         ),
     )
-    # gref(text): the node of a reference's text: `'name'` a property, `name()` a function, `name [lo,hi]` a
+    # syntax_reference(text): the node of a reference's text: `'name'` a property, `name()` a function, `name [lo,hi]` a
     # ranged type, `name` a type
-    _impl_fn(
-        e,
-        x,
-        "gref",
-        str_(e),
-        t(e, "gnode"),
+    _implement_function(
+        builder,
+        statements,
+        "syntax_reference",
+        string_type(builder),
+        object_type(builder, "syntax_node"),
         body(
-            e,
-            e.let("cs", _f(e, "codes", e.v("arg"))),
-            e.let("n", _len(e, e.v("cs"))),
-            e.if_only(
-                _is(e, _get(e, e.v("cs"), _i(e, 0)), "'"),
-                ret_m(
-                    e,
-                    gnode(
-                        e.dstr("prop"),
-                        _fr(e, "slice", p("cs", e.v("cs")), p("from", _i(e, 1)), p("to", _sub(e, e.v("n"), _i(e, 1)))),
-                        gnodes(),
+            builder,
+            builder.let("character_codes", _call(builder, "codes", builder.use("arg"))),
+            builder.let("count", _length(builder, builder.use("character_codes"))),
+            builder.if_only(
+                _is_character(builder, _get(builder, builder.use("character_codes"), _integer(builder, 0)), "'"),
+                return_method(
+                    builder,
+                    syntax_node(
+                        builder.string_constant("property"),
+                        _call_record(
+                            builder,
+                            "slice",
+                            entry("character_codes", builder.use("character_codes")),
+                            entry("from", _integer(builder, 1)),
+                            entry("to", _subtract(builder, builder.use("count"), _integer(builder, 1))),
+                        ),
+                        syntax_nodes(),
                     ),
                 ),
             ),
-            e.if_only(
-                and_b(
-                    e,
-                    e.mb.operator_gt(e.v("n"), _i(e, 2)),
-                    _is(e, _get(e, e.v("cs"), _sub(e, e.v("n"), _i(e, 1))), ")"),
+            builder.if_only(
+                and_bool(
+                    builder,
+                    builder.module_builder.operator_gt(builder.use("count"), _integer(builder, 2)),
+                    _is_character(
+                        builder,
+                        _get(
+                            builder,
+                            builder.use("character_codes"),
+                            _subtract(builder, builder.use("count"), _integer(builder, 1)),
+                        ),
+                        ")",
+                    ),
                 ),
-                ret_m(e, gnode(e.dstr("fnref"), e.v("arg"), gnodes())),
+                return_method(
+                    builder,
+                    syntax_node(builder.string_constant("function_reference"), builder.use("arg"), syntax_nodes()),
+                ),
             ),
             # a range: the name, then ` [lo,hi]`
-            e.let("sp", _i(e, 0)),
+            builder.let("space", _integer(builder, 0)),
             _while(
-                e,
-                "rs",
-                and_b(e, _lt(e, e.v("sp"), e.v("n")), e.not_(_is(e, _get(e, e.v("cs"), e.v("sp")), " "))),
-                e.incr(e.v("sp")),
+                builder,
+                "space_loop",
+                and_bool(
+                    builder,
+                    _less_than(builder, builder.use("space"), builder.use("count")),
+                    builder.not_(
+                        _is_character(builder, _get(builder, builder.use("character_codes"), builder.use("space")), " ")
+                    ),
+                ),
+                builder.increment(builder.use("space")),
             ),
-            e.if_only(e.eq(e.v("sp"), e.v("n")), ret_m(e, gnode(e.dstr("type"), e.v("arg"), gnodes()))),
-            e.let("cm", e.v("sp")),
+            builder.if_only(
+                builder.equal(builder.use("space"), builder.use("count")),
+                return_method(
+                    builder, syntax_node(builder.string_constant("type"), builder.use("arg"), syntax_nodes())
+                ),
+            ),
+            builder.let("comma", builder.use("space")),
             _while(
-                e,
-                "rc",
-                and_b(e, _lt(e, e.v("cm"), e.v("n")), e.not_(_is(e, _get(e, e.v("cs"), e.v("cm")), ","))),
-                e.incr(e.v("cm")),
+                builder,
+                "comma_loop",
+                and_bool(
+                    builder,
+                    _less_than(builder, builder.use("comma"), builder.use("count")),
+                    builder.not_(
+                        _is_character(builder, _get(builder, builder.use("character_codes"), builder.use("comma")), ",")
+                    ),
+                ),
+                builder.increment(builder.use("comma")),
             ),
-            e.let("ob", _add(e, e.v("sp"), _i(e, 1))),
-            e.if_only(
-                e.not_(and_b(e, _lt(e, e.v("ob"), e.v("n")), _is(e, _get(e, e.v("cs"), e.v("ob")), "["))),
+            builder.let("open_bracket", _add(builder, builder.use("space"), _integer(builder, 1))),
+            builder.if_only(
+                builder.not_(
+                    and_bool(
+                        builder,
+                        _less_than(builder, builder.use("open_bracket"), builder.use("count")),
+                        _is_character(
+                            builder, _get(builder, builder.use("character_codes"), builder.use("open_bracket")), "["
+                        ),
+                    )
+                ),
                 # a parametrized reference (`boolean-expr[ <if-test> ]` has no space before its bracket; any
                 # other text with a space) names a type of that whole text
-                ret_m(e, gnode(e.dstr("type"), e.v("arg"), gnodes())),
+                return_method(
+                    builder, syntax_node(builder.string_constant("type"), builder.use("arg"), syntax_nodes())
+                ),
             ),
-            e.ret(
-                gnode(
-                    e.dstr("type"),
-                    _fr(e, "slice", p("cs", e.v("cs")), p("from", _i(e, 0)), p("to", e.v("sp"))),
-                    gnodes(),
+            builder.return_(
+                syntax_node(
+                    builder.string_constant("type"),
+                    _call_record(
+                        builder,
+                        "slice",
+                        entry("character_codes", builder.use("character_codes")),
+                        entry("from", _integer(builder, 0)),
+                        entry("to", builder.use("space")),
+                    ),
+                    syntax_nodes(),
                     ranged=(
-                        _f(
-                            e,
-                            "num_of",
-                            _fr(
-                                e,
+                        _call(
+                            builder,
+                            "number_of",
+                            _call_record(
+                                builder,
                                 "slice",
-                                p("cs", e.v("cs")),
-                                p("from", _add(e, e.v("ob"), _i(e, 1))),
-                                p("to", e.v("cm")),
+                                entry("character_codes", builder.use("character_codes")),
+                                entry("from", _add(builder, builder.use("open_bracket"), _integer(builder, 1))),
+                                entry("to", builder.use("comma")),
                             ),
                         ),
-                        _f(
-                            e,
-                            "num_of",
-                            _fr(
-                                e,
+                        _call(
+                            builder,
+                            "number_of",
+                            _call_record(
+                                builder,
                                 "slice",
-                                p("cs", e.v("cs")),
-                                p("from", _add(e, e.v("cm"), _i(e, 1))),
-                                p("to", _sub(e, e.v("n"), _i(e, 1))),
+                                entry("character_codes", builder.use("character_codes")),
+                                entry("from", _add(builder, builder.use("comma"), _integer(builder, 1))),
+                                entry("to", _subtract(builder, builder.use("count"), _integer(builder, 1))),
                             ),
                         ),
-                        dtrue(e),
+                        bool_true(builder),
                     ),
                 )
             ),
         ),
     )
-    # gparse(text): the node of a whole syntax text
-    _impl_fn(
-        e,
-        x,
-        "gparse",
-        str_(e),
-        t(e, "gnode"),
-        e.seq(
-            e.let("g", mk(e, "gp", p("toks", _f(e, "glex", e.v("arg"))), p("pos", _i(e, 0)))),
-            e.ret(_f(e, "gp_one", e.v("g"))),
+    # syntax_parse(text): the node of a whole syntax text
+    _implement_function(
+        builder,
+        statements,
+        "syntax_parse",
+        string_type(builder),
+        object_type(builder, "syntax_node"),
+        builder.sequence(
+            builder.let(
+                "parse",
+                construct(
+                    builder,
+                    "syntax_parser",
+                    entry("tokens", _call(builder, "syntax_lex", builder.use("arg"))),
+                    entry("position", _integer(builder, 0)),
+                ),
+            ),
+            builder.return_(_call(builder, "syntax_parse_one", builder.use("parse"))),
         ),
     )
 
@@ -2074,293 +2914,414 @@ def _syntax_fns(e, x):
 # ---- matching ----
 
 
-def _match_fns(e, x):
-    mc = a(e, "mc")
-    g = a(e, "g")
-    cs = a(e, "cs")
-    pos = a(e, "pos")
-    ctx = a(e, "ctx")
+def _match_functions(builder, statements):
+    match = argument(builder, "match")
+    syntax_node = argument(builder, "syntax_node")
+    components = argument(builder, "components")
+    position = argument(builder, "position")
+    context = argument(builder, "context")
 
-    def ints(*xs):
-        return e.list_new(int_t(e), *xs)
+    def integers(*items):
+        return builder.list_new(int_type(builder), *items)
 
-    at_end = e.not_(_lt(e, pos, _len(e, cs)))
-    comp = _get(e, cs, pos)
+    at_end = builder.not_(_less_than(builder, position, _length(builder, components)))
+    component = _get(builder, components, position)
 
-    def margs(**over):
-        fields = {"mc": mc, "g": g, "cs": cs, "pos": pos, "ctx": ctx}
+    def match_arguments(**over):
+        fields = {
+            "match": match,
+            "syntax_node": syntax_node,
+            "components": components,
+            "position": position,
+            "context": context,
+        }
         fields.update(over)
-        return e.rec(*[p(k, v) for k, v in fields.items()])
+        return builder.record(*[entry(key, value) for key, value in fields.items()])
 
-    match_t = e.rec(
-        p("mc", t(e, "mctx")),
-        p("g", t(e, "gnode")),
-        p("cs", e.list_type(t(e, "cval"))),
-        p("pos", int_t(e)),
-        p("ctx", e.list_type(str_(e))),
+    match_type = builder.record(
+        entry("match", object_type(builder, "match_state")),
+        entry("syntax_node", object_type(builder, "syntax_node")),
+        entry("components", builder.list_type(object_type(builder, "component_value"))),
+        entry("position", int_type(builder)),
+        entry("context", builder.list_type(string_type(builder))),
     )
 
-    def lower_(v):
-        return e.call_m(v, "toLowerCase", e.tup())
+    def lowercase(value):
+        return builder.call_method(value, "toLowerCase", builder.tuple())
 
     # extend(out, more): `more`'s positions not in `out` yet
-    _impl_fn(
-        e,
-        x,
+    _implement_function(
+        builder,
+        statements,
         "extend",
-        e.rec(p("out", e.list_type(int_t(e))), p("more", e.list_type(int_t(e)))),
+        builder.record(
+            entry("out", builder.list_type(int_type(builder))), entry("more", builder.list_type(int_type(builder)))
+        ),
         None,
-        e.foreach(
-            a(e, "more"),
-            "m",
-            e.seq(
-                e.let("seen", dfalse(e)),
-                e.foreach(a(e, "out"), "o", e.if_only(e.eq(e.v("o"), e.v("m")), e.mb.set(e.v("seen"), dtrue(e)))),
-                e.if_only(e.not_(e.v("seen")), push(e, a(e, "out"), e.v("m"))),
+        builder.foreach(
+            argument(builder, "more"),
+            "candidate",
+            builder.sequence(
+                builder.let("seen", bool_false(builder)),
+                builder.foreach(
+                    argument(builder, "out"),
+                    "existing",
+                    builder.if_only(
+                        builder.equal(builder.use("existing"), builder.use("candidate")),
+                        builder.module_builder.set(builder.use("seen"), bool_true(builder)),
+                    ),
+                ),
+                builder.if_only(
+                    builder.not_(builder.use("seen")), push(builder, argument(builder, "out"), builder.use("candidate"))
+                ),
             ),
         ),
     )
-    # ctx_in({ctx, name}): the features a match is inside (`ctx`: properties by name, types as `<name>`, functions as
-    # `name()`, the at-rule of a descriptor), then `name`
-    _impl_fn(
-        e,
-        x,
-        "ctx_in",
-        e.rec(p("ctx", e.list_type(str_(e))), p("name", str_(e))),
-        e.list_type(str_(e)),
-        e.seq(
-            e.let("out", e.str_list()),
-            e.foreach(ctx, "cx", push(e, e.v("out"), e.v("cx"))),
-            push(e, e.v("out"), a(e, "name")),
-            e.ret(e.v("out")),
+    # context_in({context, name}): the features a match is inside (`context`: properties by name, types as `<name>`,
+    # functions as `name()`, the at-rule of a descriptor), then `name`
+    _implement_function(
+        builder,
+        statements,
+        "context_in",
+        builder.record(entry("context", builder.list_type(string_type(builder))), entry("name", string_type(builder))),
+        builder.list_type(string_type(builder)),
+        builder.sequence(
+            builder.let("out", builder.string_list()),
+            builder.foreach(context, "feature", push(builder, builder.use("out"), builder.use("feature"))),
+            push(builder, builder.use("out"), argument(builder, "name")),
+            builder.return_(builder.use("out")),
         ),
     )
-    # scope_fn({name, ctx}): the function table's key for the function `name` (`f()`) inside `ctx`: the definition
-    # scoped to the innermost feature of the context that has one, else the unscoped one
-    _impl_fn(
-        e,
-        x,
-        "scope_fn",
-        e.rec(p("name", str_(e)), p("ctx", e.list_type(str_(e)))),
-        str_(e),
+    # scope_function({name, context}): the function table's key for the function `name` (`f()`) inside `context`: the
+    # definition scoped to the innermost feature of the context that has one, else the unscoped one
+    _implement_function(
+        builder,
+        statements,
+        "scope_function",
+        builder.record(entry("name", string_type(builder)), entry("context", builder.list_type(string_type(builder)))),
+        string_type(builder),
         body(
-            e,
-            e.let("ci", _sub(e, _len(e, ctx), _i(e, 1))),
+            builder,
+            builder.let("context_index", _subtract(builder, _length(builder, context), _integer(builder, 1))),
             _while(
-                e,
-                "sc",
-                e.mb.operator_ge(e.v("ci"), _i(e, 0)),
-                e.let("scoped", e.cat(a(e, "name"), e.s(" for "), _get(e, ctx, e.v("ci")))),
-                e.if_only(e.call_m(lv(e, "fns"), "has", e.v("scoped")), ret_m(e, e.v("scoped"))),
-                e.mb.set(e.v("ci"), _sub(e, e.v("ci"), _i(e, 1))),
+                builder,
+                "scope_loop",
+                builder.module_builder.operator_ge(builder.use("context_index"), _integer(builder, 0)),
+                builder.let(
+                    "scoped",
+                    builder.concatenate(
+                        argument(builder, "name"),
+                        builder.string(" for "),
+                        _get(builder, context, builder.use("context_index")),
+                    ),
+                ),
+                builder.if_only(
+                    builder.call_method(lower_use(builder, "function_table"), "has", builder.use("scoped")),
+                    return_method(builder, builder.use("scoped")),
+                ),
+                builder.module_builder.set(
+                    builder.use("context_index"), _subtract(builder, builder.use("context_index"), _integer(builder, 1))
+                ),
             ),
-            e.ret(a(e, "name")),
+            builder.return_(argument(builder, "name")),
         ),
     )
-    # grammar({mc, key, syntax}): the parsed syntax (memoized under `key`)
-    _impl_fn(
-        e,
-        x,
+    # grammar({match, key, syntax}): the parsed syntax (memoized under `key`)
+    _implement_function(
+        builder,
+        statements,
         "grammar",
-        e.rec(p("mc", t(e, "mctx")), p("key", str_(e)), p("syntax", str_(e))),
-        t(e, "gnode"),
-        e.seq(
-            e.let("cache", _m0(e, mc, "cache")),
-            e.if_only(
-                e.not_(e.call_m(e.v("cache"), "has", a(e, "key"))),
-                e.call_m(e.v("cache"), "put", e.tup(a(e, "key"), _f(e, "gparse", a(e, "syntax")))),
+        builder.record(
+            entry("match", object_type(builder, "match_state")),
+            entry("key", string_type(builder)),
+            entry("syntax", string_type(builder)),
+        ),
+        object_type(builder, "syntax_node"),
+        builder.sequence(
+            builder.let("cache", _call_method_no_argument(builder, match, "cache")),
+            builder.if_only(
+                builder.not_(builder.call_method(builder.use("cache"), "has", argument(builder, "key"))),
+                builder.call_method(
+                    builder.use("cache"),
+                    "put",
+                    builder.tuple(
+                        argument(builder, "key"), _call(builder, "syntax_parse", argument(builder, "syntax"))
+                    ),
+                ),
             ),
-            e.ret(e.call_m(e.v("cache"), "get", a(e, "key"))),
+            builder.return_(builder.call_method(builder.use("cache"), "get", argument(builder, "key"))),
         ),
     )
-    # by_syntax(args + key, syntax, ctx'): the ends of the syntax text `syntax` from `pos`, its references resolved in
-    # the context `ctx'`
-    _impl_fn(
-        e,
-        x,
+    # by_syntax(arguments + key, syntax, context'): the ends of the syntax text `syntax` from `position`, its references
+    # resolved in the context `context'`
+    _implement_function(
+        builder,
+        statements,
         "by_syntax",
-        e.rec(
-            p("mc", t(e, "mctx")),
-            p("key", str_(e)),
-            p("syntax", str_(e)),
-            p("cs", e.list_type(t(e, "cval"))),
-            p("pos", int_t(e)),
-            p("ctx", e.list_type(str_(e))),
+        builder.record(
+            entry("match", object_type(builder, "match_state")),
+            entry("key", string_type(builder)),
+            entry("syntax", string_type(builder)),
+            entry("components", builder.list_type(object_type(builder, "component_value"))),
+            entry("position", int_type(builder)),
+            entry("context", builder.list_type(string_type(builder))),
         ),
-        e.list_type(int_t(e)),
-        e.seq(
-            e.ret(
-                _f(
-                    e,
+        builder.list_type(int_type(builder)),
+        builder.sequence(
+            builder.return_(
+                _call(
+                    builder,
                     "ends",
-                    margs(g=_fr(e, "grammar", p("mc", mc), p("key", a(e, "key")), p("syntax", a(e, "syntax")))),
+                    match_arguments(
+                        syntax_node=_call_record(
+                            builder,
+                            "grammar",
+                            entry("match", match),
+                            entry("key", argument(builder, "key")),
+                            entry("syntax", argument(builder, "syntax")),
+                        )
+                    ),
                 )
             )
         ),
     )
-    # missing(mc, what): a type reached without a grammar, for the error
-    _impl_fn(
-        e,
-        x,
+    # missing(match, what): a type reached without a grammar, for the error
+    _implement_function(
+        builder,
+        statements,
         "missing",
-        e.rec(p("mc", t(e, "mctx")), p("what", str_(e))),
+        builder.record(entry("match", object_type(builder, "match_state")), entry("what", string_type(builder))),
         None,
-        e.seq(
-            e.let("ms", _m0(e, mc, "missing")),
-            e.let("seen", dfalse(e)),
-            e.foreach(e.v("ms"), "m", e.if_only(e.eq(e.v("m"), a(e, "what")), e.mb.set(e.v("seen"), dtrue(e)))),
-            e.if_only(e.not_(e.v("seen")), push(e, e.v("ms"), a(e, "what"))),
+        builder.sequence(
+            builder.let("missing_types", _call_method_no_argument(builder, match, "missing")),
+            builder.let("seen", bool_false(builder)),
+            builder.foreach(
+                builder.use("missing_types"),
+                "listed",
+                builder.if_only(
+                    builder.equal(builder.use("listed"), argument(builder, "what")),
+                    builder.module_builder.set(builder.use("seen"), bool_true(builder)),
+                ),
+            ),
+            builder.if_only(
+                builder.not_(builder.use("seen")),
+                push(builder, builder.use("missing_types"), argument(builder, "what")),
+            ),
         ),
     )
-    # ends(m): every position the node `g` (with its multiplier) can end at, matched from `pos`
-    _impl_fn(
-        e,
-        x,
+    # ends(m): every position the node `syntax_node` (with its multiplier) can end at, matched from `position`
+    _implement_function(
+        builder,
+        statements,
         "ends",
-        match_t,
-        e.list_type(int_t(e)),
+        match_type,
+        builder.list_type(int_type(builder)),
         body(
-            e,
-            e.if_only(
+            builder,
+            builder.if_only(
                 _all(
-                    e,
-                    e.eq(_m0(e, g, "min"), _i(e, 1)),
-                    e.eq(_m0(e, g, "max"), _i(e, 1)),
-                    e.not_(_m0(e, g, "bang")),
+                    builder,
+                    builder.equal(_call_method_no_argument(builder, syntax_node, "min"), _integer(builder, 1)),
+                    builder.equal(_call_method_no_argument(builder, syntax_node, "max"), _integer(builder, 1)),
+                    builder.not_(_call_method_no_argument(builder, syntax_node, "bang")),
                 ),
-                ret_m(e, _f(e, "single", margs())),
+                return_method(builder, _call(builder, "single", match_arguments())),
             ),
-            e.let("out", ints()),
-            e.if_only(e.eq(_m0(e, g, "min"), _i(e, 0)), push(e, e.v("out"), pos)),
-            e.let("cc", e.list_new(e.list_type(int_t(e)), ints(pos))),
-            e.let("k", _i(e, 0)),
+            builder.let("out", integers()),
+            builder.if_only(
+                builder.equal(_call_method_no_argument(builder, syntax_node, "min"), _integer(builder, 0)),
+                push(builder, builder.use("out"), position),
+            ),
+            builder.let("frontier", builder.list_new(builder.list_type(int_type(builder)), integers(position))),
+            builder.let("repetition", _integer(builder, 0)),
             _while(
-                e,
-                "rp",
-                e.mb.operator_gt(_len(e, _get(e, e.v("cc"), _i(e, 0))), _i(e, 0)),
-                e.incr(e.v("k")),
-                e.if_only(
-                    and_b(
-                        e, e.mb.operator_ge(_m0(e, g, "max"), _i(e, 0)), e.mb.operator_gt(e.v("k"), _m0(e, g, "max"))
-                    ),
-                    e.mb.return_label("rp"),
+                builder,
+                "repetition_loop",
+                builder.module_builder.operator_gt(
+                    _length(builder, _get(builder, builder.use("frontier"), _integer(builder, 0))), _integer(builder, 0)
                 ),
-                e.let("nxt", ints()),
-                e.foreach(
-                    _get(e, e.v("cc"), _i(e, 0)),
-                    "cp",
-                    e.seq(
-                        e.let("q", e.v("cp")),
-                        e.let("go", dtrue(e)),
-                        e.if_only(
-                            and_b(e, e.mb.operator_gt(e.v("k"), _i(e, 1)), _m0(e, g, "hash")),
-                            e.if_else(
-                                and_b(
-                                    e,
-                                    _lt(e, e.v("cp"), _len(e, cs)),
-                                    and_b(
-                                        e,
-                                        e.eq(_m0(e, _get(e, cs, e.v("cp")), "kind"), e.s("delim")),
-                                        e.eq(_m0(e, _get(e, cs, e.v("cp")), "name"), e.s(",")),
+                builder.increment(builder.use("repetition")),
+                builder.if_only(
+                    and_bool(
+                        builder,
+                        builder.module_builder.operator_ge(
+                            _call_method_no_argument(builder, syntax_node, "max"), _integer(builder, 0)
+                        ),
+                        builder.module_builder.operator_gt(
+                            builder.use("repetition"), _call_method_no_argument(builder, syntax_node, "max")
+                        ),
+                    ),
+                    builder.module_builder.return_label("repetition_loop"),
+                ),
+                builder.let("next_frontier", integers()),
+                builder.foreach(
+                    _get(builder, builder.use("frontier"), _integer(builder, 0)),
+                    "frontier_position",
+                    builder.sequence(
+                        builder.let("start_position", builder.use("frontier_position")),
+                        builder.let("proceed", bool_true(builder)),
+                        builder.if_only(
+                            and_bool(
+                                builder,
+                                builder.module_builder.operator_gt(builder.use("repetition"), _integer(builder, 1)),
+                                _call_method_no_argument(builder, syntax_node, "hash"),
+                            ),
+                            builder.if_else(
+                                and_bool(
+                                    builder,
+                                    _less_than(builder, builder.use("frontier_position"), _length(builder, components)),
+                                    and_bool(
+                                        builder,
+                                        builder.equal(
+                                            _call_method_no_argument(
+                                                builder,
+                                                _get(builder, components, builder.use("frontier_position")),
+                                                "kind",
+                                            ),
+                                            builder.string("delim"),
+                                        ),
+                                        builder.equal(
+                                            _call_method_no_argument(
+                                                builder,
+                                                _get(builder, components, builder.use("frontier_position")),
+                                                "name",
+                                            ),
+                                            builder.string(","),
+                                        ),
                                     ),
                                 ),
-                                e.incr(e.v("q")),
-                                e.mb.set(e.v("go"), dfalse(e)),
+                                builder.increment(builder.use("start_position")),
+                                builder.module_builder.set(builder.use("proceed"), bool_false(builder)),
                             ),
                         ),
-                        e.if_only(
-                            e.v("go"),
-                            e.foreach(
-                                _f(e, "single", margs(pos=e.v("q"))),
-                                "r",
+                        builder.if_only(
+                            builder.use("proceed"),
+                            builder.foreach(
+                                _call(builder, "single", match_arguments(position=builder.use("start_position"))),
+                                "end_position",
                                 # a repetition after the first must move on, or it would repeat forever
-                                e.if_only(
-                                    or_b(e, e.eq(e.v("k"), _i(e, 1)), e.mb.operator_gt(e.v("r"), e.v("cp"))),
-                                    _fr(e, "extend", p("out", e.v("nxt")), p("more", ints(e.v("r")))),
+                                builder.if_only(
+                                    or_bool(
+                                        builder,
+                                        builder.equal(builder.use("repetition"), _integer(builder, 1)),
+                                        builder.module_builder.operator_gt(
+                                            builder.use("end_position"), builder.use("frontier_position")
+                                        ),
+                                    ),
+                                    _call_record(
+                                        builder,
+                                        "extend",
+                                        entry("out", builder.use("next_frontier")),
+                                        entry("more", integers(builder.use("end_position"))),
+                                    ),
                                 ),
                             ),
                         ),
                     ),
                 ),
-                e.if_only(
-                    e.mb.operator_ge(e.v("k"), _m0(e, g, "min")),
-                    _fr(e, "extend", p("out", e.v("out")), p("more", e.v("nxt"))),
+                builder.if_only(
+                    builder.module_builder.operator_ge(
+                        builder.use("repetition"), _call_method_no_argument(builder, syntax_node, "min")
+                    ),
+                    _call_record(
+                        builder, "extend", entry("out", builder.use("out")), entry("more", builder.use("next_frontier"))
+                    ),
                 ),
-                e.call_m(e.v("cc"), "set", e.tup(_i(e, 0), e.v("nxt"))),
-            ),
-            e.if_only(
-                _m0(e, g, "bang"),
-                e.seq(
-                    e.let("kept", ints()),
-                    e.foreach(e.v("out"), "o", e.if_only(e.not_(e.eq(e.v("o"), pos)), push(e, e.v("kept"), e.v("o")))),
-                    ret_m(e, e.v("kept")),
+                builder.call_method(
+                    builder.use("frontier"), "set", builder.tuple(_integer(builder, 0), builder.use("next_frontier"))
                 ),
             ),
-            e.ret(e.v("out")),
+            builder.if_only(
+                _call_method_no_argument(builder, syntax_node, "bang"),
+                builder.sequence(
+                    builder.let("kept", integers()),
+                    builder.foreach(
+                        builder.use("out"),
+                        "found_end",
+                        builder.if_only(
+                            builder.not_(builder.equal(builder.use("found_end"), position)),
+                            push(builder, builder.use("kept"), builder.use("found_end")),
+                        ),
+                    ),
+                    return_method(builder, builder.use("kept")),
+                ),
+            ),
+            builder.return_(builder.use("out")),
         ),
     )
-    # perm({mc, gs, cs, pos, ctx, all}): the ends of the `||` (some, any order) or `&&` (all, any order) of `gs`
-    _impl_fn(
-        e,
-        x,
-        "perm",
-        e.rec(
-            p("mc", t(e, "mctx")),
-            p("gs", e.list_type(t(e, "gnode"))),
-            p("cs", e.list_type(t(e, "cval"))),
-            p("pos", int_t(e)),
-            p("ctx", e.list_type(str_(e))),
-            p("all", bool_t(e)),
+    # permutations({match, operands, components, position, context, all}): the ends of the `||` (some, any order) or
+    # `&&` (all, any order) of `operands`
+    _implement_function(
+        builder,
+        statements,
+        "permutations",
+        builder.record(
+            entry("match", object_type(builder, "match_state")),
+            entry("operands", builder.list_type(object_type(builder, "syntax_node"))),
+            entry("components", builder.list_type(object_type(builder, "component_value"))),
+            entry("position", int_type(builder)),
+            entry("context", builder.list_type(string_type(builder))),
+            entry("all", bool_type(builder)),
         ),
-        e.list_type(int_t(e)),
-        e.seq(
-            e.let("out", ints()),
-            e.let("gi", _i(e, 0)),
-            e.foreach(
-                a(e, "gs"),
-                "gk",
-                e.seq(
-                    e.let("rest", e.list_new(lt(e, "gnode"))),
-                    e.let("gj", _i(e, 0)),
-                    e.foreach(
-                        a(e, "gs"),
-                        "go",
-                        e.seq(
-                            e.if_only(e.not_(e.eq(e.v("gj"), e.v("gi"))), push(e, e.v("rest"), e.v("go"))),
-                            e.incr(e.v("gj")),
+        builder.list_type(int_type(builder)),
+        builder.sequence(
+            builder.let("out", integers()),
+            builder.let("operand_index", _integer(builder, 0)),
+            builder.foreach(
+                argument(builder, "operands"),
+                "operand",
+                builder.sequence(
+                    builder.let("rest", builder.list_new(lowered_object_type(builder, "syntax_node"))),
+                    builder.let("other_index", _integer(builder, 0)),
+                    builder.foreach(
+                        argument(builder, "operands"),
+                        "other_operand",
+                        builder.sequence(
+                            builder.if_only(
+                                builder.not_(builder.equal(builder.use("other_index"), builder.use("operand_index"))),
+                                push(builder, builder.use("rest"), builder.use("other_operand")),
+                            ),
+                            builder.increment(builder.use("other_index")),
                         ),
                     ),
                     # an operand may match nothing (`only?`): each step takes one operand out, so the walk ends
-                    e.foreach(
-                        _f(e, "ends", margs(g=e.v("gk"))),
-                        "r",
-                        e.seq(
-                            e.seq(
-                                e.if_only(
-                                    e.if_else(
-                                        a(e, "all"),
-                                        e.eq(_len(e, e.v("rest")), _i(e, 0)),
-                                        e.mb.operator_gt(e.v("r"), pos),
+                    builder.foreach(
+                        _call(builder, "ends", match_arguments(syntax_node=builder.use("operand"))),
+                        "end_position",
+                        builder.sequence(
+                            builder.sequence(
+                                builder.if_only(
+                                    builder.if_else(
+                                        argument(builder, "all"),
+                                        builder.equal(_length(builder, builder.use("rest")), _integer(builder, 0)),
+                                        builder.module_builder.operator_gt(builder.use("end_position"), position),
                                     ),
-                                    _fr(e, "extend", p("out", e.v("out")), p("more", ints(e.v("r")))),
-                                ),
-                                e.if_only(
-                                    e.mb.operator_gt(_len(e, e.v("rest")), _i(e, 0)),
-                                    _fr(
-                                        e,
+                                    _call_record(
+                                        builder,
                                         "extend",
-                                        p("out", e.v("out")),
-                                        p(
+                                        entry("out", builder.use("out")),
+                                        entry("more", integers(builder.use("end_position"))),
+                                    ),
+                                ),
+                                builder.if_only(
+                                    builder.module_builder.operator_gt(
+                                        _length(builder, builder.use("rest")), _integer(builder, 0)
+                                    ),
+                                    _call_record(
+                                        builder,
+                                        "extend",
+                                        entry("out", builder.use("out")),
+                                        entry(
                                             "more",
-                                            _fr(
-                                                e,
-                                                "perm",
-                                                p("mc", mc),
-                                                p("gs", e.v("rest")),
-                                                p("cs", cs),
-                                                p("pos", e.v("r")),
-                                                p("ctx", ctx),
-                                                p("all", a(e, "all")),
+                                            _call_record(
+                                                builder,
+                                                "permutations",
+                                                entry("match", match),
+                                                entry("operands", builder.use("rest")),
+                                                entry("components", components),
+                                                entry("position", builder.use("end_position")),
+                                                entry("context", context),
+                                                entry("all", argument(builder, "all")),
                                             ),
                                         ),
                                     ),
@@ -2368,718 +3329,1172 @@ def _match_fns(e, x):
                             ),
                         ),
                     ),
-                    e.incr(e.v("gi")),
+                    builder.increment(builder.use("operand_index")),
                 ),
             ),
-            e.ret(e.v("out")),
+            builder.return_(builder.use("out")),
         ),
     )
-    # inner({mc, g, args, ctx}): whether the block or function arguments `args` match `g`'s inner node whole
-    _impl_fn(
-        e,
-        x,
+    # inner({match, syntax_node, arguments, context}): whether the block or function arguments `arguments` match
+    # `syntax_node`'s inner node whole
+    _implement_function(
+        builder,
+        statements,
         "inner",
-        e.rec(
-            p("mc", t(e, "mctx")),
-            p("g", t(e, "gnode")),
-            p("args", e.list_type(t(e, "cval"))),
-            p("ctx", e.list_type(str_(e))),
+        builder.record(
+            entry("match", object_type(builder, "match_state")),
+            entry("syntax_node", object_type(builder, "syntax_node")),
+            entry("arguments", builder.list_type(object_type(builder, "component_value"))),
+            entry("context", builder.list_type(string_type(builder))),
         ),
-        bool_t(e),
-        e.seq(
-            e.let("ok", dfalse(e)),
-            e.foreach(
-                _f(
-                    e,
+        bool_type(builder),
+        builder.sequence(
+            builder.let("ok", bool_false(builder)),
+            builder.foreach(
+                _call(
+                    builder,
                     "ends",
-                    margs(g=_get(e, _m0(e, g, "kids"), _i(e, 0)), cs=a(e, "args"), pos=_i(e, 0)),
+                    match_arguments(
+                        syntax_node=_get(
+                            builder, _call_method_no_argument(builder, syntax_node, "children"), _integer(builder, 0)
+                        ),
+                        components=argument(builder, "arguments"),
+                        position=_integer(builder, 0),
+                    ),
                 ),
-                "r",
-                e.if_only(e.eq(e.v("r"), _len(e, a(e, "args"))), e.mb.set(e.v("ok"), dtrue(e))),
+                "end_position",
+                builder.if_only(
+                    builder.equal(builder.use("end_position"), _length(builder, argument(builder, "arguments"))),
+                    builder.module_builder.set(builder.use("ok"), bool_true(builder)),
+                ),
             ),
-            e.ret(e.v("ok")),
+            builder.return_(builder.use("ok")),
         ),
     )
-    one = ints(_add(e, pos, _i(e, 1)))
-    kind_of_c = _m0(e, e.v("c"), "kind")
+    one = integers(_add(builder, position, _integer(builder, 1)))
+    kind_of_component = _call_method_no_argument(builder, builder.use("component"), "kind")
 
     def in_range():
-        return or_b(
-            e,
-            e.not_(_m0(e, g, "ranged")),
-            and_b(
-                e,
-                e.mb.operator_ge(_m0(e, e.v("c"), "num"), _m0(e, g, "lo")),
-                e.mb.operator_le(_m0(e, e.v("c"), "num"), _m0(e, g, "hi")),
+        return or_bool(
+            builder,
+            builder.not_(_call_method_no_argument(builder, syntax_node, "ranged")),
+            and_bool(
+                builder,
+                builder.module_builder.operator_ge(
+                    _call_method_no_argument(builder, builder.use("component"), "number"),
+                    _call_method_no_argument(builder, syntax_node, "low"),
+                ),
+                builder.module_builder.operator_le(
+                    _call_method_no_argument(builder, builder.use("component"), "number"),
+                    _call_method_no_argument(builder, syntax_node, "high"),
+                ),
             ),
         )
 
     numeric_cases = []
-    for name, (kinds, cat, zero) in NUMERIC_TYPES.items():
-        cond = _str_eq_any(e, kind_of_c, kinds) if kinds else dfalse(e)
-        if cat is not None:
-            cond = and_b(
-                e,
-                cond,
-                and_b(
-                    e,
-                    e.call_m(lv(e, "unit_cat"), "has", _m0(e, e.v("c"), "unit")),
-                    e.eq(e.call_m(lv(e, "unit_cat"), "get", _m0(e, e.v("c"), "unit")), e.s(cat)),
+    for name, (kinds, category, zero) in NUMERIC_TYPES.items():
+        condition = _string_equal_any(builder, kind_of_component, kinds) if kinds else bool_false(builder)
+        if category is not None:
+            condition = and_bool(
+                builder,
+                condition,
+                and_bool(
+                    builder,
+                    builder.call_method(
+                        lower_use(builder, "unit_category"),
+                        "has",
+                        _call_method_no_argument(builder, builder.use("component"), "unit"),
+                    ),
+                    builder.equal(
+                        builder.call_method(
+                            lower_use(builder, "unit_category"),
+                            "get",
+                            _call_method_no_argument(builder, builder.use("component"), "unit"),
+                        ),
+                        builder.string(category),
+                    ),
                 ),
             )
         if zero:
-            cond = or_b(
-                e,
-                cond,
-                and_b(
-                    e,
-                    _str_eq_any(e, kind_of_c, ["number", "integer"]),
-                    e.eq(_m0(e, e.v("c"), "num"), e.mb.as_(e.n(0), _dbl(e))),
+            condition = or_bool(
+                builder,
+                condition,
+                and_bool(
+                    builder,
+                    _string_equal_any(builder, kind_of_component, ["number", "integer"]),
+                    builder.equal(
+                        _call_method_no_argument(builder, builder.use("component"), "number"),
+                        builder.module_builder.as_(builder.number(0), _double(builder)),
+                    ),
                 ),
             )
-        numeric_cases.append((name, cond))
-    # single(m): the ends of `g` itself (no multiplier) from `pos`
-    _impl_fn(
-        e,
-        x,
+        numeric_cases.append((name, condition))
+    # single(m): the ends of `syntax_node` itself (no multiplier) from `position`
+    _implement_function(
+        builder,
+        statements,
         "single",
-        match_t,
-        e.list_type(int_t(e)),
+        match_type,
+        builder.list_type(int_type(builder)),
         body(
-            e,
-            e.let("gk", _m0(e, g, "kind")),
-            e.let("gn", _m0(e, g, "name")),
+            builder,
+            builder.let("node_kind", _call_method_no_argument(builder, syntax_node, "kind")),
+            builder.let("node_name", _call_method_no_argument(builder, syntax_node, "name")),
             # A sequence: a comma of the grammar is omitted when every term before it matched nothing (it stays at
-            # the start), or when every term after it does (the positions in `qc`, which only empty matches keep);
-            # adjacent commas, the terms between them empty, are one (css-values-4 2.6).
-            e.if_only(
-                e.eq(e.v("gk"), e.s("seq")),
-                e.seq(
-                    e.let("pc", e.list_new(e.list_type(int_t(e)), ints(pos))),
-                    e.let("qc", e.list_new(e.list_type(int_t(e)), ints())),
-                    e.foreach(
-                        _m0(e, g, "kids"),
-                        "kid",
-                        e.seq(
-                            e.let("nps", ints()),
-                            e.let("nqs", ints()),
-                            e.if_else(
+            # the start), or when every term after it does (the positions in `empty_positions`, which only empty matches
+            # keep); adjacent commas, the terms between them empty, are one (css-values-4 2.6).
+            builder.if_only(
+                builder.equal(builder.use("node_kind"), builder.string("sequence")),
+                builder.sequence(
+                    builder.let(
+                        "positions", builder.list_new(builder.list_type(int_type(builder)), integers(position))
+                    ),
+                    builder.let("empty_positions", builder.list_new(builder.list_type(int_type(builder)), integers())),
+                    builder.foreach(
+                        _call_method_no_argument(builder, syntax_node, "children"),
+                        "child",
+                        builder.sequence(
+                            builder.let("next_positions", integers()),
+                            builder.let("next_empty_positions", integers()),
+                            builder.if_else(
                                 _all(
-                                    e,
-                                    e.eq(_m0(e, e.v("kid"), "kind"), e.s("delim")),
-                                    e.eq(_m0(e, e.v("kid"), "name"), e.s(",")),
-                                    e.eq(_m0(e, e.v("kid"), "min"), _i(e, 1)),
-                                    e.eq(_m0(e, e.v("kid"), "max"), _i(e, 1)),
+                                    builder,
+                                    builder.equal(
+                                        _call_method_no_argument(builder, builder.use("child"), "kind"),
+                                        builder.string("delim"),
+                                    ),
+                                    builder.equal(
+                                        _call_method_no_argument(builder, builder.use("child"), "name"),
+                                        builder.string(","),
+                                    ),
+                                    builder.equal(
+                                        _call_method_no_argument(builder, builder.use("child"), "min"),
+                                        _integer(builder, 1),
+                                    ),
+                                    builder.equal(
+                                        _call_method_no_argument(builder, builder.use("child"), "max"),
+                                        _integer(builder, 1),
+                                    ),
                                 ),
-                                e.seq(
-                                    e.foreach(
-                                        _get(e, e.v("pc"), _i(e, 0)),
-                                        "pp",
-                                        e.if_else(
-                                            e.eq(e.v("pp"), pos),
-                                            _fr(e, "extend", p("out", e.v("nps")), p("more", ints(e.v("pp")))),
-                                            e.seq(
-                                                _fr(e, "extend", p("out", e.v("nqs")), p("more", ints(e.v("pp")))),
-                                                e.if_only(
+                                builder.sequence(
+                                    builder.foreach(
+                                        _get(builder, builder.use("positions"), _integer(builder, 0)),
+                                        "reached_position",
+                                        builder.if_else(
+                                            builder.equal(builder.use("reached_position"), position),
+                                            _call_record(
+                                                builder,
+                                                "extend",
+                                                entry("out", builder.use("next_positions")),
+                                                entry("more", integers(builder.use("reached_position"))),
+                                            ),
+                                            builder.sequence(
+                                                _call_record(
+                                                    builder,
+                                                    "extend",
+                                                    entry("out", builder.use("next_empty_positions")),
+                                                    entry("more", integers(builder.use("reached_position"))),
+                                                ),
+                                                builder.if_only(
                                                     _all(
-                                                        e,
-                                                        _lt(e, e.v("pp"), _len(e, cs)),
-                                                        e.eq(_m0(e, _get(e, cs, e.v("pp")), "kind"), e.s("delim")),
-                                                        e.eq(_m0(e, _get(e, cs, e.v("pp")), "name"), e.s(",")),
+                                                        builder,
+                                                        _less_than(
+                                                            builder,
+                                                            builder.use("reached_position"),
+                                                            _length(builder, components),
+                                                        ),
+                                                        builder.equal(
+                                                            _call_method_no_argument(
+                                                                builder,
+                                                                _get(
+                                                                    builder, components, builder.use("reached_position")
+                                                                ),
+                                                                "kind",
+                                                            ),
+                                                            builder.string("delim"),
+                                                        ),
+                                                        builder.equal(
+                                                            _call_method_no_argument(
+                                                                builder,
+                                                                _get(
+                                                                    builder, components, builder.use("reached_position")
+                                                                ),
+                                                                "name",
+                                                            ),
+                                                            builder.string(","),
+                                                        ),
                                                     ),
-                                                    _fr(
-                                                        e,
+                                                    _call_record(
+                                                        builder,
                                                         "extend",
-                                                        p("out", e.v("nps")),
-                                                        p("more", ints(_add(e, e.v("pp"), _i(e, 1)))),
+                                                        entry("out", builder.use("next_positions")),
+                                                        entry(
+                                                            "more",
+                                                            integers(
+                                                                _add(
+                                                                    builder,
+                                                                    builder.use("reached_position"),
+                                                                    _integer(builder, 1),
+                                                                )
+                                                            ),
+                                                        ),
                                                     ),
                                                 ),
                                             ),
                                         ),
                                     ),
-                                    _fr(e, "extend", p("out", e.v("nqs")), p("more", _get(e, e.v("qc"), _i(e, 0)))),
-                                ),
-                                e.seq(
-                                    e.foreach(
-                                        _get(e, e.v("pc"), _i(e, 0)),
-                                        "pp",
-                                        _fr(
-                                            e,
-                                            "extend",
-                                            p("out", e.v("nps")),
-                                            p("more", _f(e, "ends", margs(g=e.v("kid"), pos=e.v("pp")))),
+                                    _call_record(
+                                        builder,
+                                        "extend",
+                                        entry("out", builder.use("next_empty_positions")),
+                                        entry(
+                                            "more", _get(builder, builder.use("empty_positions"), _integer(builder, 0))
                                         ),
                                     ),
-                                    e.foreach(
-                                        _get(e, e.v("qc"), _i(e, 0)),
-                                        "qq",
-                                        e.foreach(
-                                            _f(e, "ends", margs(g=e.v("kid"), pos=e.v("qq"))),
-                                            "qr",
-                                            e.if_only(
-                                                e.eq(e.v("qr"), e.v("qq")),
-                                                _fr(e, "extend", p("out", e.v("nqs")), p("more", ints(e.v("qq")))),
+                                ),
+                                builder.sequence(
+                                    builder.foreach(
+                                        _get(builder, builder.use("positions"), _integer(builder, 0)),
+                                        "reached_position",
+                                        _call_record(
+                                            builder,
+                                            "extend",
+                                            entry("out", builder.use("next_positions")),
+                                            entry(
+                                                "more",
+                                                _call(
+                                                    builder,
+                                                    "ends",
+                                                    match_arguments(
+                                                        syntax_node=builder.use("child"),
+                                                        position=builder.use("reached_position"),
+                                                    ),
+                                                ),
+                                            ),
+                                        ),
+                                    ),
+                                    builder.foreach(
+                                        _get(builder, builder.use("empty_positions"), _integer(builder, 0)),
+                                        "empty_position",
+                                        builder.foreach(
+                                            _call(
+                                                builder,
+                                                "ends",
+                                                match_arguments(
+                                                    syntax_node=builder.use("child"),
+                                                    position=builder.use("empty_position"),
+                                                ),
+                                            ),
+                                            "empty_end",
+                                            builder.if_only(
+                                                builder.equal(builder.use("empty_end"), builder.use("empty_position")),
+                                                _call_record(
+                                                    builder,
+                                                    "extend",
+                                                    entry("out", builder.use("next_empty_positions")),
+                                                    entry("more", integers(builder.use("empty_position"))),
+                                                ),
                                             ),
                                         ),
                                     ),
                                 ),
                             ),
-                            e.call_m(e.v("pc"), "set", e.tup(_i(e, 0), e.v("nps"))),
-                            e.call_m(e.v("qc"), "set", e.tup(_i(e, 0), e.v("nqs"))),
+                            builder.call_method(
+                                builder.use("positions"),
+                                "set",
+                                builder.tuple(_integer(builder, 0), builder.use("next_positions")),
+                            ),
+                            builder.call_method(
+                                builder.use("empty_positions"),
+                                "set",
+                                builder.tuple(_integer(builder, 0), builder.use("next_empty_positions")),
+                            ),
                         ),
                     ),
-                    e.let("all_ends", _get(e, e.v("pc"), _i(e, 0))),
-                    _fr(e, "extend", p("out", e.v("all_ends")), p("more", _get(e, e.v("qc"), _i(e, 0)))),
-                    ret_m(e, e.v("all_ends")),
-                ),
-            ),
-            e.if_only(
-                e.eq(e.v("gk"), e.s("one")),
-                e.seq(
-                    e.let("os", ints()),
-                    e.foreach(
-                        _m0(e, g, "kids"),
-                        "kid",
-                        _fr(e, "extend", p("out", e.v("os")), p("more", _f(e, "ends", margs(g=e.v("kid"))))),
+                    builder.let("all_ends", _get(builder, builder.use("positions"), _integer(builder, 0))),
+                    _call_record(
+                        builder,
+                        "extend",
+                        entry("out", builder.use("all_ends")),
+                        entry("more", _get(builder, builder.use("empty_positions"), _integer(builder, 0))),
                     ),
-                    ret_m(e, e.v("os")),
+                    return_method(builder, builder.use("all_ends")),
                 ),
             ),
-            e.if_only(
-                or_b(e, e.eq(e.v("gk"), e.s("any")), e.eq(e.v("gk"), e.s("all"))),
-                ret_m(
-                    e,
-                    _fr(
-                        e,
-                        "perm",
-                        p("mc", mc),
-                        p("gs", _m0(e, g, "kids")),
-                        p("cs", cs),
-                        p("pos", pos),
-                        p("ctx", ctx),
-                        p("all", e.eq(e.v("gk"), e.s("all"))),
+            builder.if_only(
+                builder.equal(builder.use("node_kind"), builder.string("one")),
+                builder.sequence(
+                    builder.let("alternative_ends", integers()),
+                    builder.foreach(
+                        _call_method_no_argument(builder, syntax_node, "children"),
+                        "child",
+                        _call_record(
+                            builder,
+                            "extend",
+                            entry("out", builder.use("alternative_ends")),
+                            entry("more", _call(builder, "ends", match_arguments(syntax_node=builder.use("child")))),
+                        ),
+                    ),
+                    return_method(builder, builder.use("alternative_ends")),
+                ),
+            ),
+            builder.if_only(
+                or_bool(
+                    builder,
+                    builder.equal(builder.use("node_kind"), builder.string("any")),
+                    builder.equal(builder.use("node_kind"), builder.string("all")),
+                ),
+                return_method(
+                    builder,
+                    _call_record(
+                        builder,
+                        "permutations",
+                        entry("match", match),
+                        entry("operands", _call_method_no_argument(builder, syntax_node, "children")),
+                        entry("components", components),
+                        entry("position", position),
+                        entry("context", context),
+                        entry("all", builder.equal(builder.use("node_kind"), builder.string("all"))),
                     ),
                 ),
             ),
             # a property's syntax
-            e.if_only(
-                e.eq(e.v("gk"), e.s("prop")),
-                e.seq(
-                    e.if_only(
-                        e.not_(e.call_m(lv(e, "props"), "has", e.v("gn"))),
-                        e.seq(
-                            _fr(e, "missing", p("mc", mc), p("what", e.cat(e.s("<'"), e.v("gn"), e.s("'>")))),
-                            ret_m(e, ints()),
+            builder.if_only(
+                builder.equal(builder.use("node_kind"), builder.string("property")),
+                builder.sequence(
+                    builder.if_only(
+                        builder.not_(
+                            builder.call_method(lower_use(builder, "property_table"), "has", builder.use("node_name"))
+                        ),
+                        builder.sequence(
+                            _call_record(
+                                builder,
+                                "missing",
+                                entry("match", match),
+                                entry(
+                                    "what",
+                                    builder.concatenate(
+                                        builder.string("<'"), builder.use("node_name"), builder.string("'>")
+                                    ),
+                                ),
+                            ),
+                            return_method(builder, integers()),
                         ),
                     ),
-                    ret_m(
-                        e,
-                        _fr(
-                            e,
+                    return_method(
+                        builder,
+                        _call_record(
+                            builder,
                             "by_syntax",
-                            p("mc", mc),
-                            p("key", e.cat(e.s("p "), e.v("gn"))),
-                            p("syntax", e.call_m(lv(e, "props"), "get", e.v("gn"))),
-                            p("cs", cs),
-                            p("pos", pos),
-                            p("ctx", _fr(e, "ctx_in", p("ctx", ctx), p("name", e.v("gn")))),
+                            entry("match", match),
+                            entry("key", builder.concatenate(builder.string("p "), builder.use("node_name"))),
+                            entry(
+                                "syntax",
+                                builder.call_method(
+                                    lower_use(builder, "property_table"), "get", builder.use("node_name")
+                                ),
+                            ),
+                            entry("components", components),
+                            entry("position", position),
+                            entry(
+                                "context",
+                                _call_record(
+                                    builder,
+                                    "context_in",
+                                    entry("context", context),
+                                    entry("name", builder.use("node_name")),
+                                ),
+                            ),
                         ),
                     ),
                 ),
             ),
             # a function's syntax: the one scoped to the context, else the unscoped one
-            e.if_only(
-                e.eq(e.v("gk"), e.s("fnref")),
-                e.seq(
-                    e.let("fk", _fr(e, "scope_fn", p("name", e.v("gn")), p("ctx", ctx))),
-                    e.if_only(
-                        e.not_(e.call_m(lv(e, "fns"), "has", e.v("fk"))),
-                        e.seq(
-                            _fr(e, "missing", p("mc", mc), p("what", e.cat(e.s("<"), e.v("gn"), e.s(">")))),
-                            ret_m(e, ints()),
+            builder.if_only(
+                builder.equal(builder.use("node_kind"), builder.string("function_reference")),
+                builder.sequence(
+                    builder.let(
+                        "function_key",
+                        _call_record(
+                            builder,
+                            "scope_function",
+                            entry("name", builder.use("node_name")),
+                            entry("context", context),
                         ),
                     ),
-                    ret_m(
-                        e,
-                        _fr(
-                            e,
+                    builder.if_only(
+                        builder.not_(
+                            builder.call_method(
+                                lower_use(builder, "function_table"), "has", builder.use("function_key")
+                            )
+                        ),
+                        builder.sequence(
+                            _call_record(
+                                builder,
+                                "missing",
+                                entry("match", match),
+                                entry(
+                                    "what",
+                                    builder.concatenate(
+                                        builder.string("<"), builder.use("node_name"), builder.string(">")
+                                    ),
+                                ),
+                            ),
+                            return_method(builder, integers()),
+                        ),
+                    ),
+                    return_method(
+                        builder,
+                        _call_record(
+                            builder,
                             "by_syntax",
-                            p("mc", mc),
-                            p("key", e.cat(e.s("f "), e.v("fk"))),
-                            p("syntax", e.call_m(lv(e, "fns"), "get", e.v("fk"))),
-                            p("cs", cs),
-                            p("pos", pos),
-                            p("ctx", _fr(e, "ctx_in", p("ctx", ctx), p("name", e.v("gn")))),
+                            entry("match", match),
+                            entry("key", builder.concatenate(builder.string("f "), builder.use("function_key"))),
+                            entry(
+                                "syntax",
+                                builder.call_method(
+                                    lower_use(builder, "function_table"), "get", builder.use("function_key")
+                                ),
+                            ),
+                            entry("components", components),
+                            entry("position", position),
+                            entry(
+                                "context",
+                                _call_record(
+                                    builder,
+                                    "context_in",
+                                    entry("context", context),
+                                    entry("name", builder.use("node_name")),
+                                ),
+                            ),
                         ),
                     ),
                 ),
             ),
             # `<whole-value>` (css-values-5): a value the property it is inside takes whole
-            e.if_only(
-                and_b(e, e.eq(e.v("gk"), e.s("type")), e.eq(e.v("gn"), e.s("whole-value"))),
-                e.seq(
-                    e.let("wp", _get(e, ctx, _i(e, 0))),
-                    e.if_only(
-                        e.not_(e.call_m(lv(e, "props"), "has", e.v("wp"))),
-                        e.seq(
-                            _fr(e, "missing", p("mc", mc), p("what", e.s("<whole-value> outside a property"))),
-                            ret_m(e, ints()),
+            builder.if_only(
+                and_bool(
+                    builder,
+                    builder.equal(builder.use("node_kind"), builder.string("type")),
+                    builder.equal(builder.use("node_name"), builder.string("whole-value")),
+                ),
+                builder.sequence(
+                    builder.let("whole_property", _get(builder, context, _integer(builder, 0))),
+                    builder.if_only(
+                        builder.not_(
+                            builder.call_method(
+                                lower_use(builder, "property_table"), "has", builder.use("whole_property")
+                            )
+                        ),
+                        builder.sequence(
+                            _call_record(
+                                builder,
+                                "missing",
+                                entry("match", match),
+                                entry("what", builder.string("<whole-value> outside a property")),
+                            ),
+                            return_method(builder, integers()),
                         ),
                     ),
-                    ret_m(
-                        e,
-                        _fr(
-                            e,
+                    return_method(
+                        builder,
+                        _call_record(
+                            builder,
                             "by_syntax",
-                            p("mc", mc),
-                            p("key", e.cat(e.s("p "), e.v("wp"))),
-                            p("syntax", e.call_m(lv(e, "props"), "get", e.v("wp"))),
-                            p("cs", cs),
-                            p("pos", pos),
-                            p("ctx", ctx),
+                            entry("match", match),
+                            entry("key", builder.concatenate(builder.string("p "), builder.use("whole_property"))),
+                            entry(
+                                "syntax",
+                                builder.call_method(
+                                    lower_use(builder, "property_table"), "get", builder.use("whole_property")
+                                ),
+                            ),
+                            entry("components", components),
+                            entry("position", position),
+                            entry("context", context),
                         ),
                     ),
                 ),
             ),
             # `<boolean-expr[ T ]>` (css-values-5): its syntax with each `<boolean-expr-group>` the group over T,
             # `T | ( <boolean-expr[ T ]> ) | <general-enclosed>`
-            e.if_only(
-                and_b(
-                    e,
-                    e.eq(e.v("gk"), e.s("type")),
-                    _fr(e, "starts", p("s", e.v("gn")), p("prefix", e.s("boolean-expr["))),
+            builder.if_only(
+                and_bool(
+                    builder,
+                    builder.equal(builder.use("node_kind"), builder.string("type")),
+                    _call_record(
+                        builder,
+                        "starts",
+                        entry("text", builder.use("node_name")),
+                        entry("prefix", builder.string("boolean-expr[")),
+                    ),
                 ),
-                e.seq(
-                    e.let("gcs", _f(e, "codes", e.v("gn"))),
-                    e.let(
-                        "param",
-                        _fr(
-                            e,
+                builder.sequence(
+                    builder.let("name_codes", _call(builder, "codes", builder.use("node_name"))),
+                    builder.let(
+                        "parameter",
+                        _call_record(
+                            builder,
                             "slice",
-                            p("cs", e.v("gcs")),
-                            p("from", _i(e, len("boolean-expr["))),
-                            p("to", _sub(e, _len(e, e.v("gcs")), _i(e, 1))),
+                            entry("character_codes", builder.use("name_codes")),
+                            entry("from", _integer(builder, len("boolean-expr["))),
+                            entry(
+                                "to",
+                                _subtract(builder, _length(builder, builder.use("name_codes")), _integer(builder, 1)),
+                            ),
                         ),
                     ),
-                    ret_m(
-                        e,
-                        _fr(
-                            e,
+                    return_method(
+                        builder,
+                        _call_record(
+                            builder,
                             "by_syntax",
-                            p("mc", mc),
-                            p("key", e.cat(e.s("t "), e.v("gn"))),
-                            p(
+                            entry("match", match),
+                            entry("key", builder.concatenate(builder.string("t "), builder.use("node_name"))),
+                            entry(
                                 "syntax",
-                                _fr(
-                                    e,
+                                _call_record(
+                                    builder,
                                     "replace",
-                                    p("s", e.call_m(lv(e, "types"), "get", e.s("boolean-expr"))),
-                                    p("part", e.s("<boolean-expr-group>")),
-                                    p(
+                                    entry(
+                                        "text",
+                                        builder.call_method(
+                                            lower_use(builder, "type_table"), "get", builder.string("boolean-expr")
+                                        ),
+                                    ),
+                                    entry("part", builder.string("<boolean-expr-group>")),
+                                    entry(
                                         "with",
-                                        e.cat(
-                                            e.s("[ "),
-                                            e.v("param"),
-                                            e.s(" | ( <"),
-                                            e.v("gn"),
-                                            e.s("> ) | <general-enclosed> ]"),
+                                        builder.concatenate(
+                                            builder.string("[ "),
+                                            builder.use("parameter"),
+                                            builder.string(" | ( <"),
+                                            builder.use("node_name"),
+                                            builder.string("> ) | <general-enclosed> ]"),
                                         ),
                                     ),
                                 ),
                             ),
-                            p("cs", cs),
-                            p("pos", pos),
-                            p("ctx", _fr(e, "ctx_in", p("ctx", ctx), p("name", e.s("<boolean-expr>")))),
+                            entry("components", components),
+                            entry("position", position),
+                            entry(
+                                "context",
+                                _call_record(
+                                    builder,
+                                    "context_in",
+                                    entry("context", context),
+                                    entry("name", builder.string("<boolean-expr>")),
+                                ),
+                            ),
                         ),
                     ),
                 ),
             ),
             # `<declaration-value>`, `<any-value>`: any run of components
-            e.if_only(
-                and_b(e, e.eq(e.v("gk"), e.s("type")), _str_eq_any(e, e.v("gn"), ["declaration-value", "any-value"])),
-                e.seq(
-                    e.let("rs", ints()),
-                    e.let("rp", _add(e, pos, _i(e, 1))),
+            builder.if_only(
+                and_bool(
+                    builder,
+                    builder.equal(builder.use("node_kind"), builder.string("type")),
+                    _string_equal_any(builder, builder.use("node_name"), ["declaration-value", "any-value"]),
+                ),
+                builder.sequence(
+                    builder.let("run_ends", integers()),
+                    builder.let("run_end", _add(builder, position, _integer(builder, 1))),
                     _while(
-                        e,
-                        "av",
-                        e.mb.operator_le(e.v("rp"), _len(e, cs)),
-                        push(e, e.v("rs"), e.v("rp")),
-                        e.incr(e.v("rp")),
+                        builder,
+                        "run_loop",
+                        builder.module_builder.operator_le(builder.use("run_end"), _length(builder, components)),
+                        push(builder, builder.use("run_ends"), builder.use("run_end")),
+                        builder.increment(builder.use("run_end")),
                     ),
-                    ret_m(e, e.v("rs")),
+                    return_method(builder, builder.use("run_ends")),
                 ),
             ),
-            e.ret(_f(e, "single_c", margs())),
+            builder.return_(_call(builder, "single_component", match_arguments())),
         ),
     )
-    # single_c(m): the ends of the kinds that take one component (split from `single`: a JVM method is bounded)
-    _impl_fn(
-        e,
-        x,
-        "single_c",
-        match_t,
-        e.list_type(int_t(e)),
+    # single_component(m): the ends of the kinds that take one component (split from `single`: a JVM method is bounded)
+    _implement_function(
+        builder,
+        statements,
+        "single_component",
+        match_type,
+        builder.list_type(int_type(builder)),
         body(
-            e,
-            e.let("gk", _m0(e, g, "kind")),
-            e.let("gn", _m0(e, g, "name")),
-            e.if_only(at_end, ret_m(e, ints())),
-            e.let("c", comp),
-            e.if_only(
-                e.eq(e.v("gk"), e.s("kw")),
-                ret_m(
-                    e,
-                    e.if_else(
-                        and_b(e, e.eq(kind_of_c, e.s("ident")), e.eq(lower_(_m0(e, e.v("c"), "name")), e.v("gn"))),
+            builder,
+            builder.let("node_kind", _call_method_no_argument(builder, syntax_node, "kind")),
+            builder.let("node_name", _call_method_no_argument(builder, syntax_node, "name")),
+            builder.if_only(at_end, return_method(builder, integers())),
+            builder.let("component", component),
+            builder.if_only(
+                builder.equal(builder.use("node_kind"), builder.string("keyword")),
+                return_method(
+                    builder,
+                    builder.if_else(
+                        and_bool(
+                            builder,
+                            builder.equal(kind_of_component, builder.string("ident")),
+                            builder.equal(
+                                lowercase(_call_method_no_argument(builder, builder.use("component"), "name")),
+                                builder.use("node_name"),
+                            ),
+                        ),
                         one,
-                        ints(),
+                        integers(),
                     ),
                 ),
             ),
-            e.if_only(
-                e.eq(e.v("gk"), e.s("delim")),
-                ret_m(
-                    e,
-                    e.if_else(
-                        and_b(e, e.eq(kind_of_c, e.s("delim")), e.eq(_m0(e, e.v("c"), "name"), e.v("gn"))),
+            builder.if_only(
+                builder.equal(builder.use("node_kind"), builder.string("delim")),
+                return_method(
+                    builder,
+                    builder.if_else(
+                        and_bool(
+                            builder,
+                            builder.equal(kind_of_component, builder.string("delim")),
+                            builder.equal(
+                                _call_method_no_argument(builder, builder.use("component"), "name"),
+                                builder.use("node_name"),
+                            ),
+                        ),
                         one,
-                        ints(),
+                        integers(),
                     ),
                 ),
             ),
-            e.if_only(
-                e.eq(e.v("gk"), e.s("lit")),
-                ret_m(e, e.if_else(e.eq(lower_(_m0(e, e.v("c"), "text")), e.v("gn")), one, ints())),
+            builder.if_only(
+                builder.equal(builder.use("node_kind"), builder.string("literal")),
+                return_method(
+                    builder,
+                    builder.if_else(
+                        builder.equal(
+                            lowercase(_call_method_no_argument(builder, builder.use("component"), "text")),
+                            builder.use("node_name"),
+                        ),
+                        one,
+                        integers(),
+                    ),
+                ),
             ),
-            e.if_only(
-                e.eq(e.v("gk"), e.s("func")),
-                ret_m(
-                    e,
-                    e.if_else(
-                        and_b(
-                            e,
-                            e.eq(kind_of_c, e.s("function")),
-                            and_b(
-                                e,
-                                e.eq(lower_(_m0(e, e.v("c"), "name")), e.v("gn")),
-                                _fr(
-                                    e,
+            builder.if_only(
+                builder.equal(builder.use("node_kind"), builder.string("function")),
+                return_method(
+                    builder,
+                    builder.if_else(
+                        and_bool(
+                            builder,
+                            builder.equal(kind_of_component, builder.string("function")),
+                            and_bool(
+                                builder,
+                                builder.equal(
+                                    lowercase(_call_method_no_argument(builder, builder.use("component"), "name")),
+                                    builder.use("node_name"),
+                                ),
+                                _call_record(
+                                    builder,
                                     "inner",
-                                    p("mc", mc),
-                                    p("g", g),
-                                    p("args", _m0(e, e.v("c"), "args")),
-                                    p("ctx", ctx),
+                                    entry("match", match),
+                                    entry("syntax_node", syntax_node),
+                                    entry(
+                                        "arguments",
+                                        _call_method_no_argument(builder, builder.use("component"), "arguments"),
+                                    ),
+                                    entry("context", context),
                                 ),
                             ),
                         ),
                         one,
-                        ints(),
+                        integers(),
                     ),
                 ),
             ),
-            e.if_only(
-                e.eq(e.v("gk"), e.s("anyfunc")),
-                ret_m(
-                    e,
-                    e.if_else(
-                        and_b(
-                            e,
-                            e.eq(kind_of_c, e.s("function")),
-                            _fr(e, "inner", p("mc", mc), p("g", g), p("args", _m0(e, e.v("c"), "args")), p("ctx", ctx)),
+            builder.if_only(
+                builder.equal(builder.use("node_kind"), builder.string("any_function")),
+                return_method(
+                    builder,
+                    builder.if_else(
+                        and_bool(
+                            builder,
+                            builder.equal(kind_of_component, builder.string("function")),
+                            _call_record(
+                                builder,
+                                "inner",
+                                entry("match", match),
+                                entry("syntax_node", syntax_node),
+                                entry(
+                                    "arguments",
+                                    _call_method_no_argument(builder, builder.use("component"), "arguments"),
+                                ),
+                                entry("context", context),
+                            ),
                         ),
                         one,
-                        ints(),
+                        integers(),
                     ),
                 ),
             ),
             # `<style-feature-name>` (css-conditional-5): a property of the spec or a custom property
-            e.if_only(
-                e.eq(e.v("gn"), e.s("style-feature-name")),
-                ret_m(
-                    e,
-                    e.if_else(
-                        and_b(
-                            e,
-                            e.eq(kind_of_c, e.s("ident")),
-                            or_b(
-                                e,
-                                e.call_m(lv(e, "props"), "has", lower_(_m0(e, e.v("c"), "name"))),
-                                _fr(e, "starts", p("s", _m0(e, e.v("c"), "name")), p("prefix", e.s("--"))),
+            builder.if_only(
+                builder.equal(builder.use("node_name"), builder.string("style-feature-name")),
+                return_method(
+                    builder,
+                    builder.if_else(
+                        and_bool(
+                            builder,
+                            builder.equal(kind_of_component, builder.string("ident")),
+                            or_bool(
+                                builder,
+                                builder.call_method(
+                                    lower_use(builder, "property_table"),
+                                    "has",
+                                    lowercase(_call_method_no_argument(builder, builder.use("component"), "name")),
+                                ),
+                                _call_record(
+                                    builder,
+                                    "starts",
+                                    entry("text", _call_method_no_argument(builder, builder.use("component"), "name")),
+                                    entry("prefix", builder.string("--")),
+                                ),
                             ),
                         ),
                         one,
-                        ints(),
+                        integers(),
                     ),
                 ),
             ),
-            e.if_only(
-                e.eq(e.v("gk"), e.s("parens")),
-                ret_m(
-                    e,
-                    e.if_else(
-                        and_b(
-                            e,
-                            e.eq(kind_of_c, e.s("block")),
-                            _fr(e, "inner", p("mc", mc), p("g", g), p("args", _m0(e, e.v("c"), "args")), p("ctx", ctx)),
+            builder.if_only(
+                builder.equal(builder.use("node_kind"), builder.string("parentheses")),
+                return_method(
+                    builder,
+                    builder.if_else(
+                        and_bool(
+                            builder,
+                            builder.equal(kind_of_component, builder.string("block")),
+                            _call_record(
+                                builder,
+                                "inner",
+                                entry("match", match),
+                                entry("syntax_node", syntax_node),
+                                entry(
+                                    "arguments",
+                                    _call_method_no_argument(builder, builder.use("component"), "arguments"),
+                                ),
+                                entry("context", context),
+                            ),
                         ),
                         one,
-                        ints(),
+                        integers(),
                     ),
                 ),
             ),
             # a `{...}` block appears only in at-rule syntaxes: no value holds one
-            e.if_only(e.eq(e.v("gk"), e.s("curly")), ret_m(e, ints())),
+            builder.if_only(
+                builder.equal(builder.use("node_kind"), builder.string("curly")), return_method(builder, integers())
+            ),
             # a type: the basic types by kind, a math function for any numeric type, then the spec's types
             *[
-                e.if_only(
-                    e.eq(e.v("gn"), e.s(name)),
-                    ret_m(e, e.if_else(_str_eq_any(e, kind_of_c, kinds), one, ints())),
+                builder.if_only(
+                    builder.equal(builder.use("node_name"), builder.string(name)),
+                    return_method(
+                        builder, builder.if_else(_string_equal_any(builder, kind_of_component, kinds), one, integers())
+                    ),
                 )
                 for name, kinds in KIND_TYPES.items()
             ],
-            e.if_only(
-                e.eq(e.v("gn"), e.s("custom-ident")),
-                ret_m(
-                    e,
-                    e.if_else(
-                        and_b(
-                            e,
-                            e.eq(kind_of_c, e.s("ident")),
-                            e.not_(_str_eq_any(e, lower_(_m0(e, e.v("c"), "name")), CSS_WIDE + ["default"])),
+            builder.if_only(
+                builder.equal(builder.use("node_name"), builder.string("custom-ident")),
+                return_method(
+                    builder,
+                    builder.if_else(
+                        and_bool(
+                            builder,
+                            builder.equal(kind_of_component, builder.string("ident")),
+                            builder.not_(
+                                _string_equal_any(
+                                    builder,
+                                    lowercase(_call_method_no_argument(builder, builder.use("component"), "name")),
+                                    CSS_WIDE_KEYWORDS + ["default"],
+                                )
+                            ),
                         ),
                         one,
-                        ints(),
+                        integers(),
                     ),
                 ),
             ),
-            e.if_only(
-                _str_eq_any(e, e.v("gn"), ["dashed-ident", "custom-property-name", "extension-name"]),
-                ret_m(
-                    e,
-                    e.if_else(
-                        and_b(
-                            e,
-                            e.eq(kind_of_c, e.s("ident")),
-                            _fr(e, "starts", p("s", _m0(e, e.v("c"), "name")), p("prefix", e.s("--"))),
+            builder.if_only(
+                _string_equal_any(
+                    builder, builder.use("node_name"), ["dashed-ident", "custom-property-name", "extension-name"]
+                ),
+                return_method(
+                    builder,
+                    builder.if_else(
+                        and_bool(
+                            builder,
+                            builder.equal(kind_of_component, builder.string("ident")),
+                            _call_record(
+                                builder,
+                                "starts",
+                                entry("text", _call_method_no_argument(builder, builder.use("component"), "name")),
+                                entry("prefix", builder.string("--")),
+                            ),
                         ),
                         one,
-                        ints(),
+                        integers(),
                     ),
                 ),
             ),
-            e.if_only(
-                _str_eq_any(e, e.v("gn"), list(NUMERIC_TYPES)),
-                e.seq(
-                    e.if_only(
-                        and_b(
-                            e,
-                            e.eq(kind_of_c, e.s("function")),
-                            _str_eq_any(e, lower_(_m0(e, e.v("c"), "name")), MATH_FUNCTIONS),
+            builder.if_only(
+                _string_equal_any(builder, builder.use("node_name"), list(NUMERIC_TYPES)),
+                builder.sequence(
+                    builder.if_only(
+                        and_bool(
+                            builder,
+                            builder.equal(kind_of_component, builder.string("function")),
+                            _string_equal_any(
+                                builder,
+                                lowercase(_call_method_no_argument(builder, builder.use("component"), "name")),
+                                MATH_FUNCTIONS,
+                            ),
                         ),
-                        e.seq(
-                            e.let("mf", e.cat(lower_(_m0(e, e.v("c"), "name")), e.s("()"))),
-                            e.if_only(
-                                e.not_(e.call_m(lv(e, "fns"), "has", e.v("mf"))),
-                                e.seq(
-                                    _fr(e, "missing", p("mc", mc), p("what", e.cat(e.s("<"), e.v("mf"), e.s(">")))),
-                                    ret_m(e, ints()),
+                        builder.sequence(
+                            builder.let(
+                                "math_function",
+                                builder.concatenate(
+                                    lowercase(_call_method_no_argument(builder, builder.use("component"), "name")),
+                                    builder.string("()"),
                                 ),
                             ),
-                            ret_m(
-                                e,
-                                _fr(
-                                    e,
+                            builder.if_only(
+                                builder.not_(
+                                    builder.call_method(
+                                        lower_use(builder, "function_table"), "has", builder.use("math_function")
+                                    )
+                                ),
+                                builder.sequence(
+                                    _call_record(
+                                        builder,
+                                        "missing",
+                                        entry("match", match),
+                                        entry(
+                                            "what",
+                                            builder.concatenate(
+                                                builder.string("<"), builder.use("math_function"), builder.string(">")
+                                            ),
+                                        ),
+                                    ),
+                                    return_method(builder, integers()),
+                                ),
+                            ),
+                            return_method(
+                                builder,
+                                _call_record(
+                                    builder,
                                     "by_syntax",
-                                    p("mc", mc),
-                                    p("key", e.cat(e.s("f "), e.v("mf"))),
-                                    p("syntax", e.call_m(lv(e, "fns"), "get", e.v("mf"))),
-                                    p("cs", cs),
-                                    p("pos", pos),
-                                    p("ctx", _fr(e, "ctx_in", p("ctx", ctx), p("name", e.v("mf")))),
+                                    entry("match", match),
+                                    entry(
+                                        "key", builder.concatenate(builder.string("f "), builder.use("math_function"))
+                                    ),
+                                    entry(
+                                        "syntax",
+                                        builder.call_method(
+                                            lower_use(builder, "function_table"), "get", builder.use("math_function")
+                                        ),
+                                    ),
+                                    entry("components", components),
+                                    entry("position", position),
+                                    entry(
+                                        "context",
+                                        _call_record(
+                                            builder,
+                                            "context_in",
+                                            entry("context", context),
+                                            entry("name", builder.use("math_function")),
+                                        ),
+                                    ),
                                 ),
                             ),
                         ),
                     ),
                     *[
-                        e.if_only(
-                            e.eq(e.v("gn"), e.s(name)),
-                            ret_m(e, e.if_else(and_b(e, cond, in_range()), one, ints())),
+                        builder.if_only(
+                            builder.equal(builder.use("node_name"), builder.string(name)),
+                            return_method(
+                                builder, builder.if_else(and_bool(builder, condition, in_range()), one, integers())
+                            ),
                         )
-                        for name, cond in numeric_cases
+                        for name, condition in numeric_cases
                     ],
                 ),
             ),
-            e.if_only(
-                e.not_(
-                    and_b(
-                        e,
-                        e.call_m(lv(e, "types"), "has", e.v("gn")),
-                        e.not_(e.eq(e.call_m(lv(e, "types"), "get", e.v("gn")), e.s(""))),
+            builder.if_only(
+                builder.not_(
+                    and_bool(
+                        builder,
+                        builder.call_method(lower_use(builder, "type_table"), "has", builder.use("node_name")),
+                        builder.not_(
+                            builder.equal(
+                                builder.call_method(lower_use(builder, "type_table"), "get", builder.use("node_name")),
+                                builder.string(""),
+                            )
+                        ),
                     )
                 ),
-                e.seq(
-                    _fr(e, "missing", p("mc", mc), p("what", e.cat(e.s("<"), e.v("gn"), e.s(">")))), ret_m(e, ints())
+                builder.sequence(
+                    _call_record(
+                        builder,
+                        "missing",
+                        entry("match", match),
+                        entry(
+                            "what",
+                            builder.concatenate(builder.string("<"), builder.use("node_name"), builder.string(">")),
+                        ),
+                    ),
+                    return_method(builder, integers()),
                 ),
             ),
-            e.let(
-                "tr",
-                _fr(
-                    e,
+            builder.let(
+                "type_ends",
+                _call_record(
+                    builder,
                     "by_syntax",
-                    p("mc", mc),
-                    p("key", e.cat(e.s("t "), e.v("gn"))),
-                    p("syntax", e.call_m(lv(e, "types"), "get", e.v("gn"))),
-                    p("cs", cs),
-                    p("pos", pos),
-                    p("ctx", _fr(e, "ctx_in", p("ctx", ctx), p("name", e.cat(e.s("<"), e.v("gn"), e.s(">"))))),
+                    entry("match", match),
+                    entry("key", builder.concatenate(builder.string("t "), builder.use("node_name"))),
+                    entry(
+                        "syntax", builder.call_method(lower_use(builder, "type_table"), "get", builder.use("node_name"))
+                    ),
+                    entry("components", components),
+                    entry("position", position),
+                    entry(
+                        "context",
+                        _call_record(
+                            builder,
+                            "context_in",
+                            entry("context", context),
+                            entry(
+                                "name",
+                                builder.concatenate(builder.string("<"), builder.use("node_name"), builder.string(">")),
+                            ),
+                        ),
+                    ),
                 ),
             ),
             # a range on a type of the spec (`<length-percentage [0,∞]>`) bounds the number the type matched
-            e.if_only(
-                and_b(
-                    e, _m0(e, g, "ranged"), _str_eq_any(e, kind_of_c, ["number", "integer", "percentage", "dimension"])
+            builder.if_only(
+                and_bool(
+                    builder,
+                    _call_method_no_argument(builder, syntax_node, "ranged"),
+                    _string_equal_any(builder, kind_of_component, ["number", "integer", "percentage", "dimension"]),
                 ),
-                ret_m(e, e.if_else(in_range(), e.v("tr"), ints())),
+                return_method(builder, builder.if_else(in_range(), builder.use("type_ends"), integers())),
             ),
-            e.ret(e.v("tr")),
+            builder.return_(builder.use("type_ends")),
         ),
     )
     # substituted(values): whether a component (or one inside a function or block) is an arbitrary substitution
-    _impl_fn(
-        e,
-        x,
+    _implement_function(
+        builder,
+        statements,
         "substituted",
-        e.list_type(t(e, "cval")),
-        bool_t(e),
+        builder.list_type(object_type(builder, "component_value")),
+        bool_type(builder),
         body(
-            e,
-            e.foreach(
-                e.v("arg"),
-                "c",
-                e.seq(
-                    e.if_only(
-                        and_b(
-                            e,
-                            e.eq(kind_of_c, e.s("function")),
-                            _str_eq_any(e, lower_(_m0(e, e.v("c"), "name")), SUBSTITUTION_FUNCTIONS),
+            builder,
+            builder.foreach(
+                builder.use("arg"),
+                "component",
+                builder.sequence(
+                    builder.if_only(
+                        and_bool(
+                            builder,
+                            builder.equal(kind_of_component, builder.string("function")),
+                            _string_equal_any(
+                                builder,
+                                lowercase(_call_method_no_argument(builder, builder.use("component"), "name")),
+                                SUBSTITUTION_FUNCTIONS,
+                            ),
                         ),
-                        ret_m(e, dtrue(e)),
+                        return_method(builder, bool_true(builder)),
                     ),
-                    e.if_only(_f(e, "substituted", _m0(e, e.v("c"), "args")), ret_m(e, dtrue(e))),
+                    builder.if_only(
+                        _call(
+                            builder,
+                            "substituted",
+                            _call_method_no_argument(builder, builder.use("component"), "arguments"),
+                        ),
+                        return_method(builder, bool_true(builder)),
+                    ),
                 ),
             ),
-            e.ret(dfalse(e)),
+            builder.return_(bool_false(builder)),
         ),
     )
-    # check({d, at}): the declaration `d` checked as a property (`at` empty) or a descriptor of the at-rule `at`
-    d_ = a(e, "d")
-    dname = _m0(e, d_, "name")
-    dloc = _m0(e, d_, "loc")
-    vals = _m0(e, d_, "values")
-    _impl_fn(
-        e,
-        x,
+    # check({checked, at}): the declaration `checked` checked as a property (`at` empty) or a descriptor of the at-rule
+    # `at`
+    declaration_argument = argument(builder, "checked")
+    declaration_name = _call_method_no_argument(builder, declaration_argument, "name")
+    declaration_loc = _call_method_no_argument(builder, declaration_argument, "loc")
+    declaration_values = _call_method_no_argument(builder, declaration_argument, "values")
+    _implement_function(
+        builder,
+        statements,
         "check",
-        e.rec(p("d", t(e, "decl")), p("at", str_(e))),
+        builder.record(entry("checked", object_type(builder, "declaration")), entry("at", string_type(builder))),
         None,
         body(
-            e,
-            e.let("name", dname),
-            e.let("vs", vals),
-            e.let("prop", e.eq(a(e, "at"), e.s(""))),
-            e.if_only(
-                and_b(e, e.v("prop"), _fr(e, "starts", p("s", e.v("name")), p("prefix", e.s("--")))),
-                e.mb.return_label("m"),
+            builder,
+            builder.let("name", declaration_name),
+            builder.let("declaration_values", declaration_values),
+            builder.let("as_property", builder.equal(argument(builder, "at"), builder.string(""))),
+            builder.if_only(
+                and_bool(
+                    builder,
+                    builder.use("as_property"),
+                    _call_record(
+                        builder, "starts", entry("text", builder.use("name")), entry("prefix", builder.string("--"))
+                    ),
+                ),
+                builder.module_builder.return_label("method"),
             ),
-            e.let("key", e.if_else(e.v("prop"), e.v("name"), e.cat(a(e, "at"), e.s(" "), e.v("name")))),
-            e.if_only(
-                e.not_(
-                    e.if_else(
-                        e.v("prop"),
-                        e.call_m(lv(e, "props"), "has", e.v("key")),
-                        e.call_m(lv(e, "descs"), "has", e.v("key")),
+            builder.let(
+                "key",
+                builder.if_else(
+                    builder.use("as_property"),
+                    builder.use("name"),
+                    builder.concatenate(argument(builder, "at"), builder.string(" "), builder.use("name")),
+                ),
+            ),
+            builder.if_only(
+                builder.not_(
+                    builder.if_else(
+                        builder.use("as_property"),
+                        builder.call_method(lower_use(builder, "property_table"), "has", builder.use("key")),
+                        builder.call_method(lower_use(builder, "descriptor_table"), "has", builder.use("key")),
                     )
                 ),
                 _fail(
-                    e,
-                    dloc,
-                    e.if_else(
-                        e.v("prop"),
-                        e.cat(e.s("css: not a CSS property: "), e.v("name")),
-                        e.cat(e.s("css: not a descriptor of "), a(e, "at"), e.s(": "), e.v("name")),
+                    builder,
+                    declaration_loc,
+                    builder.if_else(
+                        builder.use("as_property"),
+                        builder.concatenate(builder.string("css: not a CSS property: "), builder.use("name")),
+                        builder.concatenate(
+                            builder.string("css: not a descriptor of "),
+                            argument(builder, "at"),
+                            builder.string(": "),
+                            builder.use("name"),
+                        ),
                     ),
                 ),
             ),
-            e.let(
-                "syn",
-                e.if_else(
-                    e.v("prop"),
-                    e.call_m(lv(e, "props"), "get", e.v("key")),
-                    e.call_m(lv(e, "descs"), "get", e.v("key")),
+            builder.let(
+                "declaration_syntax",
+                builder.if_else(
+                    builder.use("as_property"),
+                    builder.call_method(lower_use(builder, "property_table"), "get", builder.use("key")),
+                    builder.call_method(lower_use(builder, "descriptor_table"), "get", builder.use("key")),
                 ),
             ),
-            e.if_only(
-                e.eq(e.v("syn"), e.s("")),
-                _fail(e, dloc, e.cat(e.s("css: the spec gives no syntax for "), e.v("key"))),
+            builder.if_only(
+                builder.equal(builder.use("declaration_syntax"), builder.string("")),
+                _fail(
+                    builder,
+                    declaration_loc,
+                    builder.concatenate(builder.string("css: the spec gives no syntax for "), builder.use("key")),
+                ),
             ),
-            e.if_only(
-                e.eq(_len(e, e.v("vs")), _i(e, 0)), _fail(e, dloc, e.cat(e.s("css: no value for "), e.v("name")))
+            builder.if_only(
+                builder.equal(_length(builder, builder.use("declaration_values")), _integer(builder, 0)),
+                _fail(
+                    builder,
+                    declaration_loc,
+                    builder.concatenate(builder.string("css: no value for "), builder.use("name")),
+                ),
             ),
-            e.if_only(
+            builder.if_only(
                 _all(
-                    e,
-                    e.v("prop"),
-                    e.eq(_len(e, e.v("vs")), _i(e, 1)),
-                    e.eq(_m0(e, _get(e, e.v("vs"), _i(e, 0)), "kind"), e.s("ident")),
-                    _str_eq_any(e, lower_(_m0(e, _get(e, e.v("vs"), _i(e, 0)), "name")), CSS_WIDE),
+                    builder,
+                    builder.use("as_property"),
+                    builder.equal(_length(builder, builder.use("declaration_values")), _integer(builder, 1)),
+                    builder.equal(
+                        _call_method_no_argument(
+                            builder, _get(builder, builder.use("declaration_values"), _integer(builder, 0)), "kind"
+                        ),
+                        builder.string("ident"),
+                    ),
+                    _string_equal_any(
+                        builder,
+                        lowercase(
+                            _call_method_no_argument(
+                                builder, _get(builder, builder.use("declaration_values"), _integer(builder, 0)), "name"
+                            )
+                        ),
+                        CSS_WIDE_KEYWORDS,
+                    ),
                 ),
-                e.mb.return_label("m"),
+                builder.module_builder.return_label("method"),
             ),
-            e.if_only(_f(e, "substituted", e.v("vs")), e.mb.return_label("m")),
-            e.let(
-                "mc",
-                mk(
-                    e,
-                    "mctx",
-                    p("cache", e.map_new(str_(e), lt(e, "gnode"))),
-                    p("missing", e.str_list()),
+            builder.if_only(
+                _call(builder, "substituted", builder.use("declaration_values")),
+                builder.module_builder.return_label("method"),
+            ),
+            builder.let(
+                "match",
+                construct(
+                    builder,
+                    "match_state",
+                    entry("cache", builder.map_new(string_type(builder), lowered_object_type(builder, "syntax_node"))),
+                    entry("missing", builder.string_list()),
                 ),
             ),
-            e.let("ok", dfalse(e)),
-            e.foreach(
-                _fr(
-                    e,
+            builder.let("ok", bool_false(builder)),
+            builder.foreach(
+                _call_record(
+                    builder,
                     "by_syntax",
-                    p("mc", e.v("mc")),
-                    p("key", e.cat(e.s("d "), e.v("key"))),
-                    p("syntax", e.v("syn")),
-                    p("cs", e.v("vs")),
-                    p("pos", _i(e, 0)),
-                    p("ctx", e.str_list(e.if_else(e.v("prop"), e.v("name"), a(e, "at")))),
+                    entry("match", builder.use("match")),
+                    entry("key", builder.concatenate(builder.string("d "), builder.use("key"))),
+                    entry("syntax", builder.use("declaration_syntax")),
+                    entry("components", builder.use("declaration_values")),
+                    entry("position", _integer(builder, 0)),
+                    entry(
+                        "context",
+                        builder.string_list(
+                            builder.if_else(builder.use("as_property"), builder.use("name"), argument(builder, "at"))
+                        ),
+                    ),
                 ),
-                "r",
-                e.if_only(e.eq(e.v("r"), _len(e, e.v("vs"))), e.mb.set(e.v("ok"), dtrue(e))),
+                "end_position",
+                builder.if_only(
+                    builder.equal(builder.use("end_position"), _length(builder, builder.use("declaration_values"))),
+                    builder.module_builder.set(builder.use("ok"), bool_true(builder)),
+                ),
             ),
-            e.if_only(
-                e.not_(e.v("ok")),
-                e.seq(
-                    e.let("ms", _m0(e, e.v("mc"), "missing")),
+            builder.if_only(
+                builder.not_(builder.use("ok")),
+                builder.sequence(
+                    builder.let("missing_types", _call_method_no_argument(builder, builder.use("match"), "missing")),
                     _fail(
-                        e,
-                        dloc,
-                        e.cat(
-                            e.s("css: `"),
-                            e.v("name"),
-                            e.s(": "),
-                            _f(e, "join", e.v("vs")),
-                            e.s("` does not match its syntax `"),
-                            e.v("syn"),
-                            e.s("`"),
-                            e.if_else(
-                                e.mb.operator_gt(_len(e, e.v("ms")), _i(e, 0)),
-                                e.cat(e.s(" (the spec gives no grammar for "), e.join(e.v("ms"), ", "), e.s(")")),
-                                e.dstr(""),
+                        builder,
+                        declaration_loc,
+                        builder.concatenate(
+                            builder.string("css: `"),
+                            builder.use("name"),
+                            builder.string(": "),
+                            _call(builder, "join", builder.use("declaration_values")),
+                            builder.string("` does not match its syntax `"),
+                            builder.use("declaration_syntax"),
+                            builder.string("`"),
+                            builder.if_else(
+                                builder.module_builder.operator_gt(
+                                    _length(builder, builder.use("missing_types")), _integer(builder, 0)
+                                ),
+                                builder.concatenate(
+                                    builder.string(" (the spec gives no grammar for "),
+                                    builder.join(builder.use("missing_types"), ", "),
+                                    builder.string(")"),
+                                ),
+                                builder.string_constant(""),
                             ),
                         ),
                     ),
@@ -3092,266 +4507,415 @@ def _match_fns(e, x):
 # ---- rules and rendering ----
 
 
-def _node(e, kind, head, decls, loc_):
-    return mk(
-        e,
+def _node(builder, kind, head, declarations, loc_):
+    return construct(
+        builder,
         "node",
-        p("kind", e.dstr(kind) if isinstance(kind, str) else kind),
-        p("head", head),
-        p("decls", decls),
-        p("kids", e.list_new(lt(e, "node"))),
-        p("loc", loc_),
+        entry("kind", builder.string_constant(kind) if isinstance(kind, str) else kind),
+        entry("head", head),
+        entry("declarations", declarations),
+        entry("children", builder.list_new(lowered_object_type(builder, "node"))),
+        entry("loc", loc_),
     )
 
 
-def _at_form(e, syn, forms):
-    """Whether the at-rule syntax text `syn` has one of the block bodies `forms` (`{ <rule-list> }`, ...)."""
+def _at_form(builder, syntax, forms):
+    """Whether the at-rule syntax text `syntax` has one of the block bodies `forms` (`{ <rule-list> }`, ...)."""
     return _any(
-        e,
+        builder,
         *[
-            _fr(
-                e,
+            _call_record(
+                builder,
                 "contains",
-                p("s", syn),
-                p("part", e.s(f)),
+                entry("text", syntax),
+                entry("part", builder.string(form)),
             )
-            for f in forms
+            for form in forms
         ],
     )
 
 
 AT_RULE_BODIES = ["{ <rule-list> }", "{ <qualified-rule-list> }", "{ <block-contents> }"]
-AT_DECL_BODIES = ["{ <declaration-list> }", "{ <declaration-rule-list> }"]
+AT_DECLARATION_BODIES = ["{ <declaration-list> }", "{ <declaration-rule-list> }"]
 
 
-def _rule_fns(e, x):
-    l_cval = e.list_type(t(e, "cval"))
-    l_decl = e.list_type(t(e, "decl"))
-    loc_f = p("loc", _loc_t(e))
-    # contains({s, part})
-    _impl_fn(
-        e,
-        x,
+def _rule_functions(builder, statements):
+    component_value_list = builder.list_type(object_type(builder, "component_value"))
+    declaration_list = builder.list_type(object_type(builder, "declaration"))
+    loc_field = entry("loc", _loc_type(builder))
+    # contains({text, part})
+    _implement_function(
+        builder,
+        statements,
         "contains",
-        e.rec(p("s", str_(e)), p("part", str_(e))),
-        bool_t(e),
+        builder.record(entry("text", string_type(builder)), entry("part", string_type(builder))),
+        bool_type(builder),
         body(
-            e,
-            e.let("sc", _f(e, "codes", a(e, "s"))),
-            e.let("pc", _f(e, "codes", a(e, "part"))),
-            e.let("i", _i(e, 0)),
+            builder,
+            builder.let("text_codes", _call(builder, "codes", argument(builder, "text"))),
+            builder.let("part_codes", _call(builder, "codes", argument(builder, "part"))),
+            builder.let("i", _integer(builder, 0)),
             _while(
-                e,
-                "cn",
-                e.mb.operator_le(_add(e, e.v("i"), _len(e, e.v("pc"))), _len(e, e.v("sc"))),
-                e.if_only(
-                    e.eq(
-                        _fr(
-                            e,
-                            "slice",
-                            p("cs", e.v("sc")),
-                            p("from", e.v("i")),
-                            p("to", _add(e, e.v("i"), _len(e, e.v("pc")))),
-                        ),
-                        a(e, "part"),
-                    ),
-                    ret_m(e, dtrue(e)),
+                builder,
+                "contains_loop",
+                builder.module_builder.operator_le(
+                    _add(builder, builder.use("i"), _length(builder, builder.use("part_codes"))),
+                    _length(builder, builder.use("text_codes")),
                 ),
-                e.incr(e.v("i")),
+                builder.if_only(
+                    builder.equal(
+                        _call_record(
+                            builder,
+                            "slice",
+                            entry("character_codes", builder.use("text_codes")),
+                            entry("from", builder.use("i")),
+                            entry("to", _add(builder, builder.use("i"), _length(builder, builder.use("part_codes")))),
+                        ),
+                        argument(builder, "part"),
+                    ),
+                    return_method(builder, bool_true(builder)),
+                ),
+                builder.increment(builder.use("i")),
             ),
-            e.ret(dfalse(e)),
+            builder.return_(bool_false(builder)),
         ),
     )
-    # decl_loc({name, values, important, loc})
-    _impl_fn(
-        e,
-        x,
-        "decl_loc",
-        e.rec(p("name", str_(e)), p("values", l_cval), p("important", bool_t(e)), loc_f),
-        t(e, "decl"),
-        e.seq(
-            e.if_only(
-                e.not_(_f(e, "ident_ok", a(e, "name"))),
-                _fail(e, a(e, "loc"), e.cat(e.s("css: not a CSS property name: "), a(e, "name"))),
+    # declaration_loc({name, values, important, loc})
+    _implement_function(
+        builder,
+        statements,
+        "declaration_loc",
+        builder.record(
+            entry("name", string_type(builder)),
+            entry("values", component_value_list),
+            entry("important", bool_type(builder)),
+            loc_field,
+        ),
+        object_type(builder, "declaration"),
+        builder.sequence(
+            builder.if_only(
+                builder.not_(_call(builder, "identifier_ok", argument(builder, "name"))),
+                _fail(
+                    builder,
+                    argument(builder, "loc"),
+                    builder.concatenate(builder.string("css: not a CSS property name: "), argument(builder, "name")),
+                ),
             ),
-            e.ret(
-                mk(
-                    e,
-                    "decl",
-                    p("name", a(e, "name")),
-                    p("values", a(e, "values")),
-                    p("important", a(e, "important")),
-                    p("loc", a(e, "loc")),
+            builder.return_(
+                construct(
+                    builder,
+                    "declaration",
+                    entry("name", argument(builder, "name")),
+                    entry("values", argument(builder, "values")),
+                    entry("important", argument(builder, "important")),
+                    entry("loc", argument(builder, "loc")),
                 )
             ),
         ),
     )
-    _impl_fn(
-        e,
-        x,
+    _implement_function(
+        builder,
+        statements,
         "sheet",
-        e.tup(),
-        t(e, "node"),
-        e.seq(e.ret(_node(e, "root", e.dstr(""), e.list_new(lt(e, "decl")), e.opt_none(_loc_t(e))))),
+        builder.tuple(),
+        object_type(builder, "node"),
+        builder.sequence(
+            builder.return_(
+                _node(
+                    builder,
+                    "root",
+                    builder.string_constant(""),
+                    builder.list_new(lowered_object_type(builder, "declaration")),
+                    builder.option_none(_loc_type(builder)),
+                )
+            )
+        ),
     )
-    some_loc = e.opt_some(_loc_t(e), a(e, "loc"))
-    # rule_loc({parent, selector, decls, loc})
-    _impl_fn(
-        e,
-        x,
+    some_loc = builder.option_some(_loc_type(builder), argument(builder, "loc"))
+    # rule_loc({parent, selector, declarations, loc})
+    _implement_function(
+        builder,
+        statements,
         "rule_loc",
-        e.rec(p("parent", t(e, "node")), p("selector", str_(e)), p("decls", l_decl), loc_f),
-        t(e, "node"),
-        e.seq(
-            e.foreach(a(e, "decls"), "dd", _fr(e, "check", p("d", e.v("dd")), p("at", e.dstr("")))),
-            e.let("n", _node(e, "rule", a(e, "selector"), a(e, "decls"), some_loc)),
-            e.call_m(a(e, "parent"), "add_kid", e.v("n")),
-            e.ret(e.v("n")),
+        builder.record(
+            entry("parent", object_type(builder, "node")),
+            entry("selector", string_type(builder)),
+            entry("declarations", declaration_list),
+            loc_field,
+        ),
+        object_type(builder, "node"),
+        builder.sequence(
+            builder.foreach(
+                argument(builder, "declarations"),
+                "declared",
+                _call_record(
+                    builder,
+                    "check",
+                    entry("checked", builder.use("declared")),
+                    entry("at", builder.string_constant("")),
+                ),
+            ),
+            builder.let(
+                "added_node",
+                _node(builder, "rule", argument(builder, "selector"), argument(builder, "declarations"), some_loc),
+            ),
+            builder.call_method(argument(builder, "parent"), "add_child", builder.use("added_node")),
+            builder.return_(builder.use("added_node")),
         ),
     )
 
     def at_checked(forms, what):
-        return e.seq(
-            e.if_only(
-                e.not_(e.call_m(lv(e, "ats"), "has", a(e, "name"))),
-                _fail(e, a(e, "loc"), e.cat(e.s("css: not a CSS at-rule: "), a(e, "name"))),
+        return builder.sequence(
+            builder.if_only(
+                builder.not_(
+                    builder.call_method(lower_use(builder, "at_rule_table"), "has", argument(builder, "name"))
+                ),
+                _fail(
+                    builder,
+                    argument(builder, "loc"),
+                    builder.concatenate(builder.string("css: not a CSS at-rule: "), argument(builder, "name")),
+                ),
             ),
-            e.if_only(
-                e.not_(_at_form(e, e.call_m(lv(e, "ats"), "get", a(e, "name")), forms)),
-                _fail(e, a(e, "loc"), e.cat(e.s("css: "), a(e, "name"), e.s(" is not " + what))),
+            builder.if_only(
+                builder.not_(
+                    _at_form(
+                        builder,
+                        builder.call_method(lower_use(builder, "at_rule_table"), "get", argument(builder, "name")),
+                        forms,
+                    )
+                ),
+                _fail(
+                    builder,
+                    argument(builder, "loc"),
+                    builder.concatenate(
+                        builder.string("css: "), argument(builder, "name"), builder.string(" is not " + what)
+                    ),
+                ),
             ),
         )
 
     def head():
-        return e.if_else(
-            e.eq(a(e, "prelude"), e.s("")),
-            a(e, "name"),
-            e.cat(a(e, "name"), e.s(" "), a(e, "prelude")),
+        return builder.if_else(
+            builder.equal(argument(builder, "prelude"), builder.string("")),
+            argument(builder, "name"),
+            builder.concatenate(argument(builder, "name"), builder.string(" "), argument(builder, "prelude")),
         )
 
-    at_args = [p("parent", t(e, "node")), p("name", str_(e)), p("prelude", str_(e))]
-    _impl_fn(
-        e,
-        x,
+    at_fields = [
+        entry("parent", object_type(builder, "node")),
+        entry("name", string_type(builder)),
+        entry("prelude", string_type(builder)),
+    ]
+    _implement_function(
+        builder,
+        statements,
         "at_loc",
-        e.rec(*at_args, loc_f),
-        t(e, "node"),
-        e.seq(
+        builder.record(*at_fields, loc_field),
+        object_type(builder, "node"),
+        builder.sequence(
             at_checked(AT_RULE_BODIES, "an at-rule holding rules"),
-            e.let("n", _node(e, "at", head(), e.list_new(lt(e, "decl")), some_loc)),
-            e.call_m(a(e, "parent"), "add_kid", e.v("n")),
-            e.ret(e.v("n")),
+            builder.let(
+                "added_node",
+                _node(builder, "at", head(), builder.list_new(lowered_object_type(builder, "declaration")), some_loc),
+            ),
+            builder.call_method(argument(builder, "parent"), "add_child", builder.use("added_node")),
+            builder.return_(builder.use("added_node")),
         ),
     )
-    _impl_fn(
-        e,
-        x,
-        "at_decls_loc",
-        e.rec(*at_args, p("decls", l_decl), loc_f),
-        t(e, "node"),
-        e.seq(
-            at_checked(AT_DECL_BODIES, "an at-rule holding declarations"),
-            e.foreach(a(e, "decls"), "dd", _fr(e, "check", p("d", e.v("dd")), p("at", a(e, "name")))),
-            e.let("n", _node(e, "at", head(), a(e, "decls"), some_loc)),
-            e.call_m(a(e, "parent"), "add_kid", e.v("n")),
-            e.ret(e.v("n")),
-        ),
-    )
-    _impl_fn(
-        e,
-        x,
-        "at_stmt_loc",
-        e.rec(*at_args, loc_f),
-        None,
-        e.seq(
-            e.if_only(
-                e.not_(e.call_m(lv(e, "ats"), "has", a(e, "name"))),
-                _fail(e, a(e, "loc"), e.cat(e.s("css: not a CSS at-rule: "), a(e, "name"))),
-            ),
-            e.if_only(
-                e.not_(_fr(e, "contains", p("s", e.call_m(lv(e, "ats"), "get", a(e, "name"))), p("part", e.s(";")))),
-                _fail(e, a(e, "loc"), e.cat(e.s("css: "), a(e, "name"), e.s(" is not a statement at-rule"))),
-            ),
-            e.call_m(a(e, "parent"), "add_kid", _node(e, "stmt", head(), e.list_new(lt(e, "decl")), some_loc)),
-        ),
-    )
-    # lines({n, depth, texts, frames, tb}): the node's lines (a sheet's root holds only its children)
-    n_ = a(e, "n")
-    pad = e.v("pad")
-
-    def line(text, frame):
-        return e.seq(push(e, a(e, "texts"), text), push(e, a(e, "frames"), frame))
-
-    _impl_fn(
-        e,
-        x,
-        "lines",
-        e.rec(
-            p("n", t(e, "node")),
-            p("depth", int_t(e)),
-            p("texts", e.list_type(str_(e))),
-            p("frames", e.list_type(_opt_t(e, int_t(e)))),
-            p("tb", e.fld(e.v("srcmap"), "table_t")),
-        ),
-        None,
-        e.seq(
-            e.let("kind", _m0(e, n_, "kind")),
-            e.let("pads", e.str_list()),
-            e.let("pi", _i(e, 0)),
-            _while(
-                e, "pd", _lt(e, e.v("pi"), a(e, "depth")), push(e, e.v("pads"), e.s(RENDER_INDENT)), e.incr(e.v("pi"))
-            ),
-            e.let("pad", e.join(e.v("pads"), "")),
-            e.let(
-                "fr",
-                e.if_else(
-                    e.fld(_m0(e, n_, "loc"), "is_some"),
-                    e.opt_some(int_t(e), e.call_m(a(e, "tb"), "index", e.fld(_m0(e, n_, "loc"), "value"))),
-                    e.opt_none(int_t(e)),
+    _implement_function(
+        builder,
+        statements,
+        "at_declarations_loc",
+        builder.record(*at_fields, entry("declarations", declaration_list), loc_field),
+        object_type(builder, "node"),
+        builder.sequence(
+            at_checked(AT_DECLARATION_BODIES, "an at-rule holding declarations"),
+            builder.foreach(
+                argument(builder, "declarations"),
+                "declared",
+                _call_record(
+                    builder, "check", entry("checked", builder.use("declared")), entry("at", argument(builder, "name"))
                 ),
             ),
-            e.if_else(
-                e.eq(e.v("kind"), e.s("stmt")),
-                line(e.cat(pad, _m0(e, n_, "head"), e.s(";")), e.v("fr")),
-                e.seq(
-                    e.let(
+            builder.let("added_node", _node(builder, "at", head(), argument(builder, "declarations"), some_loc)),
+            builder.call_method(argument(builder, "parent"), "add_child", builder.use("added_node")),
+            builder.return_(builder.use("added_node")),
+        ),
+    )
+    _implement_function(
+        builder,
+        statements,
+        "at_statement_loc",
+        builder.record(*at_fields, loc_field),
+        None,
+        builder.sequence(
+            builder.if_only(
+                builder.not_(
+                    builder.call_method(lower_use(builder, "at_rule_table"), "has", argument(builder, "name"))
+                ),
+                _fail(
+                    builder,
+                    argument(builder, "loc"),
+                    builder.concatenate(builder.string("css: not a CSS at-rule: "), argument(builder, "name")),
+                ),
+            ),
+            builder.if_only(
+                builder.not_(
+                    _call_record(
+                        builder,
+                        "contains",
+                        entry(
+                            "text",
+                            builder.call_method(lower_use(builder, "at_rule_table"), "get", argument(builder, "name")),
+                        ),
+                        entry("part", builder.string(";")),
+                    )
+                ),
+                _fail(
+                    builder,
+                    argument(builder, "loc"),
+                    builder.concatenate(
+                        builder.string("css: "),
+                        argument(builder, "name"),
+                        builder.string(" is not a statement at-rule"),
+                    ),
+                ),
+            ),
+            builder.call_method(
+                argument(builder, "parent"),
+                "add_child",
+                _node(
+                    builder,
+                    "statement",
+                    head(),
+                    builder.list_new(lowered_object_type(builder, "declaration")),
+                    some_loc,
+                ),
+            ),
+        ),
+    )
+    # lines({node, depth, texts, frames, table}): the node's lines (a sheet's root holds only its children)
+    node_argument = argument(builder, "node")
+    indent = builder.use("indent")
+
+    def line(text, frame):
+        return builder.sequence(
+            push(builder, argument(builder, "texts"), text), push(builder, argument(builder, "frames"), frame)
+        )
+
+    _implement_function(
+        builder,
+        statements,
+        "lines",
+        builder.record(
+            entry("node", object_type(builder, "node")),
+            entry("depth", int_type(builder)),
+            entry("texts", builder.list_type(string_type(builder))),
+            entry("frames", builder.list_type(_option_type(builder, int_type(builder)))),
+            entry("table", builder.field(builder.use("srcmap"), "table_type")),
+        ),
+        None,
+        builder.sequence(
+            builder.let("kind", _call_method_no_argument(builder, node_argument, "kind")),
+            builder.let("indents", builder.string_list()),
+            builder.let("level", _integer(builder, 0)),
+            _while(
+                builder,
+                "indent_loop",
+                _less_than(builder, builder.use("level"), argument(builder, "depth")),
+                push(builder, builder.use("indents"), builder.string(RENDER_INDENT)),
+                builder.increment(builder.use("level")),
+            ),
+            builder.let("indent", builder.join(builder.use("indents"), "")),
+            builder.let(
+                "frame",
+                builder.if_else(
+                    builder.field(_call_method_no_argument(builder, node_argument, "loc"), "is_some"),
+                    builder.option_some(
+                        int_type(builder),
+                        builder.call_method(
+                            argument(builder, "table"),
+                            "index",
+                            builder.field(_call_method_no_argument(builder, node_argument, "loc"), "value"),
+                        ),
+                    ),
+                    builder.option_none(int_type(builder)),
+                ),
+            ),
+            builder.if_else(
+                builder.equal(builder.use("kind"), builder.string("statement")),
+                line(
+                    builder.concatenate(
+                        indent, _call_method_no_argument(builder, node_argument, "head"), builder.string(";")
+                    ),
+                    builder.use("frame"),
+                ),
+                builder.sequence(
+                    builder.let(
                         "inner",
-                        e.if_else(e.eq(e.v("kind"), e.s("root")), a(e, "depth"), _add(e, a(e, "depth"), _i(e, 1))),
+                        builder.if_else(
+                            builder.equal(builder.use("kind"), builder.string("root")),
+                            argument(builder, "depth"),
+                            _add(builder, argument(builder, "depth"), _integer(builder, 1)),
+                        ),
                     ),
-                    e.if_only(
-                        e.not_(e.eq(e.v("kind"), e.s("root"))),
-                        line(e.cat(pad, _m0(e, n_, "head"), e.s(" {")), e.v("fr")),
-                    ),
-                    e.foreach(
-                        _m0(e, n_, "decls"),
-                        "dd",
+                    builder.if_only(
+                        builder.not_(builder.equal(builder.use("kind"), builder.string("root"))),
                         line(
-                            e.cat(
-                                pad,
-                                e.s(RENDER_INDENT),
-                                _m0(e, e.v("dd"), "name"),
-                                e.s(": "),
-                                _f(e, "join", _m0(e, e.v("dd"), "values")),
-                                e.if_else(_m0(e, e.v("dd"), "important"), e.dstr(" !important"), e.dstr("")),
-                                e.s(";"),
+                            builder.concatenate(
+                                indent, _call_method_no_argument(builder, node_argument, "head"), builder.string(" {")
                             ),
-                            e.opt_some(int_t(e), e.call_m(a(e, "tb"), "index", _m0(e, e.v("dd"), "loc"))),
+                            builder.use("frame"),
                         ),
                     ),
-                    e.foreach(
-                        _m0(e, n_, "kids"),
-                        "kd",
-                        _fr(
-                            e,
+                    builder.foreach(
+                        _call_method_no_argument(builder, node_argument, "declarations"),
+                        "declared",
+                        line(
+                            builder.concatenate(
+                                indent,
+                                builder.string(RENDER_INDENT),
+                                _call_method_no_argument(builder, builder.use("declared"), "name"),
+                                builder.string(": "),
+                                _call(
+                                    builder,
+                                    "join",
+                                    _call_method_no_argument(builder, builder.use("declared"), "values"),
+                                ),
+                                builder.if_else(
+                                    _call_method_no_argument(builder, builder.use("declared"), "important"),
+                                    builder.string_constant(" !important"),
+                                    builder.string_constant(""),
+                                ),
+                                builder.string(";"),
+                            ),
+                            builder.option_some(
+                                int_type(builder),
+                                builder.call_method(
+                                    argument(builder, "table"),
+                                    "index",
+                                    _call_method_no_argument(builder, builder.use("declared"), "loc"),
+                                ),
+                            ),
+                        ),
+                    ),
+                    builder.foreach(
+                        _call_method_no_argument(builder, node_argument, "children"),
+                        "child_node",
+                        _call_record(
+                            builder,
                             "lines",
-                            p("n", e.v("kd")),
-                            p("depth", e.v("inner")),
-                            p("texts", a(e, "texts")),
-                            p("frames", a(e, "frames")),
-                            p("tb", a(e, "tb")),
+                            entry("node", builder.use("child_node")),
+                            entry("depth", builder.use("inner")),
+                            entry("texts", argument(builder, "texts")),
+                            entry("frames", argument(builder, "frames")),
+                            entry("table", argument(builder, "table")),
                         ),
                     ),
-                    e.if_only(e.not_(e.eq(e.v("kind"), e.s("root"))), line(e.cat(pad, e.s("}")), e.v("fr"))),
+                    builder.if_only(
+                        builder.not_(builder.equal(builder.use("kind"), builder.string("root"))),
+                        line(builder.concatenate(indent, builder.string("}")), builder.use("frame")),
+                    ),
                 ),
             ),
         ),
@@ -3361,32 +4925,43 @@ def _rule_fns(e, x):
 RENDER_FIELDS = ["css", "map", "frames"]
 
 
-def _render(e, x):
+def _render(builder, statements):
     method(
-        e,
-        x,
+        builder,
+        statements,
         "node",
         "render",
-        e.rec(p("frames", str_(e))),
-        e.rec(*[p(f, str_(e)) for f in RENDER_FIELDS]),
-        e.seq(
-            e.let("tb", e.call(e.lower(e.fld(e.v("srcmap"), "new")), e.tup())),
-            e.let("texts", e.str_list()),
-            e.let("frs", e.list_new(_opt_t(e, int_t(e)))),
-            _fr(
-                e,
-                "lines",
-                p("n", outer(e)),
-                p("depth", _i(e, 0)),
-                p("texts", e.v("texts")),
-                p("frames", e.v("frs")),
-                p("tb", e.v("tb")),
+        builder.record(entry("frames", string_type(builder))),
+        builder.record(*[entry(field, string_type(builder)) for field in RENDER_FIELDS]),
+        builder.sequence(
+            builder.let(
+                "table", builder.call(builder.lower(builder.field(builder.use("srcmap"), "new")), builder.tuple())
             ),
-            e.ret(
-                e.rec(
-                    p("css", e.cat(e.join(e.v("texts"), "\n"), e.s("\n"))),
-                    p("map", e.call_m(e.v("tb"), "map", e.rec(p("frames", a(e, "frames")), p("lines", e.v("frs"))))),
-                    p("frames", e.call_m(e.v("tb"), "render", e.tup())),
+            builder.let("texts", builder.string_list()),
+            builder.let("line_frames", builder.list_new(_option_type(builder, int_type(builder)))),
+            _call_record(
+                builder,
+                "lines",
+                entry("node", outer(builder)),
+                entry("depth", _integer(builder, 0)),
+                entry("texts", builder.use("texts")),
+                entry("frames", builder.use("line_frames")),
+                entry("table", builder.use("table")),
+            ),
+            builder.return_(
+                builder.record(
+                    entry("css", builder.concatenate(builder.join(builder.use("texts"), "\n"), builder.string("\n"))),
+                    entry(
+                        "map",
+                        builder.call_method(
+                            builder.use("table"),
+                            "map",
+                            builder.record(
+                                entry("frames", argument(builder, "frames")), entry("lines", builder.use("line_frames"))
+                            ),
+                        ),
+                    ),
+                    entry("frames", builder.call_method(builder.use("table"), "render", builder.tuple())),
                 )
             ),
         ),
@@ -3396,186 +4971,286 @@ def _render(e, x):
 # ---- component types ----
 
 
-def _component_types(e, x):
-    """`ct{name, cat, cv}`: a component type (`px`, `ident`, ...), the component value object `cv` viewed as its own
-    type: nothing converts into it but a number (`dim`, `pct`, `num`, `int`) or a string (the text categories),
-    and it converts to `value`."""
-    def_iface(e, x, "ct_m", p("name", str_(e)))
-    def_obj(e, x, "ct", "css component type", e.rec(p("name", str_(e)), p("cat", str_(e)), p("cv", e.mb.eval_type())))
-    x.append(e.impl_interface(e.v("ct"), t(e, "ct_m"), p("name", in_(e, "name"))))
-    numeric = _str_eq_any(e, in_(e, "cat"), ["dim", "pct", "num", "int"])
-    src = a(e, "source_type")
-    is_num_src = or_b(
-        e,
-        is_const(e, xx(e), src),
-        e.fld(type_aspect(e, xx(e), src, asp_id(e, "numeric_dynamic")), "is_some"),
+def _component_types(builder, statements):
+    """`component_type{name, category, value_type}`: a component type (`px`, `ident`, ...), the component value object
+    `value_type` viewed as its own type: nothing converts into it but a number (`dimension`, `percentage`, `number`,
+    `integer`) or a string (the text categories), and it converts to `value`."""
+    define_interface(builder, statements, "component_type_interface", entry("name", string_type(builder)))
+    define_object(
+        builder,
+        statements,
+        "component_type",
+        "css component type",
+        builder.record(
+            entry("name", string_type(builder)),
+            entry("category", string_type(builder)),
+            entry("value_type", builder.module_builder.eval_type()),
+        ),
     )
-    is_str_src = or_b(
-        e,
-        has_b(e, xx(e), src, e.eval_builtin("aspect_string_const")),
-        is_equal(e, xx(e), e.mb.types_string(), src),
+    statements.append(
+        builder.implement_interface(
+            builder.use("component_type"),
+            object_type(builder, "component_type_interface"),
+            entry("name", inner_field(builder, "name")),
+        )
+    )
+    numeric = _string_equal_any(
+        builder, inner_field(builder, "category"), ["dimension", "percentage", "number", "integer"]
+    )
+    source = argument(builder, "source_type")
+    is_number_source = or_bool(
+        builder,
+        is_const(builder, xx(builder), source),
+        builder.field(type_aspect(builder, xx(builder), source, aspect_id(builder, "numeric_dynamic")), "is_some"),
+    )
+    is_string_source = or_bool(
+        builder,
+        has_aspect_type(builder, xx(builder), source, builder.eval_builtin("aspect_string_const")),
+        is_equal(builder, xx(builder), builder.module_builder.types_string(), source),
     )
 
     def staged(call):
-        return unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(call)))
+        return unwrap_code_value_method(builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(call)))
 
-    def retag(cv, typ):
-        return unwrap_cve_m(e, as_er(e, borrows.retag(e, cv, typ), cve_t(e)))
+    def retag(code_value, type_):
+        return unwrap_code_value_method(
+            builder, as_eresult(builder, borrows.retag(builder, code_value, type_), code_value_type(builder))
+        )
 
-    lloc = p("loc", e.lower(loc(e)))
+    lowered_loc = entry("loc", builder.lower(loc(builder)))
     self_type(
-        e,
-        x,
-        "ct",
-        e.cat(e.s("css."), in_(e, "name")),
-        type_aspect(e, xx(e), in_(e, "cv"), a(e, "key")),
+        builder,
+        statements,
+        "component_type",
+        builder.concatenate(builder.string("css."), inner_field(builder, "name")),
+        type_aspect(builder, xx(builder), inner_field(builder, "value_type"), argument(builder, "key")),
         body(
-            e,
-            e.ret(
+            builder,
+            builder.return_(
                 _any(
-                    e,
-                    is_equal(e, xx(e), outer(e), src),
-                    and_b(e, numeric, is_num_src),
-                    and_b(e, e.not_(numeric), is_str_src),
+                    builder,
+                    is_equal(builder, xx(builder), outer(builder), source),
+                    and_bool(builder, numeric, is_number_source),
+                    and_bool(builder, builder.not_(numeric), is_string_source),
                 )
             ),
         ),
         body(
-            e,
-            e.if_only(
-                is_equal(e, xx(e), outer(e), cve_type(e, a(e, "cv"))),
-                ret_m(e, ok_cve(e, a(e, "cv"))),
+            builder,
+            builder.if_only(
+                is_equal(builder, xx(builder), outer(builder), code_value_value_type(builder, argument(builder, "cv"))),
+                return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
             ),
-            e.if_only(
-                e.eq(in_(e, "cat"), e.s("int")),
-                e.seq(
-                    e.let("lv", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.mb.types_long(), a(e, "cv")))),
-                    e.let(
-                        "c",
+            builder.if_only(
+                builder.equal(inner_field(builder, "category"), builder.string("integer")),
+                builder.sequence(
+                    builder.let(
+                        "long_value",
+                        unwrap_code_value_method(
+                            builder,
+                            cast_value(
+                                builder,
+                                xx(builder),
+                                loc(builder),
+                                builder.module_builder.types_long(),
+                                argument(builder, "cv"),
+                            ),
+                        ),
+                    ),
+                    builder.let(
+                        "component",
                         staged(
-                            e.call(
-                                e.lower(lv(e, "mk_num")),
-                                e.rec(
-                                    p("n", e.call_m(graft(e, e.v("lv")), "to_float", _dbl(e))),
-                                    p("int", dtrue(e)),
-                                    lloc,
+                            builder.call(
+                                builder.lower(lower_use(builder, "make_number")),
+                                builder.record(
+                                    entry(
+                                        "number",
+                                        builder.call_method(
+                                            graft(builder, builder.use("long_value")), "to_float", _double(builder)
+                                        ),
+                                    ),
+                                    entry("integer", bool_true(builder)),
+                                    lowered_loc,
                                 ),
                             )
                         ),
                     ),
-                    ret_m(e, ok_cve(e, retag(e.v("c"), outer(e)))),
+                    return_method(builder, ok_code_value(builder, retag(builder.use("component"), outer(builder)))),
                 ),
             ),
-            e.if_only(
+            builder.if_only(
                 numeric,
-                e.seq(
-                    e.let("dv", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), _dbl(e), a(e, "cv")))),
-                    e.let(
-                        "c",
-                        e.if_else(
-                            e.eq(in_(e, "cat"), e.s("num")),
+                builder.sequence(
+                    builder.let(
+                        "double_value",
+                        unwrap_code_value_method(
+                            builder,
+                            cast_value(builder, xx(builder), loc(builder), _double(builder), argument(builder, "cv")),
+                        ),
+                    ),
+                    builder.let(
+                        "component",
+                        builder.if_else(
+                            builder.equal(inner_field(builder, "category"), builder.string("number")),
                             staged(
-                                e.call(
-                                    e.lower(lv(e, "mk_num")),
-                                    e.rec(p("n", graft(e, e.v("dv"))), p("int", dfalse(e)), lloc),
+                                builder.call(
+                                    builder.lower(lower_use(builder, "make_number")),
+                                    builder.record(
+                                        entry("number", graft(builder, builder.use("double_value"))),
+                                        entry("integer", bool_false(builder)),
+                                        lowered_loc,
+                                    ),
                                 )
                             ),
                             staged(
-                                e.call(
-                                    e.lower(lv(e, "mk_dim")),
-                                    e.rec(
-                                        p("n", graft(e, e.v("dv"))),
-                                        p(
+                                builder.call(
+                                    builder.lower(lower_use(builder, "make_dimension")),
+                                    builder.record(
+                                        entry("number", graft(builder, builder.use("double_value"))),
+                                        entry(
                                             "unit",
-                                            e.lower(
-                                                e.if_else(e.eq(in_(e, "cat"), e.s("pct")), e.dstr("%"), in_(e, "name"))
+                                            builder.lower(
+                                                builder.if_else(
+                                                    builder.equal(
+                                                        inner_field(builder, "category"), builder.string("percentage")
+                                                    ),
+                                                    builder.string_constant("%"),
+                                                    inner_field(builder, "name"),
+                                                )
                                             ),
                                         ),
-                                        lloc,
+                                        lowered_loc,
                                     ),
                                 )
                             ),
                         ),
                     ),
-                    ret_m(e, ok_cve(e, retag(e.v("c"), outer(e)))),
+                    return_method(builder, ok_code_value(builder, retag(builder.use("component"), outer(builder)))),
                 ),
             ),
-            e.let("sv", unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.mb.types_string(), a(e, "cv")))),
-            e.let(
-                "c",
+            builder.let(
+                "string_value",
+                unwrap_code_value_method(
+                    builder,
+                    cast_value(
+                        builder,
+                        xx(builder),
+                        loc(builder),
+                        builder.module_builder.types_string(),
+                        argument(builder, "cv"),
+                    ),
+                ),
+            ),
+            builder.let(
+                "component",
                 staged(
-                    e.call(
-                        e.lower(lv(e, "mk_text")),
-                        e.rec(p("cat", e.lower(in_(e, "cat"))), p("s", graft(e, e.v("sv"))), lloc),
+                    builder.call(
+                        builder.lower(lower_use(builder, "make_text")),
+                        builder.record(
+                            entry("category", builder.lower(inner_field(builder, "category"))),
+                            entry("text", graft(builder, builder.use("string_value"))),
+                            lowered_loc,
+                        ),
                     )
                 ),
             ),
-            e.ret(ok_cve(e, retag(e.v("c"), outer(e)))),
+            builder.return_(ok_code_value(builder, retag(builder.use("component"), outer(builder)))),
         ),
-        is_equal(e, xx(e), in_(e, "cv"), a(e, "dest_type")),
-        body(e, e.ret(ok_cve(e, retag(a(e, "cv"), in_(e, "cv"))))),
+        is_equal(builder, xx(builder), inner_field(builder, "value_type"), argument(builder, "dest_type")),
         body(
-            e,
-            e.ret(
-                and_b(
-                    e,
-                    has(e, xx(e), a(e, "other"), "ct_m"),
-                    e.eq(in_(e, "name"), acc(e, xx(e), a(e, "other"), "ct_m", "name")),
+            builder,
+            builder.return_(ok_code_value(builder, retag(argument(builder, "cv"), inner_field(builder, "value_type")))),
+        ),
+        body(
+            builder,
+            builder.return_(
+                and_bool(
+                    builder,
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "component_type_interface"),
+                    builder.equal(
+                        inner_field(builder, "name"),
+                        aspect_call(
+                            builder, xx(builder), argument(builder, "other"), "component_type_interface", "name"
+                        ),
+                    ),
                 )
             ),
         ),
     )
-    _impl_fn(
-        e,
-        x,
-        "ct_of",
-        e.rec(p("name", str_(e)), p("cat", str_(e))),
-        t(e, "ct"),
-        e.seq(e.ret(mk(e, "ct", p("name", a(e, "name")), p("cat", a(e, "cat")), p("cv", lt(e, "cval"))))),
+    _implement_function(
+        builder,
+        statements,
+        "component_type_of",
+        builder.record(entry("name", string_type(builder)), entry("category", string_type(builder))),
+        object_type(builder, "component_type"),
+        builder.sequence(
+            builder.return_(
+                construct(
+                    builder,
+                    "component_type",
+                    entry("name", argument(builder, "name")),
+                    entry("category", argument(builder, "category")),
+                    entry("value_type", lowered_object_type(builder, "component_value")),
+                )
+            )
+        ),
     )
 
 
 # ---- the const functions: the caller's location recorded ----
 
-# name -> (implementation, its argument record from the caller's tuple `__a` (fields `0`, `1`, ...), yields)
-CONST_FNS = {
-    "decl": ("decl_loc", [("name", 0), ("values", 1)], {"important": False}),
-    "important": ("decl_loc", [("name", 0), ("values", 1)], {"important": True}),
-    "rule": ("rule_loc", [("parent", 0), ("selector", 1), ("decls", 2)], {}),
+# name -> (implementation, its argument record from the caller's tuple `__arguments` (fields `0`, `1`, ...), yields)
+CONST_FUNCTIONS = {
+    "declaration": ("declaration_loc", [("name", 0), ("values", 1)], {"important": False}),
+    "important": ("declaration_loc", [("name", 0), ("values", 1)], {"important": True}),
+    "rule": ("rule_loc", [("parent", 0), ("selector", 1), ("declarations", 2)], {}),
     "at": ("at_loc", [("parent", 0), ("name", 1), ("prelude", 2)], {}),
-    "at_decls": ("at_decls_loc", [("parent", 0), ("name", 1), ("prelude", 2), ("decls", 3)], {}),
-    "at_stmt": ("at_stmt_loc", [("parent", 0), ("name", 1), ("prelude", 2)], {}),
-    "fn": ("fn_loc", [("name", 0), ("args", 1)], {}),
+    "at_declarations": ("at_declarations_loc", [("parent", 0), ("name", 1), ("prelude", 2), ("declarations", 3)], {}),
+    "at_statement": ("at_statement_loc", [("parent", 0), ("name", 1), ("prelude", 2)], {}),
+    "function": ("function_loc", [("name", 0), ("arguments", 1)], {}),
 }
 
 
-VOID_CONST_FNS = ["at_stmt"]
+VOID_CONST_FUNCTIONS = ["at_statement"]
 
 
-def _const_fns(e, x):
-    for name, (impl, fields, consts) in CONST_FNS.items():
-        rec_fields = [p(f, e.mb.field(e.v("__a"), e.n(i))) for f, i in fields]
-        rec_fields += [p(f, dtrue(e) if v else dfalse(e)) for f, v in consts.items()]
-        rec_fields.append(p("loc", e.lower(loc(e))))
-        const_fn(
-            e,
-            x,
-            name + "_cb",
+def _const_functions(builder, statements):
+    for name, (implementation, fields, constants) in CONST_FUNCTIONS.items():
+        record_fields = [
+            entry(field, builder.module_builder.field(builder.use("__arguments"), builder.number(i)))
+            for field, i in fields
+        ]
+        record_fields += [
+            entry(field, bool_true(builder) if value else bool_false(builder)) for field, value in constants.items()
+        ]
+        record_fields.append(entry("loc", builder.lower(loc(builder))))
+        const_function(
+            builder,
+            statements,
+            name + "_const_function",
             name,
             body(
-                e,
-                e.ret(
+                builder,
+                builder.return_(
                     const_eval_in(
-                        e,
-                        xx(e),
-                        loc(e),
-                        e.stage(
-                            e.seq(
-                                e.let("__a", graft(e, a(e, "argument"))),
+                        builder,
+                        xx(builder),
+                        loc(builder),
+                        builder.stage(
+                            builder.sequence(
+                                builder.let("__arguments", graft(builder, argument(builder, "argument"))),
                                 (
-                                    e.call(e.lower(lv(e, impl)), e.rec(*rec_fields))
-                                    if name in VOID_CONST_FNS
-                                    else e.ret(e.call(e.lower(lv(e, impl)), e.rec(*rec_fields)))
+                                    builder.call(
+                                        builder.lower(lower_use(builder, implementation)),
+                                        builder.record(*record_fields),
+                                    )
+                                    if name in VOID_CONST_FUNCTIONS
+                                    else builder.return_(
+                                        builder.call(
+                                            builder.lower(lower_use(builder, implementation)),
+                                            builder.record(*record_fields),
+                                        )
+                                    )
                                 ),
                             )
                         ),
@@ -3591,91 +5266,127 @@ FUNCTIONS = [
     "starts",
     "contains",
     "finite",
-    "fmt",
+    "format_number",
     "quoted",
-    "ident_ok",
-    "urange_ok",
+    "identifier_ok",
+    "unicode_range_ok",
     "replace",
     "join",
-    "mk_num",
-    "mk_dim",
-    "mk_text",
-    "fn_loc",
-    "parens",
-    "glex",
-    "gp_one",
-    "gp_any",
-    "gp_all",
-    "gp_seq",
-    "gp_int",
-    "gp_term",
-    "gp_atom",
-    "num_of",
-    "gref",
-    "gparse",
+    "make_number",
+    "make_dimension",
+    "make_text",
+    "function_loc",
+    "parentheses",
+    "syntax_lex",
+    "syntax_parse_one",
+    "syntax_parse_any",
+    "syntax_parse_all",
+    "syntax_parse_sequence",
+    "syntax_parse_integer",
+    "syntax_parse_term",
+    "syntax_parse_atom",
+    "number_of",
+    "syntax_reference",
+    "syntax_parse",
     "extend",
-    "ctx_in",
-    "scope_fn",
+    "context_in",
+    "scope_function",
     "grammar",
     "by_syntax",
     "missing",
     "ends",
-    "perm",
+    "permutations",
     "inner",
     "single",
-    "single_c",
+    "single_component",
     "substituted",
     "check",
-    "decl_loc",
+    "declaration_loc",
     "sheet",
     "rule_loc",
     "at_loc",
-    "at_decls_loc",
-    "at_stmt_loc",
+    "at_declarations_loc",
+    "at_statement_loc",
     "lines",
-    "ct_of",
+    "component_type_of",
 ]
 
 # Exported by name from the definitions (functions and const functions).
-EXPORTED_FNS = ["sheet", "parens", "ident_ok", "rule_loc", "at_loc", "at_decls_loc", "at_stmt_loc", "decl_loc"]
+EXPORTED_FUNCTIONS = [
+    "sheet",
+    "parentheses",
+    "identifier_ok",
+    "rule_loc",
+    "at_loc",
+    "at_declarations_loc",
+    "at_statement_loc",
+    "declaration_loc",
+]
 
 
-def _upper(e):
-    x = []
-    x.append(e.let("values", e.import_local("values", values.FILE)))
-    x.append(e.let("srcmap", e.import_local("srcmap", srcmap.FILE)))
-    _spec(e, x)
-    _hand_written(e, x)
-    x.append(e.let("d", e.define()))
-    x.append(e.option_type_let())
-    _objects(e, x)
-    for f in FUNCTIONS:
-        _decl_fn(e, x, f)
-    _text_fns(e, x)
-    _value_fns(e, x)
-    _syntax_fns(e, x)
-    _match_fns(e, x)
-    _rule_fns(e, x)
-    _render(e, x)
-    _component_types(e, x)
-    _const_fns(e, x)
-    _declare_throws(e)
-    x.append(e.finish(e.v("d")))
-    out = [p(f, e.v(f)) for f in EXPORTED_FNS + ["ct_of"]]
-    out += [p(name, e.fld(e.v(name + "_cb"), "func")) for name in CONST_FNS]
-    out += [p("value", t(e, "cval")), p("decl_t", t(e, "decl")), p("node_t", t(e, "node"))]
-    x.append(e.ret(e.rec(*out)))
-    return x
+def _upper(builder):
+    statements = []
+    statements.append(builder.let("values", builder.import_local("values", values.FILE)))
+    statements.append(builder.let("srcmap", builder.import_local("srcmap", source_map.FILE)))
+    _spec(builder, statements)
+    _hand_written(builder, statements)
+    statements.append(builder.let("definer", builder.define()))
+    statements.append(builder.option_type_let())
+    _objects(builder, statements)
+    for function_name in FUNCTIONS:
+        _declare_function(builder, statements, function_name)
+    _text_functions(builder, statements)
+    _value_functions(builder, statements)
+    _syntax_functions(builder, statements)
+    _match_functions(builder, statements)
+    _rule_functions(builder, statements)
+    _render(builder, statements)
+    _component_types(builder, statements)
+    _const_functions(builder, statements)
+    _declare_throws(builder)
+    statements.append(builder.finish(builder.use("definer")))
+    out = [
+        entry(function_name, builder.use(function_name)) for function_name in EXPORTED_FUNCTIONS + ["component_type_of"]
+    ]
+    out += [entry(name, builder.field(builder.use(name + "_const_function"), "func")) for name in CONST_FUNCTIONS]
+    out += [
+        entry("value", object_type(builder, "component_value")),
+        entry("declaration_type", object_type(builder, "declaration")),
+        entry("node_type", object_type(builder, "node")),
+    ]
+    statements.append(builder.return_(builder.record(*out)))
+    return statements
 
 
-def module(e):
+def module(builder):
     top = []
-    top.append(e.let("k", e.lower(e.mb.seq(_upper(e)))))
-    exports = [p(f, e.fld(e.v("k"), f)) for f in EXPORTED_FNS + list(CONST_FNS) + ["value", "decl_t", "node_t"]]
+    top.append(builder.let("definitions", builder.lower(builder.module_builder.sequence(_upper(builder)))))
+    exports = [
+        entry(field, builder.field(builder.use("definitions"), field))
+        for field in EXPORTED_FUNCTIONS + list(CONST_FUNCTIONS) + ["value", "declaration_type", "node_type"]
+    ]
     for units in UNITS.values():
-        for u in units:
-            exports.append(p(u, e.call(e.fld(e.v("k"), "ct_of"), e.rec(p("name", e.s(u)), p("cat", e.s("dim"))))))
+        for unit in units:
+            exports.append(
+                entry(
+                    unit,
+                    builder.call(
+                        builder.field(builder.use("definitions"), "component_type_of"),
+                        builder.record(
+                            entry("name", builder.string(unit)), entry("category", builder.string("dimension"))
+                        ),
+                    ),
+                )
+            )
     for name, cat in COMPONENT_TYPES.items():
-        exports.append(p(name, e.call(e.fld(e.v("k"), "ct_of"), e.rec(p("name", e.s(name)), p("cat", e.s(cat))))))
-    top.append(e.ret(e.rec(*exports)))
+        exports.append(
+            entry(
+                name,
+                builder.call(
+                    builder.field(builder.use("definitions"), "component_type_of"),
+                    builder.record(entry("name", builder.string(name)), entry("category", builder.string(cat))),
+                ),
+            )
+        )
+    top.append(builder.return_(builder.record(*exports)))
     return top

@@ -1,36 +1,37 @@
-"""loans-test.atz (an llvm app): owned results of lifetime functions (lifetimes.atz's
+"""loans_test.atz (an llvm app): owned results of lifetime functions (lifetimes.atz's
 `call_of`) holding loans on their borrowed arguments (an owned value whose type holds loans, destructor.atz). A
-block (destructor.atz, a destroy counting into a cell) is passed to `pend`, a lifetime function taking a shared borrow
-of it and returning an owned record holding its plain pointer, or to `pendm`, the same over a mutable borrow; each
-step is bound in a sequence of its own and checked against the destroy count it must leave: the exit status is 0,
-else the number of the first step whose count was wrong. The steps: a result held while its block lives, results
+block (destructor.atz, a destroy counting into a cell) is passed to `hold_shared`, a lifetime function taking a shared
+borrow of it and returning an owned record holding its plain pointer, or to `hold_mutable`, the same over a mutable
+borrow; each step is bound in a sequence of its own and checked against the destroy count it must leave: the exit status
+is 0, else the number of the first step whose count was wrong. The steps: a result held while its block lives, results
 bound in each round of a loop a branch leaves, a result moved to another binding, a result reassigned with another
 over the same block, in one branch only, a result as a temporary, the block moved out once the result is dropped, a
-borrow result of `idf` (returning its mutable borrow) passed to a plain function and the block moved out after the
-call (the call borrows it for its duration only); matches on the borrow `ido` returns of an owned option of blocks
-(a reference without a root, its loans on the option): every arm ends them, the `none` arm (its unit payload reaches
-nothing) and the `some` arm (its payload binding drops), with and without a fallback, so the option moves out after
-the match (`match_*`), and the `none` arm borrows the option mutably again inside the match (`match_arm`).
+borrow result of `identity_block` (returning its mutable borrow) passed to a plain function and the block moved out
+after the call (the call borrows it for its duration only); matches on the borrow `identity_option` returns of an owned
+option of blocks (a reference without a root, its loans on the option): every arm ends them, the `none` arm (its unit
+payload reaches nothing) and the `some` arm (its payload binding drops), with and without a fallback, so the option
+moves out after the match (`match_*`), and the `none` arm borrows the option mutably again inside the match
+(`match_arm`).
 
-ERR_<step> builds one step that must fail to compile: the block moved out while a result lives (`move`),
+ERROR_<step> builds one step that must fail to compile: the block moved out while a result lives (`move`),
 reassigned (`set`) or borrowed mutably (`mut`) while a result holds a shared loan on it, read while a result holds a
 mutable loan on it (`read`), a result passed where an owned record without its loans is taken (`pass`) or bound as
 that type (`typed`), the block reassigned while a result moved on from the first still lives (`moved`), a result
 reassigned with one over another block in one branch only (`branch`), and a result carried out of the block holding
 its argument (`escape`: the block drops while the result, whose loans were registered at the call, lives), as is a
-borrow result of a lifetime function (`escape_borrow`: `idf`, returning its mutable borrow); through the borrow a
-lifetime function returns of a record (a reference without a root), its plain field assigned through the shared one
-(`wrap_set`) and its owned field passed where an owned block is taken (`wrap_take`: a borrow of the field); a call's
+borrow result of a lifetime function (`escape_borrow`: `identity_block`, returning its mutable borrow); through the
+borrow a lifetime function returns of a record (a reference without a root), its plain field assigned through the shared
+one (`wrap_set`) and its owned field passed where an owned block is taken (`wrap_take`: a borrow of the field); a call's
 argument borrows coexist (each is held for the call, as every target's call holds them), so one block passed to `pair`
-(a mutable borrow and a shared one) as both arguments (`overlap`), or to `pairm` (two mutable borrows) twice (`twice`),
-is refused, while two blocks passed to `pair` build and run (`pair2`).
+(a mutable borrow and a shared one) as both arguments (`overlap`), or to `pair_mutable` (two mutable borrows) twice
+(`twice`), is refused, while two blocks passed to `pair` build and run (`pair2`).
 """
 
-from .. import target_mb as tm
-from ..llvm.app import lifetime_func_deps, typed_func_dep
+from .. import target_builder
+from ..llvm.app import lifetime_function_dependencies, typed_function_dependency
 from ..root_mode import APP, IR, platform_let, root_mode_finish
 
-ERR_STEPS = [
+ERROR_STEPS = [
     "move",
     "set",
     "mut",
@@ -69,326 +70,641 @@ RUN_STEPS = [
 ]
 
 
-def _lo(e, name):
-    return e.lower(e.v(name))
+def _lower_use(builder, name):
+    return builder.lower(builder.use(name))
 
 
-def module(e, mode=APP):
-    err = mode[4:] if mode.startswith("err_") else None
+def module(builder, mode=APP):
+    error = mode.removeprefix("error_") if mode.startswith("error_") else None
     top = []
-    top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-    top.append(e.let("ll", e.call(e.fld(e.v("llvm"), "new"), e.tup())))
-    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
-    lib = e.v("llvm")
-    for t in ["i32", "void"]:
-        top.append(e.let("t_" + t, e.fld(lib, t)))
-    top.append(e.let("t_pv", e.call(e.fld(lib, "ptr"), e.v("t_void"))))
-    top.append(e.let("t_pi32", e.call(e.fld(lib, "ptr"), e.v("t_i32"))))
-    top.append(e.let("ptr_cast", e.fld(lib, "ptr_cast")))
-    top.append(e.let("main_fn_t", e.call(e.fld(lib, "fn"), e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))))))
+    top.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
+    top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
+    library = builder.use("llvm")
+    for type_name in ["i32", "void"]:
+        top.append(builder.let("type_" + type_name, builder.field(library, type_name)))
     top.append(
-        e.let(
+        builder.let("type_pointer_void", builder.call(builder.field(library, "pointer"), builder.use("type_void")))
+    )
+    top.append(
+        builder.let("type_pointer_i32", builder.call(builder.field(library, "pointer"), builder.use("type_i32")))
+    )
+    top.append(builder.let("pointer_cast", builder.field(library, "pointer_cast")))
+    top.append(
+        builder.let(
+            "main_function_type",
+            builder.call(
+                builder.field(library, "function"),
+                builder.record(
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
+                ),
+            ),
+        )
+    )
+    top.append(
+        builder.let(
             "count",
-            e.call(
-                e.fld(lib, "alloc_dep"),
-                e.rec(e.p("name", e.s("destroy_count")), e.p("ty", e.v("t_i32"))),
+            builder.call(
+                builder.field(library, "allocation_dependency"),
+                builder.record(
+                    builder.entry("name", builder.string("destroy_count")),
+                    builder.entry("type", builder.use("type_i32")),
+                ),
             ),
         )
     )
 
     def cell():
-        return tm.ptr_at(e, tm.conv(e, _lo(e, "ptr_cast"), e.call(_lo(e, "count"), e.tup()), _lo(e, "t_pi32")), e.n(0))
+        return target_builder.pointer_at(
+            builder,
+            target_builder.convert(
+                builder,
+                _lower_use(builder, "pointer_cast"),
+                builder.call(_lower_use(builder, "count"), builder.tuple()),
+                _lower_use(builder, "type_pointer_i32"),
+            ),
+            builder.number(0),
+        )
 
-    def fn_dep(name, params, param_types, ret, body_):
-        return typed_func_dep(e, lib, name, params, param_types, ret, body_)
+    def function_dependency(name, parameters, parameter_types, result_type, body_):
+        return typed_function_dependency(builder, library, name, parameters, parameter_types, result_type, body_)
 
     top.append(
-        fn_dep(
+        function_dependency(
             "destroy",
-            ["p"],
-            ["t_pv"],
-            "t_void",
-            e.seq(e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1))), e.call(e.fld(_lo(e, "c"), "free"), e.v("p"))),
-        )
-    )
-    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
-    top.append(
-        e.let(
-            "blk",
-            e.call(
-                e.fld(e.v("destructor"), "type"),
-                e.rec(e.p("under", e.v("t_pv")), e.p("destroy", e.stage(e.call(e.lower(e.v("destroy")), e.v("self"))))),
+            ["pointer"],
+            ["type_pointer_void"],
+            "type_void",
+            builder.sequence(
+                builder.module_builder.set(cell(), builder.module_builder.operator_add(cell(), builder.number(1))),
+                builder.call(builder.field(_lower_use(builder, "libc"), "free"), builder.use("pointer")),
             ),
         )
     )
-    for f in ["type", "own", "ref", "mut"]:
-        top.append(e.let("blk_" + f, e.fld(e.v("blk"), f)))
-    # the result: an owned record holding the block's plain pointer (the loan keeps the block alive)
-    top.append(e.let("rec_t", e.call(e.fld(lib, "record"), e.rec(e.p("b", e.v("t_pv")), e.p("x", e.v("t_i32"))))))
-    top.append(fn_dep("rsink", ["q"], ["rec_t"], "t_void", e.seq()))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
     top.append(
-        e.let(
-            "prec",
-            e.call(
-                e.fld(e.v("destructor"), "type"),
-                e.rec(e.p("under", e.v("rec_t")), e.p("destroy", e.stage(e.call(e.lower(e.v("rsink")), e.v("self"))))),
-            ),
-        )
-    )
-    for f in ["type", "own"]:
-        top.append(e.let("prec_" + f, e.fld(e.v("prec"), f)))
-    top.append(fn_dep("bsink", ["q"], ["blk_type"], "t_void", e.seq()))
-    top.append(fn_dep("keep", ["q"], ["prec_type"], "t_void", e.seq()))
-    top.append(e.let("lt", e.import_local("lifetimes", "lifetimes-sys.atz")))
-
-    def result(b):
-        return e.seq(
-            e.ret(
-                e.mb.as_(
-                    e.rec(
-                        e.p("b", tm.sys_raw(e, b, e.lower(e.fld(e.v("destructor"), "raw_key")))),
-                        e.p("x", e.mb.as_(e.n(1), _lo(e, "t_i32"))),
+        builder.let(
+            "block",
+            builder.call(
+                builder.field(builder.use("destructor"), "type"),
+                builder.record(
+                    builder.entry("under", builder.use("type_pointer_void")),
+                    builder.entry(
+                        "destroy",
+                        builder.stage(builder.call(builder.lower(builder.use("destroy")), builder.use("self"))),
                     ),
-                    _lo(e, "prec_own"),
+                ),
+            ),
+        )
+    )
+    for name, field in [
+        ("block_type", "type"),
+        ("block_owned", "own"),
+        ("block_reference", "ref"),
+        ("block_mutable", "mut"),
+    ]:
+        top.append(builder.let(name, builder.field(builder.use("block"), field)))
+    # the result: an owned record holding the block's plain pointer (the loan keeps the block alive)
+    top.append(
+        builder.let(
+            "record_type",
+            builder.call(
+                builder.field(library, "record"),
+                builder.record(
+                    builder.entry("pointer", builder.use("type_pointer_void")),
+                    builder.entry("number", builder.use("type_i32")),
+                ),
+            ),
+        )
+    )
+    top.append(function_dependency("record_sink", ["sunk"], ["record_type"], "type_void", builder.sequence()))
+    top.append(
+        builder.let(
+            "result_record",
+            builder.call(
+                builder.field(builder.use("destructor"), "type"),
+                builder.record(
+                    builder.entry("under", builder.use("record_type")),
+                    builder.entry(
+                        "destroy",
+                        builder.stage(builder.call(builder.lower(builder.use("record_sink")), builder.use("self"))),
+                    ),
+                ),
+            ),
+        )
+    )
+    for name, field in [("result_record_type", "type"), ("result_record_owned", "own")]:
+        top.append(builder.let(name, builder.field(builder.use("result_record"), field)))
+    top.append(function_dependency("block_sink", ["sunk"], ["block_type"], "type_void", builder.sequence()))
+    top.append(function_dependency("keep", ["sunk"], ["result_record_type"], "type_void", builder.sequence()))
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
+
+    def result(block_borrow):
+        return builder.sequence(
+            builder.return_(
+                builder.module_builder.as_(
+                    builder.record(
+                        builder.entry(
+                            "pointer",
+                            target_builder.sys_raw(
+                                builder,
+                                block_borrow,
+                                builder.lower(builder.field(builder.use("destructor"), "raw_key")),
+                            ),
+                        ),
+                        builder.entry(
+                            "number", builder.module_builder.as_(builder.number(1), _lower_use(builder, "type_i32"))
+                        ),
+                    ),
+                    _lower_use(builder, "result_record_owned"),
                 )
             )
         )
 
-    top.extend(lifetime_func_deps(e, lib, e.v("lt"), "pend", ["b"], ["blk_ref"], "prec_type", result(e.v("b"))))
-    top.extend(lifetime_func_deps(e, lib, e.v("lt"), "pendm", ["b"], ["blk_mut"], "prec_type", result(e.v("b"))))
-    top.extend(lifetime_func_deps(e, lib, e.v("lt"), "idf", ["b"], ["blk_mut"], "blk_mut", e.seq(e.ret(e.v("b")))))
+    top.extend(
+        lifetime_function_dependencies(
+            builder,
+            library,
+            builder.use("lifetimes"),
+            "hold_shared",
+            ["block_borrow"],
+            ["block_reference"],
+            "result_record_type",
+            result(builder.use("block_borrow")),
+        )
+    )
+    top.extend(
+        lifetime_function_dependencies(
+            builder,
+            library,
+            builder.use("lifetimes"),
+            "hold_mutable",
+            ["block_borrow"],
+            ["block_mutable"],
+            "result_record_type",
+            result(builder.use("block_borrow")),
+        )
+    )
+    top.extend(
+        lifetime_function_dependencies(
+            builder,
+            library,
+            builder.use("lifetimes"),
+            "identity_block",
+            ["block_borrow"],
+            ["block_mutable"],
+            "block_mutable",
+            builder.sequence(builder.return_(builder.use("block_borrow"))),
+        )
+    )
     # two borrowed parameters: a mutable one and a shared one, and two mutable ones (the call's holds of its
     # argument borrows coexist, so both over one block are refused)
     top.extend(
-        lifetime_func_deps(e, lib, e.v("lt"), "pair", ["a", "b"], ["blk_mut", "blk_ref"], "prec_type", result(e.v("a")))
-    )
-    top.extend(
-        lifetime_func_deps(
-            e, lib, e.v("lt"), "pairm", ["a", "b"], ["blk_mut", "blk_mut"], "prec_type", result(e.v("a"))
+        lifetime_function_dependencies(
+            builder,
+            library,
+            builder.use("lifetimes"),
+            "pair",
+            ["first", "second"],
+            ["block_mutable", "block_reference"],
+            "result_record_type",
+            result(builder.use("first")),
         )
     )
-    top.append(fn_dep("msink", ["q"], ["blk_mut"], "t_void", e.seq()))
+    top.extend(
+        lifetime_function_dependencies(
+            builder,
+            library,
+            builder.use("lifetimes"),
+            "pair_mutable",
+            ["first", "second"],
+            ["block_mutable", "block_mutable"],
+            "result_record_type",
+            result(builder.use("first")),
+        )
+    )
+    top.append(function_dependency("mutable_sink", ["sunk"], ["block_mutable"], "type_void", builder.sequence()))
     # a record of a plain field and an owned one, and lifetime functions returning their borrow of it (references
     # without a root: what is reached through them is wrapped at the borrow's kind)
-    top.append(e.let("record", e.import_local("record", "record-llvm.atz")))
+    top.append(builder.let("record", builder.import_local("record", "record_llvm.atz")))
     top.append(
-        e.let(
-            "hrec",
-            e.call(
-                e.fld(e.v("record"), "type"),
-                e.rec(e.p("fields", e.rec(e.p("n", e.v("t_i32")), e.p("b", e.v("blk_type"))))),
+        builder.let(
+            "holding_record",
+            builder.call(
+                builder.field(builder.use("record"), "type"),
+                builder.record(
+                    builder.entry(
+                        "fields",
+                        builder.record(
+                            builder.entry("number", builder.use("type_i32")),
+                            builder.entry("block", builder.use("block_type")),
+                        ),
+                    )
+                ),
             ),
         )
     )
-    for f in ["new", "ref", "mut"]:
-        top.append(e.let("hrec_" + f, e.fld(e.v("hrec"), f)))
-    # a library's handle type over the record's mutable borrow (view-test-lib-llvm.atz)
-    top.append(e.let("view", e.import_local("view", "view-test-lib-llvm.atz")))
-    top.append(e.let("hrec_view", e.call(e.fld(e.v("view"), "of"), e.v("hrec_mut"))))
-    top.extend(lifetime_func_deps(e, lib, e.v("lt"), "idr", ["h"], ["hrec_ref"], "hrec_ref", e.seq(e.ret(e.v("h")))))
-    top.extend(lifetime_func_deps(e, lib, e.v("lt"), "idm", ["h"], ["hrec_mut"], "hrec_mut", e.seq(e.ret(e.v("h")))))
+    for name, field in [
+        ("holding_record_new", "new"),
+        ("holding_record_reference", "ref"),
+        ("holding_record_mutable", "mut"),
+    ]:
+        top.append(builder.let(name, builder.field(builder.use("holding_record"), field)))
+    # a library's handle type over the record's mutable borrow (view_test_library_llvm.atz)
+    top.append(builder.let("view", builder.import_local("view", "view_test_library_llvm.atz")))
+    top.append(
+        builder.let(
+            "holding_record_view",
+            builder.call(builder.field(builder.use("view"), "of"), builder.use("holding_record_mutable")),
+        )
+    )
+    top.extend(
+        lifetime_function_dependencies(
+            builder,
+            library,
+            builder.use("lifetimes"),
+            "identity_reference",
+            ["borrow"],
+            ["holding_record_reference"],
+            "holding_record_reference",
+            builder.sequence(builder.return_(builder.use("borrow"))),
+        )
+    )
+    top.extend(
+        lifetime_function_dependencies(
+            builder,
+            library,
+            builder.use("lifetimes"),
+            "identity_mutable",
+            ["borrow"],
+            ["holding_record_mutable"],
+            "holding_record_mutable",
+            builder.sequence(builder.return_(builder.use("borrow"))),
+        )
+    )
 
     # an option of blocks and a lifetime function returning its mutable borrow (a reference without a root: a match on
     # the result reaches the payload through it)
-    top.append(e.let("option", e.import_local("option", "option-llvm.atz")))
-    top.append(e.let("ob", e.call(e.fld(e.v("option"), "type"), e.v("blk_type"))))
-    for f in ["some", "none", "mut"]:
-        top.append(e.let("ob_" + f, e.fld(e.v("ob"), f)))
-    top.extend(lifetime_func_deps(e, lib, e.v("lt"), "ido", ["o"], ["ob_mut"], "ob_mut", e.seq(e.ret(e.v("o")))))
+    top.append(builder.let("option", builder.import_local("option", "option_llvm.atz")))
+    top.append(
+        builder.let(
+            "block_option", builder.call(builder.field(builder.use("option"), "type"), builder.use("block_type"))
+        )
+    )
+    for name, field in [("block_option_some", "some"), ("block_option_none", "none"), ("block_option_mutable", "mut")]:
+        top.append(builder.let(name, builder.field(builder.use("block_option"), field)))
+    top.extend(
+        lifetime_function_dependencies(
+            builder,
+            library,
+            builder.use("lifetimes"),
+            "identity_option",
+            ["option_borrow"],
+            ["block_option_mutable"],
+            "block_option_mutable",
+            builder.sequence(builder.return_(builder.use("option_borrow"))),
+        )
+    )
 
     def block():
-        return e.mb.as_(e.call(e.fld(_lo(e, "c"), "malloc"), e.n(16)), _lo(e, "blk_own"))
+        return builder.module_builder.as_(
+            builder.call(builder.field(_lower_use(builder, "libc"), "malloc"), builder.number(16)),
+            _lower_use(builder, "block_owned"),
+        )
 
-    def i32(n):
-        return e.mb.as_(e.n(n), _lo(e, "t_i32"))
+    def i32(value):
+        return builder.module_builder.as_(builder.number(value), _lower_use(builder, "type_i32"))
 
     def fail(code):
-        return e.if_only(e.eq(e.v("fails"), i32(0)), e.mb.set(e.v("fails"), i32(code)))
+        return builder.if_only(
+            builder.equal(builder.use("fails"), i32(0)), builder.module_builder.set(builder.use("fails"), i32(code))
+        )
 
-    def call(name, *args):
-        return e.call(_lo(e, name), args[0] if len(args) == 1 else e.tup(*args))
+    def call(name, *arguments):
+        return builder.call(
+            _lower_use(builder, name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
+        )
 
     def move(name):
-        return e.call(e.fld(e.v(name), "move"), e.tup())
+        return builder.call(builder.field(builder.use(name), "move"), builder.tuple())
 
     def rounds(*body):
         """Three rounds of `body`, left by a branch."""
-        return e.seq(
-            e.let("i", i32(0)),
-            e.mb.labeled(
+        return builder.sequence(
+            builder.let("i", i32(0)),
+            builder.module_builder.labeled(
                 "rounds",
-                e.mb.loop(
-                    e.seq(
+                builder.module_builder.loop(
+                    builder.sequence(
                         *body,
-                        e.if_only(e.mb.operator_ge(e.v("i"), e.n(2)), e.mb.return_label("rounds")),
-                        e.mb.set(e.v("i"), e.mb.operator_add(e.v("i"), e.n(1))),
+                        builder.if_only(
+                            builder.module_builder.operator_ge(builder.use("i"), builder.number(2)),
+                            builder.module_builder.return_label("rounds"),
+                        ),
+                        builder.module_builder.set(
+                            builder.use("i"), builder.module_builder.operator_add(builder.use("i"), builder.number(1))
+                        ),
                     )
                 ),
             ),
         )
 
     steps = {
-        "hold": e.seq(e.let("x", block()), e.let("r", call("pend", e.v("x")))),
-        "loop": e.seq(e.let("x", block()), rounds(e.let("r", call("pend", e.v("x"))))),
-        "moveon": e.seq(e.let("x", block()), e.let("r", call("pend", e.v("x"))), e.let("r2", move("r"))),
-        "reset": e.seq(
-            e.let("x", block()), e.let("r", call("pend", e.v("x"))), e.mb.set(e.v("r"), call("pend", e.v("x")))
+        "hold": builder.sequence(
+            builder.let("owned", block()), builder.let("result", call("hold_shared", builder.use("owned")))
         ),
-        "branch1": e.seq(
-            e.let("x", block()),
-            e.let("r", call("pend", e.v("x"))),
-            e.if_only(e.eq(cell(), e.n(4)), e.mb.set(e.v("r"), call("pend", e.v("x")))),
+        "loop": builder.sequence(
+            builder.let("owned", block()), rounds(builder.let("result", call("hold_shared", builder.use("owned"))))
         ),
-        "tmp": e.seq(e.let("x", block()), call("pend", e.v("x"))),
-        "after": e.seq(e.let("x", block()), e.seq(e.let("r", call("pendm", e.v("x")))), call("bsink", move("x"))),
+        "moveon": builder.sequence(
+            builder.let("owned", block()),
+            builder.let("result", call("hold_shared", builder.use("owned"))),
+            builder.let("moved_result", move("result")),
+        ),
+        "reset": builder.sequence(
+            builder.let("owned", block()),
+            builder.let("result", call("hold_shared", builder.use("owned"))),
+            builder.module_builder.set(builder.use("result"), call("hold_shared", builder.use("owned"))),
+        ),
+        "branch1": builder.sequence(
+            builder.let("owned", block()),
+            builder.let("result", call("hold_shared", builder.use("owned"))),
+            builder.if_only(
+                builder.equal(cell(), builder.number(4)),
+                builder.module_builder.set(builder.use("result"), call("hold_shared", builder.use("owned"))),
+            ),
+        ),
+        "tmp": builder.sequence(builder.let("owned", block()), call("hold_shared", builder.use("owned"))),
+        "after": builder.sequence(
+            builder.let("owned", block()),
+            builder.sequence(builder.let("result", call("hold_mutable", builder.use("owned")))),
+            call("block_sink", move("owned")),
+        ),
         # the errors
-        "move": e.seq(e.let("x", block()), e.let("r", call("pend", e.v("x"))), call("bsink", move("x"))),
-        "set": e.seq(e.let("x", block()), e.let("r", call("pend", e.v("x"))), e.mb.set(e.v("x"), block())),
-        "mut": e.seq(
-            e.let("x", block()), e.let("r", call("pend", e.v("x"))), e.let("w", e.mb.as_(e.v("x"), _lo(e, "blk_mut")))
+        "move": builder.sequence(
+            builder.let("owned", block()),
+            builder.let("result", call("hold_shared", builder.use("owned"))),
+            call("block_sink", move("owned")),
         ),
-        "read": e.seq(
-            e.let("x", block()), e.let("r", call("pendm", e.v("x"))), e.let("w", e.mb.as_(e.v("x"), _lo(e, "blk_ref")))
+        "set": builder.sequence(
+            builder.let("owned", block()),
+            builder.let("result", call("hold_shared", builder.use("owned"))),
+            builder.module_builder.set(builder.use("owned"), block()),
         ),
-        "pass": e.seq(e.let("x", block()), e.let("r", call("pend", e.v("x"))), call("keep", move("r"))),
-        "typed": e.seq(
-            e.let("x", block()),
-            e.let("r", call("pend", e.v("x"))),
-            e.let("q", e.mb.as_(move("r"), _lo(e, "prec_type"))),
+        "mut": builder.sequence(
+            builder.let("owned", block()),
+            builder.let("result", call("hold_shared", builder.use("owned"))),
+            builder.let(
+                "borrow", builder.module_builder.as_(builder.use("owned"), _lower_use(builder, "block_mutable"))
+            ),
         ),
-        "moved": e.seq(
-            e.let("x", block()),
-            e.let("r", call("pend", e.v("x"))),
-            e.let("r2", move("r")),
-            e.mb.set(e.v("x"), block()),
+        "read": builder.sequence(
+            builder.let("owned", block()),
+            builder.let("result", call("hold_mutable", builder.use("owned"))),
+            builder.let(
+                "borrow", builder.module_builder.as_(builder.use("owned"), _lower_use(builder, "block_reference"))
+            ),
         ),
-        "branch": e.seq(
-            e.let("x", block()),
-            e.let("y", block()),
-            e.let("r", call("pend", e.v("x"))),
-            e.if_only(e.eq(cell(), e.n(0)), e.mb.set(e.v("r"), call("pend", e.v("y")))),
+        "pass": builder.sequence(
+            builder.let("owned", block()),
+            builder.let("result", call("hold_shared", builder.use("owned"))),
+            call("keep", move("result")),
+        ),
+        "typed": builder.sequence(
+            builder.let("owned", block()),
+            builder.let("result", call("hold_shared", builder.use("owned"))),
+            builder.let("typed", builder.module_builder.as_(move("result"), _lower_use(builder, "result_record_type"))),
+        ),
+        "moved": builder.sequence(
+            builder.let("owned", block()),
+            builder.let("result", call("hold_shared", builder.use("owned"))),
+            builder.let("moved_result", move("result")),
+            builder.module_builder.set(builder.use("owned"), block()),
+        ),
+        "branch": builder.sequence(
+            builder.let("owned", block()),
+            builder.let("other", block()),
+            builder.let("result", call("hold_shared", builder.use("owned"))),
+            builder.if_only(
+                builder.equal(cell(), builder.number(0)),
+                builder.module_builder.set(builder.use("result"), call("hold_shared", builder.use("other"))),
+            ),
         ),
     }
 
-    steps["escape"] = e.seq(
-        e.let("r", e.mb.labeled("lb", e.seq(e.let("x", block()), e.mb.return_to("lb", call("pend", e.v("x")))))),
+    steps["escape"] = builder.sequence(
+        builder.let(
+            "result",
+            builder.module_builder.labeled(
+                "escaping",
+                builder.sequence(
+                    builder.let("owned", block()),
+                    builder.module_builder.return_to("escaping", call("hold_shared", builder.use("owned"))),
+                ),
+            ),
+        ),
     )
-    steps["pass_borrow"] = e.seq(e.let("x", block()), call("msink", call("idf", e.v("x"))), call("bsink", move("x")))
-    steps["escape_borrow"] = e.seq(
-        e.let("r", e.mb.labeled("lb", e.seq(e.let("x", block()), e.mb.return_to("lb", call("idf", e.v("x")))))),
+    steps["pass_borrow"] = builder.sequence(
+        builder.let("owned", block()),
+        call("mutable_sink", call("identity_block", builder.use("owned"))),
+        call("block_sink", move("owned")),
+    )
+    steps["escape_borrow"] = builder.sequence(
+        builder.let(
+            "result",
+            builder.module_builder.labeled(
+                "escaping",
+                builder.sequence(
+                    builder.let("owned", block()),
+                    builder.module_builder.return_to("escaping", call("identity_block", builder.use("owned"))),
+                ),
+            ),
+        ),
     )
 
-    def hrec():
-        return e.call(_lo(e, "hrec_new"), e.rec(e.p("n", i32(1)), e.p("b", block())))
+    def owning_record():
+        return builder.call(
+            _lower_use(builder, "holding_record_new"),
+            builder.record(builder.entry("number", i32(1)), builder.entry("block", block())),
+        )
 
     # the plain field assigned through the shared result (its place is a shared borrow)
-    steps["wrap_set"] = e.seq(e.let("x", hrec()), e.mb.set(e.fld(call("idr", e.v("x")), "n"), i32(5)))
+    steps["wrap_set"] = builder.sequence(
+        builder.let("owned", owning_record()),
+        builder.module_builder.set(builder.field(call("identity_reference", builder.use("owned")), "number"), i32(5)),
+    )
     # the owned field passed where an owned block is taken through the mutable result (a borrow of the record's
     # field: nothing moves out of the record through a reference)
-    steps["wrap_take"] = e.seq(e.let("x", hrec()), call("bsink", e.fld(call("idm", e.v("x")), "b")))
+    steps["wrap_take"] = builder.sequence(
+        builder.let("owned", owning_record()),
+        call("block_sink", builder.field(call("identity_mutable", builder.use("owned")), "block")),
+    )
     # the controls: a borrow a lifetime function returns, accessed as a temporary, holds its loans as long as what
     # is reached through it lives (to the end of the statement here): the record is used again after the
     # assignment through it, after a read through it in a condition, and dropped at the end
-    steps["wrap_mut"] = e.seq(
-        e.let("x", hrec()),
-        e.mb.set(e.fld(call("idm", e.v("x")), "n"), i32(5)),
-        e.seq(e.let("w", e.mb.as_(e.v("x"), _lo(e, "hrec_ref")))),
-        e.mb.set(e.fld(call("idm", e.v("x")), "n"), i32(6)),
+    steps["wrap_mut"] = builder.sequence(
+        builder.let("owned", owning_record()),
+        builder.module_builder.set(builder.field(call("identity_mutable", builder.use("owned")), "number"), i32(5)),
+        builder.sequence(
+            builder.let(
+                "borrow",
+                builder.module_builder.as_(builder.use("owned"), _lower_use(builder, "holding_record_reference")),
+            )
+        ),
+        builder.module_builder.set(builder.field(call("identity_mutable", builder.use("owned")), "number"), i32(6)),
     )
-    steps["wrap_read"] = e.seq(
-        e.let("x", hrec()),
-        e.if_only(e.eq(e.fld(call("idr", e.v("x")), "n"), i32(1)), e.mb.set(e.fld(call("idm", e.v("x")), "n"), i32(2))),
-        e.let("w", e.mb.as_(e.v("x"), _lo(e, "hrec_mut"))),
+    steps["wrap_read"] = builder.sequence(
+        builder.let("owned", owning_record()),
+        builder.if_only(
+            builder.equal(builder.field(call("identity_reference", builder.use("owned")), "number"), i32(1)),
+            builder.module_builder.set(builder.field(call("identity_mutable", builder.use("owned")), "number"), i32(2)),
+        ),
+        builder.let(
+            "borrow", builder.module_builder.as_(builder.use("owned"), _lower_use(builder, "holding_record_mutable"))
+        ),
     )
     # a borrow binding loaded and converted to a handle over its type (a library's view of the record): the load's
     # reservation ends at the conversion, so the binding drops at its block's end and the record is used after
-    steps["view"] = e.seq(
-        e.let("x", hrec()),
-        e.seq(
-            e.let("m", e.mb.as_(e.v("x"), _lo(e, "hrec_mut"))),
-            e.let("v", e.mb.as_(e.v("m"), _lo(e, "hrec_view"))),
-            e.mb.set(e.fld(e.v("v"), "n"), i32(3)),
+    steps["view"] = builder.sequence(
+        builder.let("owned", owning_record()),
+        builder.sequence(
+            builder.let(
+                "mutable_borrow",
+                builder.module_builder.as_(builder.use("owned"), _lower_use(builder, "holding_record_mutable")),
+            ),
+            builder.let(
+                "handle",
+                builder.module_builder.as_(builder.use("mutable_borrow"), _lower_use(builder, "holding_record_view")),
+            ),
+            builder.module_builder.set(builder.field(builder.use("handle"), "number"), i32(3)),
         ),
-        e.mb.set(e.fld(call("idm", e.v("x")), "n"), i32(4)),
+        builder.module_builder.set(builder.field(call("identity_mutable", builder.use("owned")), "number"), i32(4)),
     )
     # a match on the result: every arm ends the result's loans, the arm binding no payload (a unit variant's) and
     # the arm whose payload binding drops alike, so the option moves out after the match
-    for name, ctor, arg in [("match_unit", "ob_none", e.tup()), ("match_some", "ob_some", block())]:
-        steps[name] = e.seq(
-            e.let("x", call(ctor, arg)),
-            e.match_of(call("ido", e.v("x")), "v", None, e.p("some", e.seq()), e.p("none", e.seq())),
-            e.let("y", move("x")),
-            e.match_of(
-                move("y"),
-                "v",
+    for name, constructor, argument in [
+        ("match_unit", "block_option_none", builder.tuple()),
+        ("match_some", "block_option_some", block()),
+    ]:
+        steps[name] = builder.sequence(
+            builder.let("owned", call(constructor, argument)),
+            builder.match_of(
+                call("identity_option", builder.use("owned")),
+                "payload",
                 None,
-                e.p("some", e.seq()),
-                e.p("none", e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1)))),
+                builder.entry("some", builder.sequence()),
+                builder.entry("none", builder.sequence()),
+            ),
+            builder.let("other", move("owned")),
+            builder.match_of(
+                move("other"),
+                "payload",
+                None,
+                builder.entry("some", builder.sequence()),
+                builder.entry(
+                    "none",
+                    builder.module_builder.set(cell(), builder.module_builder.operator_add(cell(), builder.number(1))),
+                ),
             ),
         )
-    for name, ctor, arg in [("match_else", "ob_none", e.tup()), ("match_else_some", "ob_some", block())]:
-        steps[name] = e.seq(
-            e.let("x", call(ctor, arg)),
-            e.match_of(call("ido", e.v("x")), "v", e.seq(), e.p("some", e.seq())),
-            e.let("y", move("x")),
-            e.match_of(
-                move("y"),
-                "v",
+    for name, constructor, argument in [
+        ("match_else", "block_option_none", builder.tuple()),
+        ("match_else_some", "block_option_some", block()),
+    ]:
+        steps[name] = builder.sequence(
+            builder.let("owned", call(constructor, argument)),
+            builder.match_of(
+                call("identity_option", builder.use("owned")),
+                "payload",
+                builder.sequence(),
+                builder.entry("some", builder.sequence()),
+            ),
+            builder.let("other", move("owned")),
+            builder.match_of(
+                move("other"),
+                "payload",
                 None,
-                e.p("some", e.seq()),
-                e.p("none", e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1)))),
+                builder.entry("some", builder.sequence()),
+                builder.entry(
+                    "none",
+                    builder.module_builder.set(cell(), builder.module_builder.operator_add(cell(), builder.number(1))),
+                ),
             ),
         )
-    steps["match_arm"] = e.seq(
-        e.let("x", call("ob_none", e.tup())),
-        e.match_of(
-            call("ido", e.v("x")),
-            "v",
+    steps["match_arm"] = builder.sequence(
+        builder.let("owned", call("block_option_none", builder.tuple())),
+        builder.match_of(
+            call("identity_option", builder.use("owned")),
+            "payload",
             None,
-            e.p("some", e.seq()),
-            e.p(
+            builder.entry("some", builder.sequence()),
+            builder.entry(
                 "none",
-                e.seq(
-                    e.let("w", e.mb.as_(e.v("x"), _lo(e, "ob_mut"))),
-                    e.mb.set(cell(), e.mb.operator_add(cell(), e.n(1))),
+                builder.sequence(
+                    builder.let(
+                        "borrow",
+                        builder.module_builder.as_(builder.use("owned"), _lower_use(builder, "block_option_mutable")),
+                    ),
+                    builder.module_builder.set(cell(), builder.module_builder.operator_add(cell(), builder.number(1))),
                 ),
             ),
         ),
     )
     # one block as both arguments of a call: its mutable borrow and its shared one (`pair`), or two mutable ones
     # (`pairm`), are held for the call together and conflict; two blocks are two unrelated paths
-    steps["overlap"] = e.seq(e.let("x", block()), e.let("r", call("pair", e.v("x"), e.v("x"))))
-    steps["twice"] = e.seq(e.let("x", block()), e.let("r", call("pairm", e.v("x"), e.v("x"))))
-    steps["pair2"] = e.seq(e.let("x", block()), e.let("y", block()), e.let("r", call("pair", e.v("x"), e.v("y"))))
-    # a reference reached through the result and bound holds the loans: the record cannot move while it lives
-    steps["wrap_bound"] = e.seq(
-        e.let("x", hrec()),
-        e.let("r", e.mb.as_(e.fld(call("idm", e.v("x")), "b"), _lo(e, "blk_mut"))),
-        e.let("y", move("x")),
+    steps["overlap"] = builder.sequence(
+        builder.let("owned", block()), builder.let("result", call("pair", builder.use("owned"), builder.use("owned")))
     )
-    stmts = [e.let("fails", i32(0))]
-    if err is not None:
-        stmts.append(steps[err])
+    steps["twice"] = builder.sequence(
+        builder.let("owned", block()),
+        builder.let("result", call("pair_mutable", builder.use("owned"), builder.use("owned"))),
+    )
+    steps["pair2"] = builder.sequence(
+        builder.let("owned", block()),
+        builder.let("other", block()),
+        builder.let("result", call("pair", builder.use("owned"), builder.use("other"))),
+    )
+    # a reference reached through the result and bound holds the loans: the record cannot move while it lives
+    steps["wrap_bound"] = builder.sequence(
+        builder.let("owned", owning_record()),
+        builder.let(
+            "result",
+            builder.module_builder.as_(
+                builder.field(call("identity_mutable", builder.use("owned")), "block"),
+                _lower_use(builder, "block_mutable"),
+            ),
+        ),
+        builder.let("other", move("owned")),
+    )
+    statements = [builder.let("fails", i32(0))]
+    if error is not None:
+        statements.append(steps[error])
     else:
         total = 0
         for number, (name, delta) in enumerate(RUN_STEPS, 1):
-            stmts.append(steps[name])
+            statements.append(steps[name])
             total += delta
-            stmts.append(e.if_only(e.not_(e.eq(cell(), e.n(total))), fail(number)))
-    top.append(platform_let(e))
+            statements.append(builder.if_only(builder.not_(builder.equal(cell(), builder.number(total))), fail(number)))
+    top.append(platform_let(builder))
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    e.p("mod", e.v("ll")),
-                    e.p("params", e.tup()),
-                    e.p("ty", e.v("main_fn_t")),
-                    e.p("body", e.stage(e.seq(*stmts, e.ret(e.v("fails"))))),
+            builder.call(
+                builder.field(builder.use("platform"), "main_function"),
+                builder.record(
+                    builder.entry("module", builder.use("llvm_module")),
+                    builder.entry("parameters", builder.tuple()),
+                    builder.entry("type", builder.use("main_function_type")),
+                    builder.entry(
+                        "body", builder.stage(builder.sequence(*statements, builder.return_(builder.use("fails"))))
+                    ),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(IR if err is not None else mode, e, e.v("platform"), e.v("ll")))
+    top.append(
+        root_mode_finish(
+            IR if error is not None else mode, builder, builder.use("platform"), builder.use("llvm_module")
+        )
+    )
     return top

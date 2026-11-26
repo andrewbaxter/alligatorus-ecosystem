@@ -1,21 +1,22 @@
-"""image-png.atz: PNG files of RGB8 images (llvm target; dependencies, typed with the ecosystem's libraries), written
+"""image_png.atz: PNG files of RGB8 images (llvm target; dependencies, typed with the ecosystem's libraries), written
 row by row.
 
-`png_begin(out, w, h, dpi)` starts a PNG of `w` x `h` (i32, the format's fields; negative traps) RGB8 pixels appended to
-the `bytes` `out` (editor-types.atz): the signature, `IHDR` (8-bit truecolor) and `pHYs` (the resolution: `dpi` as
-pixels per meter), and yields the writer (owned: `pw_t`; it holds no reference to `out`: every call takes the buffer
-again). `png_row(pw, out, row)` adds the next row (a `str` of 3 `w` bytes, top row first): the rows go through a zlib
-stream of stored deflate blocks (each row after its filter byte 0, uncompressed), each block of up to 65535 bytes
-written as its own `IDAT` chunk once full, so the writer holds one block, never the image. `png_end(pw, out)` (taking
-the writer) writes the last block, the Adler-32 and `IEND`; a row of the wrong length, one too many or too few trap.
+`png_begin(out, width, height, dpi)` starts a PNG of `width` x `height` (i32, the format's fields; negative traps) RGB8
+pixels appended to the `bytes` `out` (editor_types.atz): the signature, `IHDR` (8-bit truecolor) and `pHYs` (the
+resolution: `dpi` as pixels per meter), and yields the writer (owned: `writer_type`; it holds no reference to `out`:
+every call takes the buffer again). `png_row(writer, out, row)` adds the next row (a `str` of 3 `width` bytes, top row
+first): the rows go through a zlib stream of stored deflate blocks (each row after its filter byte 0, uncompressed),
+each block of up to 65535 bytes written as its own `IDAT` chunk once full, so the writer holds one block, never the
+image. `png_end(writer, out)` (taking the writer) writes the last block, the Adler-32 and `IEND`; a row of the wrong
+length, one too many or too few trap.
 """
 
-from .component import imports, record, trap, use
-from ..eco_mb import p
+from .component import imports, record, trap, import_names
+from ..source_builder import entry
 from . import component, editor_types
 from ..llvm.kit import Kit, library
 
-FILE = "image-png.atz"
+FILE = "image_png.atz"
 STORED_MAX = 65535
 SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10]
 
@@ -24,257 +25,311 @@ EXPORTS = ["png_begin", "png_row", "png_end"]
 # The writer: a row's byte count, the image's height, the rows written, the block being filled, the Adler-32 state,
 # whether the zlib header is still to come.
 WRITER_FIELDS = [
-    ("h", "t_i32"),
-    ("row_len", "t_usize"),
-    ("rows", "t_i32"),
-    ("block", "bytes_t"),
-    ("ad_a", "t_i32"),
-    ("ad_b", "t_i32"),
-    ("first", "t_bool"),
+    ("height", "type_i32"),
+    ("row_length", "type_usize"),
+    ("rows", "type_i32"),
+    ("block", "bytes_type"),
+    ("adler_a", "type_i32"),
+    ("adler_b", "type_i32"),
+    ("first", "type_bool"),
 ]
 
 
 def _crc_table():
     out = []
-    for n in range(256):
-        c = n
+    for byte in range(256):
+        crc = byte
         for _ in range(8):
-            c = (0xEDB88320 ^ (c >> 1)) if c & 1 else (c >> 1)
-        out.append(c)
+            crc = (0xEDB88320 ^ (crc >> 1)) if crc & 1 else (crc >> 1)
+        out.append(crc)
     return out
 
 
-def module(e):
-    k = Kit(e)
-    x = []
-    k.bind(x)
-    imports(e, x, ("types", editor_types.FILE), ("record", component.RECORD_FILE), ("libc", "libc-core.atz"))
-    use(e, x, "types", editor_types.EXPORTS)
-    record(e, x, "pw", WRITER_FIELDS)
-    x.append(
-        e.let(
+def module(builder):
+    kit = Kit(builder)
+    statements = []
+    kit.bind(statements)
+    imports(
+        builder, statements, ("types", editor_types.FILE), ("record", component.RECORD_FILE), ("libc", "libc_core.atz")
+    )
+    import_names(builder, statements, "types", editor_types.EXPORTS)
+    record(builder, statements, "writer", WRITER_FIELDS)
+    statements.append(
+        builder.let(
             "crc_table",
-            e.call(
-                e.fld(e.v("llvm"), "data_dep"),
-                e.rec(
-                    p("name", e.s("png_crc_table")),
-                    p("elem", e.v("t_i32")),
-                    p(
+            builder.call(
+                builder.field(builder.use("llvm"), "data_dependency"),
+                builder.record(
+                    entry("name", builder.string("png_crc_table")),
+                    entry("element", builder.use("type_i32")),
+                    entry(
                         "values",
-                        e.tup(*[e.n(c - (1 << 32) if c >= 1 << 31 else c) for c in _crc_table()]),
+                        builder.tuple(
+                            *[builder.number(crc - (1 << 32) if crc >= 1 << 31 else crc) for crc in _crc_table()]
+                        ),
                     ),
                 ),
             ),
         )
     )
-    v = e.v
+    use = builder.use
 
-    def setv(name, val):
-        return e.mb.set(v(name), val)
+    def assign(name, value):
+        return builder.module_builder.set(use(name), value)
 
-    def put(a, val):
-        """One byte: the low 8 bits of the integer `val` (a python int: a constant byte)."""
-        if isinstance(val, int):
-            return k.m(a, "push", e.mb.as_(e.n(val & 0xFF), k.lo("t_u8")))
-        return k.m(a, "push", k.m(k.and_(val, e.n(0xFF)), "wrap", k.lo("t_u8")))
+    def put(buffer, value):
+        """One byte: the low 8 bits of the integer `value` (a python int: a constant byte)."""
+        if isinstance(value, int):
+            return kit.call_method(
+                buffer, "push", builder.module_builder.as_(builder.number(value & 0xFF), kit.lower_use("type_u8"))
+            )
+        return kit.call_method(
+            buffer, "push", kit.call_method(kit.and_(value, builder.number(0xFF)), "wrap", kit.lower_use("type_u8"))
+        )
 
-    def be32(a, val):
+    def big_endian_32(buffer, value):
         """A big-endian 32-bit value, the low 32 bits of an integer (an expression read four times: a binding or a
         constant)."""
-        return e.seq(*[put(a, k.ushr(val, e.n(sh))) for sh in [24, 16, 8, 0]])
+        return builder.sequence(
+            *[put(buffer, kit.shift_right_unsigned(value, builder.number(shift))) for shift in [24, 16, 8, 0]]
+        )
 
-    def text(a, s):
-        return e.seq(*[put(a, ord(ch)) for ch in s])
+    def text(buffer, letters):
+        return builder.sequence(*[put(buffer, ord(letter)) for letter in letters])
 
-    def byte_at(a, i):
-        return e.mb.as_(k.m(a, "at", i), k.lo("t_i32"))
+    def byte_at(buffer, i):
+        return builder.module_builder.as_(kit.call_method(buffer, "at", i), kit.lower_use("type_i32"))
 
-    k.dep(
-        x,
+    kit.dependency(
+        statements,
         "png_crc",
-        ["s"],
-        ["str_t"],
-        "t_i32",
-        e.seq(
-            e.let("table", e.call(k.lo("crc_table"), e.tup())),
-            e.let("c", k.i32(-1)),
-            k.for_(
+        ["checked_bytes"],
+        ["string_type"],
+        "type_i32",
+        builder.sequence(
+            builder.let("table", builder.call(kit.lower_use("crc_table"), builder.tuple())),
+            builder.let("crc_state", kit.i32(-1)),
+            kit.for_(
                 "i",
-                k.num(0, "t_usize"),
-                e.fld(v("s"), "len"),
+                kit.number(0, "type_usize"),
+                builder.field(use("checked_bytes"), "len"),
                 "bytes",
-                e.let(
-                    "ix",
-                    k.and_(e.mb.operator_xor(v("c"), byte_at(v("s"), v("i"))), e.n(0xFF)),
+                builder.let(
+                    "table_index",
+                    kit.and_(
+                        builder.module_builder.operator_xor(use("crc_state"), byte_at(use("checked_bytes"), use("i"))),
+                        builder.number(0xFF),
+                    ),
                 ),
-                setv(
-                    "c",
-                    e.mb.operator_xor(k.at(v("table"), v("ix")), k.ushr(v("c"), e.n(8))),
+                assign(
+                    "crc_state",
+                    builder.module_builder.operator_xor(
+                        kit.at(use("table"), use("table_index")),
+                        kit.shift_right_unsigned(use("crc_state"), builder.number(8)),
+                    ),
                 ),
             ),
-            e.ret(e.mb.operator_xor(v("c"), e.n(-1))),
+            builder.return_(builder.module_builder.operator_xor(use("crc_state"), builder.number(-1))),
         ),
     )
 
-    def chunk(a, kind, *data):
+    def chunk(buffer, kind, *data):
         """A chunk: the length (patched in once the data is written: the format's 32-bit field, the low 32 bits of the
         `usize` byte count, which a chunk's data never exceeds), the type, the data, the CRC of type and data."""
-        return e.seq(
-            e.let("len_at", k.num(e.fld(a, "len"), "t_usize")),
-            be32(a, k.i32(0)),
-            e.let("type_at", k.num(e.fld(a, "len"), "t_usize")),
-            text(a, kind),
+        return builder.sequence(
+            builder.let("length_at", kit.number(builder.field(buffer, "len"), "type_usize")),
+            big_endian_32(buffer, kit.i32(0)),
+            builder.let("type_at", kit.number(builder.field(buffer, "len"), "type_usize")),
+            text(buffer, kind),
             *data,
-            e.let("dlen", k.sub(k.sub(e.fld(a, "len"), v("type_at")), e.n(4))),
+            builder.let(
+                "data_length",
+                kit.subtract(kit.subtract(builder.field(buffer, "len"), use("type_at")), builder.number(4)),
+            ),
             *[
-                k.set(
-                    k.m(a, "at", k.add(v("len_at"), e.n(i))),
-                    k.m(
-                        k.and_(k.ushr(v("dlen"), e.n(sh)), e.n(0xFF)),
+                kit.set(
+                    kit.call_method(buffer, "at", kit.add(use("length_at"), builder.number(i))),
+                    kit.call_method(
+                        kit.and_(
+                            kit.shift_right_unsigned(use("data_length"), builder.number(shift)), builder.number(0xFF)
+                        ),
                         "wrap",
-                        k.lo("t_u8"),
+                        kit.lower_use("type_u8"),
                     ),
                 )
-                for i, sh in enumerate([24, 16, 8, 0])
+                for i, shift in enumerate([24, 16, 8, 0])
             ],
-            # bound first: `be32` reads its value four times, and the buffer grows as it writes
-            e.let(
+            # bound first: `big_endian_32` reads its value four times, and the buffer grows as it writes
+            builder.let(
                 "crc",
-                k.call(
+                kit.call(
                     "png_crc",
-                    k.m(k.m(a, "slice"), "sub", e.tup(v("type_at"), e.fld(a, "len"))),
+                    kit.call_method(
+                        kit.call_method(buffer, "slice"),
+                        "sub",
+                        builder.tuple(use("type_at"), builder.field(buffer, "len")),
+                    ),
                 ),
             ),
-            be32(a, v("crc")),
+            big_endian_32(buffer, use("crc")),
         )
 
-    def pw(name):
-        return e.fld(v("pw"), name)
+    def writer_field(name):
+        return builder.field(use("writer"), name)
 
-    k.dep(
-        x,
+    kit.dependency(
+        statements,
         "png_begin",
-        ["out", "w", "h", "dpi"],
-        ["bytes_mut", "t_i32", "t_i32", "t_f64"],
-        "pw_t",
-        e.seq(
-            # the dimensions are the format's (signed 32-bit) fields; a row is 3 w bytes, its byte count a `usize`
-            # (`wrap`: lossless for the non-negative w checked here)
-            k.if_(k.or_(k.lt(v("w"), e.n(0)), k.lt(v("h"), e.n(0))), trap(e)),
-            *[put(v("out"), b_) for b_ in SIGNATURE],
+        ["out", "width", "height", "dpi"],
+        ["bytes_mut", "type_i32", "type_i32", "type_f64"],
+        "writer_type",
+        builder.sequence(
+            # the dimensions are the format's (signed 32-bit) fields; a row is 3 width bytes, its byte count a `usize`
+            # (`wrap`: lossless for the non-negative width checked here)
+            kit.if_(
+                kit.or_(kit.less(use("width"), builder.number(0)), kit.less(use("height"), builder.number(0))),
+                trap(builder),
+            ),
+            *[put(use("out"), byte) for byte in SIGNATURE],
             chunk(
-                v("out"),
+                use("out"),
                 "IHDR",
-                be32(v("out"), v("w")),
-                be32(v("out"), v("h")),
-                put(v("out"), 8),
-                put(v("out"), 2),
-                put(v("out"), 0),
-                put(v("out"), 0),
-                put(v("out"), 0),
+                big_endian_32(use("out"), use("width")),
+                big_endian_32(use("out"), use("height")),
+                put(use("out"), 8),
+                put(use("out"), 2),
+                put(use("out"), 0),
+                put(use("out"), 0),
+                put(use("out"), 0),
             ),
-            e.let("ppm", k.trunc(k.floor(k.add(k.div(v("dpi"), e.n(0.0254)), e.n(0.5))))),
+            builder.let(
+                "pixels_per_meter",
+                kit.truncate(kit.floor(kit.add(kit.divide(use("dpi"), builder.number(0.0254)), builder.number(0.5)))),
+            ),
             chunk(
-                v("out"),
+                use("out"),
                 "pHYs",
-                be32(v("out"), v("ppm")),
-                be32(v("out"), v("ppm")),
-                put(v("out"), 1),
+                big_endian_32(use("out"), use("pixels_per_meter")),
+                big_endian_32(use("out"), use("pixels_per_meter")),
+                put(use("out"), 1),
             ),
-            e.ret(
-                k.call(
-                    "pw_make",
-                    e.rec(
-                        p("h", v("h")),
-                        p("row_len", k.mul(k.wrap(v("w"), "t_usize"), e.n(3))),
-                        p("rows", k.i32(0)),
-                        p("block", k.call("bytes_new", e.tup())),
-                        p("ad_a", k.i32(1)),
-                        p("ad_b", k.i32(0)),
-                        p("first", k.b(True)),
+            builder.return_(
+                kit.call(
+                    "writer_make",
+                    builder.record(
+                        entry("height", use("height")),
+                        entry("row_length", kit.multiply(kit.wrap(use("width"), "type_usize"), builder.number(3))),
+                        entry("rows", kit.i32(0)),
+                        entry("block", kit.call("bytes_new", builder.tuple())),
+                        entry("adler_a", kit.i32(1)),
+                        entry("adler_b", kit.i32(0)),
+                        entry("first", kit.boolean(True)),
                     ),
                 )
             ),
         ),
     )
     # The block so far as an IDAT chunk (the zlib header before the first; the Adler-32 after the last).
-    k.dep(
-        x,
+    kit.dependency(
+        statements,
         "png_flush",
-        ["pw", "o", "last"],
-        ["pw_mut", "bytes_mut", "t_bool"],
-        "t_void",
-        e.seq(
-            e.let("blk", k.mut(pw("block"), "bytes")),
-            e.let("n", k.num(e.fld(v("blk"), "len"), "t_usize")),
+        ["writer", "output", "last"],
+        ["writer_mut", "bytes_mut", "type_bool"],
+        "type_void",
+        builder.sequence(
+            builder.let("block_buffer", kit.mut(writer_field("block"), "bytes")),
+            builder.let("block_length", kit.number(builder.field(use("block_buffer"), "len"), "type_usize")),
             chunk(
-                v("o"),
+                use("output"),
                 "IDAT",
-                k.if_(
-                    pw("first"),
-                    put(v("o"), 0x78),
-                    put(v("o"), 0x01),
-                    k.set(pw("first"), k.b(False)),
+                kit.if_(
+                    writer_field("first"),
+                    put(use("output"), 0x78),
+                    put(use("output"), 0x01),
+                    kit.set(writer_field("first"), kit.boolean(False)),
                 ),
-                put(v("o"), k.if_else(v("last"), k.i32(1), k.i32(0))),
-                put(v("o"), v("n")),
-                put(v("o"), k.ushr(v("n"), e.n(8))),
-                put(v("o"), e.mb.operator_xor(v("n"), e.n(0xFFFF))),
-                put(v("o"), k.ushr(e.mb.operator_xor(v("n"), e.n(0xFFFF)), e.n(8))),
-                k.for_(
+                put(use("output"), kit.if_else(use("last"), kit.i32(1), kit.i32(0))),
+                put(use("output"), use("block_length")),
+                put(use("output"), kit.shift_right_unsigned(use("block_length"), builder.number(8))),
+                put(use("output"), builder.module_builder.operator_xor(use("block_length"), builder.number(0xFFFF))),
+                put(
+                    use("output"),
+                    kit.shift_right_unsigned(
+                        builder.module_builder.operator_xor(use("block_length"), builder.number(0xFFFF)),
+                        builder.number(8),
+                    ),
+                ),
+                kit.for_(
                     "i",
-                    k.num(0, "t_usize"),
-                    v("n"),
+                    kit.number(0, "type_usize"),
+                    use("block_length"),
                     "copy",
-                    k.m(v("o"), "push", k.m(v("blk"), "at", v("i"))),
+                    kit.call_method(use("output"), "push", kit.call_method(use("block_buffer"), "at", use("i"))),
                 ),
-                k.if_(
-                    v("last"),
-                    be32(v("o"), k.or_(k.shl(pw("ad_b"), e.n(16)), pw("ad_a"))),
+                kit.if_(
+                    use("last"),
+                    big_endian_32(
+                        use("output"),
+                        kit.or_(kit.shift_left(writer_field("adler_b"), builder.number(16)), writer_field("adler_a")),
+                    ),
                 ),
             ),
-            k.m(v("blk"), "clear", e.tup()),
+            kit.call_method(use("block_buffer"), "clear", builder.tuple()),
         ),
     )
 
-    def take(b):
+    def take(byte):
         """One byte of the filtered stream (an i32 expression) into the block and the Adler-32; a full block goes
         out."""
-        return e.seq(
-            e.let("b", b),
-            k.m(pw("block"), "push", k.m(v("b"), "wrap", k.lo("t_u8"))),
-            k.set(pw("ad_a"), k.rem(k.add(pw("ad_a"), v("b")), e.n(65521))),
-            k.set(pw("ad_b"), k.rem(k.add(pw("ad_b"), pw("ad_a")), e.n(65521))),
-            k.if_(
-                k.eq(e.fld(pw("block"), "len"), e.n(STORED_MAX)),
-                k.call("png_flush", v("pw"), v("out"), k.b(False)),
+        return builder.sequence(
+            builder.let("byte", byte),
+            kit.call_method(
+                writer_field("block"), "push", kit.call_method(use("byte"), "wrap", kit.lower_use("type_u8"))
+            ),
+            kit.set(
+                writer_field("adler_a"),
+                kit.remainder(kit.add(writer_field("adler_a"), use("byte")), builder.number(65521)),
+            ),
+            kit.set(
+                writer_field("adler_b"),
+                kit.remainder(kit.add(writer_field("adler_b"), writer_field("adler_a")), builder.number(65521)),
+            ),
+            kit.if_(
+                kit.equal(builder.field(writer_field("block"), "len"), builder.number(STORED_MAX)),
+                kit.call("png_flush", use("writer"), use("out"), kit.boolean(False)),
             ),
         )
 
-    k.dep(
-        x,
+    kit.dependency(
+        statements,
         "png_row",
-        ["pw", "out", "row"],
-        ["pw_mut", "bytes_mut", "str_t"],
-        "t_void",
-        e.seq(
-            k.if_(k.ne(e.fld(v("row"), "len"), pw("row_len")), trap(e)),
-            k.if_(k.ge(pw("rows"), pw("h")), trap(e)),
-            take(k.i32(0)),
-            k.for_("i", k.num(0, "t_usize"), e.fld(v("row"), "len"), "row", take(byte_at(v("row"), v("i")))),
-            k.set(pw("rows"), k.add(pw("rows"), e.n(1))),
+        ["writer", "out", "row"],
+        ["writer_mut", "bytes_mut", "string_type"],
+        "type_void",
+        builder.sequence(
+            kit.if_(kit.not_equal(builder.field(use("row"), "len"), writer_field("row_length")), trap(builder)),
+            kit.if_(kit.greater_equal(writer_field("rows"), writer_field("height")), trap(builder)),
+            take(kit.i32(0)),
+            kit.for_(
+                "i",
+                kit.number(0, "type_usize"),
+                builder.field(use("row"), "len"),
+                "row",
+                take(byte_at(use("row"), use("i"))),
+            ),
+            kit.set(writer_field("rows"), kit.add(writer_field("rows"), builder.number(1))),
         ),
     )
-    k.dep(
-        x,
+    kit.dependency(
+        statements,
         "png_end",
-        ["pw", "out"],
-        ["pw_t", "bytes_mut"],
-        "t_void",
-        e.seq(
-            k.if_(k.ne(pw("rows"), pw("h")), trap(e)),
-            k.call("png_flush", v("pw"), v("out"), k.b(True)),
-            chunk(v("out"), "IEND"),
+        ["writer", "out"],
+        ["writer_type", "bytes_mut"],
+        "type_void",
+        builder.sequence(
+            kit.if_(kit.not_equal(writer_field("rows"), writer_field("height")), trap(builder)),
+            kit.call("png_flush", use("writer"), use("out"), kit.boolean(True)),
+            chunk(use("out"), "IEND"),
         ),
     )
-    return library(e, x, TYPE_EXPORTS, EXPORTS)
+    return library(builder, statements, TYPE_EXPORTS, EXPORTS)

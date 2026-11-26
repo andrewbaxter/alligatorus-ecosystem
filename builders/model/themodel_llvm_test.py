@@ -1,4 +1,4 @@
-"""themodel-llvm-test.atz: the shapes model's (fixture.py) data structures on the llvm target, an llvm app printing
+"""themodel_llvm_test.atz: the shapes model's (fixture.py) data structures on the llvm target, an llvm app printing
 `fail N` per failed check, exiting with their count (25 checks): a struct of floats made from a record literal (fields
 read and assigned), a struct holding another, a struct holding a list of structs, an option of text, bytes, bools, a
 list of bytes and a map (its fields owned: the struct's drop frees them), union values made with the graph's
@@ -11,250 +11,398 @@ string cannot key a map there.
 """
 
 from ..llvm.app import AppTest
-from ..eco_mb import p
+from ..source_builder import entry
 from . import fixture, themodel, themodel_llvm
 
 HANDLES = ["point", "circle", "polygon", "shape", "node", "a_", "b_"]
 
 
-def module(e):
-    mb = e.mb
-    app = AppTest(e)
-    for prim in ["f64", "u8", "i1", "i32", "i64", "usize"]:
-        app.prim(prim)
-    check = app.lower()
+def module(builder):
+    module_builder = builder.module_builder
+    app = AppTest(builder)
+    for primitive in ["f64", "u8", "i1", "i32", "i64", "usize"]:
+        app.primitive(primitive)
+    check = app.top_start()
     top = app.top
-    lo = app.lo
+    lower_use = app.lower_use
     # the model, built one level up (its host objects are constants here)
-    blk = [e.let("tm", e.import_local("tm", themodel.FILE))]
-    fixture.shapes(e, blk, "tm", string_keys=False)
-    blk.append(e.ret(e.rec(*[p(n, e.v(n)) for n in ["m", *HANDLES]])))
-    top.append(e.let("mk", e.lower(e.seq(*blk))))
-    for n in ["m", *HANDLES]:
-        top.append(e.let(n, e.fld(e.v("mk"), n)))
-    top.append(e.let("tml", e.import_local("tml", themodel_llvm.FILE)))
-    top.append(e.let("g", e.call(e.fld(e.v("tml"), "build"), e.v("m"))))
+    block = [builder.let("themodel", builder.import_local("themodel", themodel.FILE))]
+    fixture.shapes(builder, block, "themodel", string_keys=False)
+    block.append(builder.return_(builder.record(*[entry(name, builder.use(name)) for name in ["m", *HANDLES]])))
+    top.append(builder.let("model_constants", builder.lower(builder.sequence(*block))))
+    for binding_name in ["m", *HANDLES]:
+        top.append(builder.let(binding_name, builder.field(builder.use("model_constants"), binding_name)))
+    top.append(builder.let("themodel_llvm", builder.import_local("themodel_llvm", themodel_llvm.FILE)))
+    top.append(
+        builder.let("graph", builder.call(builder.field(builder.use("themodel_llvm"), "build"), builder.use("m")))
+    )
 
-    def field_ref(h, i):
-        return e.call_m0(e.call_m(e.call_m0(e.v(h), "fields"), "get", e.int_of(i)), "type")
+    def field_ref(handle_name, i):
+        return builder.call_method_no_argument(
+            builder.call_method(
+                builder.call_method_no_argument(builder.use(handle_name), "fields"), "get", builder.int_of(i)
+            ),
+            "type",
+        )
 
-    def variant_(i):
-        return e.call_m(e.call_m0(e.v("shape"), "variants"), "get", e.int_of(i))
+    def variant(i):
+        return builder.call_method(
+            builder.call_method_no_argument(builder.use("shape"), "variants"), "get", builder.int_of(i)
+        )
 
-    for h in ["point", "circle", "polygon", "node", "a_", "b_"]:
-        top.append(e.let(h + "_t", e.call_m(e.v("g"), "type", e.v(h))))
-    for name, i in [("v_circle", 0), ("v_poly", 1), ("v_empty", 2)]:
-        top.append(e.let(name, variant_(i)))
-        top.append(e.let("ctor_" + name[2:], e.call_m(e.v("g"), "ctor", e.v(name))))
-    top.append(e.let("points", e.call_m(e.v("g"), "list", field_ref("polygon", 0))))
-    top.append(e.let("name_opt", e.call_m(e.v("g"), "option", field_ref("polygon", 1))))
-    top.append(e.let("tags", e.call_m(e.v("g"), "map", field_ref("polygon", 2))))
-    top.append(e.let("sizes", e.call_m(e.v("g"), "list", field_ref("polygon", 5))))
-    top.append(e.let("bytes", e.call_m0(e.v("g"), "bytes")))
+    for handle_name in ["point", "circle", "polygon", "node", "a_", "b_"]:
+        top.append(
+            builder.let(
+                handle_name + "_type", builder.call_method(builder.use("graph"), "type", builder.use(handle_name))
+            )
+        )
+    for name, i in [("variant_circle", 0), ("variant_poly", 1), ("variant_empty", 2)]:
+        top.append(builder.let(name, variant(i)))
+        top.append(
+            builder.let(
+                "constructor_" + name.removeprefix("variant_"),
+                builder.call_method(builder.use("graph"), "constructor", builder.use(name)),
+            )
+        )
+    top.append(builder.let("points", builder.call_method(builder.use("graph"), "list", field_ref("polygon", 0))))
+    top.append(builder.let("name_option", builder.call_method(builder.use("graph"), "option", field_ref("polygon", 1))))
+    top.append(builder.let("tags", builder.call_method(builder.use("graph"), "map", field_ref("polygon", 2))))
+    top.append(builder.let("sizes", builder.call_method(builder.use("graph"), "list", field_ref("polygon", 5))))
+    top.append(builder.let("bytes", builder.call_method_no_argument(builder.use("graph"), "bytes")))
     # the recursive fields: options of a box (Node, A) or of the struct itself (B)
-    top.append(e.let("node_opt", e.call_m(e.v("g"), "option", field_ref("node", 1))))
-    top.append(e.let("a_opt", e.call_m(e.v("g"), "option", field_ref("b_", 0))))
-    top.append(e.let("b_opt", e.call_m(e.v("g"), "option", field_ref("a_", 0))))
-    for h in ["node", "a_", "b_"]:
-        top.append(e.let("boxed_" + h, e.call_m(e.v("g"), "boxed", e.v(h))))
-    for info, parts in [
+    top.append(builder.let("node_option", builder.call_method(builder.use("graph"), "option", field_ref("node", 1))))
+    top.append(builder.let("a_option", builder.call_method(builder.use("graph"), "option", field_ref("b_", 0))))
+    top.append(builder.let("b_option", builder.call_method(builder.use("graph"), "option", field_ref("a_", 0))))
+    for handle_name in ["node", "a_", "b_"]:
+        top.append(
+            builder.let(
+                "boxed_" + handle_name, builder.call_method(builder.use("graph"), "boxed", builder.use(handle_name))
+            )
+        )
+    for information, parts in [
         ("points", ["new"]),
         ("sizes", ["new"]),
         ("tags", ["new"]),
         ("bytes", ["new"]),
-        ("name_opt", ["some", "none", "ref"]),
-        ("node_opt", ["some", "none", "ref"]),
-        ("a_opt", ["some", "none", "ref"]),
-        ("b_opt", ["some", "none", "ref"]),
+        ("name_option", ["some", "none", "ref"]),
+        ("node_option", ["some", "none", "ref"]),
+        ("a_option", ["some", "none", "ref"]),
+        ("b_option", ["some", "none", "ref"]),
     ]:
         for part in parts:
-            top.append(e.let(info + "_" + part, e.call_m0(e.v(info), part)))
+            top.append(
+                builder.let(information + "_" + part, builder.call_method_no_argument(builder.use(information), part))
+            )
 
-    def f64(v):
-        return mb.as_(e.n(v), lo("t_f64"))
+    def f64(value):
+        return module_builder.as_(builder.number(value), lower_use("type_f64"))
 
-    def i32(v):
-        return mb.as_(e.n(v), lo("t_i32"))
+    def i32(value):
+        return module_builder.as_(builder.number(value), lower_use("type_i32"))
 
-    def i64(v):
-        return mb.as_(e.n(v), lo("t_i64"))
+    def i64(value):
+        return module_builder.as_(builder.number(value), lower_use("type_i64"))
 
-    def usize(v):
-        """A usize: the number `v`, or the expression `v` (a length) as one."""
-        return mb.as_(e.n(v) if isinstance(v, int) else v, lo("t_usize"))
+    def usize(value):
+        """A usize: the number `value`, or the expression `value` (a length) as one."""
+        return module_builder.as_(builder.number(value) if isinstance(value, int) else value, lower_use("type_usize"))
 
-    def i1(v):
-        return mb.as_(e.b(v), lo("t_i1"))
+    def i1(value):
+        return module_builder.as_(builder.boolean(value), lower_use("type_i1"))
 
-    def method(v, name, *args):
-        return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
+    def method(value, name, *arguments):
+        return builder.call(
+            builder.field(builder.use(value), name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
+        )
 
-    def new(info):
-        return e.call(lo(info + "_new"), e.tup())
+    def new(information):
+        return builder.call(lower_use(information + "_new"), builder.tuple())
 
     def box(handle, value):
-        return e.call(e.lower(e.fld(e.v("tml"), "box")), e.tup(lo("g"), lo(handle), value))
+        return builder.call(
+            builder.lower(builder.field(builder.use("themodel_llvm"), "box")),
+            builder.tuple(lower_use("graph"), lower_use(handle), value),
+        )
 
-    def tag(x):
-        return e.match_of(x, "pl", None, p("circle", i32(1)), p("poly", i32(2)), p("empty", i32(0)))
+    def tag(value):
+        return builder.match_of(
+            value, "payload", None, entry("circle", i32(1)), entry("poly", i32(2)), entry("empty", i32(0))
+        )
 
-    def present(opt_ref):
+    def present(option_borrow):
         """1 when the option (matched through a borrow) holds a value, else 0."""
-        return e.match_of(opt_ref, "__q", None, p("some", i32(1)), p("none", i32(0)))
+        return builder.match_of(option_borrow, "__held_value", None, entry("some", i32(1)), entry("none", i32(0)))
 
     checks = [
-        e.let("pt", mb.as_(e.rec(p("x", f64(1.5)), p("y", f64(2.5))), lo("point_t"))),
-        check(e.eq(mb.operator_add(e.fld(e.v("pt"), "x"), e.fld(e.v("pt"), "y")), f64(4))),
-        e.let("c", mb.as_(e.rec(p("center", e.v("pt")), p("radius", f64(3))), lo("circle_t"))),
-        mb.set(e.fld(e.v("c"), "radius"), f64(4)),
-        check(e.eq(mb.operator_mul(e.fld(e.v("c"), "center", "y"), e.fld(e.v("c"), "radius")), f64(10))),
-        check(e.eq(e.fld(e.v("c"), "center", "x"), f64(1.5))),
-        # the polygon's owned fields: made, moved into the struct, read through it
-        e.let("ps", new("points")),
-        method("ps", "push", e.v("pt")),
-        method("ps", "push", mb.as_(e.rec(p("x", f64(7)), p("y", f64(8))), lo("point_t"))),
-        e.let("nm", new("bytes")),
-        *[method("nm", "push", e.n(b)) for b in b"tri"],
-        e.let("raw", new("bytes")),
-        method("raw", "push", e.n(1)),
-        method("raw", "push", e.n(255)),
-        e.let("sz", new("sizes")),
-        method("sz", "push", e.n(3)),
-        e.let("tg", new("tags")),
-        method("tg", "put", i32(7), i32(70)),
-        method("tg", "put", i32(8), i32(80)),
-        e.let(
-            "poly",
-            mb.as_(
-                e.rec(
-                    p("points", e.v("ps")),
-                    p("name", e.call(lo("name_opt_some"), e.v("nm"))),
-                    p("tags", e.v("tg")),
-                    p("raw", e.v("raw")),
-                    p("flag", i1(True)),
-                    p("sizes", e.v("sz")),
-                    p("extra", i1(False)),
+        builder.let(
+            "point_value",
+            module_builder.as_(builder.record(entry("x", f64(1.5)), entry("y", f64(2.5))), lower_use("point_type")),
+        ),
+        check(
+            builder.equal(
+                module_builder.operator_add(
+                    builder.field(builder.use("point_value"), "x"), builder.field(builder.use("point_value"), "y")
                 ),
-                lo("polygon_t"),
+                f64(4),
+            )
+        ),
+        builder.let(
+            "circle_value",
+            module_builder.as_(
+                builder.record(entry("center", builder.use("point_value")), entry("radius", f64(3))),
+                lower_use("circle_type"),
             ),
         ),
-        check(e.eq(e.fld(e.v("poly"), "points", "len"), e.n(2))),
-        check(e.eq(e.fld(e.call(e.fld(e.v("poly"), "points", "at"), e.n(1)), "y"), f64(8))),
+        module_builder.set(builder.field(builder.use("circle_value"), "radius"), f64(4)),
         check(
-            e.eq(
+            builder.equal(
+                module_builder.operator_mul(
+                    builder.field(builder.use("circle_value"), "center", "y"),
+                    builder.field(builder.use("circle_value"), "radius"),
+                ),
+                f64(10),
+            )
+        ),
+        check(builder.equal(builder.field(builder.use("circle_value"), "center", "x"), f64(1.5))),
+        # the polygon's owned fields: made, moved into the struct, read through it
+        builder.let("points_value", new("points")),
+        method("points_value", "push", builder.use("point_value")),
+        method(
+            "points_value",
+            "push",
+            module_builder.as_(builder.record(entry("x", f64(7)), entry("y", f64(8))), lower_use("point_type")),
+        ),
+        builder.let("name_bytes", new("bytes")),
+        *[method("name_bytes", "push", builder.number(byte)) for byte in b"tri"],
+        builder.let("raw", new("bytes")),
+        method("raw", "push", builder.number(1)),
+        method("raw", "push", builder.number(255)),
+        builder.let("sizes_value", new("sizes")),
+        method("sizes_value", "push", builder.number(3)),
+        builder.let("tags_value", new("tags")),
+        method("tags_value", "put", i32(7), i32(70)),
+        method("tags_value", "put", i32(8), i32(80)),
+        builder.let(
+            "polygon_value",
+            module_builder.as_(
+                builder.record(
+                    entry("points", builder.use("points_value")),
+                    entry("name", builder.call(lower_use("name_option_some"), builder.use("name_bytes"))),
+                    entry("tags", builder.use("tags_value")),
+                    entry("raw", builder.use("raw")),
+                    entry("flag", i1(True)),
+                    entry("sizes", builder.use("sizes_value")),
+                    entry("extra", i1(False)),
+                ),
+                lower_use("polygon_type"),
+            ),
+        ),
+        check(builder.equal(builder.field(builder.use("polygon_value"), "points", "len"), builder.number(2))),
+        check(
+            builder.equal(
+                builder.field(
+                    builder.call(builder.field(builder.use("polygon_value"), "points", "at"), builder.number(1)), "y"
+                ),
+                f64(8),
+            )
+        ),
+        check(
+            builder.equal(
                 # matched through a borrow: a match on the field itself would move its payload out (as in Rust)
-                e.match_of(
-                    mb.as_(e.fld(e.v("poly"), "name"), lo("name_opt_ref")),
-                    "n",
+                builder.match_of(
+                    module_builder.as_(
+                        builder.field(builder.use("polygon_value"), "name"), lower_use("name_option_ref")
+                    ),
+                    "name_value",
                     None,
-                    p("some", usize(e.fld(e.v("n"), "len"))),
-                    p("none", usize(0)),
+                    entry("some", usize(builder.field(builder.use("name_value"), "len"))),
+                    entry("none", usize(0)),
                 ),
-                e.n(3),
+                builder.number(3),
             )
         ),
-        check(e.eq(e.call(e.fld(e.v("poly"), "raw", "at"), e.n(1)), e.n(255))),
-        check(e.fld(e.v("poly"), "flag")),
-        check(e.not_(e.fld(e.v("poly"), "extra"))),
-        check(e.eq(e.call(e.fld(e.v("poly"), "sizes", "at"), e.n(0)), e.n(3))),
         check(
-            e.eq(
-                e.match_of(
-                    e.call(e.fld(e.v("poly"), "tags", "get"), i32(8)),
-                    "q",
-                    None,
-                    p("some", e.call(e.fld(e.v("q"), "at"), e.n(0))),
-                    p("none", i32(-1)),
-                ),
-                e.n(80),
+            builder.equal(
+                builder.call(builder.field(builder.use("polygon_value"), "raw", "at"), builder.number(1)),
+                builder.number(255),
             )
         ),
-        check(e.call(e.fld(e.v("poly"), "tags", "has"), i32(7))),
-        check(e.not_(e.call(e.fld(e.v("poly"), "tags", "has"), i32(9)))),
+        check(builder.field(builder.use("polygon_value"), "flag")),
+        check(builder.not_(builder.field(builder.use("polygon_value"), "extra"))),
+        check(
+            builder.equal(
+                builder.call(builder.field(builder.use("polygon_value"), "sizes", "at"), builder.number(0)),
+                builder.number(3),
+            )
+        ),
+        check(
+            builder.equal(
+                builder.match_of(
+                    builder.call(builder.field(builder.use("polygon_value"), "tags", "get"), i32(8)),
+                    "found_value",
+                    None,
+                    entry("some", builder.call(builder.field(builder.use("found_value"), "at"), builder.number(0))),
+                    entry("none", i32(-1)),
+                ),
+                builder.number(80),
+            )
+        ),
+        check(builder.call(builder.field(builder.use("polygon_value"), "tags", "has"), i32(7))),
+        check(builder.not_(builder.call(builder.field(builder.use("polygon_value"), "tags", "has"), i32(9)))),
         # assigning an owned field: the old value is destroyed, the new one held
-        e.let("raw2", new("bytes")),
-        method("raw2", "push", e.n(9)),
-        mb.set(e.fld(e.v("poly"), "raw"), e.call(e.fld(e.v("raw2"), "move"), e.tup())),
-        check(e.eq(e.fld(e.v("poly"), "raw", "len"), e.n(1))),
-        check(e.eq(e.call(e.fld(e.v("poly"), "raw", "at"), e.n(0)), e.n(9))),
+        builder.let("raw_replacement", new("bytes")),
+        method("raw_replacement", "push", builder.number(9)),
+        module_builder.set(
+            builder.field(builder.use("polygon_value"), "raw"),
+            builder.call(builder.field(builder.use("raw_replacement"), "move"), builder.tuple()),
+        ),
+        check(builder.equal(builder.field(builder.use("polygon_value"), "raw", "len"), builder.number(1))),
+        check(
+            builder.equal(
+                builder.call(builder.field(builder.use("polygon_value"), "raw", "at"), builder.number(0)),
+                builder.number(9),
+            )
+        ),
         # union values: the graph's constructors and `make`
-        e.let("s1", e.call(lo("ctor_circle"), e.v("c"))),
-        e.let("s2", e.call(lo("ctor_empty"), e.tup())),
-        e.let(
-            "s3",
-            e.call(e.lower(e.fld(e.v("tml"), "make")), e.tup(lo("g"), lo("v_poly"), e.v("poly"))),
+        builder.let("shape_1", builder.call(lower_use("constructor_circle"), builder.use("circle_value"))),
+        builder.let("shape_2", builder.call(lower_use("constructor_empty"), builder.tuple())),
+        builder.let(
+            "shape_3",
+            builder.call(
+                builder.lower(builder.field(builder.use("themodel_llvm"), "make")),
+                builder.tuple(lower_use("graph"), lower_use("variant_poly"), builder.use("polygon_value")),
+            ),
         ),
         # each union is matched once: a match moves the payload out of a bound union
-        check(e.eq(tag(e.v("s2")), e.n(0))),
+        check(builder.equal(tag(builder.use("shape_2")), builder.number(0))),
         check(
-            e.eq(
-                e.match_of(
-                    e.v("s1"),
-                    "cc",
+            builder.equal(
+                builder.match_of(
+                    builder.use("shape_1"),
+                    "circle_payload",
                     None,
-                    p("circle", mb.as_(e.fld(e.v("cc"), "radius"), lo("t_f64"))),
-                    p("poly", f64(-1)),
-                    p("empty", f64(-1)),
+                    entry(
+                        "circle",
+                        module_builder.as_(
+                            builder.field(builder.use("circle_payload"), "radius"), lower_use("type_f64")
+                        ),
+                    ),
+                    entry("poly", f64(-1)),
+                    entry("empty", f64(-1)),
                 ),
                 f64(4),
             )
         ),
         check(
-            e.eq(
-                e.match_of(
-                    e.v("s3"),
-                    "pp",
+            builder.equal(
+                builder.match_of(
+                    builder.use("shape_3"),
+                    "polygon_payload",
                     None,
-                    p("circle", usize(0)),
-                    p("poly", usize(e.fld(e.v("pp"), "points", "len"))),
-                    p("empty", usize(0)),
+                    entry("circle", usize(0)),
+                    entry("poly", usize(builder.field(builder.use("polygon_payload"), "points", "len"))),
+                    entry("empty", usize(0)),
                 ),
-                e.n(2),
+                builder.number(2),
             )
         ),
         # recursion: which types are boxed (decided when the graph was built)
-        check(mb.as_(lo("boxed_node"), lo("t_i1"))),
-        check(mb.as_(lo("boxed_a_"), lo("t_i1"))),
-        check(e.not_(mb.as_(lo("boxed_b_"), lo("t_i1")))),
+        check(module_builder.as_(lower_use("boxed_node"), lower_use("type_i1"))),
+        check(module_builder.as_(lower_use("boxed_a_"), lower_use("type_i1"))),
+        check(builder.not_(module_builder.as_(lower_use("boxed_b_"), lower_use("type_i1")))),
         # a chain of two nodes: the second boxed into the first's `next`; read through the box (the option's payload,
         # matched through a borrow, is a borrow of the box: `get()` the node's place)
-        e.let("n2", mb.as_(e.rec(p("value", i64(2)), p("next", e.call(lo("node_opt_none"), e.tup()))), lo("node_t"))),
-        e.let(
-            "n1",
-            mb.as_(
-                e.rec(p("value", i64(1)), p("next", e.call(lo("node_opt_some"), box("node", e.v("n2"))))),
-                lo("node_t"),
+        builder.let(
+            "node_2",
+            module_builder.as_(
+                builder.record(
+                    entry("value", i64(2)), entry("next", builder.call(lower_use("node_option_none"), builder.tuple()))
+                ),
+                lower_use("node_type"),
             ),
         ),
-        check(e.eq(e.fld(e.v("n1"), "value"), i64(1))),
+        builder.let(
+            "node_1",
+            module_builder.as_(
+                builder.record(
+                    entry("value", i64(1)),
+                    entry("next", builder.call(lower_use("node_option_some"), box("node", builder.use("node_2")))),
+                ),
+                lower_use("node_type"),
+            ),
+        ),
+        check(builder.equal(builder.field(builder.use("node_1"), "value"), i64(1))),
         check(
-            e.eq(
-                e.match_of(
-                    mb.as_(e.fld(e.v("n1"), "next"), lo("node_opt_ref")),
-                    "bx",
+            builder.equal(
+                builder.match_of(
+                    module_builder.as_(builder.field(builder.use("node_1"), "next"), lower_use("node_option_ref")),
+                    "next_box",
                     None,
-                    p("some", mb.as_(e.fld(e.call(e.fld(e.v("bx"), "get"), e.tup()), "value"), lo("t_i64"))),
-                    p("none", i64(-1)),
+                    entry(
+                        "some",
+                        module_builder.as_(
+                            builder.field(
+                                builder.call(builder.field(builder.use("next_box"), "get"), builder.tuple()), "value"
+                            ),
+                            lower_use("type_i64"),
+                        ),
+                    ),
+                    entry("none", i64(-1)),
                 ),
                 i64(2),
             )
         ),
         # mutual recursion: B holds A's box, A holds B by value
-        e.let("b0", mb.as_(e.rec(p("a", e.call(lo("a_opt_none"), e.tup()))), lo("b__t"))),
-        e.let("a0", mb.as_(e.rec(p("b", e.call(lo("b_opt_some"), e.v("b0")))), lo("a__t"))),
-        e.let("b1", mb.as_(e.rec(p("a", e.call(lo("a_opt_some"), box("a_", e.v("a0"))))), lo("b__t"))),
-        check(e.eq(present(mb.as_(e.fld(e.v("b1"), "a"), lo("a_opt_ref"))), e.n(1))),
-        check(
-            e.eq(
-                e.match_of(
-                    mb.as_(e.fld(e.v("b1"), "a"), lo("a_opt_ref")),
-                    "pa",
-                    None,
-                    p("some", present(mb.as_(e.fld(e.call(e.fld(e.v("pa"), "get"), e.tup()), "b"), lo("b_opt_ref")))),
-                    p("none", i32(-1)),
+        builder.let(
+            "b_empty",
+            module_builder.as_(
+                builder.record(entry("a", builder.call(lower_use("a_option_none"), builder.tuple()))),
+                lower_use("b__type"),
+            ),
+        ),
+        builder.let(
+            "a_holding_b",
+            module_builder.as_(
+                builder.record(entry("b", builder.call(lower_use("b_option_some"), builder.use("b_empty")))),
+                lower_use("a__type"),
+            ),
+        ),
+        builder.let(
+            "b_holding_a",
+            module_builder.as_(
+                builder.record(
+                    entry("a", builder.call(lower_use("a_option_some"), box("a_", builder.use("a_holding_b"))))
                 ),
-                e.n(1),
+                lower_use("b__type"),
+            ),
+        ),
+        check(
+            builder.equal(
+                present(module_builder.as_(builder.field(builder.use("b_holding_a"), "a"), lower_use("a_option_ref"))),
+                builder.number(1),
+            )
+        ),
+        check(
+            builder.equal(
+                builder.match_of(
+                    module_builder.as_(builder.field(builder.use("b_holding_a"), "a"), lower_use("a_option_ref")),
+                    "a_box",
+                    None,
+                    entry(
+                        "some",
+                        present(
+                            module_builder.as_(
+                                builder.field(
+                                    builder.call(builder.field(builder.use("a_box"), "get"), builder.tuple()), "b"
+                                ),
+                                lower_use("b_option_ref"),
+                            )
+                        ),
+                    ),
+                    entry("none", i32(-1)),
+                ),
+                builder.number(1),
             )
         ),
     ]
-    return app.finish([e.seq(*checks)])
+    return app.finish([builder.sequence(*checks)])

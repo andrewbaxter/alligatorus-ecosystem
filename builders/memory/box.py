@@ -1,104 +1,105 @@
-"""box-llvm.atz / shared-llvm.atz / cell-llvm.atz / shared-atomic-llvm.atz / mutex-uv.atz: one value of any type on
+"""box_llvm.atz / shared_llvm.atz / cell_llvm.atz / shared_atomic_llvm.atz / mutex_uv.atz: one value of any type on
 the heap, owned (`box`), counted (`shared`; `shared_atomic` with an atomic count, for owners on several threads) or
 borrow-checked at run time (`cell`; `mutex` with the lock an OS mutex, for borrowers on several threads), from this
 builder.
 
-`box.type(elem)` yields `{type, ref, mut, new}` for a constant element type `elem` (which must have
-values.atz's `size` and `align` aspects and may not be a borrow type):
-- `new(x)` allocates a block for one `elem` (an allocation that fails traps), puts `x` in it (moving it: an owned
-  temporary or binding) and yields the owner (destructor.atz's owning constructor: nothing adopts at the call site,
-  and nothing else makes a box);
+`box.type(element)` yields `{type, ref, mut, new}` for a constant element type `element` (which must have
+values.atz's `size` and `alignment` aspects and may not be a borrow type):
+- `new(value)` allocates a block for one `element` (an allocation that fails traps), puts `value` in it (moving it: an
+  owned temporary or binding) and yields the owner (destructor.atz's owning constructor: nothing adopts at the call
+  site, and nothing else makes a box);
 - `get()` is the element's in-place use (values.atz's element aspect, as a vec's `at(i)`): through a mutable borrow
   or the owner a mutable borrow (its fields read and assigned in place, an owned element assigned whole: the old one
   destroyed first), through a shared borrow a shared one;
 - dropping the owner drops the element (when its type drops) and frees the block.
 Neither the adopting type nor the unowned handle type is exported: no pointer becomes a box (or a shared owner) but
-through `new` (or `clone`), so the block is always one this module allocated and initialized.
-`shared.type(elem)` yields `{type, ref, mut, new, clone, count}`: the block holds a count (i32, single-threaded)
-before the element, at the element's alignment; `new(x)` is as a box's with the count one; `clone(r)`, over a borrow
-of a shared value, counts one more and yields another owner; `count(r)` is the number of owners (an i32, rusqlite's
+through `new` (or `clone`), so the block is always one this module allocated and initialized. `shared.type(element)`
+yields `{type, ref, mut, new, clone, count}`: the block holds a count (i32, single-threaded) before the element, at the
+element's alignment; `new(value)` is as a box's with the count one; `clone(reference)`, over a borrow of a shared value,
+counts one more and yields another owner; `count(reference)` is the number of owners (an i32, rusqlite's
 `Rc::strong_count`); `get()` is the element's shared in-place use whatever the receiver (owners share it); dropping an
-owner counts one less and, at zero, drops the element and frees the block. A sys layer handing an owner to C gives it
-up with destructor-sys.atz's `forget` (the block pointer, one count with it) and takes it back by adopting the pointer
-as `destructor.owner_parts(type).own` (its drop releases that count).
-The functions (`box_<elem>_new`, `_elem`, `_free`; shared's `shared_<elem>_new`, `_elem`, `_release`, `_clone`,
-`_count`) are dependencies (`func_dep`): a module gets each when its code first uses it, once. Memory comes from libc.
+owner counts one less and, at zero, drops the element and frees the block. A sys layer handing an owner to C gives it up
+with destructor_sys.atz's `forget` (the block pointer, one count with it) and takes it back by adopting the pointer as
+`destructor.owner_parts(type).own` (its drop releases that count). The functions (`box_<element>_new`, `_element`,
+`_free`; shared's `shared_<element>_new`, `_element`, `_release`, `_clone`, `_count`) are dependencies
+(`function_dependency`): a module gets each when its code first uses it, once. Memory comes from libc.
 
-`shared_atomic.type(elem)` (shared-atomic-llvm.atz) is `shared.type` with the count changed by llvm's atomic
-instructions (`llvm.atomic_fn`), so owners on several threads clone and drop it freely: `elem` must pass values.atz's
-`send` and `sync` walks (an element of one thread's own refuses), and the owner then answers `send` and `sync` itself
-(destructor-sys's `type_thread`); `get()` is the element's shared in-place use, as a shared owner's. `mutex.type(elem)`
-(mutex-uv.atz, over libuv's `uv_mutex_t`) yields `{type, ref, mut, new, lock, guard, guard_ref, guard_mut}`: the block
-holds the mutex before the element; `lock(c)`, a lifetime function over a shared borrow of the mutex, blocks until
-the mutex is free and yields the owned `guard` holding it (a loan on the mutex): `guard.get()` is the element's
-in-place use through the guard (mutable through a mutable borrow of the guard or the guard itself), and dropping the
-guard unlocks. A mutex answers `send` and `sync` when its element passes the `send` walk (one thread at a time
-reaches the element), so a `shared_atomic` of a mutex of a sendable element is what threads share. A guard live across a
-coroutine suspension is refused at compile time (values.atz's `suspend_i`: it would block the thread's other tasks on
-the lock). A box moves to another thread (is shared between threads) when its element does; the shared and cell
-blocks, with their single-threaded counts, never do.
+`shared_atomic.type(element)` (shared_atomic_llvm.atz) is `shared.type` with the count changed by llvm's atomic
+instructions (`llvm.atomic_function`), so owners on several threads clone and drop it freely: `element` must pass
+values.atz's `send` and `sync` walks (an element of one thread's own refuses), and the owner then answers `send` and
+`sync` itself (destructor_sys's `type_thread`); `get()` is the element's shared in-place use, as a shared owner's.
+`mutex.type(element)` (mutex_uv.atz, over libuv's `uv_mutex_t`) yields `{type, ref, mut, new, lock, guard, guard_ref,
+guard_mut}`: the block holds the mutex before the element; `lock(c)`, a lifetime function over a shared borrow of the
+mutex, blocks until the mutex is free and yields the owned `guard` holding it (a loan on the mutex): `guard.get()` is
+the element's in-place use through the guard (mutable through a mutable borrow of the guard or the guard itself), and
+dropping the guard unlocks. A mutex answers `send` and `sync` when its element passes the `send` walk (one thread at a
+time reaches the element), so a `shared_atomic` of a mutex of a sendable element is what threads share. A guard live
+across a coroutine suspension is refused at compile time (values.atz's `suspend_interface`: it would block the thread's
+other tasks on the lock). A box moves to another thread (is shared between threads) when its element does; the shared
+and cell blocks, with their single-threaded counts, never do.
 
-A type held through its own box (themodel-llvm's recursive types) is boxed before it is complete: the failing host
-functions `h_declare({xx, loc, elem})` and `h_define({xx, loc, decl, elem})` split `type(elem)` in two.
-`h_declare` needs only the element type (a declared record or union, its fields or payloads not given yet): it yields
-a `bdecl` (exported as `bdecl.type`) whose `type()`, `ref()`, `mut()` (and shared's `clone()`/`count()`, a cell's
-guards) are `type(elem)`'s, the dependencies whose bodies read the layout (`_elem`, `_free`/`_release`) declared
-only, with no level floor. `h_define` once the element is complete (`elem` the declared element or the type over it
-the element is in the end: an owned union over its declared view, whose drop the box's drop runs; `get()` reads the
-declared element) checks it (no borrow part, a size and an alignment, no lifetime levels), gives those dependencies
-their bodies and yields `new`, the owning constructor (a lowering wrapper) taking the complete element. `type(elem)`
-is `h_declare` with the element's floor followed by `h_define` over the same type.
+A type held through its own box (themodel_llvm's recursive types) is boxed before it is complete: the failing host
+functions `host_declare({xx, loc, element})` and `host_define({xx, loc, declaration, element})` split `type(element)` in
+two. `host_declare` needs only the element type (a declared record or union, its fields or payloads not given yet): it
+yields a `box_declaration` (exported as `box_declaration.type`) whose `type()`, `ref()`, `mut()` (and shared's
+`clone()`/`count()`, a cell's guards) are `type(element)`'s, the dependencies whose bodies read the layout (`_element`,
+`_free`/`_release`) declared only, with no level floor. `host_define` once the element is complete (`element` the
+declared element or the type over it the element is in the end: an owned union over its declared view, whose drop the
+box's drop runs; `get()` reads the declared element) checks it (no borrow part, a size and an alignment, no lifetime
+levels), gives those dependencies their bodies and yields `new`, the owning constructor (a lowering wrapper) taking the
+complete element. `type(element)` is `host_declare` with the element's floor followed by `host_define` over the same
+type.
 """
 
-from .. import target_mb as tm
+from .. import target_builder
 
 from . import destructor
 from ..core import values
-from ..eco_mb import p
+from ..source_builder import entry
 from ..collections.vec import size_of
-from .destructor import floor_join, floor_none, levels_dispatch, levels_impl, refuse_borrow_part
-from ..target_mb import (
+from .destructor import floor_join, floor_none, levels_dispatch, levels_implementation, refuse_borrow_part
+from ..target_builder import (
     Fail,
     TargetLlvm,
-    a,
+    argument,
     accessor,
-    and_b,
+    and_bool,
     bind_value_aspects,
     body,
-    const_fn,
-    const_type_arg,
-    conv,
-    cve_has,
-    cve_t,
-    cve_value,
-    def_obj,
-    drop_i,
-    err_cve,
-    errs_t,
-    fail_err,
-    fail_errs,
-    fn_type_of,
-    func_dep,
+    const_function,
+    const_type_argument,
+    convert,
+    code_value_has_value,
+    code_value_type,
+    code_value_value,
+    define_object,
+    drop_aspect,
+    error_code_value,
+    errors_type,
+    fail_error,
+    fail_errors,
+    function_type_of,
+    function_dependency,
     handle_methods,
     handle_type,
-    has_b,
+    has_aspect_type,
     header_cell,
-    hf_rec,
-    ident_of,
+    host_call_record,
+    identifier_of,
     loc,
-    mk,
+    construct,
     must_ok,
-    ret_m,
-    self_v,
-    set_func,
+    return_method,
+    self_value,
+    set_function,
     staged_in,
-    t,
-    ty,
+    object_type,
+    eval_type,
     outer,
-    ty_desc,
-    unwrap_cve_m,
-    unwrap_m,
-    up,
+    type_description,
+    unwrap_code_value_method,
+    unwrap_method,
+    lower_times,
     xx,
 )
 
@@ -112,57 +113,69 @@ VARIANTS = [BOX, SHARED, CELL, ARC, MUTEX]
 COUNTED = (SHARED, ARC)
 GUARDED = (CELL, MUTEX)
 
-FILES = {variant: f"{variant}-llvm.atz".replace("_", "-") for variant in VARIANTS}
-FILES[MUTEX] = "mutex-uv.atz"
+FILES = {variant: f"{variant}_llvm.atz" for variant in VARIANTS}
+FILES[MUTEX] = "mutex_uv.atz"
 
 # Stage depths, as in vec.py: the dependencies' bodies are staged in the const function's host body.
-BODY_MOD = 2
+BODY_MODULE = 2
 BODY_HOST = 1
 # The header (i32) at the start of a shared block (the count) and a cell's (the borrow state: the readers, -1 while
 # written).
 COUNT_BYTES = 4
 WRITTEN = -1
 
-# How `get` borrows the receiver (values.atz's `mkind_i`): a box's element and a cell writer's follow the reference
-# they are reached through; owners of a shared value and cell readers only ever share it. A cell itself has no `get`:
-# its element is reached through a guard.
+# How `get` borrows the receiver (values.atz's `method_kind_aspect`): a box's element and a cell writer's follow the
+# reference they are reached through; owners of a shared value and cell readers only ever share it. A cell itself has no
+# `get`: its element is reached through a guard.
 INHERIT = {"get": ("inherit", "borrow")}
 SHARE = {"get": ("shared", "borrow")}
 KINDS = {BOX: INHERIT, SHARED: SHARE, CELL: {}, ARC: SHARE, MUTEX: {}}
 # a cell's guards: the handle object, the description, the kinds, the function making one, its release; a mutex's
 # one guard
-GUARDS = [("rg", "cell reader", SHARE, "read", "unread"), ("wg", "cell writer", INHERIT, "write", "unwrite")]
-GUARDS_OF = {CELL: GUARDS, MUTEX: [("lg", "mutex guard", INHERIT, "lock", "unlock")]}
+GUARDS = [
+    ("reader_guard", "cell reader", SHARE, "read", "release_read"),
+    ("writer_guard", "cell writer", INHERIT, "write", "release_write"),
+]
+GUARDS_OF = {CELL: GUARDS, MUTEX: [("mutex_guard", "mutex guard", INHERIT, "lock", "unlock")]}
 # What the handle type carries: the level floor, the element, the block and element pointer types, the element
 # dependency.
-FIELDS = ["floor", "elem", "pv", "pelem", "m_elem"]
+FIELDS = ["floor", "element", "pointer_void", "element_pointer", "dependency_element"]
 
 
-def _dep(e, name, arg, dh=BODY_HOST):
+def _dependency_call(builder, name, argument_value, depth=BODY_HOST):
     """A call of the dependency bound as the host local `name`, in a dependency body."""
-    return e.call(up(e, e.v(name), dh), arg)
+    return builder.call(lower_times(builder, builder.use(name), depth), argument_value)
 
 
-def _count(e, blk):
-    """The count cell of the shared block `blk` (a `pv`)."""
-    return header_cell(e, blk, 0, "pi32", BODY_MOD)
+def _count(builder, block):
+    """The count cell of the shared block `block` (a `pointer_void`)."""
+    return header_cell(builder, block, 0, "pointer_i32", BODY_MODULE)
 
 
-def _count_ptr(e, blk):
-    """The address of the count of the block `blk`, a `pi32` (the atomic operations' operand)."""
-    return conv(
-        e, up(e, e.v("ptr_cast"), BODY_MOD), e.mb.as_(blk, up(e, e.v("pv"), BODY_MOD)), up(e, e.v("pi32"), BODY_MOD)
+def _count_pointer(builder, block):
+    """The address of the count of the block `block`, a `pointer_i32` (the atomic operations' operand)."""
+    return convert(
+        builder,
+        lower_times(builder, builder.use("pointer_cast"), BODY_MODULE),
+        builder.module_builder.as_(block, lower_times(builder, builder.use("pointer_void"), BODY_MODULE)),
+        lower_times(builder, builder.use("pointer_i32"), BODY_MODULE),
     )
 
 
-def _atomic(e, name, *args):
+def _atomic(builder, name, *arguments):
     """A call of the module's atomic callable `name` (`shared_atomic`'s `at_add`, `at_sub`, `at_load`) in a body."""
-    return e.call(up(e, e.v(name), BODY_MOD), args[0] if len(args) == 1 else e.tup(*args))
+    return builder.call(
+        lower_times(builder, builder.use(name), BODY_MODULE),
+        arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
+    )
 
 
-def _uv(e, name, *args):
+def _uv(builder, name, *arguments):
     """A call of libuv's `name` (the mutex variant binds libuv as `uv`) in a body."""
-    return e.call(up(e, e.fld(e.v("uv"), name), BODY_MOD), args[0] if len(args) == 1 else e.tup(*args))
+    return builder.call(
+        lower_times(builder, builder.field(builder.use("uv"), name), BODY_MODULE),
+        arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
+    )
 
 
 def _header(variant, mutex_size):
@@ -175,515 +188,808 @@ def _header(variant, mutex_size):
     return COUNT_BYTES
 
 
-def _elem_place(e, blk):
-    """The element's place in the block `blk` (through the element dependency), as the defined element type (`pfin`:
-    the declared element's pointer cast to it)."""
-    cast = up(e, e.v("ptr_cast"), BODY_HOST)
-    return tm.ptr_at(e, conv(e, cast, _dep(e, "m_elem", blk), up(e, e.v("pfin"), BODY_HOST)), e.n(0))
+def _element_place(builder, block):
+    """The element's place in the block `block` (through the element dependency), as the defined element type
+    (`defined_element_pointer`: the declared element's pointer cast to it)."""
+    cast = lower_times(builder, builder.use("pointer_cast"), BODY_HOST)
+    return target_builder.pointer_at(
+        builder,
+        convert(
+            builder,
+            cast,
+            _dependency_call(builder, "dependency_element", block),
+            lower_times(builder, builder.use("defined_element_pointer"), BODY_HOST),
+        ),
+        builder.number(0),
+    )
 
 
-def _elem_body(e, variant):
-    """elem(b) -> ptr(elem): the element's address, `off` bytes into the block (a count before it in a shared one)."""
-    cast = up(e, e.v("ptr_cast"), BODY_HOST)
-    pelem = up(e, e.v("pelem"), BODY_HOST)
+def _element_body(builder, variant):
+    """element(block) -> ptr(element): the element's address, `offset` bytes into the block (a count before it in a
+    shared one)."""
+    cast = lower_times(builder, builder.use("pointer_cast"), BODY_HOST)
+    element_pointer = lower_times(builder, builder.use("element_pointer"), BODY_HOST)
     if variant == BOX:
-        return e.seq(e.ret(conv(e, cast, e.v("b"), pelem)))
-    at = e.mb.operator_add(conv(e, cast, e.v("b"), up(e, e.v("pu8"), BODY_MOD)), up(e, e.v("off"), BODY_HOST))
-    return e.seq(e.ret(conv(e, cast, at, pelem)))
+        return builder.sequence(builder.return_(convert(builder, cast, builder.use("block"), element_pointer)))
+    at = builder.module_builder.operator_add(
+        convert(builder, cast, builder.use("block"), lower_times(builder, builder.use("pointer_u8"), BODY_MODULE)),
+        lower_times(builder, builder.use("offset"), BODY_HOST),
+    )
+    return builder.sequence(builder.return_(convert(builder, cast, at, element_pointer)))
 
 
-def _new_body(e, tg, variant):
-    """new(x) -> pv: a block (the allocation traps when it fails), the count one (shared) or no borrows (cell) or the
-    mutex initialized (a failure to initialize one is a bug: it traps), `x` put in it."""
+def _new_body(builder, target, variant):
+    """new(value) -> pointer_void: a block (the allocation traps when it fails), the count one (shared) or no borrows
+    (cell) or the mutex initialized (a failure to initialize one is a bug: it traps), `value` put in it."""
     if variant == BOX:
         count_one = []
     elif variant == MUTEX:
         count_one = [
-            e.if_only(
-                e.not_(e.eq(_uv(e, "uv_mutex_init", e.v("b")), e.n(0))),
-                e.call(up(e, e.fld(e.v("lib"), "trap"), BODY_MOD), e.tup()),
+            builder.if_only(
+                builder.not_(builder.equal(_uv(builder, "uv_mutex_init", builder.use("block")), builder.number(0))),
+                builder.call(
+                    lower_times(builder, builder.field(builder.use("lib"), "trap"), BODY_MODULE), builder.tuple()
+                ),
             )
         ]
     else:
-        count_one = [e.mb.set(_count(e, e.v("b")), e.n({SHARED: 1, CELL: 0, ARC: 1}[variant]))]
-    return e.seq(
-        e.let("b", tg.malloc(e, up(e, e.v("bsize"), BODY_HOST), BODY_MOD)),
+        count_one = [
+            builder.module_builder.set(
+                _count(builder, builder.use("block")), builder.number({SHARED: 1, CELL: 0, ARC: 1}[variant])
+            )
+        ]
+    return builder.sequence(
+        builder.let(
+            "block", target.malloc(builder, lower_times(builder, builder.use("block_size"), BODY_HOST), BODY_MODULE)
+        ),
         *count_one,
-        e.call(up(e, e.fld(e.v("values"), "elem_put"), BODY_MOD), e.tup(_elem_place(e, e.v("b")), e.v("x"))),
-        e.ret(e.v("b")),
+        builder.call(
+            lower_times(builder, builder.field(builder.use("values"), "element_put"), BODY_MODULE),
+            builder.tuple(_element_place(builder, builder.use("block")), builder.use("value")),
+        ),
+        builder.return_(builder.use("block")),
     )
 
 
-def _free_body(e, tg, variant):
-    """free(b) (a box's drop) / release(b) (a shared owner's drop: one less, the last one frees): the element taken
-    out into a binding whose drop drops it (when its type drops), then the block freed."""
-    taken = e.seq(e.let("__o", e.call(up(e, e.fld(e.v("values"), "elem_take"), BODY_MOD), _elem_place(e, e.v("b")))))
-    freed = tg.free(e, e.v("b"), BODY_MOD)
-    last = e.if_else(up(e, e.v("elem_drops"), BODY_HOST), e.seq(taken, freed), e.seq(freed))
+def _free_body(builder, target, variant):
+    """free(block) (a box's drop) / release(block) (a shared owner's drop: one less, the last one frees): the element
+    taken out into a binding whose drop drops it (when its type drops), then the block freed."""
+    taken = builder.sequence(
+        builder.let(
+            "__taken",
+            builder.call(
+                lower_times(builder, builder.field(builder.use("values"), "element_take"), BODY_MODULE),
+                _element_place(builder, builder.use("block")),
+            ),
+        )
+    )
+    freed = target.free(builder, builder.use("block"), BODY_MODULE)
+    last = builder.if_else(
+        lower_times(builder, builder.use("element_drops"), BODY_HOST),
+        builder.sequence(taken, freed),
+        builder.sequence(freed),
+    )
     if variant == MUTEX:
-        return e.stage(e.seq(_uv(e, "uv_mutex_destroy", e.v("b")), last))
+        return builder.stage(builder.sequence(_uv(builder, "uv_mutex_destroy", builder.use("block")), last))
     if variant == ARC:
         # the old count: the last owner (one) frees; the sequentially consistent exchange orders the element's
         # last use before another thread's free
-        return e.stage(
-            e.seq(
-                e.let(
-                    "n", _atomic(e, "at_sub", _count_ptr(e, e.v("b")), e.mb.as_(e.n(1), up(e, e.v("i32"), BODY_MOD)))
+        return builder.stage(
+            builder.sequence(
+                builder.let(
+                    "remaining",
+                    _atomic(
+                        builder,
+                        "atomic_subtract",
+                        _count_pointer(builder, builder.use("block")),
+                        builder.module_builder.as_(
+                            builder.number(1), lower_times(builder, builder.use("i32"), BODY_MODULE)
+                        ),
+                    ),
                 ),
-                e.if_only(e.eq(e.v("n"), e.n(1)), last),
+                builder.if_only(builder.equal(builder.use("remaining"), builder.number(1)), last),
             )
         )
     if variant != SHARED:
-        return e.stage(last)
-    return e.stage(
-        e.seq(
-            e.let("n", e.mb.operator_sub(_count(e, e.v("b")), e.n(1))),
-            e.if_else(e.eq(e.v("n"), e.n(0)), last, e.mb.set(_count(e, e.v("b")), e.v("n"))),
-        )
-    )
-
-
-def _clone_body(e, variant):
-    """clone(r) -> pv: over a borrow of a shared value, one more count (atomically in `shared_atomic`) and the block
-    (the owning constructor over this dependency adopts it as another owner)."""
-    if variant == ARC:
-        count = _atomic(e, "at_add", _count_ptr(e, e.v("b")), e.mb.as_(e.n(1), up(e, e.v("i32"), BODY_MOD)))
-    else:
-        count = e.mb.set(_count(e, e.v("b")), e.mb.operator_add(_count(e, e.v("b")), e.n(1)))
-    return e.seq(
-        e.let("b", tm.sys_raw(e, e.v("r"), up(e, e.fld(e.v("destructor"), "raw_key"), BODY_MOD))),
-        count,
-        e.ret(e.v("b")),
-    )
-
-
-def _count_body(e, variant):
-    """count(r) -> i32: over a borrow of a shared value, its owners (rusqlite's `Rc::strong_count`; a moment's
-    value in `shared_atomic`)."""
-    blk = tm.sys_raw(e, e.v("r"), up(e, e.fld(e.v("destructor"), "raw_key"), BODY_MOD))
-    if variant == ARC:
-        return e.seq(e.ret(_atomic(e, "at_load", _count_ptr(e, blk))))
-    return e.seq(e.ret(_count(e, blk)))
-
-
-def _guard_body(e, kind):
-    """read(c) / write(c): over a borrow of a cell, the borrow state checked (a writer present, or any guard for a
-    writer, traps: the element is borrowed against the guard's kind) and taken, and the block as the guard (an owner
-    holding a loan on `c`, so it cannot outlive the cell). lock(c): over a borrow of a mutex, the OS mutex taken
-    (blocking until it is free), and the block as the guard."""
-    state = _count(e, e.v("b"))
-    if kind == "lock":
-        take = [_uv(e, "uv_mutex_lock", e.v("b"))]
-        g = "lg"
-    else:
-        if kind == "read":
-            conflict = e.eq(state, e.n(WRITTEN))
-            taken = e.mb.operator_add(state, e.n(1))
-        else:
-            conflict = e.not_(e.eq(state, e.n(0)))
-            taken = e.n(WRITTEN)
-        take = [
-            e.if_only(conflict, e.call(up(e, e.fld(e.v("lib"), "trap"), BODY_MOD), e.tup())),
-            e.mb.set(state, taken),
-        ]
-        g = "rg" if kind == "read" else "wg"
-    return e.seq(
-        e.let("b", tm.sys_raw(e, e.v("c"), up(e, e.fld(e.v("destructor"), "raw_key"), BODY_MOD))),
-        *take,
-        e.let("p", conv(e, up(e, e.v("ptr_cast"), BODY_HOST), e.v("b"), up(e, e.v("pv"), BODY_MOD))),
-        e.ret(e.mb.as_(e.mb.as_(e.v("p"), up(e, e.v(g + "_raw"), BODY_HOST)), up(e, e.v(g + "_own"), BODY_HOST))),
-    )
-
-
-def _release_body(e, kind):
-    """A guard's drop: one reader less, no writer, or the OS mutex unlocked."""
-    if kind == "lock":
-        return e.seq(_uv(e, "uv_mutex_unlock", e.v("b")))
-    state = _count(e, e.v("b"))
-    return e.seq(e.mb.set(state, e.mb.operator_sub(state, e.n(1)) if kind == "read" else e.n(0)))
-
-
-def _handle(e, x, obj, desc, kinds, suspend_refused=None, threads=False):
-    """The unowned handle type `obj` (a box, shared or cell block's, a cell guard's, a static's): a pointer to the
-    block carrying the element type and the element dependency; `get` when `kinds` has it. `suspend_refused` (a
-    text): the handle refuses to stay live across a coroutine suspension (values.atz's `suspend_i`), with that reason.
-    `threads`: the handle answers values.atz's thread aspects yes (a static's: its element was checked `sync`, the
-    handle itself is an address)."""
-    fields = [
-        p(
-            f,
-            (
-                e.fld(e.v("destructor"), "floor_t")
-                if f == "floor"
-                else e.mb.eval_value() if f.startswith("m_") else ty(e)
+        return builder.stage(last)
+    return builder.stage(
+        builder.sequence(
+            builder.let(
+                "remaining",
+                builder.module_builder.operator_sub(_count(builder, builder.use("block")), builder.number(1)),
+            ),
+            builder.if_else(
+                builder.equal(builder.use("remaining"), builder.number(0)),
+                last,
+                builder.module_builder.set(_count(builder, builder.use("block")), builder.use("remaining")),
             ),
         )
-        for f in FIELDS
+    )
+
+
+def _clone_body(builder, variant):
+    """clone(reference) -> pointer_void: over a borrow of a shared value, one more count (atomically in `shared_atomic`)
+    and the block (the owning constructor over this dependency adopts it as another owner)."""
+    if variant == ARC:
+        count = _atomic(
+            builder,
+            "atomic_add",
+            _count_pointer(builder, builder.use("block")),
+            builder.module_builder.as_(builder.number(1), lower_times(builder, builder.use("i32"), BODY_MODULE)),
+        )
+    else:
+        count = builder.module_builder.set(
+            _count(builder, builder.use("block")),
+            builder.module_builder.operator_add(_count(builder, builder.use("block")), builder.number(1)),
+        )
+    return builder.sequence(
+        builder.let(
+            "block",
+            target_builder.sys_raw(
+                builder,
+                builder.use("reference"),
+                lower_times(builder, builder.field(builder.use("destructor"), "raw_key"), BODY_MODULE),
+            ),
+        ),
+        count,
+        builder.return_(builder.use("block")),
+    )
+
+
+def _count_body(builder, variant):
+    """count(reference) -> i32: over a borrow of a shared value, its owners (rusqlite's `Rc::strong_count`; a moment's
+    value in `shared_atomic`)."""
+    block = target_builder.sys_raw(
+        builder,
+        builder.use("reference"),
+        lower_times(builder, builder.field(builder.use("destructor"), "raw_key"), BODY_MODULE),
+    )
+    if variant == ARC:
+        return builder.sequence(builder.return_(_atomic(builder, "atomic_load", _count_pointer(builder, block))))
+    return builder.sequence(builder.return_(_count(builder, block)))
+
+
+def _guard_body(builder, kind):
+    """read(cell) / write(cell): over a borrow of a cell, the borrow state checked (a writer present, or any guard for a
+    writer, traps: the element is borrowed against the guard's kind) and taken, and the block as the guard (an owner
+    holding a loan on `cell`, so it cannot outlive the cell). lock(cell): over a borrow of a mutex, the OS mutex taken
+    (blocking until it is free), and the block as the guard."""
+    state = _count(builder, builder.use("block"))
+    if kind == "lock":
+        take = [_uv(builder, "uv_mutex_lock", builder.use("block"))]
+        guard = "mutex_guard"
+    else:
+        if kind == "read":
+            conflict = builder.equal(state, builder.number(WRITTEN))
+            taken = builder.module_builder.operator_add(state, builder.number(1))
+        else:
+            conflict = builder.not_(builder.equal(state, builder.number(0)))
+            taken = builder.number(WRITTEN)
+        take = [
+            builder.if_only(
+                conflict,
+                builder.call(
+                    lower_times(builder, builder.field(builder.use("lib"), "trap"), BODY_MODULE), builder.tuple()
+                ),
+            ),
+            builder.module_builder.set(state, taken),
+        ]
+        guard = "reader_guard" if kind == "read" else "writer_guard"
+    return builder.sequence(
+        builder.let(
+            "block",
+            target_builder.sys_raw(
+                builder,
+                builder.use("cell"),
+                lower_times(builder, builder.field(builder.use("destructor"), "raw_key"), BODY_MODULE),
+            ),
+        ),
+        *take,
+        builder.let(
+            "pointer",
+            convert(
+                builder,
+                lower_times(builder, builder.use("pointer_cast"), BODY_HOST),
+                builder.use("block"),
+                lower_times(builder, builder.use("pointer_void"), BODY_MODULE),
+            ),
+        ),
+        builder.return_(
+            builder.module_builder.as_(
+                builder.module_builder.as_(
+                    builder.use("pointer"), lower_times(builder, builder.use(guard + "_raw"), BODY_HOST)
+                ),
+                lower_times(builder, builder.use(guard + "_own"), BODY_HOST),
+            )
+        ),
+    )
+
+
+def _release_body(builder, kind):
+    """A guard's drop: one reader less, no writer, or the OS mutex unlocked."""
+    if kind == "lock":
+        return builder.sequence(_uv(builder, "uv_mutex_unlock", builder.use("block")))
+    state = _count(builder, builder.use("block"))
+    return builder.sequence(
+        builder.module_builder.set(
+            state,
+            builder.module_builder.operator_sub(state, builder.number(1)) if kind == "read" else builder.number(0),
+        )
+    )
+
+
+def _handle(builder, out, object_name, description, kinds, suspend_refused=None, threads=False):
+    """The unowned handle type `object_name` (a box, shared or cell block's, a cell guard's, a static's): a pointer to
+    the block carrying the element type and the element dependency; `get` when `kinds` has it. `suspend_refused` (a
+    text): the handle refuses to stay live across a coroutine suspension (values.atz's `suspend_interface`), with that
+    reason. `threads`: the handle answers values.atz's thread aspects yes (a static's: its element was checked `sync`,
+    the handle itself is an address)."""
+    fields = [
+        entry(
+            field,
+            (
+                builder.field(builder.use("destructor"), "floor_type")
+                if field == "floor"
+                else builder.module_builder.eval_value() if field.startswith("dependency_") else eval_type(builder)
+            ),
+        )
+        for field in FIELDS
     ]
     methods = list(kinds)
     handle_type(
-        e,
-        x,
-        obj,
-        obj + "_m",
-        desc,
+        builder,
+        out,
+        object_name,
+        object_name + "_interface",
+        description,
         fields,
         {},
         methods,
-        under="pv",
-        desc_expr=e.cat(e.s(desc + "("), ty_desc(e, tm.in_(e, "elem")), e.s(")")),
-        identity="elem",
-        ptr_cast=e.lower(e.v("ptr_cast")),
+        under="pointer_void",
+        description_expression=builder.concatenate(
+            builder.string(description + "("),
+            type_description(builder, target_builder.inner_field(builder, "element")),
+            builder.string(")"),
+        ),
+        identity="element",
+        ptr_cast=builder.lower(builder.use("pointer_cast")),
         kinds=kinds,
-        extra_dispatch=[levels_dispatch(e)]
-        + ([(e.lower(e.fld(e.v("values"), "suspend_id")), outer(e))] if suspend_refused else [])
-        + ([(tid, outer(e)) for tid in tm.thread_ids(e)] if threads else []),
+        extra_dispatch=[levels_dispatch(builder)]
+        + (
+            [(builder.lower(builder.field(builder.use("values"), "suspend_id")), outer(builder))]
+            if suspend_refused
+            else []
+        )
+        + (
+            [(thread_aspect_id, outer(builder)) for thread_aspect_id in target_builder.thread_ids(builder)]
+            if threads
+            else []
+        ),
     )
-    levels_impl(e, x, obj)
+    levels_implementation(builder, out, object_name)
     if threads:
-        tm.thread_aspects(e, x, obj)
+        target_builder.thread_aspects(builder, out, object_name)
     if suspend_refused:
-        x.append(
-            e.impl_interface(
-                e.v(obj),
-                e.fld(e.v("values"), "suspend_i"),
-                p("suspend", tm.thread_no(e, outer(e), e.s(suspend_refused))),
+        out.append(
+            builder.implement_interface(
+                builder.use(object_name),
+                builder.field(builder.use("values"), "suspend_interface"),
+                entry("suspend", target_builder.thread_no(builder, outer(builder), builder.string(suspend_refused))),
             )
         )
 
     def method_body(kind):
         # the element's place, used through its type's element aspect (host: the code value itself)
-        return unwrap_cve_m(
-            e,
-            e.call(
-                e.lower(e.fld(e.v("values"), "elem_use_fn")),
-                e.rec(
-                    p("xx", xx(e)),
-                    p("loc", loc(e)),
-                    p("cv", staged_in(e, tm.ptr_at(e, e.call(e.lower(e.v("m_elem")), self_v(e)), e.n(0)))),
+        return unwrap_code_value_method(
+            builder,
+            builder.call(
+                builder.lower(builder.field(builder.use("values"), "element_use_function")),
+                builder.record(
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry(
+                        "cv",
+                        staged_in(
+                            builder,
+                            target_builder.pointer_at(
+                                builder,
+                                builder.call(builder.lower(builder.use("dependency_element")), self_value(builder)),
+                                builder.number(0),
+                            ),
+                        ),
+                    ),
                 ),
             ),
         )
 
-    handle_methods(e, x, obj, obj + "_m", fields, methods, method_body, host=tuple(methods))
+    handle_methods(
+        builder, out, object_name, object_name + "_interface", fields, methods, method_body, host=tuple(methods)
+    )
 
 
-def _failing(e):
+def _failing(builder):
     """The `Fail` of a failing host function's body: its messages and errors leave it as its error result."""
-    return Fail(lambda msg: fail_err(e, loc(e), msg), lambda errs: fail_errs(e, errs), True)
+    return Fail(
+        lambda message: fail_error(builder, loc(builder), message), lambda errors: fail_errors(builder, errors), True
+    )
 
 
-def _lowered(e):
+def _lowered(builder):
     """Host statements: the module's llvm bindings a dependency body uses, as host locals."""
-    return [e.let(name, e.lower(e.v(name))) for name in ["pv", "pi32", "void", "i32", "ptr_cast", "ptr_to_int"]]
+    return [
+        builder.let(name, builder.lower(builder.use(name)))
+        for name in ["pointer_void", "pointer_i32", "void", "i32", "pointer_cast", "pointer_to_integer"]
+    ]
 
 
-def _fn_t(e, params, ret):
-    return fn_type_of(e, e.lower(e.v("lib")), params, ret)
+def _function_type(builder, parameters, result_type):
+    return function_type_of(builder, builder.lower(builder.use("lib")), parameters, result_type)
 
 
-def _declared(e, name, suffix, params, fn_type):
-    """Host expression: the dependency `<name>_<suffix>` declared (its body given by `h_define`)."""
-    return e.call(
-        e.lower(e.fld(e.v("lib"), "h_func_declare")),
-        e.rec(
-            p("name", e.cat(e.v(name), e.s("_" + suffix))),
-            p("params", e.list_new(e.mb.types_string(), *[e.s(pn) for pn in params])),
-            p("ty", fn_type),
+def _declared(builder, name, suffix, parameters, function_type):
+    """Host expression: the dependency `<name>_<suffix>` declared (its body given by `host_define`)."""
+    return builder.call(
+        builder.lower(builder.field(builder.use("lib"), "host_function_declare")),
+        builder.record(
+            entry("name", builder.concatenate(builder.use(name), builder.string("_" + suffix))),
+            entry(
+                "parameters",
+                builder.list_new(
+                    builder.module_builder.types_string(),
+                    *[builder.string(parameter_name) for parameter_name in parameters],
+                ),
+            ),
+            entry("type", function_type),
         ),
     )
 
 
-def _decl_parts(e, variant):
-    """The `bdecl` object's parts (name, type): what `type(elem)` yields but `new`, and what `h_define` reads (the
-    owned type's adopting type `own`, the declared element `elem` and its pointer `pelem`, the floor it was declared
-    with, the dependency name prefix and the two declared dependencies)."""
-    vt = e.mb.eval_value()
-    parts = [(f, ty(e)) for f in ["type", "ref", "mut", "own", "elem", "pelem"]]
-    parts += [("floor", e.fld(e.v("destructor"), "floor_t")), ("name", e.mb.types_string())]
-    parts += [("m_elem", vt), ("free_dep", vt)]
+def _declaration_parts(builder, variant):
+    """The `box_declaration` object's parts (name, type): what `type(element)` yields but `new`, and what `host_define`
+    reads (the owned type's adopting type `own`, the declared element `element` and its pointer `element_pointer`, the
+    floor it was declared with, the dependency name prefix and the two declared dependencies)."""
+    value_type = builder.module_builder.eval_value()
+    parts = [(field, eval_type(builder)) for field in ["type", "ref", "mut", "own", "element", "element_pointer"]]
+    parts += [
+        ("floor", builder.field(builder.use("destructor"), "floor_type")),
+        ("name", builder.module_builder.types_string()),
+    ]
+    parts += [("dependency_element", value_type), ("dependency_free", value_type)]
     if variant in COUNTED:
-        parts += [("clone", vt), ("count", vt)]
+        parts += [("clone", value_type), ("count", value_type)]
     if variant in GUARDED:
-        parts += [(kind, vt) for _, _, _, kind, _ in GUARDS_OF[variant]]
-        parts += [(n, ty(e)) for n, _, _ in _guard_types(variant)]
+        parts += [(kind, value_type) for _, _, _, kind, _ in GUARDS_OF[variant]]
+        parts += [(name, eval_type(builder)) for name, _, _ in _guard_types(variant)]
     return parts
 
 
-def _declare(e, variant, label):
-    """The body of `declare_h({xx, loc, elem, floor})`: what needs only the element type and the level floor (the
-    handle and owned types, the dependencies declared, shared's `clone`/`count` and the cell's guards, whose bodies do
-    not depend on the layout), as a `bdecl`."""
-    fail = _failing(e)
-    out = [e.let("elem", a(e, "elem")), e.let("floor", a(e, "floor")), *_lowered(e)]
-    out.append(e.let("name", e.cat(e.s(variant + "_"), ident_of(e, ty_desc(e, e.v("elem"))))))
-    out.append(e.let("pelem", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("elem"))))
-    release = "release" if variant in COUNTED else "free"
-    out.append(e.let("m_elem", _declared(e, "name", "elem", ("b",), _fn_t(e, [e.v("pv")], e.v("pelem")))))
-    out.append(e.let("free_dep", _declared(e, "name", release, ("b",), _fn_t(e, [e.v("pv")], e.v("void")))))
-    out.append(e.let("raw", _raw_of(e, "bt")))
-    destroy = p("destroy", e.stage(e.call(e.lower(e.v("free_dep")), e.v("self"))))
-    thread_check = lambda name: e.call(
-        e.lower(e.v(name + "_check")), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", e.v("elem")))
+def _declare(builder, variant, label):
+    """The body of `host_declare_with_floor({xx, loc, element, floor})`: what needs only the element type and the level
+    floor (the handle and owned types, the dependencies declared, shared's `clone`/`count` and the cell's guards, whose
+    bodies do not depend on the layout), as a `box_declaration`."""
+    fail = _failing(builder)
+    out = [
+        builder.let("element", argument(builder, "element")),
+        builder.let("floor", argument(builder, "floor")),
+        *_lowered(builder),
+    ]
+    out.append(
+        builder.let(
+            "name",
+            builder.concatenate(
+                builder.string(variant + "_"), identifier_of(builder, type_description(builder, builder.use("element")))
+            ),
+        )
     )
+    out.append(
+        builder.let(
+            "element_pointer",
+            builder.call(builder.lower(builder.field(builder.use("lib"), "host_pointer")), builder.use("element")),
+        )
+    )
+    release = "release" if variant in COUNTED else "free"
+    out.append(
+        builder.let(
+            "dependency_element",
+            _declared(
+                builder,
+                "name",
+                "element",
+                ("block",),
+                _function_type(builder, [builder.use("pointer_void")], builder.use("element_pointer")),
+            ),
+        )
+    )
+    out.append(
+        builder.let(
+            "dependency_free",
+            _declared(
+                builder,
+                "name",
+                release,
+                ("block",),
+                _function_type(builder, [builder.use("pointer_void")], builder.use("void")),
+            ),
+        )
+    )
+    out.append(builder.let("block", _raw_of(builder, "block_handle")))
+    destroy = entry(
+        "destroy", builder.stage(builder.call(builder.lower(builder.use("dependency_free")), builder.use("self")))
+    )
+
+    def thread_check(name):
+        return builder.call(
+            builder.lower(builder.use(name + "_check")),
+            builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), entry("type", builder.use("element"))),
+        )
+
     if variant == ARC:
         # owners on several threads reach the element at once: it must move to and be shared between threads
         out += [thread_check("send"), thread_check("sync")]
-        out.append(e.let("elem_send", e.mb.as_(e.b(True), e.mb.types_bool())))
+        out.append(
+            builder.let(
+                "element_send", builder.module_builder.as_(builder.boolean(True), builder.module_builder.types_bool())
+            )
+        )
     if variant == MUTEX:
         # one thread at a time reaches the element: the mutex goes anywhere its element may move (the walk's result
         # read as it is: called through the module, not the failing-call binding)
         out.append(
-            e.let(
-                "elem_send",
-                e.match_er(
-                    e.call(
-                        e.lower(e.fld(e.v("values"), "send_check")),
-                        e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", e.v("elem"))),
+            builder.let(
+                "element_send",
+                builder.match_eresult(
+                    builder.call(
+                        builder.lower(builder.field(builder.use("values"), "send_check")),
+                        builder.record(
+                            entry("xx", xx(builder)), entry("loc", loc(builder)), entry("type", builder.use("element"))
+                        ),
                     ),
-                    "__s",
-                    e.mb.as_(e.b(True), e.mb.types_bool()),
-                    e.mb.as_(e.b(False), e.mb.types_bool()),
+                    "__send_ok",
+                    builder.module_builder.as_(builder.boolean(True), builder.module_builder.types_bool()),
+                    builder.module_builder.as_(builder.boolean(False), builder.module_builder.types_bool()),
                 ),
             )
         )
     if variant in (ARC, MUTEX):
-        owned = e.call(
-            e.lower(e.fld(e.v("destructor"), "h_type_thread")),
-            e.rec(p("under", e.v("raw")), destroy, p("send", e.v("elem_send")), p("sync", e.v("elem_send"))),
+        owned = builder.call(
+            builder.lower(builder.field(builder.use("destructor"), "host_type_thread")),
+            builder.record(
+                entry("under", builder.use("block")),
+                destroy,
+                entry("send", builder.use("element_send")),
+                entry("sync", builder.use("element_send")),
+            ),
         )
     elif variant == BOX:
         # a box moves (is shared) when its element does
-        owned = e.call(
-            e.lower(e.fld(e.v("destructor"), "h_type_elems")),
-            e.rec(p("under", e.v("raw")), destroy, p("elems", e.list_new(ty(e), e.v("elem")))),
+        owned = builder.call(
+            builder.lower(builder.field(builder.use("destructor"), "host_type_elements")),
+            builder.record(
+                entry("under", builder.use("block")),
+                destroy,
+                entry("elements", builder.list_new(eval_type(builder), builder.use("element"))),
+            ),
         )
     else:
         # a non-atomic count: of one thread
-        owned = e.call(e.lower(e.fld(e.v("destructor"), "h_type")), e.rec(p("under", e.v("raw")), destroy))
-    out.append(e.let("owned_r", owned))
-    parts = [(f, e.fld(e.v("owned_r"), f)) for f in ["type", "ref", "mut", "own"]]
-    parts += [(f, e.v(f)) for f in ["elem", "pelem", "floor", "name", "m_elem", "free_dep"]]
+        owned = builder.call(
+            builder.lower(builder.field(builder.use("destructor"), "host_type")),
+            builder.record(entry("under", builder.use("block")), destroy),
+        )
+    out.append(builder.let("owned_parts", owned))
+    parts = [(field, builder.field(builder.use("owned_parts"), field)) for field in ["type", "ref", "mut", "own"]]
+    parts += [
+        (field, builder.use(field))
+        for field in ["element", "element_pointer", "floor", "name", "dependency_element", "dependency_free"]
+    ]
     if variant in COUNTED:
         # over the owned type's borrow: made after it, a constant the module's own dependencies may lower
         out.append(
-            e.let(
-                "clone_dep",
-                func_dep(
-                    e,
-                    e.lower(e.fld(e.v("lib"), "h_func_dep")),
-                    e.cat(e.v("name"), e.s("_clone")),
-                    ("r",),
-                    _fn_t(e, [e.fld(e.v("owned_r"), "ref")], e.v("pv")),
-                    e.stage(_clone_body(e, variant)),
+            builder.let(
+                "dependency_clone",
+                function_dependency(
+                    builder,
+                    builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
+                    builder.concatenate(builder.use("name"), builder.string("_clone")),
+                    ("reference",),
+                    _function_type(
+                        builder, [builder.field(builder.use("owned_parts"), "ref")], builder.use("pointer_void")
+                    ),
+                    builder.stage(_clone_body(builder, variant)),
                 ),
             )
         )
         out.append(
-            e.let(
+            builder.let(
                 "clone",
-                e.call(
-                    e.lower(e.fld(e.v("destructor"), "owning_of")),
-                    e.rec(p("own", e.fld(e.v("owned_r"), "own")), p("new", e.v("clone_dep"))),
+                builder.call(
+                    builder.lower(builder.field(builder.use("destructor"), "owning_of")),
+                    builder.record(
+                        entry("own", builder.field(builder.use("owned_parts"), "own")),
+                        entry("new", builder.use("dependency_clone")),
+                    ),
                 ),
             )
         )
         out.append(
-            e.let(
+            builder.let(
                 "count",
-                func_dep(
-                    e,
-                    e.lower(e.fld(e.v("lib"), "h_func_dep")),
-                    e.cat(e.v("name"), e.s("_count")),
-                    ("r",),
-                    _fn_t(e, [e.fld(e.v("owned_r"), "ref")], e.v("i32")),
-                    e.stage(_count_body(e, variant)),
+                function_dependency(
+                    builder,
+                    builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
+                    builder.concatenate(builder.use("name"), builder.string("_count")),
+                    ("reference",),
+                    _function_type(builder, [builder.field(builder.use("owned_parts"), "ref")], builder.use("i32")),
+                    builder.stage(_count_body(builder, variant)),
                 ),
             )
         )
-        parts += [(f, e.v(f)) for f in ["clone", "count"]]
+        parts += [(field, builder.use(field)) for field in ["clone", "count"]]
     if variant in GUARDED:
-        out += _guards(e, label, fail, variant)
-        parts += [(kind, e.v(kind)) for _, _, _, kind, _ in GUARDS_OF[variant]]
-        parts += [(n, e.fld(e.v(g + "_r"), part)) for n, g, part in _guard_types(variant)]
-    out.append(e.ret(mk(e, "bdecl", *[p(f, v) for f, v in parts])))
-    return body(e, *out)
+        out += _guards(builder, label, fail, variant)
+        parts += [(kind, builder.use(kind)) for _, _, _, kind, _ in GUARDS_OF[variant]]
+        parts += [
+            (name, builder.field(builder.use(guard + "_parts"), part)) for name, guard, part in _guard_types(variant)
+        ]
+    out.append(builder.return_(construct(builder, "box_declaration", *[entry(field, value) for field, value in parts])))
+    return body(builder, *out)
 
 
-def _define(e, tg, variant, label, header):
-    """The body of `h_define({xx, loc, decl, elem})`: the element checks (no borrow part, a size and an alignment, no
-    level floor when declared without one), the layout, the declared dependencies' bodies and `new`'s dependency;
-    yields `new`, the owning constructor."""
-    fail = _failing(e)
-    d = e.v("decl")
-    out = [e.let("decl", a(e, "decl")), e.let("elem", a(e, "elem")), *_lowered(e)]
+def _define(builder, target, variant, label, header):
+    """The body of `host_define({xx, loc, declaration, element})`: the element checks (no borrow part, a size and an
+    alignment, no level floor when declared without one), the layout, the declared dependencies' bodies and `new`'s
+    dependency; yields `new`, the owning constructor."""
+    fail = _failing(builder)
+    declaration = builder.use("declaration")
+    out = [
+        builder.let("declaration", argument(builder, "declaration")),
+        builder.let("element", argument(builder, "element")),
+        *_lowered(builder),
+    ]
     # the element type's borrow, size, alignment and floor checks: all errors together
     out += [
-        tm.gather_let(e, "__tc"),
-        refuse_borrow_part(e, label, e.s("the element type"), e.v("elem"), tm.fail_collect(e, "__tc", e.seq())),
-        tm.part_opt(e, "__tc", "elem_size", tm.int_t(e), lambda pf: size_of(e, label, e.v("elem"), "elem_size", pf)),
-        tm.part_opt(
-            e,
-            "__tc",
-            "elem_align",
-            tm.int_t(e),
-            lambda pf: tm.layout_of(e, label, e.v("elem"), "elem_align", "align_i", "align", "alignment", pf),
+        target_builder.gather_let(builder, "__type_checks"),
+        refuse_borrow_part(
+            builder,
+            label,
+            builder.string("the element type"),
+            builder.use("element"),
+            target_builder.fail_collect(builder, "__type_checks", builder.sequence()),
         ),
-        e.if_only(
-            and_b(
-                e,
-                e.not_(e.fld(e.call_m0(d, "floor"), "is_some")),
-                e.fld(floor_join(e, floor_none(e), e.v("elem"), None), "is_some"),
-            ),
-            tm.fail_collect(e, "__tc", e.seq())(
-                e.s(label + ": the element type holds lifetime levels, but the box was declared without (h_declare)")
+        target_builder.part_option(
+            builder,
+            "__type_checks",
+            "element_size",
+            target_builder.int_type(builder),
+            lambda part_fail: size_of(builder, label, builder.use("element"), "element_size", part_fail),
+        ),
+        target_builder.part_option(
+            builder,
+            "__type_checks",
+            "element_alignment",
+            target_builder.int_type(builder),
+            lambda part_fail: target_builder.layout_of(
+                builder,
+                label,
+                builder.use("element"),
+                "element_alignment",
+                "alignment_aspect",
+                "alignment",
+                "alignment",
+                part_fail,
             ),
         ),
-        tm.fail_gathered(e, "__tc", fail),
-        tm.part_value(e, "elem_size"),
-        tm.part_value(e, "elem_align"),
+        builder.if_only(
+            and_bool(
+                builder,
+                builder.not_(builder.field(builder.call_method_no_argument(declaration, "floor"), "is_some")),
+                builder.field(floor_join(builder, floor_none(builder), builder.use("element"), None), "is_some"),
+            ),
+            target_builder.fail_collect(builder, "__type_checks", builder.sequence())(
+                builder.string(
+                    label + ": the element type holds lifetime levels, but the box was declared without (h_declare)"
+                )
+            ),
+        ),
+        target_builder.fail_gathered(builder, "__type_checks", fail),
+        target_builder.part_value(builder, "element_size"),
+        target_builder.part_value(builder, "element_alignment"),
     ]
-    out += [e.let(f, e.call_m0(d, f)) for f in ["name", "pelem", "m_elem", "free_dep"]]
-    out.append(e.let("pfin", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("elem"))))
-    out.append(e.let("elem_drops", has_b(e, xx(e), e.v("elem"), drop_i(e))))
+    out += [
+        builder.let(field, builder.call_method_no_argument(declaration, field))
+        for field in ["name", "element_pointer", "dependency_element", "dependency_free"]
+    ]
+    out.append(
+        builder.let(
+            "defined_element_pointer",
+            builder.call(builder.lower(builder.field(builder.use("lib"), "host_pointer")), builder.use("element")),
+        )
+    )
+    out.append(
+        builder.let(
+            "element_drops", has_aspect_type(builder, xx(builder), builder.use("element"), drop_aspect(builder))
+        )
+    )
     # the element at its alignment after the header (a count, a mutex); a block of at least one byte
-    out.append(e.let("off", tm.round_up(e, e.int_of(header), e.v("elem_align"))))
-    out.append(e.let("bsum", e.mb.operator_add(e.v("off"), e.v("elem_size"))))
-    out.append(e.let("bsize", e.if_else(e.eq(e.v("bsum"), e.int_of(0)), e.int_of(1), e.v("bsum"))))
+    out.append(
+        builder.let(
+            "offset", target_builder.round_up(builder, builder.int_of(header), builder.use("element_alignment"))
+        )
+    )
+    out.append(
+        builder.let(
+            "block_content_size",
+            builder.module_builder.operator_add(builder.use("offset"), builder.use("element_size")),
+        )
+    )
+    out.append(
+        builder.let(
+            "block_size",
+            builder.if_else(
+                builder.equal(builder.use("block_content_size"), builder.int_of(0)),
+                builder.int_of(1),
+                builder.use("block_content_size"),
+            ),
+        )
+    )
 
-    # `h_func_impl` throws its misuse (a body given twice) to module-level code: caught, it leaves as the error result
-    def impl(dep, body_):
-        return e.call(e.lower(e.fld(e.v("lib"), "h_func_impl")), e.rec(p("dep", e.v(dep)), p("body", body_)))
+    # `host_function_implementation` throws its misuse (a body given twice) to module-level code: caught, it leaves as
+    # the error result
+    def implement(dependency, body_):
+        return builder.call(
+            builder.lower(builder.field(builder.use("lib"), "host_function_implementation")),
+            builder.record(entry("dependency", builder.use(dependency)), entry("body", body_)),
+        )
 
     out.append(
-        e.mb.try_catch_finally(
-            e.seq(
-                e.let("__di", impl("m_elem", e.stage(_elem_body(e, variant)))),
-                e.let("__dj", impl("free_dep", _free_body(e, tg, variant))),
+        builder.module_builder.try_catch_finally(
+            builder.sequence(
+                builder.let(
+                    "__element_implemented",
+                    implement("dependency_element", builder.stage(_element_body(builder, variant))),
+                ),
+                builder.let("__free_implemented", implement("dependency_free", _free_body(builder, target, variant))),
             ),
-            ("__fe", errs_t(e), fail_errs(e, e.v("__fe"))),
+            ("__errors", errors_type(builder), fail_errors(builder, builder.use("__errors"))),
             None,
         )
     )
     out.append(
-        e.let(
-            "new_dep",
-            func_dep(
-                e,
-                e.lower(e.fld(e.v("lib"), "h_func_dep")),
-                e.cat(e.v("name"), e.s("_new")),
-                ("x",),
-                _fn_t(e, [e.v("elem")], e.v("pv")),
-                e.stage(_new_body(e, tg, variant)),
+        builder.let(
+            "dependency_new",
+            function_dependency(
+                builder,
+                builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
+                builder.concatenate(builder.use("name"), builder.string("_new")),
+                ("value",),
+                _function_type(builder, [builder.use("element")], builder.use("pointer_void")),
+                builder.stage(_new_body(builder, target, variant)),
             ),
         )
     )
     out.append(
-        e.ret(
-            e.call(
-                e.lower(e.fld(e.v("destructor"), "owning_of")),
-                e.rec(p("own", e.call_m0(d, "own")), p("new", e.v("new_dep"))),
+        builder.return_(
+            builder.call(
+                builder.lower(builder.field(builder.use("destructor"), "owning_of")),
+                builder.record(
+                    entry("own", builder.call_method_no_argument(declaration, "own")),
+                    entry("new", builder.use("dependency_new")),
+                ),
             )
         )
     )
-    return body(e, *out)
+    return body(builder, *out)
 
 
 def _guard_types(variant):
     """The guard types of a guarded variant: (result name, guard, owned-type part): a cell's `reader`/`writer`
     (a reader has no `mut`: it shares), a mutex's `guard`."""
-    roles = [("rg", "reader"), ("wg", "writer")] if variant == CELL else [("lg", "guard")]
+    roles = [("reader_guard", "reader"), ("writer_guard", "writer")] if variant == CELL else [("mutex_guard", "guard")]
     return [
-        (role + suffix, g, part)
-        for g, role in roles
+        (role + suffix, guard, part)
+        for guard, role in roles
         for suffix, part in [("", "type"), ("_ref", "ref"), ("_mut", "mut")]
-        if not (g == "rg" and part == "mut")
+        if not (guard == "reader_guard" and part == "mut")
     ]
 
 
-def _raw_of(e, obj):
-    """Host expression: the handle type `obj` over the host locals of its fields."""
-    return e.mb.as_(e.call(e.lower(e.fld(e.v(obj), "new")), e.rec(*[p(f, e.v(f)) for f in FIELDS])), e.mb.eval_type())
+def _raw_of(builder, object_name):
+    """Host expression: the handle type `object_name` over the host locals of its fields."""
+    return builder.module_builder.as_(
+        builder.call(
+            builder.lower(builder.field(builder.use(object_name), "new")),
+            builder.record(*[entry(field, builder.use(field)) for field in FIELDS]),
+        ),
+        builder.module_builder.eval_type(),
+    )
 
 
-def _guards(e, label, fail, variant):
-    """Host statements (in `declare_h`, leaving by `fail`) after the cell's or mutex's owned type (`owned_r`): per
-    guard, its handle and owned types (`<g>_raw`, `<g>_type`, `<g>_own`; dropping one releases its borrow or unlocks),
-    and `read`/`write` (`lock`), the lifetime functions (lifetimes.call_of) over a shared borrow of the cell (mutex)
-    yielding one."""
+def _guards(builder, label, fail, variant):
+    """Host statements (in `host_define`'s body, leaving by `fail`) after the cell's or mutex's owned type
+    (`owned_parts`): per guard, its handle and owned types (`<guard>_raw`, `<guard>_type`, `<guard>_own`; dropping one
+    releases its borrow or unlocks), and `read`/`write` (`lock`), the lifetime functions (lifetimes.call_of) over a
+    shared borrow of the cell (mutex) yielding one."""
     out = [
-        e.let(
-            "cin_cv",
+        builder.let(
+            "cell_input_code_value",
             must_ok(
-                e,
-                tm.macro_result(
-                    e,
-                    e.fld(e.v("lifetimes"), "input"),
-                    e.rec(p("level", e.n(0)), p("type", e.lower(e.fld(e.v("owned_r"), "ref")))),
+                builder,
+                target_builder.macro_result(
+                    builder,
+                    builder.field(builder.use("lifetimes"), "input"),
+                    builder.record(
+                        entry("level", builder.number(0)),
+                        entry("type", builder.lower(builder.field(builder.use("owned_parts"), "ref"))),
+                    ),
                 ),
             ),
         ),
-        *const_type_arg(e, label, e.v("cin_cv"), "cin", fail),
+        *const_type_argument(builder, label, builder.use("cell_input_code_value"), "cell_input", fail),
     ]
-    for g, _, _, kind, release in GUARDS_OF[variant]:
-        out.append(e.let(g + "_raw", _raw_of(e, g)))
+    for guard, _, _, kind, release in GUARDS_OF[variant]:
+        out.append(builder.let(guard + "_raw", _raw_of(builder, guard)))
         out.append(
-            e.let(
-                g + "_rel",
-                func_dep(
-                    e,
-                    e.lower(e.fld(e.v("lib"), "h_func_dep")),
-                    e.cat(e.v("name"), e.s("_" + release)),
-                    ("b",),
-                    _fn_t(e, [e.v("pv")], e.v("void")),
-                    e.stage(_release_body(e, kind)),
+            builder.let(
+                guard + "_release",
+                function_dependency(
+                    builder,
+                    builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
+                    builder.concatenate(builder.use("name"), builder.string("_" + release)),
+                    ("block",),
+                    _function_type(builder, [builder.use("pointer_void")], builder.use("void")),
+                    builder.stage(_release_body(builder, kind)),
                 ),
             )
         )
         out.append(
-            e.let(
-                g + "_r",
-                e.call(
-                    e.lower(e.fld(e.v("destructor"), "owned_of")),
-                    e.rec(
-                        p("xx", xx(e)),
-                        p("loc", loc(e)),
-                        p("under", e.v(g + "_raw")),
-                        p("destroy", e.stage(e.call(e.lower(e.v(g + "_rel")), e.v("self")))),
-                        p("elems", e.list_new(ty(e))),
+            builder.let(
+                guard + "_parts",
+                builder.call(
+                    builder.lower(builder.field(builder.use("destructor"), "owned_of")),
+                    builder.record(
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry("under", builder.use(guard + "_raw")),
+                        entry(
+                            "destroy",
+                            builder.stage(
+                                builder.call(builder.lower(builder.use(guard + "_release")), builder.use("self"))
+                            ),
+                        ),
+                        entry("elements", builder.list_new(eval_type(builder))),
                     ),
                 ),
             )
         )
-        out.append(e.let(g + "_type", e.fld(e.v(g + "_r"), "type")))
-        out.append(e.let(g + "_own", e.fld(e.v(g + "_r"), "own")))
+        out.append(builder.let(guard + "_type", builder.field(builder.use(guard + "_parts"), "type")))
+        out.append(builder.let(guard + "_own", builder.field(builder.use(guard + "_parts"), "own")))
         out.append(
-            e.let(
-                g + "_dep",
-                func_dep(
-                    e,
-                    e.lower(e.fld(e.v("lib"), "h_func_dep")),
-                    e.cat(e.v("name"), e.s("_" + kind)),
-                    ("c",),
-                    _fn_t(e, [e.v("cin")], e.v(g + "_type")),
-                    e.stage(_guard_body(e, kind)),
+            builder.let(
+                guard + "_dependency",
+                function_dependency(
+                    builder,
+                    builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
+                    builder.concatenate(builder.use("name"), builder.string("_" + kind)),
+                    ("cell",),
+                    _function_type(builder, [builder.use("cell_input")], builder.use(guard + "_type")),
+                    builder.stage(_guard_body(builder, kind)),
                 ),
             )
         )
         out.append(
-            e.let(
+            builder.let(
                 kind,
-                cve_value(
-                    e,
+                code_value_value(
+                    builder,
                     must_ok(
-                        e,
-                        tm.macro_result(
-                            e,
-                            e.fld(e.v("lifetimes"), "call_of"),
-                            e.rec(
-                                p("dep", e.lower(e.v(g + "_dep"))),
-                                p("params", e.tup(e.lower(e.v("cin")))),
-                                p("ret", e.lower(e.v(g + "_type"))),
+                        builder,
+                        target_builder.macro_result(
+                            builder,
+                            builder.field(builder.use("lifetimes"), "call_of"),
+                            builder.record(
+                                entry("dependency", builder.lower(builder.use(guard + "_dependency"))),
+                                entry("parameters", builder.tuple(builder.lower(builder.use("cell_input")))),
+                                entry("return_type", builder.lower(builder.use(guard + "_type"))),
                             ),
                         ),
                     ),
@@ -693,61 +999,69 @@ def _guards(e, label, fail, variant):
     return out
 
 
-def module(e, variant=BOX, mutex_size=0):
+def module(builder, variant=BOX, mutex_size=0):
     """The module of the box `variant`; `mutex_size` the bytes of the OS mutex a mutex block starts with (the uv
     project's fact, given by uv/mutex.py)."""
-    tg = TargetLlvm()
+    target = TargetLlvm()
     label = variant + ".type"
-    x = []
-    tg.imports(e, x, heap=True)
-    x.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
-    x.append(e.let("values", e.import_local("values", values.FILE)))
-    x.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes-sys.atz")))
-    bind_value_aspects(e, x)
-    x.append(e.let("d", e.define()))
-    x.append(e.option_type_let())
+    out = []
+    target.imports(builder, out, heap=True)
+    out.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
+    out.append(builder.let("values", builder.import_local("values", values.FILE)))
+    out.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
+    bind_value_aspects(builder, out)
+    out.append(builder.let("definer", builder.define()))
+    out.append(builder.option_type_let())
     for name in ["i32", "u8", "void"]:
-        x.append(e.let(name, e.fld(e.v("lib"), name)))
-    for name, to in [("pv", "void"), ("pi32", "i32"), ("pu8", "u8")]:
-        x.append(e.let(name, e.call(e.fld(e.v("lib"), "ptr"), e.v(to))))
-    for name in ["ptr_cast", "ptr_to_int"]:
-        x.append(e.let(name, e.fld(e.v("lib"), name)))
+        out.append(builder.let(name, builder.field(builder.use("lib"), name)))
+    for name, to in [("pointer_void", "void"), ("pointer_i32", "i32"), ("pointer_u8", "u8")]:
+        out.append(builder.let(name, builder.call(builder.field(builder.use("lib"), "pointer"), builder.use(to))))
+    for name in ["pointer_cast", "pointer_to_integer"]:
+        out.append(builder.let(name, builder.field(builder.use("lib"), name)))
     # the thread walks (values.atz), failing host functions this module's failing bodies call
     for name in ["send", "sync"]:
-        x.append(e.let(name + "_check", e.fld(e.v("values"), name + "_check")))
-        tm.fails_imported(e, name + "_check", e.tup())
+        out.append(builder.let(name + "_check", builder.field(builder.use("values"), name + "_check")))
+        target_builder.fails_imported(builder, name + "_check", builder.tuple())
     if variant == ARC:
-        # the count's atomic operations (`llvm.atomic_fn`): add and sub yield the old count
-        for name, kind, op, params, ordering in [
-            ("at_add", "rmw", "add", ["pi32", "i32"], "seq_cst"),
-            ("at_sub", "rmw", "sub", ["pi32", "i32"], "seq_cst"),
-            ("at_load", "load", "", ["pi32"], "acquire"),
+        # the count's atomic operations (`llvm.atomic_function`): add and sub yield the old count
+        for name, kind, operation, parameters, ordering in [
+            ("atomic_add", "rmw", "add", ["pointer_i32", "i32"], "seq_cst"),
+            ("atomic_subtract", "rmw", "sub", ["pointer_i32", "i32"], "seq_cst"),
+            ("atomic_load", "load", "", ["pointer_i32"], "acquire"),
         ]:
-            x.append(
-                e.let(
+            out.append(
+                builder.let(
                     name,
-                    e.call(
-                        e.fld(e.v("lib"), "atomic_fn"),
-                        e.rec(
-                            p("kind", e.s(kind)),
-                            p("op", e.s(op)),
-                            p("ordering", e.s(ordering)),
-                            p("failure", e.s("")),
-                            p("ty", fn_type_of(e, e.v("lib"), [e.v(n) for n in params], e.v("i32"))),
+                    builder.call(
+                        builder.field(builder.use("lib"), "atomic_function"),
+                        builder.record(
+                            entry("kind", builder.string(kind)),
+                            entry("op", builder.string(operation)),
+                            entry("ordering", builder.string(ordering)),
+                            entry("failure", builder.string("")),
+                            entry(
+                                "type",
+                                function_type_of(
+                                    builder,
+                                    builder.use("lib"),
+                                    [builder.use(name) for name in parameters],
+                                    builder.use("i32"),
+                                ),
+                            ),
                         ),
                     ),
                 )
             )
     if variant == MUTEX:
-        x.append(e.let("uv", e.import_local("uv", "libuv-1.52.atz")))
-    _handle(e, x, "bt", variant, KINDS[variant])
+        out.append(builder.let("uv", builder.import_local("uv", "libuv_1_52.atz")))
+    _handle(builder, out, "block_handle", variant, KINDS[variant])
     if variant in GUARDED:
-        for g, desc, kinds, _, _ in GUARDS_OF[variant]:
+        for guard, description, kinds, _, _ in GUARDS_OF[variant]:
             _handle(
-                e,
-                x,
-                g,
-                desc,
+                builder,
+                out,
+                guard,
+                description,
                 kinds,
                 suspend_refused=(
                     "a mutex guard held across a suspension would block the loop's other tasks on the lock: drop it"
@@ -756,101 +1070,145 @@ def module(e, variant=BOX, mutex_size=0):
                     else None
                 ),
             )
-    def_obj(e, x, "bdecl", label + " declaration", e.rec(*[p(f, ft) for f, ft in _decl_parts(e, variant)]))
-    for f, ft in _decl_parts(e, variant):
-        accessor(e, x, "bdecl", f, ft)
-    xl = [p("xx", tm.xx_t(e)), p("loc", tm.loc_t(e))]
-    floor_t = e.fld(e.v("destructor"), "floor_t")
-    set_func(
-        e,
-        x,
+    define_object(
+        builder,
+        out,
+        "box_declaration",
+        label + " declaration",
+        builder.record(*[entry(field, field_type) for field, field_type in _declaration_parts(builder, variant)]),
+    )
+    for field, field_type in _declaration_parts(builder, variant):
+        accessor(builder, out, "box_declaration", field, field_type)
+    xx_loc_fields = [entry("xx", target_builder.xx_type(builder)), entry("loc", target_builder.loc_type(builder))]
+    floor_type = builder.field(builder.use("destructor"), "floor_type")
+    set_function(
+        builder,
+        out,
         variant,
-        "declare_h",
-        e.rec(*xl, p("elem", ty(e)), p("floor", floor_t)),
-        t(e, "bdecl"),
-        _declare(e, variant, label),
+        "host_declare_with_floor",
+        builder.record(*xx_loc_fields, entry("element", eval_type(builder)), entry("floor", floor_type)),
+        object_type(builder, "box_declaration"),
+        _declare(builder, variant, label),
         fails=True,
     )
-    set_func(
-        e,
-        x,
+    set_function(
+        builder,
+        out,
         variant,
-        "h_declare",
-        e.rec(*xl, p("elem", ty(e))),
-        t(e, "bdecl"),
-        e.seq(
-            e.ret(
-                hf_rec(
-                    e, "declare_h", p("xx", xx(e)), p("loc", loc(e)), p("elem", a(e, "elem")), p("floor", floor_none(e))
+        "host_declare",
+        builder.record(*xx_loc_fields, entry("element", eval_type(builder))),
+        object_type(builder, "box_declaration"),
+        builder.sequence(
+            builder.return_(
+                host_call_record(
+                    builder,
+                    "host_declare_with_floor",
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry("element", argument(builder, "element")),
+                    entry("floor", floor_none(builder)),
                 )
             )
         ),
         fails=True,
     )
-    set_func(
-        e,
-        x,
+    set_function(
+        builder,
+        out,
         variant,
-        "h_define",
-        e.rec(*xl, p("decl", t(e, "bdecl")), p("elem", ty(e))),
-        e.mb.eval_value(),
-        _define(e, tg, variant, label, _header(variant, mutex_size)),
+        "host_define",
+        builder.record(
+            *xx_loc_fields,
+            entry("declaration", object_type(builder, "box_declaration")),
+            entry("element", eval_type(builder)),
+        ),
+        builder.module_builder.eval_value(),
+        _define(builder, target, variant, label, _header(variant, mutex_size)),
         fails=True,
     )
-    results = [(f, e.call_m0(e.v("__bd"), f)) for f in ["type", "ref", "mut"]] + [("new", e.v("__bn"))]
+    results = [
+        (field, builder.call_method_no_argument(builder.use("__declaration"), field))
+        for field in ["type", "ref", "mut"]
+    ] + [("new", builder.use("__new"))]
     if variant in COUNTED:
-        results += [(f, e.call_m0(e.v("__bd"), f)) for f in ["clone", "count"]]
+        results += [
+            (field, builder.call_method_no_argument(builder.use("__declaration"), field))
+            for field in ["clone", "count"]
+        ]
     if variant in GUARDED:
-        results += [(kind, e.call_m0(e.v("__bd"), kind)) for _, _, _, kind, _ in GUARDS_OF[variant]]
-        results += [(n, e.call_m0(e.v("__bd"), n)) for n, _, _ in _guard_types(variant)]
+        results += [
+            (kind, builder.call_method_no_argument(builder.use("__declaration"), kind))
+            for _, _, _, kind, _ in GUARDS_OF[variant]
+        ]
+        results += [
+            (name, builder.call_method_no_argument(builder.use("__declaration"), name))
+            for name, _, _ in _guard_types(variant)
+        ]
     parts = [
-        e.let("argv", a(e, "argument")),
-        e.if_only(e.not_(cve_has(e, e.v("argv"))), ret_m(e, err_cve(e, loc(e), label + ": argument has no value"))),
-        *const_type_arg(e, label, e.v("argv"), "elem"),
-        e.let("floor", floor_join(e, floor_none(e), e.v("elem"), cve_t(e))),
-        e.let(
-            "__bd",
-            unwrap_m(
-                e,
-                hf_rec(
-                    e, "declare_h", p("xx", xx(e)), p("loc", loc(e)), p("elem", e.v("elem")), p("floor", e.v("floor"))
+        builder.let("argument_value", argument(builder, "argument")),
+        builder.if_only(
+            builder.not_(code_value_has_value(builder, builder.use("argument_value"))),
+            return_method(builder, error_code_value(builder, loc(builder), label + ": argument has no value")),
+        ),
+        *const_type_argument(builder, label, builder.use("argument_value"), "element"),
+        builder.let(
+            "floor", floor_join(builder, floor_none(builder), builder.use("element"), code_value_type(builder))
+        ),
+        builder.let(
+            "__declaration",
+            unwrap_method(
+                builder,
+                host_call_record(
+                    builder,
+                    "host_declare_with_floor",
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry("element", builder.use("element")),
+                    entry("floor", builder.use("floor")),
                 ),
-                cve_t(e),
+                code_value_type(builder),
             ),
         ),
-        e.let(
-            "__bn",
-            unwrap_m(
-                e,
-                hf_rec(e, "h_define", p("xx", xx(e)), p("loc", loc(e)), p("decl", e.v("__bd")), p("elem", e.v("elem"))),
-                cve_t(e),
+        builder.let(
+            "__new",
+            unwrap_method(
+                builder,
+                host_call_record(
+                    builder,
+                    "host_define",
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry("declaration", builder.use("__declaration")),
+                    entry("element", builder.use("element")),
+                ),
+                code_value_type(builder),
             ),
         ),
-        tm.const_result(e, *results),
+        target_builder.const_result(builder, *results),
     ]
     spec = [("type", "type"), ("ref", "type"), ("mut", "type"), ("new", "wrapper")]
     spec += [("clone", "wrapper"), ("count", "wrapper")] if variant in COUNTED else []
     if variant in GUARDED:
         spec += [(kind, "wrapper") for _, _, _, kind, _ in GUARDS_OF[variant]]
-        spec += [(n, "type") for n, _, _ in _guard_types(variant)]
-    const_fn(
-        e,
-        x,
-        "box_b",
+        spec += [(name, "type") for name, _, _ in _guard_types(variant)]
+    const_function(
+        builder,
+        out,
+        "box_definition",
         label,
-        body(e, *parts),
-        result=("rec", spec),
-        arg="type",
+        body(builder, *parts),
+        result=("record", spec),
+        argument_spec="type",
     )
-    x.append(e.finish(e.v("d")))
-    x.append(
-        e.ret(
-            e.rec(
-                p("type", e.fld(e.v("box_b"), "func")),
-                p("h_declare", e.v("h_declare")),
-                p("h_define", e.v("h_define")),
-                p("bdecl", e.rec(p("type", t(e, "bdecl")))),
+    out.append(builder.finish(builder.use("definer")))
+    out.append(
+        builder.return_(
+            builder.record(
+                entry("type", builder.field(builder.use("box_definition"), "func")),
+                entry("host_declare", builder.use("host_declare")),
+                entry("host_define", builder.use("host_define")),
+                entry("box_declaration", builder.record(entry("type", object_type(builder, "box_declaration")))),
             )
         )
     )
-    return x
+    return out

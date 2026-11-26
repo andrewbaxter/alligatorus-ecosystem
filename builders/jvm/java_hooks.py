@@ -6,512 +6,781 @@ with the exception on the stack and stores it into its own local; a landing with
 (`athrow`). `if`/`match` arms jump over each other and assign a result local; `loop` jumps back; `try` lays out the
 body, the catch (unboxing the exception into the catch's slot) and the join."""
 
-from .. import target_mb as tm
-from ..eco_mb import p
-from ..target_mb import (
-    a,
-    acc,
+from .. import target_builder
+from ..source_builder import entry
+from ..target_builder import (
+    argument,
+    aspect_call,
     body,
     cast_value,
     code_none,
-    code_t,
-    cv_no,
-    cve_code,
-    cve_ended,
-    cve_has,
-    cve_t,
-    cve_type,
-    cve_value,
-    err_cve,
-    in_,
+    code_type,
+    code_value_no_value,
+    code_value_code,
+    code_value_ended,
+    code_value_has_value,
+    code_value_type,
+    code_value_value_type,
+    code_value_value,
+    error_code_value,
+    inner_field,
     is_target_code,
     loc,
-    mk,
-    ok_cve,
+    construct,
+    ok_code_value,
     reinterpret,
-    ret_m,
+    return_method,
     xx,
 )
 from .java_core import (
     append_code,
     class_of,
     code_of,
-    cv_of_val,
+    java_code_value,
     fresh_local,
-    hf,
-    insts_new,
+    host_call,
+    instructions_new,
     is_java,
     load,
     store_into,
-    value_ty,
+    value_type,
     width_of,
-    xmod,
+    current_module,
 )
-from .java_decls import exc_transfer
-from .java_types import bool_t
+from .java_declarations import exception_transfer
+from .java_types import java_bool_type
 
 
-def _lbl(e, key, mod=None):
-    return e.call_m(in_(e, "mod") if mod is None else mod, "label_of", key)
+def _label_of(builder, key, module=None):
+    return builder.call_method(inner_field(builder, "module") if module is None else module, "label_of", key)
 
 
-def _exc_local(e, key, mod=None):
-    return e.call_m(in_(e, "mod") if mod is None else mod, "exc_local", key)
+def _exception_local(builder, key, module=None):
+    return builder.call_method(inner_field(builder, "module") if module is None else module, "exc_local", key)
 
 
-def _exit_local(e, key, typ, mod=None):
-    return e.call_m(in_(e, "mod") if mod is None else mod, "exit_local", e.tup(key, width_of(e, xx(e), typ)))
+def _exit_local(builder, key, type_, module=None):
+    return builder.call_method(
+        inner_field(builder, "module") if module is None else module,
+        "exit_local",
+        builder.tuple(key, width_of(builder, xx(builder), type_)),
+    )
 
 
-def _arm_stmts(e, j, cv_var, fail):
-    """Appends an arm's code to `bo` and, for a valued arm, the store of its value into the result local (allocated
-    by the first valued arm, typed by it): `tm.arm_stmts`."""
-    return tm.arm_stmts(
-        e,
-        cv_var,
+def _arm_statements(builder, shorthands, code_value_name, fail):
+    """Appends an arm's code to `arm_out` and, for a valued arm, the store of its value into the result local
+    (allocated by the first valued arm, typed by it): `target_builder.arm_statements`."""
+    return target_builder.arm_statements(
+        builder,
+        code_value_name,
         fail,
-        lambda cv: is_java(e, xx(e), cv),
-        lambda ty_: value_ty(e, xx(e), ty_),
-        lambda bv: [
-            e.if_only(
-                e.mb.operator_lt(e.fld(e.v("st"), "res"), e.int_of(0)),
-                e.mb.set(e.fld(e.v("st"), "res"), fresh_local(e, e.v("mod"), e.fld(e.v("st"), "ty", "value"))),
+        lambda code_value: is_java(builder, xx(builder), code_value),
+        lambda type_: value_type(builder, xx(builder), type_),
+        lambda binding_value: [
+            builder.if_only(
+                builder.module_builder.operator_lt(builder.field(builder.use("arms_state"), "res"), builder.int_of(0)),
+                builder.module_builder.set(
+                    builder.field(builder.use("arms_state"), "res"),
+                    fresh_local(
+                        builder, builder.use("module"), builder.field(builder.use("arms_state"), "type", "value")
+                    ),
+                ),
             ),
-            load(e, e.v("bo"), bv),
-            store_into(e, e.v("bo"), e.fld(e.v("st"), "res"), e.fld(e.v("st"), "ty", "value")),
+            load(builder, builder.use("arm_out"), binding_value),
+            store_into(
+                builder,
+                builder.use("arm_out"),
+                builder.field(builder.use("arms_state"), "res"),
+                builder.field(builder.use("arms_state"), "type", "value"),
+            ),
         ],
     )
 
 
-def _arms_layout(e, j, *pre, cast_conditions):
-    """A structured `if`/`match` over `arms` (`{condition, body}`) and `els`: each condition's code, its load and a
+def _arms_layout(builder, shorthands, *prefix, cast_conditions):
+    """A structured `if`/`match` over `arms` (`{condition, body}`) and `else_arm`: each condition's code, its load and a
     jump over the arm when false; a valued arm stores into the result local and jumps to the end."""
     return body(
-        e,
-        e.let("mod", xmod(e)),
-        e.let("out", insts_new(e)),
-        *pre,
-        tm.arms_state(e, p("res", e.int_of(-1))),
-        e.let("end", e.call_m(e.v("mod"), "label_fresh", e.tup())),
-        tm.gather_let(e, "__arc"),
-        e.foreach(
-            e.v("arms"),
-            "br",
-            e.seq(
-                e.let("next", e.call_m(e.v("mod"), "label_fresh", e.tup())),
-                e.mb.labeled(
-                    "__acl",
-                    e.seq(
+        builder,
+        builder.let("module", current_module(builder)),
+        builder.let("out", instructions_new(builder)),
+        *prefix,
+        target_builder.arms_state(builder, entry("res", builder.int_of(-1))),
+        builder.let("end", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
+        target_builder.gather_let(builder, "__arm_errors"),
+        builder.foreach(
+            builder.use("arms"),
+            "branch",
+            builder.sequence(
+                builder.let("next", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
+                builder.module_builder.labeled(
+                    "__arm_condition",
+                    builder.sequence(
                         (
-                            e.let(
-                                "c",
-                                tm.unwrap_or(
-                                    e,
-                                    cast_value(e, xx(e), loc(e), bool_t(e), e.fld(e.v("br"), "condition")),
-                                    tm.fail_collect(e, "__arc", e.mb.return_label("__acl")),
+                            builder.let(
+                                "arm_condition",
+                                target_builder.unwrap_or(
+                                    builder,
+                                    cast_value(
+                                        builder,
+                                        xx(builder),
+                                        loc(builder),
+                                        java_bool_type(builder),
+                                        builder.field(builder.use("branch"), "condition"),
+                                    ),
+                                    target_builder.fail_collect(
+                                        builder, "__arm_errors", builder.module_builder.return_label("__arm_condition")
+                                    ),
                                 ),
                             )
                             if cast_conditions
-                            else e.let("c", e.fld(e.v("br"), "condition"))
+                            else builder.let("arm_condition", builder.field(builder.use("branch"), "condition"))
                         ),
-                        append_code(e, e.v("out"), cve_code(e, e.v("c"))),
-                        load(e, e.v("out"), e.v("c")),
-                        tm.push(e, e.v("out"), j.jump("ifeq", e.v("next"))),
+                        append_code(
+                            builder, builder.use("out"), code_value_code(builder, builder.use("arm_condition"))
+                        ),
+                        load(builder, builder.use("out"), builder.use("arm_condition")),
+                        target_builder.push(builder, builder.use("out"), shorthands.jump("ifeq", builder.use("next"))),
                     ),
                 ),
-                e.mb.labeled(
-                    "__abl",
-                    e.seq(
-                        e.let("bo", e.v("out")),
-                        e.let("b", e.fld(e.v("br"), "body")),
-                        _arm_stmts(e, j, "b", tm.fail_collect(e, "__arc", e.mb.return_label("__abl"))),
-                        e.if_only(e.not_(cve_ended(e, e.v("b"))), tm.push(e, e.v("out"), j.jump("goto", e.v("end")))),
+                builder.module_builder.labeled(
+                    "__arm_body",
+                    builder.sequence(
+                        builder.let("arm_out", builder.use("out")),
+                        builder.let("arm_body", builder.field(builder.use("branch"), "body")),
+                        _arm_statements(
+                            builder,
+                            shorthands,
+                            "arm_body",
+                            target_builder.fail_collect(
+                                builder, "__arm_errors", builder.module_builder.return_label("__arm_body")
+                            ),
+                        ),
+                        builder.if_only(
+                            builder.not_(code_value_ended(builder, builder.use("arm_body"))),
+                            target_builder.push(
+                                builder, builder.use("out"), shorthands.jump("goto", builder.use("end"))
+                            ),
+                        ),
                     ),
                 ),
-                tm.push(e, e.v("out"), j.mark(e.v("next"))),
+                target_builder.push(builder, builder.use("out"), shorthands.mark(builder.use("next"))),
             ),
         ),
-        e.if_only(
-            e.fld(e.v("els"), "is_some"),
-            e.mb.labeled(
-                "__ael",
-                e.seq(
-                    e.let("bo", e.v("out")),
-                    e.let("b", e.fld(e.v("els"), "value")),
-                    _arm_stmts(e, j, "b", tm.fail_collect(e, "__arc", e.mb.return_label("__ael"))),
+        builder.if_only(
+            builder.field(builder.use("else_arm"), "is_some"),
+            builder.module_builder.labeled(
+                "__arm_else",
+                builder.sequence(
+                    builder.let("arm_out", builder.use("out")),
+                    builder.let("arm_body", builder.field(builder.use("else_arm"), "value")),
+                    _arm_statements(
+                        builder,
+                        shorthands,
+                        "arm_body",
+                        target_builder.fail_collect(
+                            builder, "__arm_errors", builder.module_builder.return_label("__arm_else")
+                        ),
+                    ),
                 ),
             ),
         ),
-        tm.fail_gathered(e, "__arc", tm.fail_ret(e)),
-        e.if_only(e.not_(e.fld(e.v("els"), "is_some")), tm.arms_no_else(e)),
-        e.if_only(e.not_(e.fld(e.v("st"), "ended")), tm.push(e, e.v("out"), j.mark(e.v("end")))),
-        *tm.arms_finish(e, code_of(e, e.v("out")), "if"),
-        e.ret(
-            ok_cve(
-                e,
-                cv_of_val(
-                    e,
-                    code_of(e, e.v("out")),
-                    e.fld(e.v("st"), "ty", "value"),
-                    j.src("local", index=e.fld(e.v("st"), "res")),
+        target_builder.fail_gathered(builder, "__arm_errors", target_builder.fail_return(builder)),
+        builder.if_only(
+            builder.not_(builder.field(builder.use("else_arm"), "is_some")), target_builder.arms_no_else(builder)
+        ),
+        builder.if_only(
+            builder.not_(builder.field(builder.use("arms_state"), "ended")),
+            target_builder.push(builder, builder.use("out"), shorthands.mark(builder.use("end"))),
+        ),
+        *target_builder.arms_finish(builder, code_of(builder, builder.use("out")), "if"),
+        builder.return_(
+            ok_code_value(
+                builder,
+                java_code_value(
+                    builder,
+                    code_of(builder, builder.use("out")),
+                    builder.field(builder.use("arms_state"), "type", "value"),
+                    shorthands.operand("local", index=builder.field(builder.use("arms_state"), "res")),
                 ),
             )
         ),
     )
 
 
-def if_hook(e, j):
-    return tm.if_arms(e, lambda e, *pre, cast_conditions: _arms_layout(e, j, *pre, cast_conditions=cast_conditions))
-
-
-def match_hook(e, j):
-    return tm.match_arms(
-        e, lambda e, *pre, cast_conditions: _arms_layout(e, j, *pre, cast_conditions=cast_conditions), "java"
+def if_hook(builder, shorthands):
+    return target_builder.if_arms(
+        builder,
+        lambda builder, *prefix, cast_conditions: _arms_layout(
+            builder, shorthands, *prefix, cast_conditions=cast_conditions
+        ),
     )
 
 
-def exc_hooks(e, j):
-    opt_code_t = e.call(e.mb.types_option(), code_t(e))
+def match_hook(builder, shorthands):
+    return target_builder.match_arms(
+        builder,
+        lambda builder, *prefix, cast_conditions: _arms_layout(
+            builder, shorthands, *prefix, cast_conditions=cast_conditions
+        ),
+        "java",
+    )
+
+
+def exception_hooks(builder, shorthands):
+    option_code_type = builder.call(builder.module_builder.types_option(), code_type(builder))
     return [
-        p(
+        entry(
             "jump",
-            e.eresult_ok(
-                code_t(e), code_of(e, e.list_new(e.lower(e.v("vinsn_t")), j.jump("goto", _lbl(e, a(e, "dest")))))
+            builder.eresult_ok(
+                code_type(builder),
+                code_of(
+                    builder,
+                    builder.list_new(
+                        builder.lower(builder.use("java_instruction_type")),
+                        shorthands.jump("goto", _label_of(builder, argument(builder, "dest"))),
+                    ),
+                ),
             ),
         ),
-        p(
+        entry(
             "guarded",
             body(
-                e,
-                e.let("ins", hf(e, "h_insts", a(e, "inner"))),
-                e.if_only(
-                    e.eq(e.fld(e.v("ins"), "len"), e.int_of(0)), ret_m(e, e.eresult_ok(code_t(e), a(e, "inner")))
+                builder,
+                builder.let("inner_instructions", host_call(builder, "host_instructions", argument(builder, "inner"))),
+                builder.if_only(
+                    builder.equal(builder.field(builder.use("inner_instructions"), "len"), builder.int_of(0)),
+                    return_method(builder, builder.eresult_ok(code_type(builder), argument(builder, "inner"))),
                 ),
-                e.let("mod", in_(e, "mod")),
-                e.let("s", e.call_m(e.v("mod"), "label_fresh", e.tup())),
-                e.let("en", e.call_m(e.v("mod"), "label_fresh", e.tup())),
-                e.let("out", insts_new(e)),
-                e.call_m(e.v("mod"), "dest_used", a(e, "dest")),
-                tm.push(
-                    e,
-                    e.v("out"),
-                    j.insn("guard", start=e.v("s"), end=e.v("en"), handler=_lbl(e, a(e, "dest")), dest=a(e, "dest")),
+                builder.let("module", inner_field(builder, "module")),
+                builder.let("start_label", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
+                builder.let("end_label", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
+                builder.let("out", instructions_new(builder)),
+                builder.call_method(builder.use("module"), "dest_used", argument(builder, "dest")),
+                target_builder.push(
+                    builder,
+                    builder.use("out"),
+                    shorthands.symbolic_instruction(
+                        "guard",
+                        start=builder.use("start_label"),
+                        end=builder.use("end_label"),
+                        handler=_label_of(builder, argument(builder, "dest")),
+                        dest=argument(builder, "dest"),
+                    ),
                 ),
-                tm.push(e, e.v("out"), j.mark(e.v("s"))),
-                e.foreach(e.v("ins"), "i0", tm.push(e, e.v("out"), e.v("i0"))),
-                tm.push(e, e.v("out"), j.mark(e.v("en"))),
-                e.ret(e.eresult_ok(code_t(e), code_of(e, e.v("out")))),
+                target_builder.push(builder, builder.use("out"), shorthands.mark(builder.use("start_label"))),
+                builder.foreach(
+                    builder.use("inner_instructions"),
+                    "instruction",
+                    target_builder.push(builder, builder.use("out"), builder.use("instruction")),
+                ),
+                target_builder.push(builder, builder.use("out"), shorthands.mark(builder.use("end_label"))),
+                builder.return_(builder.eresult_ok(code_type(builder), code_of(builder, builder.use("out")))),
             ),
         ),
         # the landing of a call's exception: the callee's exception (its class caught), converted to the caller's,
         # moves on; identical classes need no code (the call is guarded straight to the next landing)
-        p(
+        entry(
             "cast_exception",
             body(
-                e,
-                e.let("mod", in_(e, "mod")),
-                e.let("xl", _exc_local(e, a(e, "key"))),
-                e.let(
-                    "cvv",
-                    cv_of_val(e, code_none(e, loc(e)), a(e, "callee_exc"), j.src("local", index=e.v("xl")), True),
-                ),
-                e.let(
-                    "v",
-                    e.match_er(
-                        cast_value(e, xx(e), loc(e), a(e, "caller_exc"), e.v("cvv")),
-                        "__r",
-                        e.v("__r"),
-                        ret_m(e, e.eresult_errs(opt_code_t, e.v("__r"))),
+                builder,
+                builder.let("module", inner_field(builder, "module")),
+                builder.let("exception_local", _exception_local(builder, argument(builder, "key"))),
+                builder.let(
+                    "exception_code_value",
+                    java_code_value(
+                        builder,
+                        code_none(builder, loc(builder)),
+                        argument(builder, "callee_exc"),
+                        shorthands.operand("local", index=builder.use("exception_local")),
+                        True,
                     ),
                 ),
-                e.if_only(
-                    e.not_(is_target_code(e, cve_code(e, e.v("v")))),
-                    ret_m(e, e.eresult_ok(opt_code_t, e.opt_none(code_t(e)))),
-                ),
-                e.call_m(
-                    e.v("mod"),
-                    "land_cls",
-                    e.rec(p("key", a(e, "key")), p("cls", class_of(e, xx(e), a(e, "callee_exc")))),
-                ),
-                e.let("out", insts_new(e)),
-                tm.push(e, e.v("out"), j.mark(_lbl(e, a(e, "key")))),
-                tm.push(e, e.v("out"), j.local("astore", e.v("xl"))),
-                append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-                load(e, e.v("out"), e.v("v")),
-                exc_transfer(e, j, e.v("out"), a(e, "next"), e.v("mod")),
-                e.ret(e.eresult_ok(opt_code_t, e.opt_some(code_t(e), code_of(e, e.v("out"))))),
-            ),
-        ),
-        # an unwinding cleanup: its landing, the drops, then on to the parent landing (or out of the function)
-        p(
-            "exc_cleanup",
-            body(
-                e,
-                e.let("mod", in_(e, "mod")),
-                e.call_m(e.v("mod"), "land_parent", e.rec(p("key", a(e, "key")), p("parent", a(e, "parent")))),
-                e.let("k", _lbl(e, a(e, "key"))),
-                e.let("xl", _exc_local(e, a(e, "key"))),
-                e.let("out", insts_new(e)),
-                tm.push(e, e.v("out"), j.mark(e.v("k"))),
-                tm.push(e, e.v("out"), j.local("astore", e.v("xl"))),
-                append_code(e, e.v("out"), a(e, "cleanup")),
-                tm.push(e, e.v("out"), j.local("aload", e.v("xl"))),
-                exc_transfer(e, j, e.v("out"), a(e, "parent"), e.v("mod")),
-                e.ret(e.eresult_ok(code_t(e), code_of(e, e.v("out")))),
-            ),
-        ),
-        # a cleanup on a block exit's way out: a carried value moves on to the next landing's local
-        p(
-            "exit_trampoline",
-            body(
-                e,
-                e.let("mod", in_(e, "mod")),
-                e.let("out", insts_new(e)),
-                tm.push(e, e.v("out"), j.mark(_lbl(e, a(e, "key")))),
-                append_code(e, e.v("out"), a(e, "cleanup")),
-                e.if_only(
-                    e.fld(a(e, "argument"), "is_some"),
-                    e.seq(
-                        e.let("at", e.fld(a(e, "argument"), "value")),
-                        tm.push(
-                            e,
-                            e.v("out"),
-                            j.insn(
-                                "local", opcode=hf_rec_load(e, e.v("at")), index=_exit_local(e, a(e, "key"), e.v("at"))
-                            ),
+                builder.let(
+                    "code_value",
+                    builder.match_eresult(
+                        cast_value(
+                            builder,
+                            xx(builder),
+                            loc(builder),
+                            argument(builder, "caller_exc"),
+                            builder.use("exception_code_value"),
                         ),
-                        store_into(e, e.v("out"), _exit_local(e, a(e, "next"), e.v("at")), e.v("at")),
+                        "__result_value",
+                        builder.use("__result_value"),
+                        return_method(builder, builder.eresult_errors(option_code_type, builder.use("__result_value"))),
                     ),
                 ),
-                tm.push(e, e.v("out"), j.jump("goto", _lbl(e, a(e, "next")))),
-                e.ret(e.eresult_ok(code_t(e), code_of(e, e.v("out")))),
-            ),
-        ),
-        p(
-            "initial_bind",
-            body(
-                e,
-                e.let(
-                    "jb",
-                    mk(e, "vbinding", p("index", fresh_local(e, in_(e, "mod"), a(e, "type"))), p("ty", a(e, "type"))),
+                builder.if_only(
+                    builder.not_(is_target_code(builder, code_value_code(builder, builder.use("code_value")))),
+                    return_method(
+                        builder, builder.eresult_ok(option_code_type, builder.option_none(code_type(builder)))
+                    ),
                 ),
-                e.ret(
-                    e.eresult_ok(
-                        e.mb.types_initial_bind_result(),
-                        e.call(e.mb.eval_initial_bind_result(), e.rec(p("binding", e.v("jb")), p("slot", e.v("jb")))),
+                builder.call_method(
+                    builder.use("module"),
+                    "landing_classes",
+                    builder.record(
+                        entry("key", argument(builder, "key")),
+                        entry("class", class_of(builder, xx(builder), argument(builder, "callee_exc"))),
+                    ),
+                ),
+                builder.let("out", instructions_new(builder)),
+                target_builder.push(
+                    builder, builder.use("out"), shorthands.mark(_label_of(builder, argument(builder, "key")))
+                ),
+                target_builder.push(
+                    builder, builder.use("out"), shorthands.local("astore", builder.use("exception_local"))
+                ),
+                append_code(builder, builder.use("out"), code_value_code(builder, builder.use("code_value"))),
+                load(builder, builder.use("out"), builder.use("code_value")),
+                exception_transfer(
+                    builder, shorthands, builder.use("out"), argument(builder, "next"), builder.use("module")
+                ),
+                builder.return_(
+                    builder.eresult_ok(
+                        option_code_type, builder.option_some(code_type(builder), code_of(builder, builder.use("out")))
                     )
                 ),
             ),
         ),
-        p("try_catch_finally", try_hook(e, j)),
-    ]
-
-
-def hf_rec_load(e, typ):
-    return tm.hf_rec(e, "h_load_op", p("xx", xx(e)), p("ty", typ))
-
-
-def try_hook(e, j):
-    catch_ = a(e, "catch")
-    return body(
-        e,
-        e.let("mod", in_(e, "mod")),
-        e.let("join", e.call_m(e.v("mod"), "label_fresh", e.tup())),
-        tm.arms_state(e, p("res", e.int_of(-1))),
-        e.let("bo", insts_new(e)),
-        e.let("b", a(e, "body")),
-        tm.gather_let(e, "__trc"),
-        e.mb.labeled("__tbl", _arm_stmts(e, j, "b", tm.fail_collect(e, "__trc", e.mb.return_label("__tbl")))),
-        e.if_only(e.not_(cve_ended(e, a(e, "body"))), tm.push(e, e.v("bo"), j.jump("goto", e.v("join")))),
-        # the catch landing: only when some guard transfers to it (an unreached handler is dead code); the exception
-        # (its class the catch slot's) is stored straight into the slot
-        e.if_only(
-            tm.and_b(
-                e,
-                e.fld(catch_, "is_some"),
-                e.call_m(e.v("mod"), "dest_is_used", e.fld(a(e, "catch_handler"), "value")),
+        # an unwinding cleanup: its landing, the drops, then on to the parent landing (or out of the function)
+        entry(
+            "exc_cleanup",
+            body(
+                builder,
+                builder.let("module", inner_field(builder, "module")),
+                builder.call_method(
+                    builder.use("module"),
+                    "landing_parents",
+                    builder.record(
+                        entry("key", argument(builder, "key")), entry("parent", argument(builder, "parent"))
+                    ),
+                ),
+                builder.let("key_label", _label_of(builder, argument(builder, "key"))),
+                builder.let("exception_local", _exception_local(builder, argument(builder, "key"))),
+                builder.let("out", instructions_new(builder)),
+                target_builder.push(builder, builder.use("out"), shorthands.mark(builder.use("key_label"))),
+                target_builder.push(
+                    builder, builder.use("out"), shorthands.local("astore", builder.use("exception_local"))
+                ),
+                append_code(builder, builder.use("out"), argument(builder, "cleanup")),
+                target_builder.push(
+                    builder, builder.use("out"), shorthands.local("aload", builder.use("exception_local"))
+                ),
+                exception_transfer(
+                    builder, shorthands, builder.use("out"), argument(builder, "parent"), builder.use("module")
+                ),
+                builder.return_(builder.eresult_ok(code_type(builder), code_of(builder, builder.use("out")))),
             ),
-            e.mb.labeled(
-                "__tcl",
-                e.seq(
-                    e.let("cc", e.fld(catch_, "value")),
-                    e.let("hk", e.fld(a(e, "catch_handler"), "value")),
-                    e.let("h", _lbl(e, e.v("hk"))),
-                    e.let("slot", reinterpret(e, e.fld(e.v("cc"), "slot"), "vbinding")),
-                    e.call_m(
-                        e.v("mod"),
-                        "land_cls",
-                        e.rec(p("key", e.v("hk")), p("cls", class_of(e, xx(e), e.call_m(e.v("slot"), "ty", e.tup())))),
+        ),
+        # a cleanup on a block exit's way out: a carried value moves on to the next landing's local
+        entry(
+            "exit_trampoline",
+            body(
+                builder,
+                builder.let("module", inner_field(builder, "module")),
+                builder.let("out", instructions_new(builder)),
+                target_builder.push(
+                    builder, builder.use("out"), shorthands.mark(_label_of(builder, argument(builder, "key")))
+                ),
+                append_code(builder, builder.use("out"), argument(builder, "cleanup")),
+                builder.if_only(
+                    builder.field(argument(builder, "argument"), "is_some"),
+                    builder.sequence(
+                        builder.let("argument_type", builder.field(argument(builder, "argument"), "value")),
+                        target_builder.push(
+                            builder,
+                            builder.use("out"),
+                            shorthands.symbolic_instruction(
+                                "local",
+                                opcode=load_opcode(builder, builder.use("argument_type")),
+                                index=_exit_local(builder, argument(builder, "key"), builder.use("argument_type")),
+                            ),
+                        ),
+                        store_into(
+                            builder,
+                            builder.use("out"),
+                            _exit_local(builder, argument(builder, "next"), builder.use("argument_type")),
+                            builder.use("argument_type"),
+                        ),
                     ),
-                    tm.push(e, e.v("bo"), j.mark(e.v("h"))),
-                    store_into(
-                        e, e.v("bo"), e.call_m(e.v("slot"), "index", e.tup()), e.call_m(e.v("slot"), "ty", e.tup())
+                ),
+                target_builder.push(
+                    builder, builder.use("out"), shorthands.jump("goto", _label_of(builder, argument(builder, "next")))
+                ),
+                builder.return_(builder.eresult_ok(code_type(builder), code_of(builder, builder.use("out")))),
+            ),
+        ),
+        entry(
+            "initial_bind",
+            body(
+                builder,
+                builder.let(
+                    "binding",
+                    construct(
+                        builder,
+                        "java_binding",
+                        entry("index", fresh_local(builder, inner_field(builder, "module"), argument(builder, "type"))),
+                        entry("type", argument(builder, "type")),
                     ),
-                    e.let("cb", e.fld(e.v("cc"), "body")),
-                    _arm_stmts(e, j, "cb", tm.fail_collect(e, "__trc", e.mb.return_label("__tcl"))),
-                    e.if_only(e.not_(cve_ended(e, e.v("cb"))), tm.push(e, e.v("bo"), j.jump("goto", e.v("join")))),
+                ),
+                builder.return_(
+                    builder.eresult_ok(
+                        builder.module_builder.types_initial_bind_result(),
+                        builder.call(
+                            builder.module_builder.eval_initial_bind_result(),
+                            builder.record(
+                                entry("binding", builder.use("binding")), entry("slot", builder.use("binding"))
+                            ),
+                        ),
+                    )
                 ),
             ),
         ),
-        tm.fail_gathered(e, "__trc", tm.fail_ret(e)),
-        e.if_only(e.not_(e.fld(e.v("st"), "ended")), tm.push(e, e.v("bo"), j.mark(e.v("join")))),
-        e.if_only(
-            e.fld(a(e, "finally_normal"), "is_some"), append_code(e, e.v("bo"), e.fld(a(e, "finally_normal"), "value"))
+        entry("try_catch_finally", try_hook(builder, shorthands)),
+    ]
+
+
+def load_opcode(builder, type_):
+    return target_builder.host_call_record(builder, "host_load_opcode", entry("xx", xx(builder)), entry("type", type_))
+
+
+def try_hook(builder, shorthands):
+    catch_ = argument(builder, "catch")
+    return body(
+        builder,
+        builder.let("module", inner_field(builder, "module")),
+        builder.let("join", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
+        target_builder.arms_state(builder, entry("res", builder.int_of(-1))),
+        builder.let("arm_out", instructions_new(builder)),
+        builder.let("try_body", argument(builder, "body")),
+        target_builder.gather_let(builder, "__try_errors"),
+        builder.module_builder.labeled(
+            "__try_body",
+            _arm_statements(
+                builder,
+                shorthands,
+                "try_body",
+                target_builder.fail_collect(builder, "__try_errors", builder.module_builder.return_label("__try_body")),
+            ),
         ),
-        *tm.arms_finish(e, code_of(e, e.v("bo")), "try"),
-        e.ret(
-            ok_cve(
-                e,
-                cv_of_val(
-                    e,
-                    code_of(e, e.v("bo")),
-                    e.fld(e.v("st"), "ty", "value"),
-                    j.src("local", index=e.fld(e.v("st"), "res")),
+        builder.if_only(
+            builder.not_(code_value_ended(builder, argument(builder, "body"))),
+            target_builder.push(builder, builder.use("arm_out"), shorthands.jump("goto", builder.use("join"))),
+        ),
+        # the catch landing: only when some guard transfers to it (an unreached handler is dead code); the exception
+        # (its class the catch slot's) is stored straight into the slot
+        builder.if_only(
+            target_builder.and_bool(
+                builder,
+                builder.field(catch_, "is_some"),
+                builder.call_method(
+                    builder.use("module"), "dest_is_used", builder.field(argument(builder, "catch_handler"), "value")
+                ),
+            ),
+            builder.module_builder.labeled(
+                "__try_catch",
+                builder.sequence(
+                    builder.let("catch_case", builder.field(catch_, "value")),
+                    builder.let("handler_key", builder.field(argument(builder, "catch_handler"), "value")),
+                    builder.let("handler_label", _label_of(builder, builder.use("handler_key"))),
+                    builder.let(
+                        "slot", reinterpret(builder, builder.field(builder.use("catch_case"), "slot"), "java_binding")
+                    ),
+                    builder.call_method(
+                        builder.use("module"),
+                        "landing_classes",
+                        builder.record(
+                            entry("key", builder.use("handler_key")),
+                            entry(
+                                "class",
+                                class_of(
+                                    builder,
+                                    xx(builder),
+                                    builder.call_method(builder.use("slot"), "type", builder.tuple()),
+                                ),
+                            ),
+                        ),
+                    ),
+                    target_builder.push(builder, builder.use("arm_out"), shorthands.mark(builder.use("handler_label"))),
+                    store_into(
+                        builder,
+                        builder.use("arm_out"),
+                        builder.call_method(builder.use("slot"), "index", builder.tuple()),
+                        builder.call_method(builder.use("slot"), "type", builder.tuple()),
+                    ),
+                    builder.let("catch_body", builder.field(builder.use("catch_case"), "body")),
+                    _arm_statements(
+                        builder,
+                        shorthands,
+                        "catch_body",
+                        target_builder.fail_collect(
+                            builder, "__try_errors", builder.module_builder.return_label("__try_catch")
+                        ),
+                    ),
+                    builder.if_only(
+                        builder.not_(code_value_ended(builder, builder.use("catch_body"))),
+                        target_builder.push(
+                            builder, builder.use("arm_out"), shorthands.jump("goto", builder.use("join"))
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        target_builder.fail_gathered(builder, "__try_errors", target_builder.fail_return(builder)),
+        builder.if_only(
+            builder.not_(builder.field(builder.use("arms_state"), "ended")),
+            target_builder.push(builder, builder.use("arm_out"), shorthands.mark(builder.use("join"))),
+        ),
+        builder.if_only(
+            builder.field(argument(builder, "finally_normal"), "is_some"),
+            append_code(builder, builder.use("arm_out"), builder.field(argument(builder, "finally_normal"), "value")),
+        ),
+        *target_builder.arms_finish(builder, code_of(builder, builder.use("arm_out")), "try"),
+        builder.return_(
+            ok_code_value(
+                builder,
+                java_code_value(
+                    builder,
+                    code_of(builder, builder.use("arm_out")),
+                    builder.field(builder.use("arms_state"), "type", "value"),
+                    shorthands.operand("local", index=builder.field(builder.use("arms_state"), "res")),
                 ),
             )
         ),
     )
 
 
-def target_impl(e, x, j):
-    """The `vtarget` object's implementation of `eval.target`."""
-    x.append(
-        e.impl_interface(
-            e.v("vtarget"),
-            e.mb.eval_target(),
-            *exc_hooks(e, j),
-            p(
+def target_implementation(builder, statements, shorthands):
+    """The `java_target` object's implementation of `eval.target`."""
+    statements.append(
+        builder.implement_interface(
+            builder.use("java_target"),
+            builder.module_builder.eval_target(),
+            *exception_hooks(builder, shorthands),
+            entry(
                 "seq",
                 body(
-                    e,
-                    e.let("out", insts_new(e)),
-                    e.let("st", e.rec(p("any", e.int_of(0)))),
-                    e.foreach(
-                        a(e, "entries"),
-                        "en",
-                        e.seq(
-                            append_code(e, e.v("out"), e.v("en")),
-                            e.if_only(is_target_code(e, e.v("en")), e.mb.set(e.fld(e.v("st"), "any"), e.int_of(1))),
+                    builder,
+                    builder.let("out", instructions_new(builder)),
+                    builder.let("seen_state", builder.record(entry("seen", builder.int_of(0)))),
+                    builder.foreach(
+                        argument(builder, "entries"),
+                        "entry_code",
+                        builder.sequence(
+                            append_code(builder, builder.use("out"), builder.use("entry_code")),
+                            builder.if_only(
+                                is_target_code(builder, builder.use("entry_code")),
+                                builder.module_builder.set(
+                                    builder.field(builder.use("seen_state"), "seen"), builder.int_of(1)
+                                ),
+                            ),
                         ),
                     ),
-                    e.ret(
-                        e.eresult_ok(
-                            code_t(e),
-                            e.if_else(
-                                e.eq(e.fld(e.v("st"), "any"), e.int_of(1)), code_of(e, e.v("out")), code_none(e, loc(e))
+                    builder.return_(
+                        builder.eresult_ok(
+                            code_type(builder),
+                            builder.if_else(
+                                builder.equal(builder.field(builder.use("seen_state"), "seen"), builder.int_of(1)),
+                                code_of(builder, builder.use("out")),
+                                code_none(builder, loc(builder)),
                             ),
                         )
                     ),
                 ),
             ),
-            p(
+            entry(
                 "land",
                 body(
-                    e,
-                    e.let("out", insts_new(e)),
-                    tm.push(e, e.v("out"), j.mark(_lbl(e, a(e, "dest")))),
-                    e.if_only(
-                        e.not_(e.fld(a(e, "argument"), "is_some")),
-                        ret_m(e, e.eresult_ok(cve_t(e), cv_no(e, code_of(e, e.v("out"))))),
+                    builder,
+                    builder.let("out", instructions_new(builder)),
+                    target_builder.push(
+                        builder, builder.use("out"), shorthands.mark(_label_of(builder, argument(builder, "dest")))
                     ),
-                    e.let("at", e.fld(a(e, "argument"), "value")),
-                    e.ret(
-                        e.eresult_ok(
-                            cve_t(e),
-                            cv_of_val(
-                                e,
-                                code_of(e, e.v("out")),
-                                e.v("at"),
-                                j.src("local", index=_exit_local(e, a(e, "dest"), e.v("at"))),
+                    builder.if_only(
+                        builder.not_(builder.field(argument(builder, "argument"), "is_some")),
+                        return_method(
+                            builder,
+                            builder.eresult_ok(
+                                code_value_type(builder),
+                                code_value_no_value(builder, code_of(builder, builder.use("out"))),
+                            ),
+                        ),
+                    ),
+                    builder.let("argument_type", builder.field(argument(builder, "argument"), "value")),
+                    builder.return_(
+                        builder.eresult_ok(
+                            code_value_type(builder),
+                            java_code_value(
+                                builder,
+                                code_of(builder, builder.use("out")),
+                                builder.use("argument_type"),
+                                shorthands.operand(
+                                    "local",
+                                    index=_exit_local(builder, argument(builder, "dest"), builder.use("argument_type")),
+                                ),
                             ),
                         )
                     ),
                 ),
             ),
-            *tm.structural_exits(e),
-            tm.exit_value_hook(
-                e,
-                lambda cv: is_java(e, xx(e), cv),
-                lambda cv: tm.unwrap_m(
-                    e,
-                    cast_value(e, xx(e), loc(e), acc(e, xx(e), cve_type(e, cv), "vtype_m", "base"), cv),
-                    e.mb.types_exit_value(),
+            *target_builder.structural_exits(builder),
+            target_builder.exit_value_hook(
+                builder,
+                lambda code_value: is_java(builder, xx(builder), code_value),
+                lambda code_value: target_builder.unwrap_method(
+                    builder,
+                    cast_value(
+                        builder,
+                        xx(builder),
+                        loc(builder),
+                        aspect_call(
+                            builder, xx(builder), code_value_value_type(builder, code_value), "aspect_java_type", "base"
+                        ),
+                        code_value,
+                    ),
+                    builder.module_builder.types_exit_value(),
                 ),
             ),
-            p(
+            entry(
                 "exit",
                 body(
-                    e,
-                    e.let("out", insts_new(e)),
-                    e.if_only(
-                        e.fld(a(e, "argument"), "is_some"),
-                        e.seq(
-                            e.let("at", e.fld(a(e, "argument"), "value")),
-                            e.let(
-                                "v", tm.unwrap_m(e, cast_value(e, xx(e), loc(e), e.v("at"), a(e, "value")), code_t(e))
+                    builder,
+                    builder.let("out", instructions_new(builder)),
+                    builder.if_only(
+                        builder.field(argument(builder, "argument"), "is_some"),
+                        builder.sequence(
+                            builder.let("argument_type", builder.field(argument(builder, "argument"), "value")),
+                            builder.let(
+                                "code_value",
+                                target_builder.unwrap_method(
+                                    builder,
+                                    cast_value(
+                                        builder,
+                                        xx(builder),
+                                        loc(builder),
+                                        builder.use("argument_type"),
+                                        argument(builder, "value"),
+                                    ),
+                                    code_type(builder),
+                                ),
                             ),
-                            append_code(e, e.v("out"), cve_code(e, e.v("v"))),
-                            load(e, e.v("out"), e.v("v")),
-                            store_into(e, e.v("out"), _exit_local(e, a(e, "dest"), e.v("at")), e.v("at")),
+                            append_code(
+                                builder, builder.use("out"), code_value_code(builder, builder.use("code_value"))
+                            ),
+                            load(builder, builder.use("out"), builder.use("code_value")),
+                            store_into(
+                                builder,
+                                builder.use("out"),
+                                _exit_local(builder, argument(builder, "dest"), builder.use("argument_type")),
+                                builder.use("argument_type"),
+                            ),
                         ),
                     ),
-                    e.if_only(
-                        e.not_(e.fld(a(e, "argument"), "is_some")),
-                        append_code(e, e.v("out"), cve_code(e, a(e, "value"))),
+                    builder.if_only(
+                        builder.not_(builder.field(argument(builder, "argument"), "is_some")),
+                        append_code(builder, builder.use("out"), code_value_code(builder, argument(builder, "value"))),
                     ),
-                    tm.push(e, e.v("out"), j.jump("goto", _lbl(e, a(e, "dest")))),
-                    e.ret(e.eresult_ok(code_t(e), code_of(e, e.v("out")))),
+                    target_builder.push(
+                        builder,
+                        builder.use("out"),
+                        shorthands.jump("goto", _label_of(builder, argument(builder, "dest"))),
+                    ),
+                    builder.return_(builder.eresult_ok(code_type(builder), code_of(builder, builder.use("out")))),
                 ),
             ),
-            p("drop", tm.target_drop_body(e)),
+            entry("drop", target_builder.target_drop_body(builder)),
             # a function-level return passes through: the block exit carries the value to its landing, and `func_of`
             # returns it
-            p("return_function", body(e, e.ret(ok_cve(e, a(e, "cv"))))),
-            p(
+            entry("return_function", body(builder, builder.return_(ok_code_value(builder, argument(builder, "cv"))))),
+            entry(
                 "stage",
                 body(
-                    e,
-                    e.foreach(
-                        a(e, "lower_values"),
-                        "__l",
-                        e.if_only(
-                            tm.or_b(e, is_target_code(e, cve_code(e, e.v("__l"))), e.not_(cve_has(e, e.v("__l")))),
-                            ret_m(e, err_cve(e, loc(e), "java target: a nested stage may lower constants only")),
+                    builder,
+                    builder.foreach(
+                        argument(builder, "lower_values"),
+                        "__lowered_value",
+                        builder.if_only(
+                            target_builder.or_bool(
+                                builder,
+                                is_target_code(builder, code_value_code(builder, builder.use("__lowered_value"))),
+                                builder.not_(code_value_has_value(builder, builder.use("__lowered_value"))),
+                            ),
+                            return_method(
+                                builder,
+                                error_code_value(
+                                    builder, loc(builder), "java target: a nested stage may lower constants only"
+                                ),
+                            ),
                         ),
                     ),
-                    e.foreach(
-                        a(e, "graft_values"),
-                        "__g",
-                        ret_m(e, err_cve(e, loc(e), "java target: a nested stage may not graft")),
+                    builder.foreach(
+                        argument(builder, "graft_values"),
+                        "__graft_value",
+                        return_method(
+                            builder,
+                            error_code_value(builder, loc(builder), "java target: a nested stage may not graft"),
+                        ),
                     ),
-                    e.let("__ls", e.list_new(e.mb.eval_value())),
-                    e.foreach(a(e, "lower_values"), "__l", tm.push(e, e.v("__ls"), cve_value(e, e.v("__l")))),
-                    e.ret(
-                        ok_cve(
-                            e,
-                            e.call(
-                                e.eval_builtin("stage_const"),
-                                e.rec(p("loc", loc(e)), p("tree", a(e, "tree")), p("lowers", e.v("__ls"))),
+                    builder.let("__lowered_values", builder.list_new(builder.module_builder.eval_value())),
+                    builder.foreach(
+                        argument(builder, "lower_values"),
+                        "__lowered_value",
+                        target_builder.push(
+                            builder,
+                            builder.use("__lowered_values"),
+                            code_value_value(builder, builder.use("__lowered_value")),
+                        ),
+                    ),
+                    builder.return_(
+                        ok_code_value(
+                            builder,
+                            builder.call(
+                                builder.eval_builtin("stage_const"),
+                                builder.record(
+                                    entry("loc", loc(builder)),
+                                    entry("tree", argument(builder, "tree")),
+                                    entry("lowers", builder.use("__lowered_values")),
+                                ),
                             ),
                         )
                     ),
                 ),
             ),
-            p("condition", body(e, e.ret(cast_value(e, xx(e), loc(e), bool_t(e), a(e, "cv"))))),
-            p("if", if_hook(e, j)),
-            p(
-                "loop",
+            entry(
+                "condition",
                 body(
-                    e,
-                    e.let("mod", in_(e, "mod")),
-                    e.let("top", e.call_m(e.v("mod"), "label_fresh", e.tup())),
-                    e.let("out", insts_new(e)),
-                    tm.push(e, e.v("out"), j.mark(e.v("top"))),
-                    append_code(e, e.v("out"), cve_code(e, a(e, "body"))),
-                    e.if_only(e.not_(cve_ended(e, a(e, "body"))), tm.push(e, e.v("out"), j.jump("goto", e.v("top")))),
-                    e.ret(ok_cve(e, e.call(e.eval_builtin("codevalue_control_ended"), code_of(e, e.v("out"))))),
+                    builder,
+                    builder.return_(
+                        cast_value(builder, xx(builder), loc(builder), java_bool_type(builder), argument(builder, "cv"))
+                    ),
                 ),
             ),
-            p("match", match_hook(e, j)),
+            entry("if", if_hook(builder, shorthands)),
+            entry(
+                "loop",
+                body(
+                    builder,
+                    builder.let("module", inner_field(builder, "module")),
+                    builder.let("top", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
+                    builder.let("out", instructions_new(builder)),
+                    target_builder.push(builder, builder.use("out"), shorthands.mark(builder.use("top"))),
+                    append_code(builder, builder.use("out"), code_value_code(builder, argument(builder, "body"))),
+                    builder.if_only(
+                        builder.not_(code_value_ended(builder, argument(builder, "body"))),
+                        target_builder.push(builder, builder.use("out"), shorthands.jump("goto", builder.use("top"))),
+                    ),
+                    builder.return_(
+                        ok_code_value(
+                            builder,
+                            builder.call(
+                                builder.eval_builtin("code_value_control_ended"), code_of(builder, builder.use("out"))
+                            ),
+                        )
+                    ),
+                ),
+            ),
+            entry("match", match_hook(builder, shorthands)),
         )
     )

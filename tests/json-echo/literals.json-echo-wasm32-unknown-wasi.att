@@ -1,6 +1,0 @@
-{
-  "module": "../../code/json/json-echo-wasm32-unknown-wasi.atz",
-  "mode": "run",
-  "stdin": "[true,false,null,true]",
-  "stdout": "[true,false,null,true]\n"
-}

@@ -1,237 +1,348 @@
-"""themodel-js-test.atz: the shapes model's data structures on the js target, a js app (tests/model/themodel-js-test.att
+"""themodel_js_test.atz: the shapes model's data structures on the js target, a js app (tests/model/themodel_js_test.att
 runs it under node and compares its lines): structs as plain js objects (nested, `JSON.stringify` of one, self
 referential through options, mutually recursive), an option made with its constructors, a list, a map (`new Map`,
 `set`, `get`), bytes (a `Uint8Array`, indexed), 64-bit ints as bigints, and union values made with the graph's
 constructors and with `make`, read with `match`."""
 
-from .. import target_mb as tm
-from ..eco_mb import p
+from .. import target_builder
+from ..source_builder import entry
 from . import fixture, themodel, themodel_js
 
 
-def module(e):
-    mb = e.mb
-    blk = [
-        e.let("tm", e.import_local("tm", themodel.FILE)),
-        e.let("tmj", e.import_local("tmj", themodel_js.FILE)),
+def module(builder):
+    module_builder = builder.module_builder
+    block = [
+        builder.let("themodel", builder.import_local("themodel", themodel.FILE)),
+        builder.let("themodel_js", builder.import_local("themodel_js", themodel_js.FILE)),
     ]
-    fixture.shapes(e, blk, "tm")
-    blk.append(e.let("g", e.call(e.fld(e.v("tmj"), "build"), e.v("m"))))
+    fixture.shapes(builder, block, "themodel")
+    block.append(
+        builder.let("graph", builder.call(builder.field(builder.use("themodel_js"), "build"), builder.use("m")))
+    )
 
-    def gtype(h):
-        return e.call_m(e.v("g"), "type", e.v(h))
+    def graph_type(handle_name):
+        return builder.call_method(builder.use("graph"), "type", builder.use(handle_name))
 
     def variant(i):
-        return e.call_m(e.call_m0(e.v("shape"), "variants"), "get", e.int_of(i))
+        return builder.call_method(
+            builder.call_method_no_argument(builder.use("shape"), "variants"), "get", builder.int_of(i)
+        )
 
-    def field_ref(h, i):
-        return e.call_m0(e.call_m(e.call_m0(e.v(h), "fields"), "get", e.int_of(i)), "type")
+    def field_ref(handle_name, i):
+        return builder.call_method_no_argument(
+            builder.call_method(
+                builder.call_method_no_argument(builder.use(handle_name), "fields"), "get", builder.int_of(i)
+            ),
+            "type",
+        )
 
-    blk.append(
-        e.ret(
-            e.rec(
-                p("g", e.v("g")),
-                p("point", gtype("point")),
-                p("circle", gtype("circle")),
-                p("polygon", gtype("polygon")),
-                p("node", gtype("node")),
-                p("a", gtype("a_")),
-                p("b", gtype("b_")),
-                p("v_circle", variant(0)),
-                p("v_empty", variant(2)),
-                p("v_poly", variant(1)),
-                p("ctor_circle", e.call_m(e.v("g"), "ctor", variant(0))),
-                p("ctor_empty", e.call_m(e.v("g"), "ctor", variant(2))),
-                p("points", e.call_m(e.v("g"), "type_of", field_ref("polygon", 0))),
-                p("name_opt", e.call_m(e.v("g"), "type_of", field_ref("polygon", 1))),
-                p("tags", e.call_m(e.v("g"), "map", field_ref("polygon", 2))),
-                p("sizes", e.call_m(e.v("g"), "type_of", field_ref("polygon", 5))),
-                p("node_opt", e.call_m(e.v("g"), "type_of", field_ref("node", 1))),
-                p("a_opt", e.call_m(e.v("g"), "type_of", field_ref("b_", 0))),
-                p("b_opt", e.call_m(e.v("g"), "type_of", field_ref("a_", 0))),
+    block.append(
+        builder.return_(
+            builder.record(
+                entry("graph", builder.use("graph")),
+                entry("point", graph_type("point")),
+                entry("circle", graph_type("circle")),
+                entry("polygon", graph_type("polygon")),
+                entry("node", graph_type("node")),
+                entry("a_type", graph_type("a_")),
+                entry("b_type", graph_type("b_")),
+                entry("variant_circle", variant(0)),
+                entry("variant_empty", variant(2)),
+                entry("variant_poly", variant(1)),
+                entry("constructor_circle", builder.call_method(builder.use("graph"), "constructor", variant(0))),
+                entry("constructor_empty", builder.call_method(builder.use("graph"), "constructor", variant(2))),
+                entry("points", builder.call_method(builder.use("graph"), "type_of", field_ref("polygon", 0))),
+                entry("name_option", builder.call_method(builder.use("graph"), "type_of", field_ref("polygon", 1))),
+                entry("tags", builder.call_method(builder.use("graph"), "map", field_ref("polygon", 2))),
+                entry("sizes", builder.call_method(builder.use("graph"), "type_of", field_ref("polygon", 5))),
+                entry("node_option", builder.call_method(builder.use("graph"), "type_of", field_ref("node", 1))),
+                entry("a_option", builder.call_method(builder.use("graph"), "type_of", field_ref("b_", 0))),
+                entry("b_option", builder.call_method(builder.use("graph"), "type_of", field_ref("a_", 0))),
             )
         )
     )
     top = [
-        e.let("js", e.import_local("js", themodel_js.JS_FILE)),
-        e.let("tmj", e.import_local("tmj", themodel_js.FILE)),
-        e.let("k", e.lower(e.seq(*blk))),
-        e.let("m", e.call(e.fld(e.v("js"), "new"), e.tup())),
+        builder.let("js", builder.import_local("js", themodel_js.JS_FILE)),
+        builder.let("themodel_js", builder.import_local("themodel_js", themodel_js.FILE)),
+        builder.let("constants", builder.lower(builder.sequence(*block))),
+        builder.let("js_module", builder.call(builder.field(builder.use("js"), "new"), builder.tuple())),
     ]
 
-    def k(name):
-        return e.fld(e.v("k"), name)
+    def constant(name):
+        return builder.field(builder.use("constants"), name)
 
-    def jsf(name):
-        return e.fld(e.v("js"), name)
+    def js_field(name):
+        return builder.field(builder.use("js"), name)
 
-    def jdef(kind, *fields):
-        return e.call(jsf(kind), e.rec(*fields))
+    def js_definition(kind, *fields):
+        return builder.call(js_field(kind), builder.record(*fields))
 
-    number, string, bigint = jsf("number"), jsf("string"), jsf("bigint")
+    number, string, bigint = js_field("number"), js_field("string"), js_field("bigint")
 
-    def fn_t(params, ret):
-        return jdef("fn", p("params", e.tup(*params)), p("ret", ret))
+    def js_function_type(parameters, result):
+        return js_definition("function", entry("parameters", builder.tuple(*parameters)), entry("return_type", result))
 
-    for name, js_name, ty_ in [
-        ("log", "console.log", fn_t([string], jsf("void"))),
-        ("str", "String", fn_t([number], string)),
-        ("str_big", "String", fn_t([bigint], string)),
-        ("json_point", "JSON.stringify", fn_t([k("point")], string)),
+    for name, js_name, type_ in [
+        ("log", "console.log", js_function_type([string], js_field("void"))),
+        ("number_to_string", "String", js_function_type([number], string)),
+        ("bigint_to_string", "String", js_function_type([bigint], string)),
+        ("json_point", "JSON.stringify", js_function_type([constant("point")], string)),
     ]:
-        top.append(e.let(name, jdef("global_fn", p("name", e.s(js_name)), p("ty", ty_))))
+        top.append(
+            builder.let(
+                name, js_definition("global_function", entry("name", builder.string(js_name)), entry("type", type_))
+            )
+        )
     # the options' constructors
-    for name, ty_ in [("name", "name_opt"), ("node", "node_opt"), ("a", "a_opt"), ("b", "b_opt")]:
-        for v in ["some", "none"]:
-            top.append(e.let(name + "_" + v, jdef("variant", p("ty", k(ty_)), p("key", e.s(v)))))
+    for name, type_ in [("name", "name_option"), ("node", "node_option"), ("a", "a_option"), ("b", "b_option")]:
+        for tag in ["some", "none"]:
+            top.append(
+                builder.let(
+                    name + "_" + tag,
+                    js_definition("variant", entry("type", constant(type_)), entry("key", builder.string(tag))),
+                )
+            )
 
-    def lo(name):
-        return e.lower(e.v(name))
+    def lower_use(name):
+        return builder.lower(builder.use(name))
 
     def log(text):
-        return e.call(lo("log"), text)
+        return builder.call(lower_use("log"), text)
 
-    def num(v):
-        return mb.as_(e.n(v), e.lower(number))
+    def number_value(value):
+        return module_builder.as_(builder.number(value), builder.lower(number))
 
-    def s_(text):
-        return mb.as_(e.s(text), e.lower(string))
+    def string_value(text):
+        return module_builder.as_(builder.string(text), builder.lower(string))
 
-    def cat(*parts):
+    def concatenate(*parts):
         out = parts[0]
         for part in parts[1:]:
-            out = mb.operator_add(out, part)
+            out = module_builder.operator_add(out, part)
         return out
 
-    def str_n(x):
-        return e.call(lo("str"), x)
+    def number_string(value):
+        return builder.call(lower_use("number_to_string"), value)
 
-    def make(variant_, payload):
-        return e.call(e.lower(e.fld(e.v("tmj"), "make")), e.tup(e.lower(k("g")), e.lower(k(variant_)), payload))
-
-    def lk(name):
-        return e.lower(k(name))
-
-    def shape_text(x):
-        return e.match_of(
-            x,
-            "pl",
-            None,
-            p("circle", log(cat(s_("circle "), str_n(e.fld(e.v("pl"), "radius"))))),
-            p("poly", log(cat(s_("poly "), str_n(e.fld(e.v("pl"), "points", "length"))))),
-            p("empty", log(s_("empty"))),
+    def make(variant_name, payload):
+        return builder.call(
+            builder.lower(builder.field(builder.use("themodel_js"), "make")),
+            builder.tuple(builder.lower(constant("graph")), builder.lower(constant(variant_name)), payload),
         )
 
-    staged = e.seq(
-        e.let("pt", mb.as_(e.rec(p("x", num(1.5)), p("y", num(2.5))), lk("point"))),
-        log(str_n(mb.operator_add(e.fld(e.v("pt"), "x"), e.fld(e.v("pt"), "y")))),
-        log(e.call(lo("json_point"), e.v("pt"))),
-        e.let("c", mb.as_(e.rec(p("center", e.v("pt")), p("radius", num(3))), lk("circle"))),
-        mb.set(e.fld(e.v("c"), "radius"), num(4)),
-        log(str_n(mb.operator_mul(e.fld(e.v("c"), "center", "y"), e.fld(e.v("c"), "radius")))),
-        e.let(
-            "n2",
-            mb.as_(
-                e.rec(p("value", mb.as_(e.n(2), e.lower(bigint))), p("next", e.call(lo("node_none"), e.tup()))),
-                lk("node"),
+    def lowered_constant(name):
+        return builder.lower(constant(name))
+
+    def shape_text(value):
+        return builder.match_of(
+            value,
+            "payload",
+            None,
+            entry(
+                "circle",
+                log(
+                    concatenate(string_value("circle "), number_string(builder.field(builder.use("payload"), "radius")))
+                ),
             ),
-        ),
-        e.let(
-            "n1",
-            mb.as_(
-                e.rec(p("value", mb.as_(e.n(1), e.lower(bigint))), p("next", e.call(lo("node_some"), e.v("n2")))),
-                lk("node"),
+            entry(
+                "poly",
+                log(
+                    concatenate(
+                        string_value("poly "), number_string(builder.field(builder.use("payload"), "points", "length"))
+                    )
+                ),
+            ),
+            entry("empty", log(string_value("empty"))),
+        )
+
+    staged = builder.sequence(
+        builder.let(
+            "point_value",
+            module_builder.as_(
+                builder.record(entry("x", number_value(1.5)), entry("y", number_value(2.5))), lowered_constant("point")
             ),
         ),
         log(
-            e.call(
-                lo("str_big"),
-                mb.operator_add(
-                    e.fld(e.v("n1"), "value"),
-                    e.match_of(
-                        e.fld(e.v("n1"), "next"),
-                        "nx",
+            number_string(
+                module_builder.operator_add(
+                    builder.field(builder.use("point_value"), "x"), builder.field(builder.use("point_value"), "y")
+                )
+            )
+        ),
+        log(builder.call(lower_use("json_point"), builder.use("point_value"))),
+        builder.let(
+            "circle_value",
+            module_builder.as_(
+                builder.record(entry("center", builder.use("point_value")), entry("radius", number_value(3))),
+                lowered_constant("circle"),
+            ),
+        ),
+        module_builder.set(builder.field(builder.use("circle_value"), "radius"), number_value(4)),
+        log(
+            number_string(
+                module_builder.operator_mul(
+                    builder.field(builder.use("circle_value"), "center", "y"),
+                    builder.field(builder.use("circle_value"), "radius"),
+                )
+            )
+        ),
+        builder.let(
+            "node_2",
+            module_builder.as_(
+                builder.record(
+                    entry("value", module_builder.as_(builder.number(2), builder.lower(bigint))),
+                    entry("next", builder.call(lower_use("node_none"), builder.tuple())),
+                ),
+                lowered_constant("node"),
+            ),
+        ),
+        builder.let(
+            "node_1",
+            module_builder.as_(
+                builder.record(
+                    entry("value", module_builder.as_(builder.number(1), builder.lower(bigint))),
+                    entry("next", builder.call(lower_use("node_some"), builder.use("node_2"))),
+                ),
+                lowered_constant("node"),
+            ),
+        ),
+        log(
+            builder.call(
+                lower_use("bigint_to_string"),
+                module_builder.operator_add(
+                    builder.field(builder.use("node_1"), "value"),
+                    builder.match_of(
+                        builder.field(builder.use("node_1"), "next"),
+                        "next_node",
                         None,
-                        p("some", e.fld(e.v("nx"), "value")),
-                        p("none", mb.as_(e.n(0), e.lower(bigint))),
+                        entry("some", builder.field(builder.use("next_node"), "value")),
+                        entry("none", module_builder.as_(builder.number(0), builder.lower(bigint))),
                     ),
                 ),
             )
         ),
-        e.let("b", mb.as_(e.rec(p("a", e.call(lo("a_none"), e.tup()))), lk("b"))),
-        e.let("a", mb.as_(e.rec(p("b", e.call(lo("b_some"), e.v("b")))), lk("a"))),
-        e.match_of(
-            e.fld(e.v("a"), "b"),
-            "bb",
+        builder.let(
+            "b_value",
+            module_builder.as_(
+                builder.record(entry("a", builder.call(lower_use("a_none"), builder.tuple()))),
+                lowered_constant("b_type"),
+            ),
+        ),
+        builder.let(
+            "a_value",
+            module_builder.as_(
+                builder.record(entry("b", builder.call(lower_use("b_some"), builder.use("b_value")))),
+                lowered_constant("a_type"),
+            ),
+        ),
+        builder.match_of(
+            builder.field(builder.use("a_value"), "b"),
+            "b_of_a",
             None,
-            p(
+            entry(
                 "some",
-                e.match_of(
-                    e.fld(e.v("bb"), "a"),
-                    "aa",
+                builder.match_of(
+                    builder.field(builder.use("b_of_a"), "a"),
+                    "a_of_b",
                     None,
-                    p("some", log(s_("a.b.a"))),
-                    p("none", log(s_("a.b"))),
+                    entry("some", log(string_value("a.b.a"))),
+                    entry("none", log(string_value("a.b"))),
                 ),
             ),
-            p("none", log(s_("a"))),
+            entry("none", log(string_value("a"))),
         ),
-        e.let("tags", e.call(e.lower(e.call_m0(k("tags"), "new")), e.tup())),
-        e.call(e.fld(e.v("tags"), "set"), e.tup(s_("n"), num(7))),
-        e.let("raw", e.call(e.lower(e.fld(e.v("js"), "uint8array", "new")), num(2))),
-        mb.set(e.call(e.fld(e.v("raw"), "at"), num(1)), num(255)),
-        e.let(
-            "poly",
-            mb.as_(
-                e.rec(
-                    p("points", mb.as_(e.tup(e.v("pt"), e.v("pt")), lk("points"))),
-                    p("name", e.call(lo("name_some"), s_("tri"))),
-                    p("tags", e.v("tags")),
-                    p("raw", e.v("raw")),
-                    p("flag", mb.as_(e.b(True), e.lower(jsf("bool")))),
-                    p("sizes", mb.as_(e.tup(num(1), num(2)), lk("sizes"))),
-                    p("extra", mb.as_(e.b(False), e.lower(jsf("bool")))),
+        builder.let(
+            "tags",
+            builder.call(builder.lower(builder.call_method_no_argument(constant("tags"), "new")), builder.tuple()),
+        ),
+        builder.call(builder.field(builder.use("tags"), "set"), builder.tuple(string_value("n"), number_value(7))),
+        builder.let(
+            "raw", builder.call(builder.lower(builder.field(builder.use("js"), "uint8array", "new")), number_value(2))
+        ),
+        module_builder.set(builder.call(builder.field(builder.use("raw"), "at"), number_value(1)), number_value(255)),
+        builder.let(
+            "polygon_value",
+            module_builder.as_(
+                builder.record(
+                    entry(
+                        "points",
+                        module_builder.as_(
+                            builder.tuple(builder.use("point_value"), builder.use("point_value")),
+                            lowered_constant("points"),
+                        ),
+                    ),
+                    entry("name", builder.call(lower_use("name_some"), string_value("tri"))),
+                    entry("tags", builder.use("tags")),
+                    entry("raw", builder.use("raw")),
+                    entry("flag", module_builder.as_(builder.boolean(True), builder.lower(js_field("bool")))),
+                    entry(
+                        "sizes",
+                        module_builder.as_(builder.tuple(number_value(1), number_value(2)), lowered_constant("sizes")),
+                    ),
+                    entry("extra", module_builder.as_(builder.boolean(False), builder.lower(js_field("bool")))),
                 ),
-                lk("polygon"),
+                lowered_constant("polygon"),
             ),
         ),
         log(
-            cat(
-                str_n(e.fld(e.v("poly"), "points", "length")),
-                s_(" "),
-                e.match_of(e.fld(e.v("poly"), "name"), "nm", None, p("some", e.v("nm")), p("none", s_("-"))),
-                s_(" "),
-                e.match_of(
-                    e.call(e.fld(e.v("poly"), "tags", "get"), s_("n")),
-                    "tg",
+            concatenate(
+                number_string(builder.field(builder.use("polygon_value"), "points", "length")),
+                string_value(" "),
+                builder.match_of(
+                    builder.field(builder.use("polygon_value"), "name"),
+                    "name_value",
                     None,
-                    p("some", str_n(e.v("tg"))),
-                    p("none", s_("missing")),
+                    entry("some", builder.use("name_value")),
+                    entry("none", string_value("-")),
                 ),
-                s_(" "),
-                str_n(e.call(e.fld(e.v("poly"), "sizes", "at"), num(1))),
-                s_(" "),
-                str_n(e.call(e.fld(e.v("poly"), "raw", "at"), num(1))),
-                s_(" "),
-                str_n(e.fld(e.v("poly"), "raw", "length")),
+                string_value(" "),
+                builder.match_of(
+                    builder.call(builder.field(builder.use("polygon_value"), "tags", "get"), string_value("n")),
+                    "tag_value",
+                    None,
+                    entry("some", number_string(builder.use("tag_value"))),
+                    entry("none", string_value("missing")),
+                ),
+                string_value(" "),
+                number_string(
+                    builder.call(builder.field(builder.use("polygon_value"), "sizes", "at"), number_value(1))
+                ),
+                string_value(" "),
+                number_string(builder.call(builder.field(builder.use("polygon_value"), "raw", "at"), number_value(1))),
+                string_value(" "),
+                number_string(builder.field(builder.use("polygon_value"), "raw", "length")),
             )
         ),
-        e.let("s1", e.call(lk("ctor_circle"), e.v("c"))),
-        e.let("s2", e.call(lk("ctor_empty"), e.tup())),
-        e.let("s3", make("v_poly", e.v("poly"))),
-        shape_text(e.v("s1")),
-        shape_text(e.v("s2")),
-        shape_text(e.v("s3")),
+        builder.let("shape_1", builder.call(lowered_constant("constructor_circle"), builder.use("circle_value"))),
+        builder.let("shape_2", builder.call(lowered_constant("constructor_empty"), builder.tuple())),
+        builder.let("shape_3", make("variant_poly", builder.use("polygon_value"))),
+        shape_text(builder.use("shape_1")),
+        shape_text(builder.use("shape_2")),
+        shape_text(builder.use("shape_3")),
     )
-    top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(staged))))
-    top.append(e.let("out", tm.module_must(e, e.call_m(e.v("m"), "render", e.rec(p("frames", e.s("frames.json")))))))
     top.append(
-        e.ret(
-            e.call(
-                mb.builtin("app"),
-                e.rec(
-                    p("executor", e.opt_some(mb.types_string(), e.s("node"))),
-                    p("bytes", e.call(mb.eval_str_utf8(), e.fld(e.v("out"), "js"))),
+        target_builder.module_must(builder, builder.call_method(builder.use("js_module"), "run", builder.stage(staged)))
+    )
+    top.append(
+        builder.let(
+            "out",
+            target_builder.module_must(
+                builder,
+                builder.call_method(
+                    builder.use("js_module"), "render", builder.record(entry("frames", builder.string("frames.json")))
+                ),
+            ),
+        )
+    )
+    top.append(
+        builder.return_(
+            builder.call(
+                module_builder.builtin("app"),
+                builder.record(
+                    entry("executor", builder.option_some(module_builder.types_string(), builder.string("node"))),
+                    entry(
+                        "bytes", builder.call(module_builder.eval_str_utf8(), builder.field(builder.use("out"), "js"))
+                    ),
                 ),
             )
         )

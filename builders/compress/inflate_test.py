@@ -1,16 +1,16 @@
-"""inflate-test.atz: raw deflate streams made by Python's zlib as the module is built (a stored stream, a fixed
+"""inflate_test.atz: raw deflate streams made by Python's zlib as the module is built (a stored stream, a fixed
 Huffman stream, a dynamic Huffman stream over a few KB of text with repeats near and far, runs overlapping their own
 copy, a stream of several blocks with a sync flush between them, the empty input) decoded by inflate.atz as the
 module compiles and compared with the text they came from (length, bytes and crc32.atz's CRC-32 of the output), and
 malformed streams (a reserved block type, a truncated stream, a stored block with a bad length complement, an
 over-subscribed and an incomplete code set, a copy from before the output's start) each failing with the kind of
-error the test expects, matched structurally. tests/compress/inflate-test.att compares the log."""
+error the test expects, matched structurally. tests/compress/inflate_test.att compares the log."""
 
 import random
 import zlib
 
 from . import crc32, inflate
-from .test_util import Bits, hex_bytes, log, same_bytes
+from .test_utilities import Bits, hex_bytes, log, same_bytes
 
 WORDS = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet", "kilo", "lima"]
 
@@ -18,48 +18,54 @@ WORDS = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel
 def _text(seed, words, run):
     """Deterministic text: `words` words, a run of one byte `run` long (copies overlapping their own output), the
     first third repeated at the end (distances past 1024 use the long distance codes)."""
-    r = random.Random(seed)
-    parts = [r.choice(WORDS) for _ in range(words)]
+    generator = random.Random(seed)
+    parts = [generator.choice(WORDS) for _ in range(words)]
     text = " ".join(parts).encode() + b"a" * run
     return text + text[: len(text) // 3]
 
 
 def _raw(data, level=9, strategy=zlib.Z_DEFAULT_STRATEGY):
-    c = zlib.compressobj(level, zlib.DEFLATED, -15, 8, strategy)
-    return c.compress(data) + c.flush()
+    compressor = zlib.compressobj(level, zlib.DEFLATED, -15, 8, strategy)
+    return compressor.compress(data) + compressor.flush()
 
 
 def _multi():
     """Two blocks with a sync flush between them (an empty stored block), the second copying from the first."""
-    a, b = _text(3, 300, 0), _text(3, 300, 0)
-    c = zlib.compressobj(6, zlib.DEFLATED, -15)
-    return a + b, c.compress(a) + c.flush(zlib.Z_SYNC_FLUSH) + c.compress(b) + c.flush()
+    first, second = _text(3, 300, 0), _text(3, 300, 0)
+    compressor = zlib.compressobj(6, zlib.DEFLATED, -15)
+    return (
+        first + second,
+        compressor.compress(first)
+        + compressor.flush(zlib.Z_SYNC_FLUSH)
+        + compressor.compress(second)
+        + compressor.flush(),
+    )
 
 
 def _distance():
     """A fixed Huffman block: the literal `a`, then a length 3 copy from 2 bytes back with 1 byte written."""
-    w = Bits()
-    w.put(1, 1)
-    w.put(1, 2)
-    w.huff(0x30 + 0x61, 8)
-    w.huff(1, 7)
-    w.huff(1, 5)
-    w.huff(0, 7)
-    return w.bytes()
+    stream = Bits()
+    stream.put(1, 1)
+    stream.put(1, 2)
+    stream.huffman(0x30 + 0x61, 8)
+    stream.huffman(1, 7)
+    stream.huffman(1, 5)
+    stream.huffman(0, 7)
+    return stream.bytes()
 
 
 def _code_length_code(lengths):
     """A dynamic block header declaring 257 + 1 codes whose 19 code length code lengths are `lengths` (in the order
     they are sent)."""
-    w = Bits()
-    w.put(1, 1)
-    w.put(2, 2)
-    w.put(0, 5)
-    w.put(0, 5)
-    w.put(15, 4)
+    stream = Bits()
+    stream.put(1, 1)
+    stream.put(2, 2)
+    stream.put(0, 5)
+    stream.put(0, 5)
+    stream.put(15, 4)
     for length in lengths:
-        w.put(length, 3)
-    return w.bytes()
+        stream.put(length, 3)
+    return stream.bytes()
 
 
 def vectors():
@@ -90,42 +96,47 @@ def malformed():
     ]
 
 
-def module(e):
-    inf = lambda *fs: e.fld(e.v("inf"), *fs)  # noqa: E731
+def module(builder):
+    inflate_field = lambda *fields: builder.field(builder.use("inflate_module"), *fields)  # noqa: E731
     checks = []
     for name, stream, expected in vectors():
         checks.append(
-            e.seq(
-                e.let("__out", e.call(inf("inflate"), hex_bytes(e, stream))),
+            builder.sequence(
+                builder.let("__out", builder.call(inflate_field("inflate"), hex_bytes(builder, stream))),
                 log(
-                    e,
-                    e.s(name + ": "),
-                    e.to_str(e.fld(e.v("__out"), "len")),
-                    e.s(" bytes "),
-                    same_bytes(e, e.v("__out"), hex_bytes(e, expected)),
-                    e.s(" crc "),
-                    e.to_str(e.call(e.fld(e.v("crc"), "crc32"), e.v("__out"))),
+                    builder,
+                    builder.string(name + ": "),
+                    builder.to_string(builder.field(builder.use("__out"), "len")),
+                    builder.string(" bytes "),
+                    same_bytes(builder, builder.use("__out"), hex_bytes(builder, expected)),
+                    builder.string(" crc "),
+                    builder.to_string(builder.call(builder.field(builder.use("crc"), "crc32"), builder.use("__out"))),
                 ),
             )
         )
     for name, stream, kind in malformed():
         checks.append(
-            e.mb.try_catch_finally(
-                e.seq(
-                    e.let("__out", e.call(inf("inflate"), hex_bytes(e, stream))),
-                    log(e, e.s(name + ": decoded "), e.to_str(e.fld(e.v("__out"), "len")), e.s(" bytes")),
+            builder.module_builder.try_catch_finally(
+                builder.sequence(
+                    builder.let("__out", builder.call(inflate_field("inflate"), hex_bytes(builder, stream))),
+                    log(
+                        builder,
+                        builder.string(name + ": decoded "),
+                        builder.to_string(builder.field(builder.use("__out"), "len")),
+                        builder.string(" bytes"),
+                    ),
                 ),
                 (
-                    "__err",
-                    inf("error", "type"),
+                    "__error",
+                    inflate_field("error", "type"),
                     log(
-                        e,
-                        e.s(name + ": "),
-                        e.match_of(
-                            e.fld(e.v("__err"), "kind"),
-                            "__k",
-                            e.dstr("fails with another kind"),
-                            (kind, e.dstr("fails as expected")),
+                        builder,
+                        builder.string(name + ": "),
+                        builder.match_of(
+                            builder.field(builder.use("__error"), "kind"),
+                            "__payload",
+                            builder.string_constant("fails with another kind"),
+                            (kind, builder.string_constant("fails as expected")),
                         ),
                     ),
                 ),
@@ -134,17 +145,22 @@ def module(e):
         )
     # a well-formed stream's failure leaves the block, which panics with its text
     body = [
-        e.let("inf", e.import_local("inf", inflate.FILE)),
-        e.let("crc", e.import_local("crc", crc32.FILE)),
-        e.mb.try_catch_finally(
-            e.seq(*checks),
+        builder.let("inflate_module", builder.import_local("inflate_module", inflate.FILE)),
+        builder.let("crc", builder.import_local("crc", crc32.FILE)),
+        builder.module_builder.try_catch_finally(
+            builder.sequence(*checks),
             (
-                "__err",
-                inf("error", "type"),
-                e.mb.panic(e.cat(e.s("inflate error: "), e.call(inf("error", "text"), e.v("__err")))),
+                "__error",
+                inflate_field("error", "type"),
+                builder.module_builder.panic(
+                    builder.concatenate(
+                        builder.string("inflate error: "),
+                        builder.call(inflate_field("error", "text"), builder.use("__error")),
+                    )
+                ),
             ),
             None,
         ),
-        e.ret(e.int_of(0)),
+        builder.return_(builder.int_of(0)),
     ]
-    return [e.let("k", e.lower(e.seq(*body)))]
+    return [builder.let("constant", builder.lower(builder.sequence(*body)))]

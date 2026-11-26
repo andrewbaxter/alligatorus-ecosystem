@@ -1,0 +1,10 @@
+{
+  "module": "../../code/json/json_two_ir_wasm32_unknown_wasi.atz",
+  "mode": "build",
+  "log": "app.ll",
+  "check": [
+    "sh",
+    "../tools/ir_lines.sh",
+    "wasm32-unknown-wasi"
+  ]
+}

@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/escape_test_error_block_through_owned.atz",
+  "mode": "build_fail"
+}

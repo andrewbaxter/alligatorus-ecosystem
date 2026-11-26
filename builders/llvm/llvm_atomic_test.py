@@ -1,11 +1,11 @@
-"""llvm-atomic-test.atz (an llvm app) and llvm-atomic-test-ir.atz (the rendered IR logged, checked by
-tests/llvm/llvm-atomic-test-ir.sh): `llvm.atomic_fn`'s five kinds over an i32 global counter: 1000 `rmw add` steps,
-an `rmw add` of 0 reading the count (the old value), a `cmpxchg` that exchanges (the compared value is the count) and
-one that does not (the old value differs), a `store` of 11, a `fence` and a `load` of it; it prints the four values
+"""llvm_atomic_test.atz (an llvm app) and llvm_atomic_test_ir.atz (the rendered IR logged, checked by
+tests/llvm/llvm_atomic_test_ir.sh): `llvm.atomic_function`'s five kinds over an i32 global counter: 1000 `rmw add`
+steps, an `rmw add` of 0 reading the count (the old value), a `cmpxchg` that exchanges (the compared value is the count)
+and one that does not (the old value differs), a `store` of 11, a `fence` and a `load` of it; it prints the four values
 read (`1000 1000 7 11`)."""
 
 from .kit import Kit
-from ..eco_mb import p
+from ..source_builder import entry
 from ..root_mode import APP, platform_let, root_mode_finish
 
 STEPS = 1000
@@ -13,44 +13,54 @@ EXCHANGED = 7
 STORED = 11
 
 
-def module(e, mode=APP):
-    k = Kit(e)
+def module(builder, mode=APP):
+    kit = Kit(builder)
     top = []
-    k.bind(top)
-    v = e.v
-    top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
-    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
-    top.append(e.let("t_pi32", k.ptr_t("t_i32")))
-    top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
-    k.global_(top, "counter", "t_i32")
-    k.atomic(top, "add", "rmw", ["t_pi32", "t_i32"], "t_i32", op="add")
-    k.atomic(top, "swap", "cmpxchg", ["t_pi32", "t_i32", "t_i32"], "t_i32", failure="monotonic")
-    k.atomic(top, "put", "store", ["t_pi32", "t_i32"], "t_void", ordering="release")
-    k.atomic(top, "sync", "fence", [], "t_void")
-    k.atomic(top, "get", "load", ["t_pi32"], "t_i32", ordering="acquire")
-    k.text(top, "s_fmt", "%d %d %d %d\n")
-    body = e.seq(
-        e.let("cp", k.gptr("counter")),
-        k.set(k.at(v("cp")), k.i32(0)),
-        k.for_("i", 0, k.i32(STEPS), "steps", k.call("add", v("cp"), k.i32(1))),
-        e.let("n1", k.call("add", v("cp"), k.i32(0))),
-        e.let("old", k.call("swap", v("cp"), k.i32(STEPS), k.i32(EXCHANGED))),
-        e.let("old2", k.call("swap", v("cp"), k.i32(STEPS), k.i32(EXCHANGED + 2))),
-        k.call("put", v("cp"), k.i32(STORED)),
-        k.call("sync", e.tup()),
-        e.let("got", k.call("get", v("cp"))),
-        e.call(k.lof("c", "printf"), e.tup(k.cstr("s_fmt"), v("n1"), v("old"), v("old2"), v("got"))),
-        e.ret(k.i32(0)),
+    kit.bind(top)
+    use = builder.use
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
+    top.append(builder.let("type_pointer_i32", kit.pointer_type("type_i32")))
+    top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
+    kit.global_zeroed(top, "counter", "type_i32")
+    kit.atomic(top, "add", "rmw", ["type_pointer_i32", "type_i32"], "type_i32", operation="add")
+    kit.atomic(top, "swap", "cmpxchg", ["type_pointer_i32", "type_i32", "type_i32"], "type_i32", failure="monotonic")
+    kit.atomic(top, "put", "store", ["type_pointer_i32", "type_i32"], "type_void", ordering="release")
+    kit.atomic(top, "sync", "fence", [], "type_void")
+    kit.atomic(top, "get", "load", ["type_pointer_i32"], "type_i32", ordering="acquire")
+    kit.text(top, "string_format", "%d %d %d %d\n")
+    body = builder.sequence(
+        builder.let("counter_pointer", kit.global_pointer("counter")),
+        kit.set(kit.at(use("counter_pointer")), kit.i32(0)),
+        kit.for_("i", 0, kit.i32(STEPS), "steps", kit.call("add", use("counter_pointer"), kit.i32(1))),
+        builder.let("count", kit.call("add", use("counter_pointer"), kit.i32(0))),
+        builder.let("old_exchanged", kit.call("swap", use("counter_pointer"), kit.i32(STEPS), kit.i32(EXCHANGED))),
+        builder.let("old_unchanged", kit.call("swap", use("counter_pointer"), kit.i32(STEPS), kit.i32(EXCHANGED + 2))),
+        kit.call("put", use("counter_pointer"), kit.i32(STORED)),
+        kit.call("sync", builder.tuple()),
+        builder.let("loaded", kit.call("get", use("counter_pointer"))),
+        builder.call(
+            kit.lower_field("libc", "printf"),
+            builder.tuple(
+                kit.c_string("string_format"), use("count"), use("old_exchanged"), use("old_unchanged"), use("loaded")
+            ),
+        ),
+        builder.return_(kit.i32(0)),
     )
-    top.append(platform_let(e))
+    top.append(platform_let(builder))
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(p("mod", v("ll")), p("params", e.tup()), p("ty", v("main_fn_t")), p("body", e.stage(body))),
+            builder.call(
+                builder.field(builder.use("platform"), "main_function"),
+                builder.record(
+                    entry("module", use("llvm_module")),
+                    entry("parameters", builder.tuple()),
+                    entry("type", use("main_function_type")),
+                    entry("body", builder.stage(body)),
+                ),
             ),
         )
     )
-    top.append(root_mode_finish(mode, e, e.v("platform"), v("ll")))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), use("llvm_module")))
     return top

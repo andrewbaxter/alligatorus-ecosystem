@@ -1,6 +1,0 @@
-{
-  "module": "../../code/jvm/java-test.atz",
-  "mode": "run",
-  "stdout": "42\n120\n24\n6\n12\ncaught\n0\n0\n0\n0\n0\n1\n0\n6\n3\n66\n1\n0\nhi\n1\n1\n1\n12\n7\n1\n1\n2\n9\n9\n0\n15\n",
-  "status": 0
-}

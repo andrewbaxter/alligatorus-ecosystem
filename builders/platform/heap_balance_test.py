@@ -1,5 +1,5 @@
-"""heap-balance-test.atz and its variants: the heap balance check of the test platform layers
-(platform-linux-heapcheck.atz, platform-wasi-heapcheck.atz; built for both). The balanced app (`BALANCED`) goes
+"""heap_balance_test.atz and its variants: the heap balance check of the test platform layers
+(platform_linux_heap_check.atz, platform_wasi_heap_check.atz; built for both). The balanced app (`BALANCED`) goes
 through every counting rule (`malloc`, `calloc`, `realloc(NULL, n)`, a moving `realloc`, `realloc(p, 0)` (its result
 freed: NULL on glibc, a block on wasi-libc), `free` of each block, `free(NULL)`), frees a block the C library
 allocated for it (`realpath(".", NULL)`: glibc's, a shared library's, through the executable's `malloc`; wasi-libc's
@@ -17,51 +17,58 @@ LEAK = "leak"
 EXIT_LEAK = "exit_leak"
 
 
-def module(e, variant):
-    k = Kit(e)
+def module(builder, variant):
+    kit = Kit(builder)
     top = []
-    k.bind(top)
-    v = e.v
-    top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
-    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
-    top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
+    kit.bind(top)
+    use = builder.use
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
+    top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
 
-    def size(n):
-        return k.num(n, "t_usize")
+    def size(byte_count):
+        return kit.number(byte_count, "type_usize")
 
     if variant in [LEAK, EXIT_LEAK]:
-        body = [k.lib("c", "malloc", size(8))]
+        body = [kit.library_call("libc", "malloc", size(8))]
     else:
-        k.text(top, "s_dot", ".")
+        kit.text(top, "dot_text", ".")
         body = [
-            e.let("p", k.lib("c", "malloc", size(8))),
-            k.lib("c", "free", v("p")),
-            e.let("q", k.lib("c", "calloc", size(4), size(8))),
-            k.lib("c", "free", v("q")),
-            e.let("r", k.lib("c", "realloc", k.null(), size(8))),
-            k.set(v("r"), k.lib("c", "realloc", v("r"), size(4096))),
+            builder.let("malloc_block", kit.library_call("libc", "malloc", size(8))),
+            kit.library_call("libc", "free", use("malloc_block")),
+            builder.let("calloc_block", kit.library_call("libc", "calloc", size(4), size(8))),
+            kit.library_call("libc", "free", use("calloc_block")),
+            builder.let("realloc_block", kit.library_call("libc", "realloc", kit.null(), size(8))),
+            kit.set(use("realloc_block"), kit.library_call("libc", "realloc", use("realloc_block"), size(4096))),
             # glibc frees the block and yields NULL; wasi-libc yields a block of its own, which the app frees
-            k.lib("c", "free", k.lib("c", "realloc", v("r"), size(0))),
-            k.lib("c", "free", k.null()),
-            k.lib("c", "free", k.cast(k.lib("c", "realpath", k.cstr("s_dot"), k.null("t_pu8")), "t_pv")),
+            kit.library_call("libc", "free", kit.library_call("libc", "realloc", use("realloc_block"), size(0))),
+            kit.library_call("libc", "free", kit.null()),
+            kit.library_call(
+                "libc",
+                "free",
+                kit.cast(
+                    kit.library_call("libc", "realpath", kit.c_string("dot_text"), kit.null("type_pointer_u8")),
+                    "type_pointer_void",
+                ),
+            ),
         ]
     if variant in [EXIT, EXIT_LEAK]:
-        body.append(k.lib("c", "exit", k.i32(3)))
-    body.append(e.ret(k.i32(0)))
-    top.append(platform_let(e))
+        body.append(kit.library_call("libc", "exit", kit.i32(3)))
+    body.append(builder.return_(kit.i32(0)))
+    top.append(platform_let(builder))
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(v("platform"), "main_fn"),
-                e.rec(
-                    e.p("mod", v("ll")),
-                    e.p("params", e.tup()),
-                    e.p("ty", v("main_fn_t")),
-                    e.p("body", e.stage(e.seq(*body))),
+            builder.call(
+                builder.field(use("platform"), "main_function"),
+                builder.record(
+                    builder.entry("module", use("llvm_module")),
+                    builder.entry("parameters", builder.tuple()),
+                    builder.entry("type", use("main_function_type")),
+                    builder.entry("body", builder.stage(builder.sequence(*body))),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, v("platform"), v("ll")))
+    top.append(root_mode_finish(APP, builder, use("platform"), use("llvm_module")))
     return top

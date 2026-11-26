@@ -1,104 +1,125 @@
-"""postgres-uv-test.atz: an llvm app checking postgres-uv.atz against a server (tests/postgres/postgres-test.sh makes
-one, as for postgres-test.atz): postgres-test.atz's checks (client_test.py `checks`), each library call awaited from
+"""postgres_uv_test.atz: an llvm app checking postgres_uv.atz against a server (tests/postgres/postgres_test.sh makes
+one, as for postgres_test.atz): postgres_test.atz's checks (client_test.py `checks`), each library call awaited from
 one coroutine task (`checks`, over its loop handle) on the executor; `main` makes a group of one loop, spawns it there
 and runs the group (dropping the group tears the executor down). The app exits
 with the number of failed checks (each printed `fail N`) plus the tasks `run` left."""
 
 import itertools
 
-from ..eco_mb import p
+from ..source_builder import entry
 from ..llvm.kit import Kit
 from ..root_mode import APP, platform_let, root_mode_finish
 from ..uv import tasks
 from . import client_test, client_uv
 
-FILE = "postgres-uv-test.atz"
+FILE = "postgres_uv_test.atz"
 
 
 class Awaiting:
-    """The checks' harness over postgres-uv.atz: a library call is the coroutine's `call`, awaited in place; text
+    """The checks' harness over postgres_uv.atz: a library call is the coroutine's `call`, awaited in place; text
     arguments are owned byte vecs of their constants bound first (the call borrows them), in a block yielding the
     call's result."""
 
-    def __init__(self, e, k, io):
-        self.e = e
-        self.k = k
+    def __init__(self, builder, kit, io):
+        self.builder = builder
+        self.kit = kit
         self.io = io
-        self.lo = k.lo
+        self.lower_use = kit.lower_use
         self.calls = itertools.count()
         self.checks = itertools.count()
 
-    def pg(self, name):
-        return self.e.lower(self.e.fld(self.e.v("pg"), name))
+    def postgres_field(self, name):
+        return self.builder.lower(self.builder.field(self.builder.use("postgres"), name))
 
     def loop(self):
-        return self.k.lof("llvm", "loop")
+        return self.kit.lower_field("llvm", "loop")
 
-    def check(self, cond):
-        """A check (its index N from 0) printing `fail N` and counting in the global `fails` when `cond` fails."""
-        k = self.k
-        return k.if_(
-            self.e.not_(cond),
-            k.lib("c", "printf", k.cstr("s_fail"), k.num(next(self.checks), "t_i32")),
-            k.set(k.at(k.gptr("fails")), k.add(k.at(k.gptr("fails")), self.e.n(1))),
+    def check(self, condition):
+        """A check (its index N from 0) printing `fail N` and counting in the global `fails` when `condition` fails."""
+        kit = self.kit
+        return kit.if_(
+            self.builder.not_(condition),
+            kit.library_call("libc", "printf", kit.c_string("string_fail"), kit.number(next(self.checks), "type_i32")),
+            kit.set(
+                kit.at(kit.global_pointer("fails")),
+                kit.add(kit.at(kit.global_pointer("fails")), self.builder.number(1)),
+            ),
         )
 
-    def call(self, name, *args):
-        e = self.e
-        n = next(self.calls)
+    def call(self, name, *arguments):
+        builder = self.builder
+        call_index = next(self.calls)
         lets = []
-        # a connection is made on the task's loop (`l`, the coroutine's parameter)
-        real = [e.v("l")] if name == "connect" else []
-        for j, a in enumerate(args):
-            if isinstance(a, client_test.Text):
-                b = f"__t{n}_{j}"
-                lets.append(e.let(b, self.io.text_buf(a.name)))
-                real.append(e.v(b))
+        # a connection is made on the task's loop (`loop`, the coroutine's parameter)
+        actual = [builder.use("loop")] if name == "connect" else []
+        for argument_index, argument in enumerate(arguments):
+            if isinstance(argument, client_test.Text):
+                binding = f"__text_{call_index}_{argument_index}"
+                lets.append(builder.let(binding, self.io.text_buffer(argument.name)))
+                actual.append(builder.use(binding))
             else:
-                real.append(a)
-        awaited = e.call(e.lower(e.fld(e.v("pg"), name, "call")), real[0] if len(real) == 1 else e.tup(*real))
+                actual.append(argument)
+        awaited = builder.call(
+            builder.lower(builder.field(builder.use("postgres"), name, "call")),
+            actual[0] if len(actual) == 1 else builder.tuple(*actual),
+        )
         if not lets:
             return awaited
-        label = f"__c{n}"
-        return e.mb.labeled(label, e.seq(*lets, e.mb.return_to(label, awaited)))
+        label = f"__call_{call_index}"
+        return builder.module_builder.labeled(
+            label, builder.sequence(*lets, builder.module_builder.return_to(label, awaited))
+        )
 
 
-def module(e):
-    k = Kit(e)
-    v = e.v
+def module(builder):
+    kit = Kit(builder)
+    use = builder.use
     top = []
-    k.bind(top)
-    top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
-    tasks.bind_libs(e, k, top)
+    kit.bind(top)
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
+    tasks.bind_libraries(builder, kit, top)
     for name, text in client_test.TEXTS:
-        k.text(top, name, text)
-    k.text(top, "s_fail", "fail %d\n")
-    k.global_(top, "fails", "t_i32")
-    client_test.pg_let(e, top, client_uv.FILE)
-    top.append(e.let("t_loop", e.fld(e.v("ex"), "loop")))
-    top.append(e.let("checks_fn_t", k.fn_t(["t_loop"], "t_void")))
-    top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
-    io = tasks.Io(e, k)
-    tasks.coro(e, k, top, "checks", ["l"], "checks_fn_t", e.seq(*client_test.checks(e, Awaiting(e, k, io))))
-    body = tasks.main_body(
-        e,
-        k,
-        k.set(k.at(k.gptr("fails")), k.num(0, "t_i32")),
-        e.let("g", io.ex("group", k.num(1, "t_i32"))),
-        e.let("l0", io.ex("loop_at", v("g"), k.num(0, "t_i32"))),
-        tasks.spawn(e, k, "checks", v("l0"), io.ex("loop_clone", v("l0"))),
-        e.let("left", io.ex("run", v("g"))),
-        e.mb.return_to("main", k.add(e.v("left"), k.at(k.gptr("fails")))),
+        kit.text(top, name, text)
+    kit.text(top, "string_fail", "fail %d\n")
+    kit.global_zeroed(top, "fails", "type_i32")
+    client_test.postgres_let(builder, top, client_uv.FILE)
+    top.append(builder.let("type_loop", builder.field(builder.use("executor"), "loop")))
+    top.append(builder.let("checks_function_type", kit.function_type(["type_loop"], "type_void")))
+    top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
+    io = tasks.Io(builder, kit, loop="loop")
+    tasks.coroutine(
+        builder,
+        kit,
+        top,
+        "checks",
+        ["loop"],
+        "checks_function_type",
+        builder.sequence(*client_test.checks(builder, Awaiting(builder, kit, io))),
     )
-    top.append(platform_let(e))
+    body = tasks.main_body(
+        builder,
+        kit,
+        kit.set(kit.at(kit.global_pointer("fails")), kit.number(0, "type_i32")),
+        builder.let("group", io.executor_call("group", kit.number(1, "type_i32"))),
+        builder.let("loop_0", io.executor_call("loop_at", use("group"), kit.number(0, "type_i32"))),
+        tasks.spawn(builder, kit, "checks", use("loop_0"), io.executor_call("loop_clone", use("loop_0"))),
+        builder.let("left", io.executor_call("run", use("group"))),
+        builder.module_builder.return_to("main", kit.add(builder.use("left"), kit.at(kit.global_pointer("fails")))),
+    )
+    top.append(platform_let(builder))
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(p("mod", e.v("ll")), p("params", e.tup()), p("ty", e.v("main_fn_t")), p("body", e.stage(body))),
+            builder.call(
+                builder.field(builder.use("platform"), "main_function"),
+                builder.record(
+                    entry("module", builder.use("llvm_module")),
+                    entry("parameters", builder.tuple()),
+                    entry("type", builder.use("main_function_type")),
+                    entry("body", builder.stage(body)),
+                ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

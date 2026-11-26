@@ -1,51 +1,70 @@
-"""math-test.atz: math-llvm.atz's functions checked on the llvm target (built for Linux and WASI, a
-file per triple): editor-math-test.atz's math checks (`m_clamp`, `m_lerp`, `m_hypot` exactly, the libm functions to
-about one ulp of Python's values); it prints `ok`, or the index of the first failed check (exit status 1)."""
+"""math_test.atz: math_llvm.atz's functions checked on the llvm target (built for Linux and WASI, a
+file per triple): editor_math_test.atz's math checks (`math_clamp`, `math_lerp`, `math_hypot` exactly, the libm
+functions to about one ulp of Python's values); it prints `ok`, or the index of the first failed check (exit status
+1)."""
 
 from ..llvm.kit import Kit
 from ..editor.editor_math_test import MATH_CASES
 from . import math_llvm, text_llvm
-from .text_test_llvm import app_main, line, sconst
+from .text_test_llvm import app_main, line, string_constant
 
 
-def module(e):
+def module(builder):
     top = []
-    k = Kit(e)
-    k.bind(top)
-    k.text(top, "nl", "\n")
-    k.text(top, "ok_s", "ok")
-    v = e.v
+    kit = Kit(builder)
+    kit.bind(top)
+    kit.text(top, "newline", "\n")
+    kit.text(top, "ok_text", "ok")
+    use = builder.use
 
-    def f(x):
-        return k.num(x, "t_f64")
+    def f64_value(value):
+        return kit.number(value, "type_f64")
 
-    def c(fn, *args):
-        return k.lib("math", fn, *args)
+    def math_call(function, *arguments):
+        return kit.library_call("math", function, *arguments)
 
     checks = [
-        k.eq(c("m_clamp", f(5), f(0), f(2)), e.n(2)),
-        k.eq(c("m_clamp", f(-1), f(0), f(2)), e.n(0)),
-        k.eq(c("m_clamp", f(1.5), f(0), f(2)), e.n(1.5)),
-        k.eq(c("m_lerp", f(2), f(4), f(0.25)), e.n(2.5)),
-        k.eq(c("m_hypot", f(3), f(4)), e.n(5)),
+        kit.equal(math_call("math_clamp", f64_value(5), f64_value(0), f64_value(2)), builder.number(2)),
+        kit.equal(math_call("math_clamp", f64_value(-1), f64_value(0), f64_value(2)), builder.number(0)),
+        kit.equal(math_call("math_clamp", f64_value(1.5), f64_value(0), f64_value(2)), builder.number(1.5)),
+        kit.equal(math_call("math_lerp", f64_value(2), f64_value(4), f64_value(0.25)), builder.number(2.5)),
+        kit.equal(math_call("math_hypot", f64_value(3), f64_value(4)), builder.number(5)),
         *[
-            k.le(k.lib("libc", "fabs", k.sub(c(fn, *[f(a) for a in args]), e.n(want))), e.n(abs(want) * 2e-15 + 1e-300))
-            for fn, args, want in MATH_CASES
+            kit.less_equal(
+                kit.library_call(
+                    "libc",
+                    "fabs",
+                    kit.subtract(
+                        math_call(function, *[f64_value(argument) for argument in arguments]), builder.number(want)
+                    ),
+                ),
+                builder.number(abs(want) * 2e-15 + 1e-300),
+            )
+            for function, arguments, want in MATH_CASES
         ],
     ]
-    body = [e.let("out", k.call("bytes_new", e.tup()))]
+    body = [builder.let("out", kit.call("bytes_new", builder.tuple()))]
     for i, check in enumerate(checks):
         body.append(
-            k.if_(
-                k.not_(check),
-                line(e, k, k.lib("text", "int_text", e.mb.as_(v("out"), k.lo("bytes_mut")), k.num(i, "t_i32"))),
-                e.mb.return_to("main", k.num(1, "t_i32")),
+            kit.if_(
+                kit.not_(check),
+                line(
+                    builder,
+                    kit,
+                    kit.library_call(
+                        "text",
+                        "int_text",
+                        builder.module_builder.as_(use("out"), kit.lower_use("bytes_mut")),
+                        kit.number(i, "type_i32"),
+                    ),
+                ),
+                builder.module_builder.return_to("main", kit.number(1, "type_i32")),
             )
         )
-    body.append(line(e, k, sconst(e, k, "ok_s")))
+    body.append(line(builder, kit, string_constant(builder, kit, "ok_text")))
     return app_main(
-        e,
-        k,
+        builder,
+        kit,
         top,
         [("text", text_llvm.FILE, text_llvm.TYPE_EXPORTS), ("math", math_llvm.FILE, [])],
         body,

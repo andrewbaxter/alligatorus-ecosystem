@@ -1,0 +1,6 @@
+{
+  "module": "../../code/llvm/llvm_wasm32_test.atz",
+  "mode": "run",
+  "stdout": "",
+  "status": 0
+}

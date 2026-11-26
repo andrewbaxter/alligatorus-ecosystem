@@ -1,26 +1,26 @@
 """Rust-text helpers shared by the `<dialect>_oracle.py` programs (see oracle.py). The methods (functions taking
-`self`) are bound as class attributes of the dialects' query renderers, which provide `rs_str` (the dialect's string
-literal), `expr`, `select`, `select_body`, `write` and `type_`; `PRIM_RUST`, `FIELD_FN_CHRONO`, `version` and
-`expr` are the sqlite and pg ones (their crates share `SimpleSimpleType` and the expression tree core)."""
+`self`) are bound as class attributes of the dialects' query renderers, which provide `rust_string` (the dialect's
+string literal), `expr`, `select`, `select_body`, `write` and `type_`; `PRIMITIVE_RUST`, `FIELD_FUNCTION_CHRONO`,
+`version` and `expr` are the sqlite and pg ones (their crates share `SimpleSimpleType` and the expression tree core)."""
 
 import json
 
 
-def rs_str(s):
+def rust_string(text):
     """A Rust string literal (sqlite, pg)."""
-    return json.dumps(s)
+    return json.dumps(text)
 
 
-def rs_bool(b):
-    return "true" if b else "false"
+def rust_boolean(value):
+    return "true" if value else "false"
 
 
-def camel(s):
-    return {"ilike": "ILike"}.get(s, "".join(x.capitalize() for x in s.split("_")))
+def camel(name):
+    return {"ilike": "ILike"}.get(name, "".join(part.capitalize() for part in name.split("_")))
 
 
-# sqlite, pg: the spec prims' `SimpleSimpleType` variants and the type/field constructors of the chrono time types
-PRIM_RUST = {
+# sqlite, pg: the spec primitives' `SimpleSimpleType` variants and the type/field constructors of the chrono time types
+PRIMITIVE_RUST = {
     "auto": "Auto",
     "bool": "Bool",
     "bytes": "Bytes",
@@ -34,67 +34,89 @@ PRIM_RUST = {
     "utctime_s": "UtcTimeSChrono",
     "utctime_ms": "UtcTimeMsChrono",
 }
-FIELD_FN_CHRONO = {"utctime_s": "utctime_s_chrono", "utctime_ms": "utctime_ms_chrono"}
+FIELD_FUNCTION_CHRONO = {"utctime_s": "utctime_s_chrono", "utctime_ms": "utctime_ms_chrono"}
 
 
-def prim_type(t, fns):
-    """The built `Type` of the type spec `t` over a prim (`fns` renaming some prims' constructors)."""
-    out = "type_%s()" % fns.get(t[0], t[0])
-    for m in t[1:]:
-        out += ".%s()" % m
+def primitive_type(type_spec, functions):
+    """The built `Type` of the type spec `type_spec` over a primitive (`functions` renaming some primitives'
+    constructors)."""
+    out = "type_%s()" % functions.get(type_spec[0], type_spec[0])
+    for modifier in type_spec[1:]:
+        out += ".%s()" % modifier
     return out + ".build()"
 
 
-def renamed(rs_str_, rf):
-    return ".renamed_from(%s)" % rs_str_(rf) if rf else ""
+def renamed(string_literal, renamed_from):
+    return ".renamed_from(%s)" % string_literal(renamed_from) if renamed_from else ""
 
 
-def version(ops, serial_expr, extra_ops):
-    """A Rust block making the version of the ops (sqlite, pg); `serial_expr` renders migration fill exprs,
-    `extra_ops` maps the dialect's further op kinds to their statement renderers."""
+def version(operations, serial_expr, extra_operations):
+    """A Rust block making the version of the operations (sqlite, pg); `serial_expr` renders migration fill exprs,
+    `extra_operations` maps the dialect's further operation kinds to their statement renderers."""
     out = ["{", "let v = Version::new();"]
-    for op in ops:
-        kind = op[0]
+    for operation in operations:
+        kind = operation[0]
         if kind == "custom":
-            cid, cname, base = op[1:4]
-            rf = renamed(rs_str, op[4] if len(op) > 4 else None)
+            custom_id, custom_name, base = operation[1:4]
+            renamed_from = renamed(rust_string, operation[4] if len(operation) > 4 else None)
             out.append(
                 "let c_%s = v.custom_type(%s).rust_type(%s).base_type(type_%s().build())%s;"
-                % (cid, rs_str(cid), rs_str(cname), FIELD_FN_CHRONO.get(base, base), rf)
+                % (
+                    custom_id,
+                    rust_string(custom_id),
+                    rust_string(custom_name),
+                    FIELD_FUNCTION_CHRONO.get(base, base),
+                    renamed_from,
+                )
             )
         elif kind == "table":
-            rf = renamed(rs_str, op[2] if len(op) > 2 else None)
-            out.append("let t_%s = v.table(%s)%s;" % (op[1], rs_str(op[1]), rf))
+            renamed_from = renamed(rust_string, operation[2] if len(operation) > 2 else None)
+            out.append("let t_%s = v.table(%s)%s;" % (operation[1], rust_string(operation[1]), renamed_from))
         elif kind == "field":
-            _, t, name, type_ = op
+            _, table, name, type_ = operation
             if type_[0].startswith("ct:"):
-                ft = "FieldTypeBuilder(c_%s.field_type())" % type_[0][3:]
+                field_type = "FieldTypeBuilder(c_%s.field_type())" % type_[0][3:]
             else:
-                ft = "field_%s()" % FIELD_FN_CHRONO.get(type_[0], type_[0])
-            rf = ""
-            for mod in type_[1:]:
-                if mod == "opt":
-                    ft += ".opt()"
-                elif mod[0] == "fill":
-                    ft += ".migrate_fill(%s)" % serial_expr(mod[1])
-                elif mod[0] == "renamed":
-                    rf = renamed(rs_str, mod[1])
-            out.append("let f_%s_%s = t_%s.field(%s, %s.build())%s;" % (t, name, t, rs_str(name), ft, rf))
+                field_type = "field_%s()" % FIELD_FUNCTION_CHRONO.get(type_[0], type_[0])
+            renamed_from = ""
+            for modifier in type_[1:]:
+                if modifier == "opt":
+                    field_type += ".opt()"
+                elif modifier[0] == "fill":
+                    field_type += ".migrate_fill(%s)" % serial_expr(modifier[1])
+                elif modifier[0] == "renamed":
+                    renamed_from = renamed(rust_string, modifier[1])
+            out.append(
+                "let f_%s_%s = t_%s.field(%s, %s.build())%s;"
+                % (table, name, table, rust_string(name), field_type, renamed_from)
+            )
         elif kind == "index":
-            _, t, name, fields, unique, rf = op
-            fn = "unique_index" if unique else "index"
-            refs = ", ".join("&f_%s_%s" % (t, f) for f in fields)
-            out.append("t_%s.%s(%s, &[%s])%s;" % (t, fn, rs_str(name), refs, renamed(rs_str, rf)))
+            _, table, name, fields, unique, renamed_from = operation
+            index_kind = "unique_index" if unique else "index"
+            references = ", ".join("&f_%s_%s" % (table, field) for field in fields)
+            out.append(
+                "t_%s.%s(%s, &[%s])%s;"
+                % (table, index_kind, rust_string(name), references, renamed(rust_string, renamed_from))
+            )
         elif kind == "pk":
-            _, t, name, fields, rf = op
-            refs = ", ".join("&f_%s_%s" % (t, f) for f in fields)
-            out.append("t_%s.primary_key(%s, &[%s])%s;" % (t, rs_str(name), refs, renamed(rs_str, rf)))
+            _, table, name, fields, renamed_from = operation
+            references = ", ".join("&f_%s_%s" % (table, field) for field in fields)
+            out.append(
+                "t_%s.primary_key(%s, &[%s])%s;"
+                % (table, rust_string(name), references, renamed(rust_string, renamed_from))
+            )
         elif kind == "fk":
-            _, t, name, remote, pairs, rf = op
-            refs = ", ".join("(&f_%s_%s, &f_%s_%s)" % (t, a, remote, b) for a, b in pairs)
-            out.append("t_%s.foreign_key(%s, &[%s])%s;" % (t, rs_str(name), refs, renamed(rs_str, rf)))
+            _, table, name, remote, pairs, renamed_from = operation
+            references = ", ".join(
+                "(&f_%s_%s, &f_%s_%s)" % (table, local_field, remote, remote_field)
+                for local_field, remote_field in pairs
+            )
+            out.append(
+                "t_%s.foreign_key(%s, &[%s])%s;"
+                % (table, rust_string(name), references, renamed(rust_string, renamed_from))
+            )
         else:
-            out.append(extra_ops[kind](op))
+            out.append(extra_operations[kind](operation))
     out.append("v.build()")
     out.append("}")
     return "\n".join(out)
@@ -106,17 +128,21 @@ def query_version(version_):
     return "\n".join(body)
 
 
-def main_rs(heads, spec, version_of, query_version_of, q):
-    """The program: `heads` (the preamble texts), a `migrate_case` per spec migration (`version_of(ops)` per version)
-    and a `query_case` per spec query (`query_version_of(ops)` statements, the query rendered by `q`)."""
+def main_rust(heads, spec, version_of, query_version_of, renderer):
+    """The program: `heads` (the preamble texts), a `migrate_case` per spec migration (`version_of(operations)` per
+    version) and a `query_case` per spec query (`query_version_of(operations)` statements, the query rendered by
+    `renderer`)."""
     out = [*heads, "fn main() {"]
     for name, versions in spec.migrations():
-        out.append("migrate_case(%s, vec![%s]);" % (q.rs_str(name), ", ".join(version_of(v) for v in versions)))
-    for name, ops, qs in spec.QUERIES:
+        out.append(
+            "migrate_case(%s, vec![%s]);"
+            % (renderer.rust_string(name), ", ".join(version_of(version_operations) for version_operations in versions))
+        )
+    for name, operations, query_spec in spec.QUERIES:
         out.append("{")
-        out.append(query_version_of(ops))
-        out.append("let query = %s;" % q.query(qs))
-        out.append("query_case(%s, v.build(), query);" % q.rs_str(name))
+        out.append(query_version_of(operations))
+        out.append("let query = %s;" % renderer.query(query_spec))
+        out.append("query_case(%s, v.build(), query);" % renderer.rust_string(name))
         out.append("}")
     out.append("}")
     return "\n".join(out)
@@ -125,42 +151,45 @@ def main_rs(heads, spec, version_of, query_version_of, q):
 # ---- query renderer methods
 
 
-def type_(self, t):
-    """The `Type` of the type spec `t` (sqlite, pg): a custom type's by the renderer's `custom_type(id, mods)`."""
-    if t[0].startswith("ct:"):
-        return self.custom_type(t[0][3:], t[1:])
-    return prim_type(t, FIELD_FN_CHRONO)
+def type_(self, type_spec):
+    """The `Type` of the type spec `type_spec` (sqlite, pg): a custom type's by the renderer's
+    `custom_type(id, modifiers)`."""
+    if type_spec[0].startswith("ct:"):
+        return self.custom_type(type_spec[0][3:], type_spec[1:])
+    return primitive_type(type_spec, FIELD_FUNCTION_CHRONO)
 
 
-def box(self, x):
-    return "Box::new(%s)" % self.expr(x)
+def box(self, expression):
+    return "Box::new(%s)" % self.expr(expression)
 
 
-def opt_box(self, x):
-    return "None" if x is None else "Some(%s)" % self.box(x)
+def option_box(self, expression):
+    return "None" if expression is None else "Some(%s)" % self.box(expression)
 
 
-def exprs(self, xs):
-    return "vec![%s]" % ", ".join(self.expr(x) for x in xs)
+def exprs(self, expressions):
+    return "vec![%s]" % ", ".join(self.expr(expression) for expression in expressions)
 
 
-def orders(self, os):
-    return "vec![%s]" % ", ".join("(%s, Order::%s)" % (self.expr(o), camel(od)) for o, od in os)
+def orders(self, orderings):
+    return "vec![%s]" % ", ".join(
+        "(%s, Order::%s)" % (self.expr(ordered), camel(direction)) for ordered, direction in orderings
+    )
 
 
-def opt_string(self, x):
+def option_string(self, text):
     """An `Option<String>`."""
-    return "None" if x is None else "Some(%s.to_string())" % self.rs_str(x)
+    return "None" if text is None else "Some(%s.to_string())" % self.rust_string(text)
 
 
-def fref(self, t, f):
-    return "FieldRef { table_id: %s.into(), field_id: %s.into() }" % (self.rs_str(t), self.rs_str(f))
+def field_reference(self, table, field):
+    return "FieldRef { table_id: %s.into(), field_id: %s.into() }" % (self.rust_string(table), self.rust_string(field))
 
 
-def bound(self, b):
-    if b[0] in ("preceding", "following"):
-        return "WindowFrameBound::%s(%s)" % (camel(b[0]), self.box(b[1]))
-    return "WindowFrameBound::%s" % camel(b[0])
+def bound(self, frame_bound):
+    if frame_bound[0] in ("preceding", "following"):
+        return "WindowFrameBound::%s(%s)" % (camel(frame_bound[0]), self.box(frame_bound[1]))
+    return "WindowFrameBound::%s" % camel(frame_bound[0])
 
 
 def body(self, spec):
@@ -172,81 +201,86 @@ def body(self, spec):
     return "Box::new(%s.q)" % self.select(spec)
 
 
-def with_(self, w):
-    rec, ctes = w
-    cs = []
-    for cid, cols, body_ in ctes:
-        colv = ", ".join(
+def with_(self, with_spec):
+    recursive, ctes = with_spec
+    cte_texts = []
+    for cte_id, columns, body_ in ctes:
+        column_texts = ", ".join(
             "(%s.to_string(), %s.to_string(), %s)"
-            % (self.rs_str(n), self.rs_str(n), "None" if t is None else "Some(%s)" % self.type_(t))
-            for n, t in cols
+            % (
+                self.rust_string(name),
+                self.rust_string(name),
+                "None" if type_spec is None else "Some(%s)" % self.type_(type_spec),
+            )
+            for name, type_spec in columns
         )
-        cs.append(
-            "Cte { table_id: %s.to_string(), columns: vec![%s], body: %s }" % (self.rs_str(cid), colv, self.body(body_))
+        cte_texts.append(
+            "Cte { table_id: %s.to_string(), columns: vec![%s], body: %s }"
+            % (self.rust_string(cte_id), column_texts, self.body(body_))
         )
-    return "With { recursive: %s, ctes: vec![%s] }" % (rs_bool(rec), ", ".join(cs))
+    return "With { recursive: %s, ctes: vec![%s] }" % (rust_boolean(recursive), ", ".join(cte_texts))
 
 
-def returns(self, rets):
+def returns(self, returned):
     out = ""
-    for r in rets:
-        if r[0] == "field":
-            out += ".return_field(&f_%s_%s)" % (r[1], r[2])
-        elif r[0] == "fields":
-            out += ".return_fields(&[%s])" % ", ".join("&f_%s_%s" % (r[1], f) for f in r[2])
-        elif r[0] == "expr":
-            out += ".return_(%s)" % self.expr(r[1])
-        elif r[0] == "named":
-            out += ".return_named(%s, %s)" % (self.rs_str(r[1]), self.expr(r[2]))
+    for item in returned:
+        if item[0] == "field":
+            out += ".return_field(&f_%s_%s)" % (item[1], item[2])
+        elif item[0] == "fields":
+            out += ".return_fields(&[%s])" % ", ".join("&f_%s_%s" % (item[1], field) for field in item[2])
+        elif item[0] == "expr":
+            out += ".return_(%s)" % self.expr(item[1])
+        elif item[0] == "named":
+            out += ".return_named(%s, %s)" % (self.rust_string(item[1]), self.expr(item[2]))
         else:
-            out += ".return_(%s)" % self.expr(r)
+            out += ".return_(%s)" % self.expr(item)
     return out
 
 
-def join_source(self, src):
+def join_source(self, source):
     """The `JoinSource` of the kinds every dialect has (table, table id, empty, subselect)."""
-    k = src[0]
-    if k == "table":
-        return "JoinSource::Table(t_%s.to_ref())" % src[1]
-    if k == "table_id":
-        return "JoinSource::Table(TableRef(%s.into()))" % self.rs_str(src[1])
-    if k == "empty":
+    kind = source[0]
+    if kind == "table":
+        return "JoinSource::Table(t_%s.to_ref())" % source[1]
+    if kind == "table_id":
+        return "JoinSource::Table(TableRef(%s.into()))" % self.rust_string(source[1])
+    if kind == "empty":
         return "JoinSource::Empty"
-    if k == "subsel":
-        return "JoinSource::Subsel(Box::new(%s.q))" % self.select(src[1])
-    raise ValueError(src)
+    if kind == "subsel":
+        return "JoinSource::Subsel(Box::new(%s.q))" % self.select(source[1])
+    raise ValueError(source)
 
 
-def fn(self, name, args):
+def function(self, name, arguments):
     """A helpers.rs function call, of the functions sqlite and pg share."""
-    rs_str_ = self.rs_str
+    string_literal = self.rust_string
     if name in ("max", "min", "sum", "avg", "count", "count_distinct", "length", "abs"):
-        return "fn_%s(%s)" % (name, self.expr(args[0]))
+        return "fn_%s(%s)" % (name, self.expr(arguments[0]))
     if name in ("row_number", "rank", "dense_rank"):
         return "fn_%s()" % name
     if name == "coalesce":
-        return "fn_coalesce(%s)" % self.exprs(args[0])
+        return "fn_coalesce(%s)" % self.exprs(arguments[0])
     if name == "nullif":
-        return "fn_nullif(%s, %s)" % (self.expr(args[0]), self.expr(args[1]))
+        return "fn_nullif(%s, %s)" % (self.expr(arguments[0]), self.expr(arguments[1]))
     if name == "str_to_str":
-        return "fn_str_to_str(%s, %s)" % (rs_str_(args[0]), self.expr(args[1]))
+        return "fn_str_to_str(%s, %s)" % (string_literal(arguments[0]), self.expr(arguments[1]))
     if name == "fixed":
         return "fn_fixed(%s, %s, SimpleSimpleType::%s, FnOpt::%s)" % (
-            rs_str_(args[0]),
-            self.exprs(args[1]),
-            PRIM_RUST[args[2]],
-            camel(args[3]),
+            string_literal(arguments[0]),
+            self.exprs(arguments[1]),
+            PRIMITIVE_RUST[arguments[2]],
+            camel(arguments[3]),
         )
     if name == "same_as_first":
-        return "fn_same_as_first(%s, %s)" % (rs_str_(args[0]), self.exprs(args[1]))
+        return "fn_same_as_first(%s, %s)" % (string_literal(arguments[0]), self.exprs(arguments[1]))
     raise ValueError(name)
 
 
-def expr(self, x):
+def expr(self, expression):
     """An `Expr` of the kinds sqlite and pg share."""
-    rs_str_ = self.rs_str
-    k = x[0]
-    lits = {
+    string_literal = self.rust_string
+    kind = expression[0]
+    literals = {
         "i16": "LitI16",
         "i32": "LitI32",
         "i64": "LitI64",
@@ -254,73 +288,82 @@ def expr(self, x):
         "auto": "LitAuto",
         "anyint": "LitAnyInt",
     }
-    if k in lits:
-        return "Expr::%s(%d)" % (lits[k], x[1])
-    if k in ("f32", "f64", "anyfloat"):
-        return "Expr::%s(%r)" % ({"f32": "LitF32", "f64": "LitF64", "anyfloat": "LitAnyFloat"}[k], float(x[1]))
-    if k == "str":
-        return "Expr::LitString(%s.to_string())" % rs_str_(x[1])
-    if k == "bool":
-        return "Expr::LitBool(%s)" % rs_bool(x[1])
-    if k == "bytes":
-        return "Expr::LitBytes(vec![%s])" % ", ".join(str(b) for b in x[1])
-    if k == "null":
-        return "Expr::LitNull(SimpleType { custom: None, type_: SimpleSimpleType::%s })" % PRIM_RUST[x[1]]
-    if k == "field":
-        return "Expr::Field(f_%s_%s.to_ref())" % (x[1], x[2])
-    if k == "fref":
-        return "Expr::Field(%s)" % self.fref(x[1], x[2])
-    if k == "param":
-        return "Expr::Param { name: %s.into(), type_: %s }" % (rs_str_(x[1]), self.type_(x[2]))
-    if k == "bin":
-        return "Expr::BinOp { left: %s, op: BinOp::%s, right: %s }" % (self.box(x[2]), camel(x[1]), self.box(x[3]))
-    if k == "chain":
-        return "Expr::BinOpChain { op: BinOp::%s, exprs: %s }" % (camel(x[1]), self.exprs(x[2]))
-    if k == "prefix":
-        return "Expr::PrefixOp { op: PrefixOp::%s, right: %s }" % (camel(x[1]), self.box(x[2]))
-    if k == "array":
-        return "Expr::LitArray(%s)" % self.exprs(x[1])
-    if k == "paren":
-        return "Expr::Paren(%s)" % self.box(x[1])
-    if k == "between":
+    if kind in literals:
+        return "Expr::%s(%d)" % (literals[kind], expression[1])
+    if kind in ("f32", "f64", "anyfloat"):
+        return "Expr::%s(%r)" % (
+            {"f32": "LitF32", "f64": "LitF64", "anyfloat": "LitAnyFloat"}[kind],
+            float(expression[1]),
+        )
+    if kind == "str":
+        return "Expr::LitString(%s.to_string())" % string_literal(expression[1])
+    if kind == "bool":
+        return "Expr::LitBool(%s)" % rust_boolean(expression[1])
+    if kind == "bytes":
+        return "Expr::LitBytes(vec![%s])" % ", ".join(str(byte) for byte in expression[1])
+    if kind == "null":
+        return "Expr::LitNull(SimpleType { custom: None, type_: SimpleSimpleType::%s })" % PRIMITIVE_RUST[expression[1]]
+    if kind == "field":
+        return "Expr::Field(f_%s_%s.to_ref())" % (expression[1], expression[2])
+    if kind == "fref":
+        return "Expr::Field(%s)" % self.field_reference(expression[1], expression[2])
+    if kind == "param":
+        return "Expr::Param { name: %s.into(), type_: %s }" % (string_literal(expression[1]), self.type_(expression[2]))
+    if kind == "bin":
+        return "Expr::BinOp { left: %s, op: BinOp::%s, right: %s }" % (
+            self.box(expression[2]),
+            camel(expression[1]),
+            self.box(expression[3]),
+        )
+    if kind == "chain":
+        return "Expr::BinOpChain { op: BinOp::%s, exprs: %s }" % (camel(expression[1]), self.exprs(expression[2]))
+    if kind == "prefix":
+        return "Expr::PrefixOp { op: PrefixOp::%s, right: %s }" % (camel(expression[1]), self.box(expression[2]))
+    if kind == "array":
+        return "Expr::LitArray(%s)" % self.exprs(expression[1])
+    if kind == "paren":
+        return "Expr::Paren(%s)" % self.box(expression[1])
+    if kind == "between":
         return "Expr::Between { e: %s, negated: %s, low: %s, high: %s }" % (
-            self.box(x[1]),
-            rs_bool(x[2]),
-            self.box(x[3]),
-            self.box(x[4]),
+            self.box(expression[1]),
+            rust_boolean(expression[2]),
+            self.box(expression[3]),
+            self.box(expression[4]),
         )
-    if k == "case":
-        conds = "vec![%s]" % ", ".join("(%s, %s)" % (self.expr(c), self.expr(r)) for c, r in x[2])
+    if kind == "case":
+        conditions = "vec![%s]" % ", ".join(
+            "(%s, %s)" % (self.expr(condition), self.expr(result)) for condition, result in expression[2]
+        )
         return "Expr::Case { operand: %s, conditions: %s, else_: %s }" % (
-            self.opt_box(x[1]),
-            conds,
-            self.opt_box(x[3]),
+            self.option_box(expression[1]),
+            conditions,
+            self.option_box(expression[3]),
         )
-    if k == "cast":
-        return "Expr::Cast(%s, %s)" % (self.box(x[1]), self.type_(x[2]))
-    if k == "collate":
-        return "Expr::Collate(%s, %s.to_string())" % (self.box(x[1]), rs_str_(x[2]))
-    if k == "exists":
-        return "Expr::Exists(Box::new(%s.q))" % self.select(x[1])
-    if k == "subsel":
-        return "Expr::Select(Box::new(%s.q))" % self.select(x[1])
-    if k == "fn":
-        return self.fn(x[1], x[2:])
-    if k == "window":
-        if x[4] is None:
+    if kind == "cast":
+        return "Expr::Cast(%s, %s)" % (self.box(expression[1]), self.type_(expression[2]))
+    if kind == "collate":
+        return "Expr::Collate(%s, %s.to_string())" % (self.box(expression[1]), string_literal(expression[2]))
+    if kind == "exists":
+        return "Expr::Exists(Box::new(%s.q))" % self.select(expression[1])
+    if kind == "subsel":
+        return "Expr::Select(Box::new(%s.q))" % self.select(expression[1])
+    if kind == "fn":
+        return self.function(expression[1], expression[2:])
+    if kind == "window":
+        if expression[4] is None:
             frame = "None"
         else:
-            ft, start, end, excl = x[4]
+            frame_type, start, end, exclude = expression[4]
             frame = "Some(WindowFrame { type_: WindowFrameType::%s, start: %s, end: %s, exclude: %s })" % (
-                camel(ft),
+                camel(frame_type),
                 self.bound(start),
                 "None" if end is None else "Some(%s)" % self.bound(end),
-                "None" if excl is None else "Some(WindowFrameExclude::%s)" % camel(excl),
+                "None" if exclude is None else "Some(WindowFrameExclude::%s)" % camel(exclude),
             )
         return "Expr::Window { expr: %s, partition_by: %s, order_by: %s, frame: %s }" % (
-            self.box(x[1]),
-            self.exprs(x[2]),
-            self.orders(x[3]),
+            self.box(expression[1]),
+            self.exprs(expression[2]),
+            self.orders(expression[3]),
             frame,
         )
-    raise ValueError(x)
+    raise ValueError(expression)

@@ -1,14 +1,14 @@
-"""good-ormning-pg.atz, schema part: the SQL types, the version builder (tables, fields, indices, constraints,
+"""good_ormning_pg.atz, schema part: the SQL types, the version builder (tables, fields, indices, constraints,
 custom types) and the migration graph nodes (the crate's `pg::types`, `pg::schema`, `pg::graph` and the `Version`
 handles of `pg/mod.rs`)."""
 
 from . import schema_common
 from .common import contains
-from .schema_common import GID_CONSTRAINT, GID_INDEX, gid
+from .schema_common import GRAPH_ID_CONSTRAINT, GRAPH_ID_INDEX, graph_id
 
 # SimpleSimpleType; the crate's chrono/jiff variants are the time types without the Rust library (all stored as
 # `timestamp with time zone`).
-PRIMS = [
+PRIMITIVES = [
     "any_float",
     "any_int",
     "any_time",
@@ -28,7 +28,7 @@ PRIMS = [
     "utctime_s",
 ]
 # The crate's Debug names (without the time library suffix), for messages.
-PRIM_DEBUG = {
+PRIMITIVE_DEBUG = {
     "any_float": "AnyFloat",
     "any_int": "AnyInt",
     "any_time": "AnyTime",
@@ -66,124 +66,182 @@ SQL_TYPE = {
     "utctime_ms": "timestamp with time zone",
     "fixed_offset_time": "timestamp with time zone",
 }
-INTS = ["any_int", "auto", "i16", "i32", "i64", "u32"]
+INTEGERS = ["any_int", "auto", "i16", "i32", "i64", "u32"]
 FLOATS = ["any_float", "f32", "f64"]
 TIMES = ["any_time", "utctime_s", "utctime_ms", "fixed_offset_time"]
 # The constructible types (`type_<x>`, `field_<x>`).
-USER_PRIMS = ["auto", "bool", "bytes", "f32", "f64", "i16", "i32", "i64", "str", "u32", "utctime_ms", "utctime_s"]
-USER_PRIM_TAG = {"str": "string"}
+USER_PRIMITIVES = ["auto", "bool", "bytes", "f32", "f64", "i16", "i32", "i64", "str", "u32", "utctime_ms", "utctime_s"]
+USER_PRIMITIVE_TAG = {"str": "string"}
 
 
-def declare_prim_rules(L):
-    e = L.e
-    for tag in PRIMS:
-        L.func("prim_" + tag, "()", "type_prim", lambda tag=tag: [L.ret(L.var("type_prim", tag))])
+def declare_primitive_rules(library):
+    builder = library.builder
+    for tag in PRIMITIVES:
+        library.function(
+            "primitive_" + tag,
+            "()",
+            "type_prim",
+            lambda tag=tag: [library.return_value(library.variant("type_prim", tag))],
+        )
 
-    def some_prim(x):
-        return L.ret(L.some("type_prim", x))
+    def some_primitive(primitive):
+        return library.return_value(library.some("type_prim", primitive))
 
     def unify_types():
-        left, r = e.v("l"), e.v("r")
+        left, right = builder.use("left"), builder.use("right")
         return [
-            e.let("l", L.a(0)),
-            e.let("r", L.a(1)),
-            L.if_(L.call("prim_eq", e.tup(left, r)), some_prim(left)),
-            L.if_(
-                L.or_(
-                    L.and_(L.is_tag(left, ["auto"]), L.is_tag(r, ["i64"])),
-                    L.and_(L.is_tag(left, ["i64"]), L.is_tag(r, ["auto"])),
+            builder.let("left", library.argument_element(0)),
+            builder.let("right", library.argument_element(1)),
+            library.if_(library.call("primitive_equal", builder.tuple(left, right)), some_primitive(left)),
+            library.if_(
+                library.or_(
+                    library.and_(library.is_tag(left, ["auto"]), library.is_tag(right, ["i64"])),
+                    library.and_(library.is_tag(left, ["i64"]), library.is_tag(right, ["auto"])),
                 ),
-                some_prim(left),
+                some_primitive(left),
             ),
-            L.if_(L.is_tag(left, ["any_null"]), some_prim(r)),
-            L.if_(L.is_tag(r, ["any_null"]), some_prim(left)),
-            L.if_(L.and_(L.is_tag(left, ["any_time"]), L.is_tag(r, TIMES)), some_prim(r)),
-            L.if_(L.and_(L.is_tag(r, ["any_time"]), L.is_tag(left, TIMES)), some_prim(left)),
-            L.if_(L.and_(L.is_tag(left, ["any_float"]), L.is_tag(r, FLOATS)), some_prim(r)),
-            L.if_(L.and_(L.is_tag(r, ["any_float"]), L.is_tag(left, FLOATS)), some_prim(left)),
-            L.if_(L.and_(L.is_tag(left, ["any_int"]), L.is_tag(r, FLOATS)), some_prim(r)),
-            L.if_(L.and_(L.is_tag(r, ["any_int"]), L.is_tag(left, FLOATS)), some_prim(left)),
-            L.if_(
-                L.and_(L.is_tag(left, ["any_int"]), L.is_tag(r, INTS)),
-                L.if_(L.is_tag(r, ["i16"]), some_prim(L.var("type_prim", "i32"))),
-                some_prim(r),
+            library.if_(library.is_tag(left, ["any_null"]), some_primitive(right)),
+            library.if_(library.is_tag(right, ["any_null"]), some_primitive(left)),
+            library.if_(
+                library.and_(library.is_tag(left, ["any_time"]), library.is_tag(right, TIMES)), some_primitive(right)
             ),
-            L.if_(
-                L.and_(L.is_tag(r, ["any_int"]), L.is_tag(left, INTS)),
-                L.if_(L.is_tag(left, ["i16"]), some_prim(L.var("type_prim", "i32"))),
-                some_prim(left),
+            library.if_(
+                library.and_(library.is_tag(right, ["any_time"]), library.is_tag(left, TIMES)), some_primitive(left)
             ),
-            L.ret(L.none("type_prim")),
+            library.if_(
+                library.and_(library.is_tag(left, ["any_float"]), library.is_tag(right, FLOATS)), some_primitive(right)
+            ),
+            library.if_(
+                library.and_(library.is_tag(right, ["any_float"]), library.is_tag(left, FLOATS)), some_primitive(left)
+            ),
+            library.if_(
+                library.and_(library.is_tag(left, ["any_int"]), library.is_tag(right, FLOATS)), some_primitive(right)
+            ),
+            library.if_(
+                library.and_(library.is_tag(right, ["any_int"]), library.is_tag(left, FLOATS)), some_primitive(left)
+            ),
+            library.if_(
+                library.and_(library.is_tag(left, ["any_int"]), library.is_tag(right, INTEGERS)),
+                library.if_(library.is_tag(right, ["i16"]), some_primitive(library.variant("type_prim", "i32"))),
+                some_primitive(right),
+            ),
+            library.if_(
+                library.and_(library.is_tag(right, ["any_int"]), library.is_tag(left, INTEGERS)),
+                library.if_(library.is_tag(left, ["i16"]), some_primitive(library.variant("type_prim", "i32"))),
+                some_primitive(left),
+            ),
+            library.return_value(library.none("type_prim")),
         ]
 
     # the crate's `unify_types`: the type both sides can be, if any
-    L.func("unify_types", ("tup", "type_prim", "type_prim"), ("opt", "type_prim"), unify_types)
+    library.function("unify_types", ("tup", "type_prim", "type_prim"), ("opt", "type_prim"), unify_types)
 
 
-def fk_remote_keys(L):
-    """Postgres requires a unique constraint or index on the referenced fields: their keys, in `rkeys`."""
-    e = L.e
+def foreign_key_remote_keys(library):
+    """Postgres requires a unique constraint or index on the referenced fields: their keys, in `remote_keys`."""
+    builder = library.builder
     return [
-        e.let("remote_fields", L.new_list("str")),
-        L.each(
-            e.fld(e.v("ct"), "fields"),
-            "pr",
-            L.push(e.v("remote_fields"), L.at(e.v("pr"), 1)),
+        builder.let("remote_fields", library.new_list("str")),
+        library.each(
+            builder.field(builder.use("constraint_type"), "fields"),
+            "field_pair",
+            library.push(builder.use("remote_fields"), library.tuple_element(builder.use("field_pair"), 1)),
         ),
-        L.each(
-            L.g(e.v("remote"), "constraints"),
-            "rc",
-            e.match_of(
-                L.g(e.v("rc"), "type"),
-                "rpk",
-                e.seq(),
+        library.each(
+            library.accessor(builder.use("remote"), "constraints"),
+            "remote_constraint",
+            builder.match_of(
+                library.accessor(builder.use("remote_constraint"), "type"),
+                "remote_primary_key",
+                builder.sequence(),
                 (
                     "primary_key",
-                    L.if_(
-                        L.call(
-                            "str_set_eq",
-                            e.tup(e.fld(e.v("rpk"), "fields"), e.v("remote_fields")),
+                    library.if_(
+                        library.call(
+                            "string_set_equal",
+                            builder.tuple(
+                                builder.field(builder.use("remote_primary_key"), "fields"), builder.use("remote_fields")
+                            ),
                         ),
-                        L.push(
-                            e.v("rkeys"),
-                            gid(L, GID_CONSTRAINT, e.v("rt_key"), L.g(e.v("rc"), "id")),
+                        library.push(
+                            builder.use("remote_keys"),
+                            graph_id(
+                                library,
+                                GRAPH_ID_CONSTRAINT,
+                                builder.use("remote_table_id"),
+                                library.accessor(builder.use("remote_constraint"), "id"),
+                            ),
                         ),
                     ),
                 ),
             ),
         ),
-        L.each(
-            L.g(e.v("remote"), "indices"),
-            "ri",
-            L.if_(
-                L.and_(
-                    L.g(e.v("ri"), "unique"),
-                    L.call(
-                        "str_set_eq",
-                        e.tup(L.g(e.v("ri"), "fields"), e.v("remote_fields")),
+        library.each(
+            library.accessor(builder.use("remote"), "indices"),
+            "remote_index",
+            library.if_(
+                library.and_(
+                    library.accessor(builder.use("remote_index"), "unique"),
+                    library.call(
+                        "string_set_equal",
+                        builder.tuple(
+                            library.accessor(builder.use("remote_index"), "fields"), builder.use("remote_fields")
+                        ),
                     ),
                 ),
-                L.push(e.v("rkeys"), gid(L, GID_INDEX, e.v("rt_key"), L.g(e.v("ri"), "id"))),
+                library.push(
+                    builder.use("remote_keys"),
+                    graph_id(
+                        library,
+                        GRAPH_ID_INDEX,
+                        builder.use("remote_table_id"),
+                        library.accessor(builder.use("remote_index"), "id"),
+                    ),
+                ),
             ),
         ),
-        L.each(e.v("rkeys"), "rk", L.push(e.v("deps"), e.v("rk"))),
+        library.each(
+            builder.use("remote_keys"),
+            "remote_key",
+            library.push(builder.use("dependencies"), builder.use("remote_key")),
+        ),
     ]
 
 
-def declare(L):
-    e = L.e
-    schema_common.declare_types(L, PRIMS, PRIM_DEBUG, SQL_TYPE, USER_PRIMS, USER_PRIM_TAG, declare_prim_rules)
-    schema_common.declare_versions(L)
-    schema_common.declare_nodes(L, [("remote_keys", ("list", "str"))])
+def declare(library):
+    builder = library.builder
+    schema_common.declare_types(
+        library, PRIMITIVES, PRIMITIVE_DEBUG, SQL_TYPE, USER_PRIMITIVES, USER_PRIMITIVE_TAG, declare_primitive_rules
+    )
+    schema_common.declare_versions(library)
+    schema_common.declare_nodes(library, [("remote_keys", ("list", "str"))])
     # whether two lists hold the same strings (a `BTreeSet` comparison)
-    L.func(
-        "str_set_eq",
+    library.function(
+        "string_set_equal",
         ("tup", ("list", "str"), ("list", "str")),
         "bool",
         lambda: [
-            L.each(L.a(0), "x", L.if_(L.not_(contains(L, L.a(1), lambda y: y, e.v("x"))), L.ret(L.false()))),
-            L.each(L.a(1), "x", L.if_(L.not_(contains(L, L.a(0), lambda y: y, e.v("x"))), L.ret(L.false()))),
-            L.ret(L.true()),
+            library.each(
+                library.argument_element(0),
+                "element",
+                library.if_(
+                    library.not_(
+                        contains(library, library.argument_element(1), lambda value: value, builder.use("element"))
+                    ),
+                    library.return_value(library.false()),
+                ),
+            ),
+            library.each(
+                library.argument_element(1),
+                "element",
+                library.if_(
+                    library.not_(
+                        contains(library, library.argument_element(0), lambda value: value, builder.use("element"))
+                    ),
+                    library.return_value(library.false()),
+                ),
+            ),
+            library.return_value(library.true()),
         ],
     )
-    schema_common.declare_to_migrate_nodes(L, fk_remote_keys)
+    schema_common.declare_to_migrate_nodes(library, foreign_key_remote_keys)

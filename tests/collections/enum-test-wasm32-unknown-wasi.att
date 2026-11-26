@@ -1,5 +1,0 @@
-{
-  "module": "../../code/collections/enum-test-wasm32-unknown-wasi.atz",
-  "mode": "run",
-  "stdout": ""
-}

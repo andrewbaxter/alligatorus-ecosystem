@@ -1,110 +1,140 @@
-"""libuv-1.52.atz: libuv externs, the C structs its API passes by layout and its constants.
+"""libuv_1_52.atz: libuv externs, the C structs its API passes by layout and its constants.
 
 Handles and requests are opaque here: their sizes come from `uv_handle_size`/`uv_req_size` at runtime and their user
-data goes through `uv_handle_set_data`/`uv_req_set_data` (and the `get` twins), so only the structs libuv documents
-as public layout are declared: `uv_buf` (`uv_buf_t`: base, len), `timeval64` (`uv_timeval64_t`), `timespec`
+data goes through `uv_handle_set_data`/`uv_req_set_data` (and the `get` twins), so only the structs libuv documents as
+public layout are declared: `uv_buf` (`uv_buf_t`: base, len), `timeval64` (`uv_timeval64_t`), `timespec`
 (`uv_timespec_t`), `stat` (`uv_stat_t`), `sockaddr_in` (`struct sockaddr_in`, filled by `uv_ip4_addr`), `addrinfo`
 (`struct addrinfo` as glibc lays it out on 64-bit Linux: what `uv_getaddrinfo` yields and takes as hints). Callbacks are
-`ptr(void)` parameters (a function through `llvm.fn_to_ptr`). Constants are ints: the handle and request kinds, the
-run modes, the pipe flags, the errors the executor and its users compare against, the `uv_fs_open` flags, the
+`ptr(void)` parameters (a function through `llvm.function_to_pointer`). Constants are ints: the handle and request
+kinds, the run modes, the pipe flags, the errors the executor and its users compare against, the `uv_fs_open` flags, the
 `uv_tcp_bind` flags, the signal numbers (Linux) and the sizes of the opaque thread structs (`uv_thread_t`, `uv_mutex_t`:
 Linux x86_64 glibc), which a caller allocates as blocks of that many bytes. Linked as `uv`: the sys layer, raw pointers
-and C callbacks; executor-uv.atz is the typed layer over it.
+and C callbacks; executor_uv.atz is the typed layer over it.
 """
 
 from collections import namedtuple
 
-from ..llvm.extern import Extern, bind_types, llvm_top
+from ..llvm.extern import Extern, bind_types, llvm_field_accessor
 
-LIB = "uv"
+LIBRARY = "uv"
 
 EXTERNS = [
-    Extern("uv_default_loop", [], "pv", False),
-    Extern("uv_run", ["pv", "i32"], "i32", False),
-    Extern("uv_loop_close", ["pv"], "i32", False),
+    Extern("uv_default_loop", [], "pointer_void", False),
+    Extern("uv_run", ["pointer_void", "i32"], "i32", False),
+    Extern("uv_loop_close", ["pointer_void"], "i32", False),
     Extern("uv_library_shutdown", [], "void", False),
-    Extern("uv_now", ["pv"], "u64", False),
+    Extern("uv_now", ["pointer_void"], "u64", False),
     Extern("uv_hrtime", [], "u64", False),
-    Extern("uv_gettimeofday", ["p_timeval64"], "i32", False),
-    Extern("uv_strerror", ["i32"], "pu8", False),
-    Extern("uv_err_name", ["i32"], "pu8", False),
+    Extern("uv_gettimeofday", ["pointer_timeval64"], "i32", False),
+    Extern("uv_strerror", ["i32"], "pointer_u8", False),
+    Extern("uv_err_name", ["i32"], "pointer_u8", False),
     Extern("uv_handle_size", ["i32"], "usize", False),
     Extern("uv_req_size", ["i32"], "usize", False),
-    Extern("uv_handle_set_data", ["pv", "pv"], "void", False),
-    Extern("uv_handle_get_data", ["pv"], "pv", False),
-    Extern("uv_req_set_data", ["pv", "pv"], "void", False),
-    Extern("uv_req_get_data", ["pv"], "pv", False),
-    Extern("uv_close", ["pv", "pv"], "void", False),
+    Extern("uv_handle_set_data", ["pointer_void", "pointer_void"], "void", False),
+    Extern("uv_handle_get_data", ["pointer_void"], "pointer_void", False),
+    Extern("uv_req_set_data", ["pointer_void", "pointer_void"], "void", False),
+    Extern("uv_req_get_data", ["pointer_void"], "pointer_void", False),
+    Extern("uv_close", ["pointer_void", "pointer_void"], "void", False),
     Extern("uv_guess_handle", ["i32"], "i32", False),
-    Extern("uv_timer_init", ["pv", "pv"], "i32", False),
-    Extern("uv_timer_start", ["pv", "pv", "u64", "u64"], "i32", False),
-    Extern("uv_timer_stop", ["pv"], "i32", False),
-    Extern("uv_tcp_init", ["pv", "pv"], "i32", False),
-    Extern("uv_tcp_bind", ["pv", "p_sockaddr_in", "u32"], "i32", False),
-    Extern("uv_tcp_nodelay", ["pv", "i32"], "i32", False),
-    Extern("uv_tcp_connect", ["pv", "pv", "pv", "pv"], "i32", False),
-    Extern("uv_tcp_getsockname", ["pv", "pv", "pv"], "i32", False),
-    Extern("uv_getaddrinfo", ["pv", "pv", "pv", "pu8", "pu8", "pv"], "i32", False),
-    Extern("uv_freeaddrinfo", ["pv"], "void", False),
-    Extern("uv_ip4_addr", ["pu8", "i32", "p_sockaddr_in"], "i32", False),
-    Extern("uv_pipe_init", ["pv", "pv", "i32"], "i32", False),
-    Extern("uv_pipe_open", ["pv", "i32"], "i32", False),
-    Extern("uv_pipe_connect2", ["pv", "pv", "pu8", "usize", "u32", "pv"], "i32", False),
-    Extern("uv_listen", ["pv", "i32", "pv"], "i32", False),
-    Extern("uv_accept", ["pv", "pv"], "i32", False),
-    Extern("uv_read_start", ["pv", "pv", "pv"], "i32", False),
-    Extern("uv_read_stop", ["pv"], "i32", False),
-    Extern("uv_write", ["pv", "pv", "p_uv_buf", "u32", "pv"], "i32", False),
-    Extern("uv_try_write", ["pv", "p_uv_buf", "u32"], "i32", False),
-    Extern("uv_shutdown", ["pv", "pv", "pv"], "i32", False),
-    Extern("uv_cancel", ["pv"], "i32", False),
-    Extern("uv_fs_open", ["pv", "pv", "pu8", "i32", "i32", "pv"], "i32", False),
-    Extern("uv_fs_close", ["pv", "pv", "i32", "pv"], "i32", False),
-    Extern("uv_fs_read", ["pv", "pv", "i32", "p_uv_buf", "u32", "i64", "pv"], "i32", False),
-    Extern("uv_fs_write", ["pv", "pv", "i32", "p_uv_buf", "u32", "i64", "pv"], "i32", False),
-    Extern("uv_fs_fstat", ["pv", "pv", "i32", "pv"], "i32", False),
-    Extern("uv_fs_get_result", ["pv"], "isize", False),
-    Extern("uv_fs_get_statbuf", ["pv"], "p_stat", False),
-    Extern("uv_fs_realpath", ["pv", "pv", "pu8", "pv"], "i32", False),
-    Extern("uv_fs_get_ptr", ["pv"], "pv", False),
-    Extern("uv_fs_req_cleanup", ["pv"], "void", False),
-    Extern("uv_signal_init", ["pv", "pv"], "i32", False),
-    Extern("uv_signal_start", ["pv", "pv", "i32"], "i32", False),
-    Extern("uv_signal_start_oneshot", ["pv", "pv", "i32"], "i32", False),
-    Extern("uv_signal_stop", ["pv"], "i32", False),
-    Extern("uv_ref", ["pv"], "void", False),
-    Extern("uv_unref", ["pv"], "void", False),
+    Extern("uv_timer_init", ["pointer_void", "pointer_void"], "i32", False),
+    Extern("uv_timer_start", ["pointer_void", "pointer_void", "u64", "u64"], "i32", False),
+    Extern("uv_timer_stop", ["pointer_void"], "i32", False),
+    Extern("uv_tcp_init", ["pointer_void", "pointer_void"], "i32", False),
+    Extern("uv_tcp_bind", ["pointer_void", "pointer_sockaddr_in", "u32"], "i32", False),
+    Extern("uv_tcp_nodelay", ["pointer_void", "i32"], "i32", False),
+    Extern("uv_tcp_connect", ["pointer_void", "pointer_void", "pointer_void", "pointer_void"], "i32", False),
+    Extern("uv_tcp_getsockname", ["pointer_void", "pointer_void", "pointer_void"], "i32", False),
+    Extern(
+        "uv_getaddrinfo",
+        ["pointer_void", "pointer_void", "pointer_void", "pointer_u8", "pointer_u8", "pointer_void"],
+        "i32",
+        False,
+    ),
+    Extern("uv_freeaddrinfo", ["pointer_void"], "void", False),
+    Extern("uv_ip4_addr", ["pointer_u8", "i32", "pointer_sockaddr_in"], "i32", False),
+    Extern("uv_pipe_init", ["pointer_void", "pointer_void", "i32"], "i32", False),
+    Extern("uv_pipe_open", ["pointer_void", "i32"], "i32", False),
+    Extern(
+        "uv_pipe_connect2", ["pointer_void", "pointer_void", "pointer_u8", "usize", "u32", "pointer_void"], "i32", False
+    ),
+    Extern("uv_listen", ["pointer_void", "i32", "pointer_void"], "i32", False),
+    Extern("uv_accept", ["pointer_void", "pointer_void"], "i32", False),
+    Extern("uv_read_start", ["pointer_void", "pointer_void", "pointer_void"], "i32", False),
+    Extern("uv_read_stop", ["pointer_void"], "i32", False),
+    Extern("uv_write", ["pointer_void", "pointer_void", "pointer_uv_buf", "u32", "pointer_void"], "i32", False),
+    Extern("uv_try_write", ["pointer_void", "pointer_uv_buf", "u32"], "i32", False),
+    Extern("uv_shutdown", ["pointer_void", "pointer_void", "pointer_void"], "i32", False),
+    Extern("uv_cancel", ["pointer_void"], "i32", False),
+    Extern("uv_fs_open", ["pointer_void", "pointer_void", "pointer_u8", "i32", "i32", "pointer_void"], "i32", False),
+    Extern("uv_fs_close", ["pointer_void", "pointer_void", "i32", "pointer_void"], "i32", False),
+    Extern(
+        "uv_fs_read",
+        ["pointer_void", "pointer_void", "i32", "pointer_uv_buf", "u32", "i64", "pointer_void"],
+        "i32",
+        False,
+    ),
+    Extern(
+        "uv_fs_write",
+        ["pointer_void", "pointer_void", "i32", "pointer_uv_buf", "u32", "i64", "pointer_void"],
+        "i32",
+        False,
+    ),
+    Extern("uv_fs_fstat", ["pointer_void", "pointer_void", "i32", "pointer_void"], "i32", False),
+    Extern("uv_fs_get_result", ["pointer_void"], "isize", False),
+    Extern("uv_fs_get_statbuf", ["pointer_void"], "pointer_stat", False),
+    Extern("uv_fs_realpath", ["pointer_void", "pointer_void", "pointer_u8", "pointer_void"], "i32", False),
+    Extern("uv_fs_get_ptr", ["pointer_void"], "pointer_void", False),
+    Extern("uv_fs_req_cleanup", ["pointer_void"], "void", False),
+    Extern("uv_signal_init", ["pointer_void", "pointer_void"], "i32", False),
+    Extern("uv_signal_start", ["pointer_void", "pointer_void", "i32"], "i32", False),
+    Extern("uv_signal_start_oneshot", ["pointer_void", "pointer_void", "i32"], "i32", False),
+    Extern("uv_signal_stop", ["pointer_void"], "i32", False),
+    Extern("uv_ref", ["pointer_void"], "void", False),
+    Extern("uv_unref", ["pointer_void"], "void", False),
     # loops of a thread's own, async wakeups, threads and mutexes (the executor's threaded form); their structs are
     # opaque: `thread_size`, `mutex_size` below
-    Extern("uv_loop_init", ["pv"], "i32", False),
+    Extern("uv_loop_init", ["pointer_void"], "i32", False),
     Extern("uv_loop_size", [], "usize", False),
-    Extern("uv_async_init", ["pv", "pv", "pv"], "i32", False),
-    Extern("uv_async_send", ["pv"], "i32", False),
-    Extern("uv_thread_create", ["pv", "pv", "pv"], "i32", False),
-    Extern("uv_thread_join", ["pv"], "i32", False),
+    Extern("uv_async_init", ["pointer_void", "pointer_void", "pointer_void"], "i32", False),
+    Extern("uv_async_send", ["pointer_void"], "i32", False),
+    Extern("uv_thread_create", ["pointer_void", "pointer_void", "pointer_void"], "i32", False),
+    Extern("uv_thread_join", ["pointer_void"], "i32", False),
     Extern("uv_thread_self", [], "usize", False),
-    Extern("uv_mutex_init", ["pv"], "i32", False),
-    Extern("uv_mutex_destroy", ["pv"], "void", False),
-    Extern("uv_mutex_lock", ["pv"], "void", False),
-    Extern("uv_mutex_unlock", ["pv"], "void", False),
+    Extern("uv_mutex_init", ["pointer_void"], "i32", False),
+    Extern("uv_mutex_destroy", ["pointer_void"], "void", False),
+    Extern("uv_mutex_lock", ["pointer_void"], "void", False),
+    Extern("uv_mutex_unlock", ["pointer_void"], "void", False),
 ]
 
-_Field = namedtuple("_Field", ["name", "ty"])
+_Field = namedtuple("_Field", ["name", "type_name"])
 
 _TIMESPEC = [_Field("sec", "i64"), _Field("nsec", "i64")]
 
 # (name, fields): every struct a pointer type `p_<name>` too.
 STRUCTS = [
-    ("uv_buf", [_Field("base", "pu8"), _Field("len", "usize")]),
+    ("uv_buf", [_Field("base", "pointer_u8"), _Field("len", "usize")]),
     ("timeval64", [_Field("sec", "i64"), _Field("usec", "i32")]),
     ("timespec", _TIMESPEC),
     (
         "stat",
         [
-            _Field(n, "u64")
-            for n in ["dev", "mode", "nlink", "uid", "gid", "rdev", "ino", "size", "blksize", "blocks", "flags", "gen"]
+            _Field(name, "u64")
+            for name in [
+                "dev",
+                "mode",
+                "nlink",
+                "uid",
+                "gid",
+                "rdev",
+                "ino",
+                "size",
+                "blksize",
+                "blocks",
+                "flags",
+                "gen",
+            ]
         ]
-        + [_Field(n, "timespec") for n in ["atim", "mtim", "ctim", "birthtim"]],
+        + [_Field(name, "timespec") for name in ["atim", "mtim", "ctim", "birthtim"]],
     ),
     (
         "sockaddr_in",
@@ -118,9 +148,9 @@ STRUCTS = [
             _Field("socktype", "i32"),
             _Field("protocol", "i32"),
             _Field("addrlen", "u32"),
-            _Field("addr", "pv"),
-            _Field("canonname", "pu8"),
-            _Field("next", "pv"),
+            _Field("addr", "pointer_void"),
+            _Field("canonname", "pointer_u8"),
+            _Field("next", "pointer_void"),
         ],
     ),
 ]
@@ -129,7 +159,7 @@ SOCKADDR_STORAGE = 128
 # The size of `uv_mutex_t` (pthread_mutex_t on Linux x86_64 glibc): the header of a mutex block (memory/box.py).
 MUTEX_SIZE = 40
 
-KONSTS = [
+CONSTANTS = [
     # uv_handle_type
     ("handle_unknown", 0),
     ("handle_async", 1),
@@ -190,29 +220,49 @@ KONSTS = [
 ]
 
 
-def module(e):
+def module(builder):
     top = []
-    top.append(e.let("llvm", e.import_local("llvm", "llvm-ir-22.atz")))
-    llvm = llvm_top(e)
-    bind_types(e, top, llvm)
+    top.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
+    llvm = llvm_field_accessor(builder)
+    bind_types(builder, top, llvm)
     for name, fields in STRUCTS:
-        fs = [e.call(llvm("field"), e.rec(e.p("key", e.s(f.name)), e.p("ty", e.v("t_" + f.ty)))) for f in fields]
+        struct_fields = [
+            builder.call(
+                llvm("field"),
+                builder.record(
+                    builder.entry("key", builder.string(field.name)),
+                    builder.entry("type", builder.use("type_" + field.type_name)),
+                ),
+            )
+            for field in fields
+        ]
         top.append(
-            e.let(
-                "t_" + name,
-                e.call(llvm("struct"), e.rec(e.p("name", e.s("uv." + name)), e.p("fields", e.tup(*fs)))),
+            builder.let(
+                "type_" + name,
+                builder.call(
+                    llvm("struct"),
+                    builder.record(
+                        builder.entry("name", builder.string("uv." + name)),
+                        builder.entry("fields", builder.tuple(*struct_fields)),
+                    ),
+                ),
             )
         )
-        top.append(e.let("t_p_" + name, e.call(llvm("ptr"), e.v("t_" + name))))
-    for ex in EXTERNS:
-        top.append(e.let(ex.name + "_fn_t", ex.fn_type(e, llvm)))
+        top.append(builder.let("type_pointer_" + name, builder.call(llvm("pointer"), builder.use("type_" + name))))
+    for extern in EXTERNS:
+        top.append(builder.let(extern.name + "_function_type", extern.function_type(builder, llvm)))
     fields = []
-    for ex in EXTERNS:
-        fields.append(e.p(ex.name, ex.declare(e, llvm("extern_fn"), e.v(ex.name + "_fn_t"), LIB)))
+    for extern in EXTERNS:
+        fields.append(
+            builder.entry(
+                extern.name,
+                extern.declare(builder, llvm("extern_function"), builder.use(extern.name + "_function_type"), LIBRARY),
+            )
+        )
     for name, _ in STRUCTS:
-        fields.append(e.p(name, e.v("t_" + name)))
-        fields.append(e.p("p_" + name, e.v("t_p_" + name)))
-    for name, value in KONSTS:
-        fields.append(e.p(name, e.n(value)))
-    top.append(e.ret(e.rec(*fields)))
+        fields.append(builder.entry(name, builder.use("type_" + name)))
+        fields.append(builder.entry("pointer_" + name, builder.use("type_pointer_" + name)))
+    for name, value in CONSTANTS:
+        fields.append(builder.entry(name, builder.number(value)))
+    top.append(builder.return_(builder.record(*fields)))
     return top

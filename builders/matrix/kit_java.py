@@ -1,93 +1,135 @@
 """The matrix kit of the java target (kit_objects.py's program): a case's checks run in the application's `main`; a
 failed check exits with its index through `System.exit`; passing every check exits 0. The int category is `byte`,
 `short`, `int`, `long` (the JVM has no unsigned types), the floats `float` and `double`. A struct is a
-`java.record_declare` given its fields by `java.record_impl`, a union a `java.tagged_declare` given its variants by
-`java.tagged_impl` (a variant without a payload takes `unit`), with a `java.variant` constructor per variant, an
-option the tagged union of `some` and `none`, an interface a `java.object` with `members` (its op value a
-`java.method_ref` per method), an implementation a `java.impl` (its op value the `java.impl_new` constructor);
+`java.record_declare` given its fields by `java.record_implementation`, a union a `java.tagged_declare` given its
+variants by `java.tagged_impl` (a variant without a payload takes `unit`), with a `java.variant` constructor per
+variant, an option the tagged union of `some` and `none`, an interface a `java.object` with `members` (its value a
+`java.method_reference` per method), an implementation a `java.impl` (its value the `java.implementation_new`
+constructor);
 the case's functions are function dependencies (`func_declare`, then `func_impl`)."""
 
 from . import kit_objects
 
 
-def _j(e, name):
-    return e.fld(e.v("java"), name)
+def _java(builder, name):
+    return builder.field(builder.use("java"), name)
 
 
-def _call(e, fn, **fields):
-    return e.call(_j(e, fn), e.rec(*[e.p(k, v) for k, v in fields.items()]))
+def _call(builder, function, **fields):
+    return builder.call(
+        _java(builder, function), builder.record(*[builder.entry(key, value) for key, value in fields.items()])
+    )
 
 
-def _fn_t(e, params, ret):
-    return _call(e, "fn", params=e.tup(*params), ret=ret)
+def _function_type(builder, parameters, return_type):
+    return _call(builder, "function", parameters=builder.tuple(*parameters), return_type=return_type)
 
 
-def _finish(e, stmts):
-    from .. import target_mb as tm  # the registry imports the kits: target_mb (through eco_mb) imports the registry
+def _finish(builder, statements):
+    from .. import (
+        target_builder,
+    )  # the registry imports the kits: target_builder (through source_builder) imports the registry
 
     return [
-        tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(e.seq(*stmts)))),
-        e.ret(tm.module_must(e, e.call_m(e.v("m"), "app", e.tup()))),
+        target_builder.module_must(
+            builder,
+            builder.call_method(builder.use("target_module"), "run", builder.stage(builder.sequence(*statements))),
+        ),
+        builder.return_(
+            target_builder.module_must(
+                builder, builder.call_method(builder.use("target_module"), "app", builder.tuple())
+            )
+        ),
     ]
 
 
 SPEC = kit_objects.Spec(
     module_file="java.atz",
     binding="java",
-    exit_arg="int",
-    none_payload=lambda e: _j(e, "unit"),
-    exit=lambda e: [
-        e.let(
+    exit_argument="int",
+    none_payload=lambda builder: _java(builder, "unit"),
+    exit=lambda builder: [
+        builder.let(
             "exit",
             _call(
-                e,
-                "static_fn",
-                owner=e.s("java/lang/System"),
-                name=e.s("exit"),
-                ty=_fn_t(e, [_j(e, "int")], _j(e, "void")),
+                builder,
+                "static_function",
+                owner=builder.string("java/lang/System"),
+                name=builder.string("exit"),
+                type=_function_type(builder, [_java(builder, "int")], _java(builder, "void")),
             ),
         )
     ],
-    struct_declare=lambda e, key: _call(e, "record_declare", name=e.s(key)),
-    struct_impl=lambda e, key, fields: [_call(e, "record_impl", rec=e.v("decl_t_" + key), fields=fields)],
-    union=lambda e, key, variants: [
-        e.let("decl_t_" + key, _call(e, "tagged_declare", name=e.s(key))),
-        _call(e, "tagged_impl", ty=e.v("decl_t_" + key), variants=kit_objects.keys.rec_of(e, variants)),
+    struct_declare=lambda builder, key: _call(builder, "record_declare", name=builder.string(key)),
+    struct_implementation=lambda builder, key, fields: [
+        _call(builder, "record_implementation", record=builder.use("declaration_type_" + key), fields=fields)
     ],
-    variant=lambda e, key, name: _call(e, "variant", ty=e.v("decl_t_" + key), key=kit_objects.keys.key_expr(e, name)),
-    iface=lambda e, key, methods: [
-        e.let("decl_t_" + key, _call(e, "object", name=e.s(key))),
+    union=lambda builder, key, variants: [
+        builder.let("declaration_type_" + key, _call(builder, "tagged_declare", name=builder.string(key))),
         _call(
-            e,
-            "members",
-            object=e.v("decl_t_" + key),
-            methods=e.rec(*[e.p(n, t_) for n, t_ in methods]),
-            fields=e.rec(),
+            builder,
+            "tagged_implementation",
+            type=builder.use("declaration_type_" + key),
+            variants=kit_objects.keys.record_of(builder, variants),
         ),
     ],
-    method_ref=lambda e, key, name: _call(e, "method_ref", object=e.v("decl_t_" + key), name=e.s(name)),
-    impl=lambda e, key, iface_key, inner, impls: [
-        e.let(
-            "decl_t_" + key,
+    variant=lambda builder, key, name: _call(
+        builder,
+        "variant",
+        type=builder.use("declaration_type_" + key),
+        key=kit_objects.keys.key_expression(builder, name),
+    ),
+    interface=lambda builder, key, methods: [
+        builder.let("declaration_type_" + key, _call(builder, "object", name=builder.string(key))),
+        _call(
+            builder,
+            "members",
+            object=builder.use("declaration_type_" + key),
+            methods=builder.record(*[builder.entry(name, type_) for name, type_ in methods]),
+            fields=builder.record(),
+        ),
+    ],
+    method_reference=lambda builder, key, name: _call(
+        builder, "method_reference", object=builder.use("declaration_type_" + key), name=builder.string(name)
+    ),
+    implementation=lambda builder, key, interface_key, inner, implementations: [
+        builder.let(
+            "declaration_type_" + key,
             _call(
-                e,
-                "impl",
-                name=e.s(key),
-                object=e.v("decl_t_" + iface_key),
+                builder,
+                "implementation",
+                name=builder.string(key),
+                object=builder.use("declaration_type_" + interface_key),
                 inner=inner,
-                methods=e.rec(*[e.p(n, e.rec(e.p("params", e.tup()), e.p("body", b))) for n, b in impls]),
+                methods=builder.record(
+                    *[
+                        builder.entry(
+                            name,
+                            builder.record(builder.entry("parameters", builder.tuple()), builder.entry("body", body_)),
+                        )
+                        for name, body_ in implementations
+                    ]
+                ),
             ),
         )
     ],
-    impl_new=lambda e, key: _call(e, "impl_new", ty=e.v("decl_t_" + key)),
-    fn_declare=lambda e, key, names, fn_t: _call(
-        e, "func_declare", name=e.s(key), params=e.tup(*[e.s(n) for n in names]), ty=fn_t
+    implementation_new=lambda builder, key: _call(
+        builder, "implementation_new", type=builder.use("declaration_type_" + key)
     ),
-    fn_impl=lambda e, dep, body: _call(e, "func_impl", dep=dep, body=body),
-    fn_t=_fn_t,
+    function_declare=lambda builder, key, names, function_type: _call(
+        builder,
+        "function_declare",
+        name=builder.string(key),
+        parameters=builder.tuple(*[builder.string(name) for name in names]),
+        type=function_type,
+    ),
+    function_implementation=lambda builder, dependency, body: _call(
+        builder, "function_implementation", dependency=dependency, body=body
+    ),
+    function_type=_function_type,
     finish=_finish,
 )
 
 
-def program(e, matrix_file, decls, fns, stmts):
-    return kit_objects.program(e, matrix_file, decls, fns, stmts, SPEC)
+def program(builder, matrix_file, declarations, functions, statements):
+    return kit_objects.program(builder, matrix_file, declarations, functions, statements, SPEC)

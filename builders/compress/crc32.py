@@ -1,77 +1,96 @@
 """crc32.atz: CRC-32 (the zip and PNG polynomial, 0xEDB88320 reflected) on the dynamic target.
 
 `crc32(bytes)` -> uint over a `list(ubyte)`: a 256-entry table made once at the module level, the register
-starting and ending inverted. Zip archives (jvm-jar.atz, zip-read.atz) check and write it."""
+starting and ending inverted. Zip archives (jvm_jar.atz, zip_reader.atz) check and write it."""
 
-from ..model.iby import Lib
-from ..target_mb import int_const, set_func
+from ..model.inarybay_shorthands import Library
+from ..target_builder import integer_constant, set_function
 
 FILE = "crc32.atz"
-QUAL = "crc32"
+QUALIFIER = "crc32"
 
 
-def module(e):
-    top = [e.let("d", e.define()), e.option_type_let()]
-    L = Lib(e, QUAL, "crc32")
-    long_t, int_t = L.long_t(), L.int_t()
-    ui = e.mb.builtin("types", "uint")
-    n = lambda x: int_const(e, x, L.long_t)  # noqa: E731
-    top.append(e.let("crc_table", e.list_new(long_t)))
+def module(builder):
+    top = [builder.let("definer", builder.define()), builder.option_type_let()]
+    library = Library(builder, QUALIFIER, "crc32")
+    long_type, int_type = library.long_type(), library.int_type()
+    uint_type = builder.module_builder.builtin("types", "uint")
+
+    def long_constant(value):
+        return integer_constant(builder, value, library.long_type)
+
+    top.append(builder.let("crc_table", builder.list_new(long_type)))
     top.append(
-        L.for_range(
-            "__ct",
+        library.for_range(
+            "__crc_table",
             "__i",
-            e.int_of(256),
-            e.let("__c", e.call_m(e.v("__i"), "wrap", long_t)),
-            L.for_range(
-                "__cb",
-                "__k",
-                e.int_of(8),
-                e.mb.set(
-                    e.v("__c"),
-                    e.if_else(
-                        e.eq(e.mb.operator_and(e.v("__c"), n(1)), n(0)),
-                        e.mb.operator_ushr(e.v("__c"), n(1)),
-                        e.mb.operator_xor(e.mb.operator_ushr(e.v("__c"), n(1)), n(0xEDB88320)),
+            builder.int_of(256),
+            builder.let("__crc", builder.call_method(builder.use("__i"), "wrap", long_type)),
+            library.for_range(
+                "__crc_bits",
+                "__bit",
+                builder.int_of(8),
+                builder.module_builder.set(
+                    builder.use("__crc"),
+                    builder.if_else(
+                        builder.equal(
+                            builder.module_builder.operator_and(builder.use("__crc"), long_constant(1)),
+                            long_constant(0),
+                        ),
+                        builder.module_builder.operator_ushr(builder.use("__crc"), long_constant(1)),
+                        builder.module_builder.operator_xor(
+                            builder.module_builder.operator_ushr(builder.use("__crc"), long_constant(1)),
+                            long_constant(0xEDB88320),
+                        ),
                     ),
                 ),
             ),
-            e.push(e.v("crc_table"), e.v("__c")),
+            builder.push(builder.use("crc_table"), builder.use("__crc")),
         )
     )
-    set_func(
-        e,
+    set_function(
+        builder,
         top,
-        QUAL,
+        QUALIFIER,
         "crc32",
-        L.ubytes_t(),
-        ui,
-        e.seq(
-            e.let("__c", n(0xFFFFFFFF)),
-            e.foreach(
-                e.v("arg"),
-                "__b",
-                e.mb.set(
-                    e.v("__c"),
-                    e.mb.operator_xor(
-                        e.mb.operator_ushr(e.v("__c"), n(8)),
-                        e.call_m(
-                            e.lower(e.v("crc_table")),
+        library.ubytes_type(),
+        uint_type,
+        builder.sequence(
+            builder.let("__crc", long_constant(0xFFFFFFFF)),
+            builder.foreach(
+                builder.use("arg"),
+                "__byte",
+                builder.module_builder.set(
+                    builder.use("__crc"),
+                    builder.module_builder.operator_xor(
+                        builder.module_builder.operator_ushr(builder.use("__crc"), long_constant(8)),
+                        builder.call_method(
+                            builder.lower(builder.use("crc_table")),
                             "get",
-                            e.call_m(
-                                e.mb.operator_and(
-                                    e.mb.operator_xor(e.v("__c"), e.call_m(e.v("__b"), "wrap", long_t)), n(0xFF)
+                            builder.call_method(
+                                builder.module_builder.operator_and(
+                                    builder.module_builder.operator_xor(
+                                        builder.use("__crc"),
+                                        builder.call_method(builder.use("__byte"), "wrap", long_type),
+                                    ),
+                                    long_constant(0xFF),
                                 ),
                                 "wrap",
-                                int_t,
+                                int_type,
                             ),
                         ),
                     ),
                 ),
             ),
-            e.ret(e.call_m(e.mb.operator_xor(e.v("__c"), n(0xFFFFFFFF)), "wrap", ui)),
+            builder.return_(
+                builder.call_method(
+                    builder.module_builder.operator_xor(builder.use("__crc"), long_constant(0xFFFFFFFF)),
+                    "wrap",
+                    uint_type,
+                )
+            ),
         ),
     )
-    top.append(e.finish(e.v("d")))
-    top.append(e.ret(e.rec(e.p("crc32", e.v("crc32")))))
+    top.append(builder.finish(builder.use("definer")))
+    top.append(builder.return_(builder.record(builder.entry("crc32", builder.use("crc32")))))
     return top

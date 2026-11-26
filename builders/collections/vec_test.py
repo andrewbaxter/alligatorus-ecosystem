@@ -1,88 +1,108 @@
-"""vec-test.atz: an llvm app exercising vec-llvm.atz. It prints `hi` through a byte vec, then exits with the number of
+"""vec_test.atz: an llvm app exercising vec_llvm.atz. It prints `hi` through a byte vec, then exits with the number of
 failed checks (`fail N` each) on an i32 vec (push 100, sum, an i1 vec's length and elements, slice length, sum through
 the slice, sub-slice length and element, write through a sub-slice element, pop, length, capacity, write through `at`,
 clear, pop of the empty vec, insert, remove, extend, an `if` yielding an element on one arm and a temporary on the
 other, in both orders and with the element cast to the element type or not: the landing's join is the arrival type
 every other arrival converts to (the compiler's `eval.join_default`), the element's borrow converting to its under,
-so `if c { v.at(i) } else { -1 }` is an `i32`); then `pushed(v)` through a `lifetimes.mut` parameter (the length read, three
-pushes, `v.at(n) = 7`) on an owned vec, through `pushed_via(v)` (the parameter first passed on to `pushed` inside an
-`if`, then `v.len as usize`, a push and `v.at(n) = 8`: a parameter's call-argument use leaves no reservation standing),
-with the length and elements checked after; then `pv.push(pv.at(0))`: the receiver is held shared while the
+so `if c { v.at(i) } else { -1 }` is an `i32`); then `pushed(v)` through a `lifetimes.mut` parameter (the length read,
+three pushes, `v.at(n) = 7`) on an owned vec, through `pushed_via(v)` (the parameter first passed on to `pushed`
+inside an `if`, then `v.len as usize`, a push and `v.at(n) = 8`: a parameter's call-argument use leaves no reservation
+standing), with the length and elements checked after; then `pv.push(pv.at(0))`: the receiver is held shared while the
 element reference is copied into the value argument and borrowed mutably only at the call (two-phase, as in Rust).
 
-vec-test-err-cast.atz (mode `err_cast`) must fail to build: an owned vec of i32 cast to the owned vec of u8. Both
-are handles over the same pointer representation, and a type's identity is its own (values.atz `ident_i`), so
+vec_test_error_cast.atz (mode `error_cast`) must fail to build: an owned vec of i32 cast to the owned vec of u8. Both
+are handles over the same pointer representation, and a type's identity is its own (values.atz `identity_aspect`), so
 neither the pointer type nor the other vec type takes the value for its own.
 
-vec-test-err-set.atz (mode `err_set`) must fail to build: `v.at(0) = { v.push(1); 5 }`: the element reference (a plain
-heap place reached through the vec) holds a shared reservation of the vec until the assignment consumes it, and the
-push in the value block mutates the vec while it stands (the push could move the elements)."""
+vec_test_error_set.atz (mode `error_set`) must fail to build: `v.at(0) = { v.push(1); 5 }`: the element reference (a
+plain heap place reached through the vec) holds a shared reservation of the vec until the assignment consumes it, and
+the push in the value block mutates the vec while it stands (the push could move the elements)."""
 
 from ..root_mode import APP, root_mode_finish
 from ..llvm import app
-from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top, typed_func_dep
+from ..llvm.app import llvm_check, llvm_fails_body, llvm_setup, llvm_top_start, typed_function_dependency
 
-ERR_CAST = "err_cast"
-ERR_SET = "err_set"
+ERROR_CAST = "error_cast"
+ERROR_SET = "error_set"
 
 COUNT = 100
 MESSAGE = b"hi"
 
 
-def _lo(e, name):
-    return e.lower(e.v(name))
+def _lower_use(builder, name):
+    return builder.lower(builder.use(name))
 
 
-def module(e, mode):
+def module(builder, mode):
     setup = []
-    llvm_setup(e, setup)
-    setup.append(e.let("t_u8", e.fld(e.v("llvm"), "u8")))
-    setup.append(e.let("t_i1", e.fld(e.v("llvm"), "i1")))
-    setup.append(e.let("t_usize", e.fld(e.v("llvm"), "usize")))
-    setup.append(e.let("t_void", e.fld(e.v("llvm"), "void")))
-    setup.append(e.let("t_pu8", e.call(e.fld(e.v("llvm"), "ptr"), e.v("t_u8"))))
+    llvm_setup(builder, setup)
+    setup.append(builder.let("type_u8", builder.field(builder.use("llvm"), "u8")))
+    setup.append(builder.let("type_i1", builder.field(builder.use("llvm"), "i1")))
+    setup.append(builder.let("type_usize", builder.field(builder.use("llvm"), "usize")))
+    setup.append(builder.let("type_void", builder.field(builder.use("llvm"), "void")))
     setup.append(
-        e.let(
-            "main_fn_t",
-            e.call(
-                e.fld(e.v("llvm"), "fn"),
-                e.rec(e.p("params", e.tup()), e.p("ret", e.v("t_i32"))),
+        builder.let(
+            "type_pointer_u8", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("type_u8"))
+        )
+    )
+    setup.append(
+        builder.let(
+            "main_function_type",
+            builder.call(
+                builder.field(builder.use("llvm"), "function"),
+                builder.record(
+                    builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
+                ),
             ),
         )
     )
 
     top = []
-    printf = llvm_top(e, top, setup)
-    puts = e.lower(e.fld(e.v("c"), "puts"))
-    top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
-    for vname, elem in [("ints", "t_i32"), ("bytes", "t_u8"), ("bits", "t_i1")]:
-        top.append(e.let(vname, e.call(e.fld(e.v("vec"), "type"), e.v(elem))))
-        for f in ["type", "new"]:
-            top.append(e.let(vname + "_" + f, e.fld(e.v(vname), f)))
+    printf = llvm_top_start(builder, top, setup)
+    puts = builder.lower(builder.field(builder.use("libc"), "puts"))
+    top.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
+    for vector_name, element in [("ints", "type_i32"), ("bytes", "type_u8"), ("bits", "type_i1")]:
+        top.append(
+            builder.let(vector_name, builder.call(builder.field(builder.use("vec"), "type"), builder.use(element)))
+        )
+        for member in ["type", "new"]:
+            top.append(builder.let(vector_name + "_" + member, builder.field(builder.use(vector_name), member)))
     top.append(
-        e.let(
+        builder.let(
             "loop",
-            e.fld(e.v("llvm"), "loop"),
+            builder.field(builder.use("llvm"), "loop"),
         )
     )
-    top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
-    top.append(e.let("ints_mut", e.call(e.fld(e.v("lt"), "mut_type"), e.v("ints_type"))))
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")))
+    top.append(
+        builder.let(
+            "ints_mut", builder.call(builder.field(builder.use("lifetimes"), "mut_type"), builder.use("ints_type"))
+        )
+    )
     # pushed(v): through a mutable borrow parameter, the length read, three elements pushed, the first of them
     # assigned (each use of the parameter ends with its statement)
     top.append(
-        typed_func_dep(
-            e,
-            e.v("llvm"),
+        typed_function_dependency(
+            builder,
+            builder.use("llvm"),
             "pushed",
-            ["v"],
+            ["values"],
             ["ints_mut"],
-            "t_void",
-            e.seq(
-                e.let("n", e.mb.as_(e.fld(e.v("v"), "len"), _lo(e, "t_usize"))),
-                e.call(e.fld(e.v("v"), "push"), e.n(1)),
-                e.call(e.fld(e.v("v"), "push"), e.n(2)),
-                e.call(e.fld(e.v("v"), "push"), e.n(3)),
-                e.mb.set(e.call(e.fld(e.v("v"), "at"), e.v("n")), e.mb.as_(e.n(7), _lo(e, "t_i32"))),
+            "type_void",
+            builder.sequence(
+                builder.let(
+                    "length",
+                    builder.module_builder.as_(
+                        builder.field(builder.use("values"), "len"), _lower_use(builder, "type_usize")
+                    ),
+                ),
+                builder.call(builder.field(builder.use("values"), "push"), builder.number(1)),
+                builder.call(builder.field(builder.use("values"), "push"), builder.number(2)),
+                builder.call(builder.field(builder.use("values"), "push"), builder.number(3)),
+                builder.module_builder.set(
+                    builder.call(builder.field(builder.use("values"), "at"), builder.use("length")),
+                    builder.module_builder.as_(builder.number(7), _lower_use(builder, "type_i32")),
+                ),
             ),
         )
     )
@@ -91,196 +111,250 @@ def module(e, mode):
     # under a length check), then its length read and cast, then a push: every reservation of the argument use ends
     # with the call that consumed it, none stands when the receiver is promoted
     top.append(
-        typed_func_dep(
-            e,
-            e.v("llvm"),
+        typed_function_dependency(
+            builder,
+            builder.use("llvm"),
             "pushed_via",
-            ["v"],
+            ["values"],
             ["ints_mut"],
-            "t_void",
-            e.seq(
-                e.if_only(
-                    e.mb.operator_gt(e.fld(e.v("v"), "len"), e.n(0)),
-                    e.call(_lo(e, "pushed"), e.v("v")),
+            "type_void",
+            builder.sequence(
+                builder.if_only(
+                    builder.module_builder.operator_gt(builder.field(builder.use("values"), "len"), builder.number(0)),
+                    builder.call(_lower_use(builder, "pushed"), builder.use("values")),
                 ),
-                e.let("n", e.mb.as_(e.fld(e.v("v"), "len"), _lo(e, "t_usize"))),
-                e.call(e.fld(e.v("v"), "push"), e.n(4)),
-                e.mb.set(e.call(e.fld(e.v("v"), "at"), e.v("n")), e.mb.as_(e.n(8), _lo(e, "t_i32"))),
+                builder.let(
+                    "length",
+                    builder.module_builder.as_(
+                        builder.field(builder.use("values"), "len"), _lower_use(builder, "type_usize")
+                    ),
+                ),
+                builder.call(builder.field(builder.use("values"), "push"), builder.number(4)),
+                builder.module_builder.set(
+                    builder.call(builder.field(builder.use("values"), "at"), builder.use("length")),
+                    builder.module_builder.as_(builder.number(8), _lower_use(builder, "type_i32")),
+                ),
             ),
         )
     )
 
-    check = llvm_check(e, printf, lambda name: _lo(e, name))
+    check = llvm_check(builder, printf, lambda name: _lower_use(builder, name))
 
-    def method(v, name, *args):
-        return e.call(e.fld(e.v(v), name), args[0] if len(args) == 1 else e.tup(*args))
+    def method(binding, name, *arguments):
+        return builder.call(
+            builder.field(builder.use(binding), name),
+            arguments[0] if len(arguments) == 1 else builder.tuple(*arguments),
+        )
 
-    def counted_loop(label, limit, body, int_t="t_i32"):
-        return app.counted_loop(e, _lo(e, "loop"), _lo(e, int_t), label, limit, body)
+    def counted_loop(label, limit, body, int_type_name="type_i32"):
+        return app.counted_loop(
+            builder, _lower_use(builder, "loop"), _lower_use(builder, int_type_name), label, limit, body
+        )
 
-    checks = e.seq(
-        e.let("s", e.call(_lo(e, "bytes_new"), e.tup())),
-        *[method("s", "push", e.n(b)) for b in MESSAGE + b"\0"],
-        e.call(puts, e.fld(e.call(e.fld(e.v("s"), "slice"), e.tup()), "data")),
-        e.let("v", e.call(_lo(e, "ints_new"), e.tup())),
-        counted_loop("fill", COUNT, method("v", "push", e.v("i"))),
-        check(e.eq(e.fld(e.v("v"), "len"), e.n(COUNT))),
-        check(e.mb.operator_ge(e.fld(e.v("v"), "cap"), e.n(COUNT))),
+    checks = builder.sequence(
+        builder.let("message", builder.call(_lower_use(builder, "bytes_new"), builder.tuple())),
+        *[method("message", "push", builder.number(byte)) for byte in MESSAGE + b"\0"],
+        builder.call(
+            puts, builder.field(builder.call(builder.field(builder.use("message"), "slice"), builder.tuple()), "data")
+        ),
+        builder.let("values", builder.call(_lower_use(builder, "ints_new"), builder.tuple())),
+        counted_loop("fill", COUNT, method("values", "push", builder.use("i"))),
+        check(builder.equal(builder.field(builder.use("values"), "len"), builder.number(COUNT))),
+        check(builder.module_builder.operator_ge(builder.field(builder.use("values"), "cap"), builder.number(COUNT))),
         # a vec of the 1-bit integer: a boolean takes a byte in memory
-        e.let("bv", e.call(_lo(e, "bits_new"), e.tup())),
-        method("bv", "push", e.eq(e.fld(e.v("v"), "len"), e.n(COUNT))),
-        method("bv", "push", e.eq(e.fld(e.v("v"), "len"), e.n(COUNT + 1))),
-        method("bv", "push", e.eq(e.fld(e.v("v"), "len"), e.n(COUNT))),
-        check(e.eq(e.fld(e.v("bv"), "len"), e.n(3))),
-        check(method("bv", "at", e.n(0))),
-        check(e.not_(method("bv", "at", e.n(1)))),
-        check(method("bv", "at", e.n(2))),
-        e.let("sum", e.mb.as_(e.n(0), _lo(e, "t_i32"))),
+        builder.let("bit_values", builder.call(_lower_use(builder, "bits_new"), builder.tuple())),
+        method("bit_values", "push", builder.equal(builder.field(builder.use("values"), "len"), builder.number(COUNT))),
+        method(
+            "bit_values", "push", builder.equal(builder.field(builder.use("values"), "len"), builder.number(COUNT + 1))
+        ),
+        method("bit_values", "push", builder.equal(builder.field(builder.use("values"), "len"), builder.number(COUNT))),
+        check(builder.equal(builder.field(builder.use("bit_values"), "len"), builder.number(3))),
+        check(method("bit_values", "at", builder.number(0))),
+        check(builder.not_(method("bit_values", "at", builder.number(1)))),
+        check(method("bit_values", "at", builder.number(2))),
+        builder.let("sum", builder.module_builder.as_(builder.number(0), _lower_use(builder, "type_i32"))),
         counted_loop(
             "sum",
             COUNT,
-            e.mb.set(e.v("sum"), e.mb.operator_add(e.v("sum"), method("v", "at", e.v("i")))),
-            "t_usize",
-        ),
-        check(e.eq(e.v("sum"), e.n(COUNT * (COUNT - 1) // 2))),
-        e.let("s", method("v", "slice", e.tup())),
-        check(e.eq(e.fld(e.v("s"), "len"), e.n(COUNT))),
-        e.let("sum2", e.mb.as_(e.n(0), _lo(e, "t_i32"))),
-        counted_loop(
-            "sum2",
-            COUNT,
-            e.mb.set(
-                e.v("sum2"),
-                e.mb.operator_add(e.v("sum2"), e.call(e.fld(e.v("s"), "at"), e.v("i"))),
+            builder.module_builder.set(
+                builder.use("sum"),
+                builder.module_builder.operator_add(builder.use("sum"), method("values", "at", builder.use("i"))),
             ),
-            "t_usize",
+            "type_usize",
         ),
-        check(e.eq(e.v("sum2"), e.n(COUNT * (COUNT - 1) // 2))),
-        e.let("s2", e.call(e.fld(e.v("s"), "sub"), e.tup(e.n(10), e.n(20)))),
-        check(e.eq(e.fld(e.v("s2"), "len"), e.n(10))),
-        check(e.eq(e.call(e.fld(e.v("s2"), "at"), e.n(0)), e.n(10))),
-        e.mb.set(e.call(e.fld(e.v("s2"), "at"), e.n(1)), e.n(777)),
-        check(e.eq(method("v", "at", e.n(11)), e.n(777))),
-        check(
-            e.eq(
-                e.match_of(
-                    method("v", "pop", e.tup()),
-                    "p",
-                    None,
-                    e.p("some", e.v("p")),
-                    e.p("none", e.mb.as_(e.n(-1), _lo(e, "t_i32"))),
+        check(builder.equal(builder.use("sum"), builder.number(COUNT * (COUNT - 1) // 2))),
+        builder.let("whole_slice", method("values", "slice", builder.tuple())),
+        check(builder.equal(builder.field(builder.use("whole_slice"), "len"), builder.number(COUNT))),
+        builder.let("slice_sum", builder.module_builder.as_(builder.number(0), _lower_use(builder, "type_i32"))),
+        counted_loop(
+            "slice_sum",
+            COUNT,
+            builder.module_builder.set(
+                builder.use("slice_sum"),
+                builder.module_builder.operator_add(
+                    builder.use("slice_sum"),
+                    builder.call(builder.field(builder.use("whole_slice"), "at"), builder.use("i")),
                 ),
-                e.n(COUNT - 1),
+            ),
+            "type_usize",
+        ),
+        check(builder.equal(builder.use("slice_sum"), builder.number(COUNT * (COUNT - 1) // 2))),
+        builder.let(
+            "sub_slice",
+            builder.call(
+                builder.field(builder.use("whole_slice"), "sub"), builder.tuple(builder.number(10), builder.number(20))
+            ),
+        ),
+        check(builder.equal(builder.field(builder.use("sub_slice"), "len"), builder.number(10))),
+        check(
+            builder.equal(
+                builder.call(builder.field(builder.use("sub_slice"), "at"), builder.number(0)), builder.number(10)
             )
         ),
-        check(e.eq(e.fld(e.v("v"), "len"), e.n(COUNT - 1))),
-        e.mb.set(method("v", "at", e.n(3)), e.n(1000)),
-        check(e.eq(method("v", "at", e.n(3)), e.n(1000))),
-        method("v", "clear", e.tup()),
-        check(e.eq(e.fld(e.v("v"), "len"), e.n(0))),
+        builder.module_builder.set(
+            builder.call(builder.field(builder.use("sub_slice"), "at"), builder.number(1)), builder.number(777)
+        ),
+        check(builder.equal(method("values", "at", builder.number(11)), builder.number(777))),
         check(
-            e.eq(
-                e.match_of(
-                    method("v", "pop", e.tup()),
-                    "p",
+            builder.equal(
+                builder.match_of(
+                    method("values", "pop", builder.tuple()),
+                    "popped",
                     None,
-                    e.p("some", e.v("p")),
-                    e.p("none", e.mb.as_(e.n(-1), _lo(e, "t_i32"))),
+                    builder.entry("some", builder.use("popped")),
+                    builder.entry(
+                        "none", builder.module_builder.as_(builder.number(-1), _lower_use(builder, "type_i32"))
+                    ),
                 ),
-                e.n(-1),
+                builder.number(COUNT - 1),
             )
         ),
-        method("v", "push", e.n(1)),
-        method("v", "push", e.n(2)),
-        method("v", "push", e.n(3)),
-        method("v", "insert", e.tup(e.n(1), e.n(9))),
-        check(e.eq(method("v", "at", e.n(1)), e.n(9))),
-        check(e.eq(method("v", "at", e.n(3)), e.n(3))),
-        check(e.eq(e.fld(e.v("v"), "len"), e.n(4))),
-        check(e.eq(method("v", "remove", e.n(0)), e.n(1))),
-        check(e.eq(method("v", "at", e.n(0)), e.n(9))),
-        check(e.eq(e.fld(e.v("v"), "len"), e.n(3))),
-        e.let("v2", e.call(_lo(e, "ints_new"), e.tup())),
-        method("v2", "push", e.n(5)),
-        method("v2", "push", e.n(6)),
-        method("v", "extend", method("v2", "slice", e.tup())),
-        check(e.eq(e.fld(e.v("v"), "len"), e.n(5))),
-        check(e.eq(method("v", "at", e.n(4)), e.n(6))),
+        check(builder.equal(builder.field(builder.use("values"), "len"), builder.number(COUNT - 1))),
+        builder.module_builder.set(method("values", "at", builder.number(3)), builder.number(1000)),
+        check(builder.equal(method("values", "at", builder.number(3)), builder.number(1000))),
+        method("values", "clear", builder.tuple()),
+        check(builder.equal(builder.field(builder.use("values"), "len"), builder.number(0))),
+        check(
+            builder.equal(
+                builder.match_of(
+                    method("values", "pop", builder.tuple()),
+                    "popped",
+                    None,
+                    builder.entry("some", builder.use("popped")),
+                    builder.entry(
+                        "none", builder.module_builder.as_(builder.number(-1), _lower_use(builder, "type_i32"))
+                    ),
+                ),
+                builder.number(-1),
+            )
+        ),
+        method("values", "push", builder.number(1)),
+        method("values", "push", builder.number(2)),
+        method("values", "push", builder.number(3)),
+        method("values", "insert", builder.tuple(builder.number(1), builder.number(9))),
+        check(builder.equal(method("values", "at", builder.number(1)), builder.number(9))),
+        check(builder.equal(method("values", "at", builder.number(3)), builder.number(3))),
+        check(builder.equal(builder.field(builder.use("values"), "len"), builder.number(4))),
+        check(builder.equal(method("values", "remove", builder.number(0)), builder.number(1))),
+        check(builder.equal(method("values", "at", builder.number(0)), builder.number(9))),
+        check(builder.equal(builder.field(builder.use("values"), "len"), builder.number(3))),
+        builder.let("more_values", builder.call(_lower_use(builder, "ints_new"), builder.tuple())),
+        method("more_values", "push", builder.number(5)),
+        method("more_values", "push", builder.number(6)),
+        method("values", "extend", method("more_values", "slice", builder.tuple())),
+        check(builder.equal(builder.field(builder.use("values"), "len"), builder.number(5))),
+        check(builder.equal(method("values", "at", builder.number(4)), builder.number(6))),
         # an `if` whose one branch is an element and the other a temporary: the element cast to the element type, or
         # uncast (the join is the type every arrival converts to: the element's borrow reads as its under)
         *[
             check(
-                e.eq(
-                    e.if_else(
-                        e.mb.operator_gt(e.fld(e.v("v"), "len"), e.n(at)),
-                        e.mb.as_(method("v", "at", e.n(at)), _lo(e, "t_i32")) if cast else method("v", "at", e.n(at)),
-                        e.mb.as_(e.n(-1), _lo(e, "t_i32")),
+                builder.equal(
+                    builder.if_else(
+                        builder.module_builder.operator_gt(
+                            builder.field(builder.use("values"), "len"), builder.number(at)
+                        ),
+                        (
+                            builder.module_builder.as_(
+                                method("values", "at", builder.number(at)), _lower_use(builder, "type_i32")
+                            )
+                            if cast
+                            else method("values", "at", builder.number(at))
+                        ),
+                        builder.module_builder.as_(builder.number(-1), _lower_use(builder, "type_i32")),
                     ),
-                    e.n(want),
+                    builder.number(want),
                 )
             )
             for cast in [True, False]
             for at, want in [(4, 6), (5, -1)]
         ],
         check(
-            e.eq(
-                e.if_else(
-                    e.mb.operator_gt(e.n(4), e.fld(e.v("v"), "len")),
-                    e.mb.as_(e.n(-1), _lo(e, "t_i32")),
-                    method("v", "at", e.n(4)),
+            builder.equal(
+                builder.if_else(
+                    builder.module_builder.operator_gt(builder.number(4), builder.field(builder.use("values"), "len")),
+                    builder.module_builder.as_(builder.number(-1), _lower_use(builder, "type_i32")),
+                    method("values", "at", builder.number(4)),
                 ),
-                e.n(6),
+                builder.number(6),
             )
         ),
     )
-    through = e.seq(
-        e.let("pv", e.call(_lo(e, "ints_new"), e.tup())),
-        method("pv", "push", e.n(5)),
-        e.call(_lo(e, "pushed_via"), e.mb.as_(e.v("pv"), _lo(e, "ints_mut"))),
-        check(e.eq(e.fld(e.v("pv"), "len"), e.n(5))),
-        check(e.eq(method("pv", "at", e.n(0)), e.n(5))),
-        check(e.eq(method("pv", "at", e.n(1)), e.n(7))),
-        check(e.eq(method("pv", "at", e.n(3)), e.n(3))),
-        check(e.eq(method("pv", "at", e.n(4)), e.n(8))),
-        method("pv", "push", method("pv", "at", e.n(0))),
-        check(e.eq(method("pv", "at", e.n(5)), e.n(5))),
+    through = builder.sequence(
+        builder.let("pushed_values", builder.call(_lower_use(builder, "ints_new"), builder.tuple())),
+        method("pushed_values", "push", builder.number(5)),
+        builder.call(
+            _lower_use(builder, "pushed_via"),
+            builder.module_builder.as_(builder.use("pushed_values"), _lower_use(builder, "ints_mut")),
+        ),
+        check(builder.equal(builder.field(builder.use("pushed_values"), "len"), builder.number(5))),
+        check(builder.equal(method("pushed_values", "at", builder.number(0)), builder.number(5))),
+        check(builder.equal(method("pushed_values", "at", builder.number(1)), builder.number(7))),
+        check(builder.equal(method("pushed_values", "at", builder.number(3)), builder.number(3))),
+        check(builder.equal(method("pushed_values", "at", builder.number(4)), builder.number(8))),
+        method("pushed_values", "push", method("pushed_values", "at", builder.number(0))),
+        check(builder.equal(method("pushed_values", "at", builder.number(5)), builder.number(5))),
     )
     if mode == APP:
-        body = llvm_fails_body(e, [checks, through], lambda name: _lo(e, name))
-    elif mode == ERR_CAST:
-        body = e.seq(
-            e.let("v", e.call(_lo(e, "ints_new"), e.tup())),
-            e.let("bad", e.mb.as_(e.v("v"), _lo(e, "bytes_type"))),
-            e.ret(e.n(0)),
+        body = llvm_fails_body(builder, [checks, through], lambda name: _lower_use(builder, name))
+    elif mode == ERROR_CAST:
+        body = builder.sequence(
+            builder.let("values", builder.call(_lower_use(builder, "ints_new"), builder.tuple())),
+            builder.let("bad", builder.module_builder.as_(builder.use("values"), _lower_use(builder, "bytes_type"))),
+            builder.return_(builder.number(0)),
         )
-    elif mode == ERR_SET:
-        body = e.seq(
-            e.let("v", e.call(_lo(e, "ints_new"), e.tup())),
-            method("v", "push", e.n(1)),
-            e.mb.set(
-                method("v", "at", e.n(0)),
-                e.mb.labeled(
-                    "__blk",
-                    e.seq(method("v", "push", e.n(1)), e.mb.return_to("__blk", e.mb.as_(e.n(5), _lo(e, "t_i32")))),
+    elif mode == ERROR_SET:
+        body = builder.sequence(
+            builder.let("values", builder.call(_lower_use(builder, "ints_new"), builder.tuple())),
+            method("values", "push", builder.number(1)),
+            builder.module_builder.set(
+                method("values", "at", builder.number(0)),
+                builder.module_builder.labeled(
+                    "__block",
+                    builder.sequence(
+                        method("values", "push", builder.number(1)),
+                        builder.module_builder.return_to(
+                            "__block", builder.module_builder.as_(builder.number(5), _lower_use(builder, "type_i32"))
+                        ),
+                    ),
                 ),
             ),
-            e.ret(e.n(0)),
+            builder.return_(builder.number(0)),
         )
     else:
         raise AssertionError(mode)
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    e.p("mod", e.v("ll")),
-                    e.p("params", e.tup()),
-                    e.p("ty", e.v("main_fn_t")),
-                    e.p("body", e.stage(body)),
+            builder.call(
+                builder.field(builder.use("platform"), "main_function"),
+                builder.record(
+                    builder.entry("module", builder.use("llvm_module")),
+                    builder.entry("parameters", builder.tuple()),
+                    builder.entry("type", builder.use("main_function_type")),
+                    builder.entry("body", builder.stage(body)),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

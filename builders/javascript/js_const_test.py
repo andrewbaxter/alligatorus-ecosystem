@@ -1,100 +1,182 @@
-"""js-const-test.atz (`lib`) and js-const-app-test.atz (`app`): constant data as js dependencies (`js.data_dep`). The
-library makes a `Uint8Array` and an `Int32Array` (negative and 32-bit values) dependency and three function
-dependencies reading them, two over the same bytes; the app imports the library, calls the functions and reads the
-`Int32Array` in its own body too (tests/javascript/js-const-app-test.att runs it under node and checks that each
-array is one module constant: defined once whatever uses it, every use that array). js-fail-data.atz
+"""js_const_test.atz (`library`) and js_const_app_test.atz (`app`): constant data as js dependencies
+(`js.data_dependency`). The library makes a `Uint8Array` and an `Int32Array` (negative and 32-bit values) dependency and
+three function dependencies reading them, two over the same bytes; the app imports the library, calls the functions and
+reads the `Int32Array` in its own body too (tests/javascript/js_const_app_test.att runs it under node and checks that
+each array is one module constant: defined once whatever uses it, every use that array). js_fail_data.atz
 (js_fail_test.py) is a value out of its element type's range."""
 
-from .. import target_mb as tm
+from .. import target_builder
 
 BYTES = [1, 2, 250]
 INTS = [-5, 70000, 2147483647, -2147483648]
 
 
-def _jsf(e, name):
-    return e.fld(e.v("js"), name)
+def _js_field(builder, name):
+    return builder.field(builder.use("js"), name)
 
 
-def _def(e, kind, *fields):
-    return e.call(_jsf(e, kind), e.rec(*fields))
+def _js_define(builder, kind, *fields):
+    return builder.call(_js_field(builder, kind), builder.record(*fields))
 
 
-def _fn(e, params, ret):
-    return _def(e, "fn", e.p("params", e.tup(*params)), e.p("ret", ret))
-
-
-def _dep(e, top, bind, params, ty_, code):
-    """The function dependency `bind` (declared, then given the staged body `code`)."""
-    declared = _def(
-        e, "func_declare", e.p("name", e.s(bind)), e.p("params", e.tup(*[e.s(n) for n in params])), e.p("ty", ty_)
+def _function_type(builder, parameters, return_type):
+    return _js_define(
+        builder,
+        "function",
+        builder.entry("parameters", builder.tuple(*parameters)),
+        builder.entry("return_type", return_type),
     )
-    top.append(e.let(bind, declared))
-    top.append(e.let(bind, _def(e, "func_impl", e.p("dep", e.v(bind)), e.p("body", e.stage(code)))))
 
 
-def _data(e, top, bind, array, values):
-    ints = e.list_new(e.mb.types_int(), *[e.int_of(v) for v in values])
-    dep = _def(e, "data_dep", e.p("name", e.s(bind)), e.p("ty", e.fld(_jsf(e, array), "type")), e.p("values", ints))
-    top.append(e.let(bind, dep))
+def _function_dependency(builder, top, bind, parameters, type_, code):
+    """The function dependency `bind` (declared, then given the staged body `code`)."""
+    declared = _js_define(
+        builder,
+        "function_declare",
+        builder.entry("name", builder.string(bind)),
+        builder.entry("parameters", builder.tuple(*[builder.string(parameter) for parameter in parameters])),
+        builder.entry("type", type_),
+    )
+    top.append(builder.let(bind, declared))
+    top.append(
+        builder.let(
+            bind,
+            _js_define(
+                builder,
+                "function_implementation",
+                builder.entry("dependency", builder.use(bind)),
+                builder.entry("body", builder.stage(code)),
+            ),
+        )
+    )
 
 
-def module(e, part):
-    top = [e.let("js", e.import_local("js", "js-es2020.atz"))]
-    number = lambda: _jsf(e, "number")  # noqa: E731
-    lnum = lambda: e.lower(_jsf(e, "number"))  # noqa: E731
-    if part == "lib":
-        _data(e, top, "bytes", "uint8array", BYTES)
-        _data(e, top, "ints", "int32array", INTS)
-        _dep(
-            e,
+def _data_dependency(builder, top, bind, array, values):
+    element_list = builder.list_new(builder.module_builder.types_int(), *[builder.int_of(value) for value in values])
+    dependency = _js_define(
+        builder,
+        "data_dependency",
+        builder.entry("name", builder.string(bind)),
+        builder.entry("type", builder.field(_js_field(builder, array), "type")),
+        builder.entry("values", element_list),
+    )
+    top.append(builder.let(bind, dependency))
+
+
+def module(builder, part):
+    top = [builder.let("js", builder.import_local("js", "js_es2020.atz"))]
+    number = lambda: _js_field(builder, "number")  # noqa: E731
+    lowered_number = lambda: builder.lower(_js_field(builder, "number"))  # noqa: E731
+    if part == "library":
+        _data_dependency(builder, top, "bytes", "uint8array", BYTES)
+        _data_dependency(builder, top, "ints", "int32array", INTS)
+        _function_dependency(
+            builder,
             top,
             "byte_at",
-            ["i"],
-            _fn(e, [number()], number()),
-            e.seq(e.ret(e.call_m(e.lower(e.v("bytes")), "at", e.v("i")))),
+            ["index"],
+            _function_type(builder, [number()], number()),
+            builder.sequence(
+                builder.return_(builder.call_method(builder.lower(builder.use("bytes")), "at", builder.use("index")))
+            ),
         )
-        _dep(e, top, "bytes_len", [], _fn(e, [], number()), e.seq(e.ret(e.fld(e.lower(e.v("bytes")), "length"))))
-        _dep(
-            e,
+        _function_dependency(
+            builder,
+            top,
+            "bytes_length",
+            [],
+            _function_type(builder, [], number()),
+            builder.sequence(builder.return_(builder.field(builder.lower(builder.use("bytes")), "length"))),
+        )
+        _function_dependency(
+            builder,
             top,
             "int_at",
-            ["i"],
-            _fn(e, [number()], number()),
-            e.seq(e.ret(e.call_m(e.lower(e.v("ints")), "at", e.v("i")))),
+            ["index"],
+            _function_type(builder, [number()], number()),
+            builder.sequence(
+                builder.return_(builder.call_method(builder.lower(builder.use("ints")), "at", builder.use("index")))
+            ),
         )
-        exports = [e.p(n, e.v(n)) for n in ["ints", "byte_at", "bytes_len", "int_at"]]
-        top.append(e.ret(e.rec(*exports)))
+        exports = [builder.entry(name, builder.use(name)) for name in ["ints", "byte_at", "bytes_length", "int_at"]]
+        top.append(builder.return_(builder.record(*exports)))
         return top
-    top.append(e.let("lib", e.import_local("lib", "js-const-test.atz")))
-    top.append(e.let("m", e.call(_jsf(e, "new"), e.tup())))
-    string = _jsf(e, "string")
-    for name, js_name, ty_ in [
-        ("log", "console.log", _fn(e, [string], _jsf(e, "void"))),
-        ("str", "String", _fn(e, [number()], _jsf(e, "string"))),
+    top.append(builder.let("library", builder.import_local("library", "js_const_test.atz")))
+    top.append(builder.let("js_module", builder.call(_js_field(builder, "new"), builder.tuple())))
+    string = _js_field(builder, "string")
+    for name, js_name, type_ in [
+        ("log", "console.log", _function_type(builder, [string], _js_field(builder, "void"))),
+        ("to_string", "String", _function_type(builder, [number()], _js_field(builder, "string"))),
     ]:
-        top.append(e.let(name, _def(e, "global_fn", e.p("name", e.s(js_name)), e.p("ty", ty_))))
+        top.append(
+            builder.let(
+                name,
+                _js_define(
+                    builder,
+                    "global_function",
+                    builder.entry("name", builder.string(js_name)),
+                    builder.entry("type", type_),
+                ),
+            )
+        )
 
-    def lib(name):
-        return e.lower(e.fld(e.v("lib"), name))
+    def library_field(name):
+        return builder.lower(builder.field(builder.use("library"), name))
 
-    def log(label, n):
-        text = e.mb.operator_add(e.mb.as_(e.s(label + " "), e.lower(_jsf(e, "string"))), e.call(e.lower(e.v("str")), n))
-        return e.call(e.lower(e.v("log")), text)
+    def log(label, value):
+        text = builder.module_builder.operator_add(
+            builder.module_builder.as_(builder.string(label + " "), builder.lower(_js_field(builder, "string"))),
+            builder.call(builder.lower(builder.use("to_string")), value),
+        )
+        return builder.call(builder.lower(builder.use("log")), text)
 
-    staged = e.seq(
-        *[log("byte %d" % i, e.call(lib("byte_at"), e.mb.as_(e.n(i), lnum()))) for i in range(len(BYTES))],
-        log("bytes len", e.call(lib("bytes_len"), e.tup())),
-        *[log("int %d" % i, e.call(lib("int_at"), e.mb.as_(e.n(i), lnum()))) for i in range(len(INTS))],
+    staged = builder.sequence(
+        *[
+            log(
+                "byte %d" % i,
+                builder.call(library_field("byte_at"), builder.module_builder.as_(builder.number(i), lowered_number())),
+            )
+            for i in range(len(BYTES))
+        ],
+        log("bytes len", builder.call(library_field("bytes_length"), builder.tuple())),
+        *[
+            log(
+                "int %d" % i,
+                builder.call(library_field("int_at"), builder.module_builder.as_(builder.number(i), lowered_number())),
+            )
+            for i in range(len(INTS))
+        ],
         # the app's own body reads the library's array: the module's one constant
-        log("ints len", e.fld(lib("ints"), "length")),
-        log("ints[1]", e.call_m(lib("ints"), "at", e.mb.as_(e.n(1), lnum()))),
+        log("ints len", builder.field(library_field("ints"), "length")),
+        log(
+            "ints[1]",
+            builder.call_method(
+                library_field("ints"), "at", builder.module_builder.as_(builder.number(1), lowered_number())
+            ),
+        ),
     )
-    top.append(tm.module_must(e, e.call_m(e.v("m"), "run", e.stage(staged))))
-    top.append(e.let("out", tm.module_must(e, e.call_m(e.v("m"), "render", e.rec(e.p("frames", e.s("frames.json")))))))
-    files = e.map_new(
-        e.mb.types_string(),
-        e.call(e.mb.types_array(), e.mb.types_byte()),
-        e.p("main.js", e.call(e.mb.eval_str_utf8(), e.fld(e.v("out"), "js"))),
+    top.append(
+        target_builder.module_must(builder, builder.call_method(builder.use("js_module"), "run", builder.stage(staged)))
     )
-    top.append(e.ret(e.call(e.mb.builtin("dir"), files)))
+    top.append(
+        builder.let(
+            "out",
+            target_builder.module_must(
+                builder,
+                builder.call_method(
+                    builder.use("js_module"),
+                    "render",
+                    builder.record(builder.entry("frames", builder.string("frames.json"))),
+                ),
+            ),
+        )
+    )
+    files = builder.map_new(
+        builder.module_builder.types_string(),
+        builder.call(builder.module_builder.types_array(), builder.module_builder.types_byte()),
+        builder.entry(
+            "main.js", builder.call(builder.module_builder.eval_str_utf8(), builder.field(builder.use("out"), "js"))
+        ),
+    )
+    top.append(builder.return_(builder.call(builder.module_builder.builtin("dir"), files)))
     return top

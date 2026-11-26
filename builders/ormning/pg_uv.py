@@ -1,50 +1,56 @@
-"""good-ormning-pg-uv.atz: the runtime of good-ormning's postgres code (the crate's generated `migrate`,
+"""good_ormning_pg_uv.atz: the dynamic part of good-ormning's postgres code (the crate's generated `migrate`,
 `get_schema_version` and query functions: good-ormning-0.8.1 src/pg/mod.rs, good-ormning-core's
-src/pg/query/generate.rs), as llvm coroutines over the async client postgres-uv.atz. An application builds its
-schema versions, migration and queries with good-ormning-pg.atz one stage up (a lowered block yielding a record of the
+src/pg/query/generate.rs), as llvm coroutines over the async client postgres_uv.atz. An application builds its
+schema versions, migration and queries with good_ormning_pg.atz one stage up (a lowered block yielding a record of the
 `build_query` and `migrate` results: constants at the application's top level) and hands them to this module's
 functions, which make the coroutines, awaited from the application's coroutines (`.call(...)`) on the executor
-(executor-uv.atz).
+(executor_uv.atz).
 
 Constant functions:
-- `runtime(pg)`, `pg` the application's postgres-uv.atz client record (`client(setup(()))`): the runtime `rt` the other
-  functions take: the error union below (made once, so every coroutine made over the same `rt` throws the same type:
-  `rt.error`), the codecs (an encoder and a decoder per type below) and the client parts they use.
-- `queries({rt, queries: {<name>: {query, order}, ...}})` -> `{<name>: coroutine, ...}`: `query` a built query
-  (good-ormning-pg.atz's `build_query` result, `query_res`), `order` a constant tuple of parameter names (the crate's
+- `dynamic(postgres)`, `postgres` the application's postgres_uv.atz client record (`client(setup(()))`): the record
+  `dynamic` the other functions take: the error union below (made once, so every coroutine made over the same
+  `dynamic` throws the same type: `dynamic.error`), the codecs (an encoder and a decoder per type below) and the client
+  parts they use.
+- `queries({dynamic, queries: {<name>: {query, order}, ...}})` -> `{<name>: coroutine, ...}`: `query` a built query
+  (good_ormning_pg.atz's `build_query` result, `query_res`), `order` a constant tuple of parameter names (the crate's
   `arg_order` of `generate_query_functions`, which its query macros pass: the macro's parameter order). Per query the
-  coroutine `gopu_<name>(c, p0, ...)`: `c` the connection (`pg.conn_mut`), then the query's parameters (`p<i>` is the
+  coroutine `good_ormning_pg_uv_<name>(connection, parameter_0, ...)`: `connection` the connection
+  (`postgres.connection_mut`), then the query's parameters (`parameter_<i>` is the
   statement's `$<i+1>`, the parameters in first-appearance order) by the types below, sorted by the position of their
-  names in `order`, the unlisted ones first. It sends the statement through `pg.query_params` (the extended protocol:
-  every parameter with its type oid, binary; every result column binary) and returns by the res count: none: nothing;
-  maybe_one: an option of the first row (more rows are ignored, as the crate's `res.first()`); one: the row (any other
-  row count is `rows`); many: a vec of the rows. A row with one output and no `res_name` is that output's value, else a
-  record by output name. A query whose build failed is the function's compile error (the build's messages). Two
-  `queries` calls in one application must not share a query name (the coroutines' names are `gopu_<name>`).
-- `callback_t`: the option type over a coroutine record (`coro_fn`/`coro_dep` results, what executor-uv.atz's `task`
-  takes): `migration`'s `callback`, `callback_t.some(co)` or `callback_t.none(())`.
+  names in `order`, the unlisted ones first. It sends the statement through `postgres.query_parameters` (the extended
+  protocol: every parameter with its type oid, binary; every result column binary) and returns by the res count: none:
+  nothing; maybe_one: an option of the first row (more rows are ignored, as the crate's `res.first()`); one: the row
+  (any other row count is `rows`); many: a vec of the rows. A row with one output and no `res_name` is that output's
+  value, else a record by output name. A query whose build failed is the function's compile error (the build's
+  messages). Two `queries` calls in one application must not share a query name (the coroutines' names are
+  `good_ormning_pg_uv_<name>`).
+- `callback_type`: the option type over a coroutine record (`coroutine_function`/`coroutine_dependency` results, what
+  executor_uv.atz's `task` takes): `migration`'s `callback`, `callback_type.some(coroutine)` or
+  `callback_type.none(())`.
 
 Host functions (the application's top level, where its own coroutines are host values):
-- `versions(migration_res)` -> type: the enumeration (enum-llvm.atz) of the migration's versions (good-ormning-pg.atz's
-  `migrate` result), a variant without payload per version number, named `v<N>` (`v0`, `v1`, ...), in the migration's
-  order: what a migration callback matches on. One enumeration per call: the application makes it once, before its
-  callback coroutine (whose type names it), and gives it to `migration`. A migration whose build failed is the
-  function's compile error (the build's messages).
-- `migration({rt, migration: migration_res, version, callback: callback_t})` -> `{migrate, get_schema_version}`: two
-  coroutines over `c` (`pg.conn_mut`); `version` the migration's enumeration (`versions(migration)`):
-  - `migrate(c)`: the crate's algorithm: the init statements (creating `__good_version`), then a loop: `begin`; the
-    lock statement (`update __good_version set lock = 1 where rid = 0 and lock = 0 returning version`); no row (another
-    migration holds the lock): `rollback`, wait 100 ms (`ex.sleep` on the connection's stream's loop), again; a version
-    past the latest is `version
+- `versions(migration_res)` -> type: the enumeration (enum_llvm.atz) of the migration's versions (good_ormning_pg.atz's
+  `migrate` result), a variant without payload per version number, named `version_<N>` (`version_0`, `version_1`, ...),
+  in the migration's order: what a migration callback matches on. One enumeration per call: the application makes it
+  once, before its callback coroutine (whose type names it), and gives it to `migration`. A migration whose build failed
+  is the function's compile error (the build's messages).
+- `migration({dynamic, migration: migration_res, version, callback: callback_type})` -> `{migrate,
+  get_schema_version}`: two coroutines over `connection` (`postgres.connection_mut`); `version` the migration's
+  enumeration (`versions(migration)`):
+  - `migrate(connection)`: the crate's algorithm: the init statements (creating `__good_version`), then a loop: `begin`;
+    the lock statement (`update __good_version set lock = 1 where rid = 0 and lock = 0 returning version`); no row
+    (another migration holds the lock): `rollback`, wait 100 ms (`executor.sleep` on the connection's stream's loop),
+    again; a version past the latest is `version
     {latest, found}`; then each version newer than the database's: its statements, the version set (`$1` = its number,
-    int8), then the callback, when one was given, awaited in place on `(version.v<N>, c)`: that version's variant and
-    the same connection, inside the transaction; then the unlock statement and `commit`. A failure after `begin` (the
-    lock statement's, the callback's included) sends `rollback`, then is rethrown (what tokio's `Transaction` drop
-    does); a failing `rollback` is itself the error thrown.
-  - `get_schema_version(c)` -> option(i64): the init statements, then the version: none for no row or -1.
-  The callback is the application's own coroutine `(v: version, c: pg.conn_mut) -> void throws rt.error` (`coro_fn`
-  over `fn_throws`; another declared type is `migration`'s compile error naming it), as a rule a `match` on `v`
-  awaiting that version's queries (`queries` coroutines built against it) on `c`: the crate's migrate callback over its
+    int8), then the callback, when one was given, awaited in place on `(version.version_<N>, connection)`: that
+    version's variant and the same connection, inside the transaction; then the unlock statement and `commit`. A failure
+    after `begin` (the lock statement's, the callback's included) sends `rollback`, then is rethrown (what tokio's
+    `Transaction` drop does); a failing `rollback` is itself the error thrown.
+  - `get_schema_version(connection)` -> option(i64): the init statements, then the version: none for no row or -1.
+  The callback is the application's own coroutine `(version_variant: version, connection: postgres.connection_mut) ->
+  void throws dynamic.error` (`coroutine_function` over `function_throws`; another declared type is `migration`'s
+  compile error naming it), as a rule a `match` on `version_variant` awaiting that version's queries (`queries`
+  coroutines built against it) on `connection`: the crate's migrate callback over its
   `Db<Name>Versions` enum. The connection is a parameter beside the version, not the variant's payload: a mutable borrow
   cannot be a union payload (a reference kept in an aggregate carries a lifetime level, lifetimes.atz, and a level
   reference is shared), and the crate's variants wrap the transaction they own by value (`V<n>(Db<n>(txn))`) while this
@@ -60,27 +66,27 @@ Types (parameters / results; the oid sent with a parameter and the oids a result
 | f32 | f32 | f32 | 700 float4 | 700 | 1021 |
 | f64, any_float | f64 | f64 | 701 float8 | 701 | 1022 |
 | bool | i1 | i1 | 16 bool | 16 | 1000 |
-| string | `pg.buf_ref` | owned `pg.buf` (the bytes) | 25 text | 25, 1043, 1042, 19, 705 | 1009 (+ 1015, 1014, 1003) |
-| bytes | `pg.buf_ref` | owned `pg.buf` | 17 bytea | 17 | 1001 |
+| string | `buffer_ref` | owned `buffer` (the bytes) | 25 text | 25, 1043, 1042, 19, 705 | 1009 (+ 1015, 1014, 1003) |
+| bytes | `buffer_ref` | owned `buffer` | 17 bytea | 17 | 1001 |
 | utctime_s, utctime_ms, any_time | `timestamp` | `timestamp` | 1184 timestamptz | 1184 (in jiff's range) | 1185 |
 | fixed_offset_time | `fixed` (sends the instant) | `fixed`, offset `{seconds: 0}` | 1184 | 1184 (as a time) | 1185 |
-A custom type is its base prim. `opt` is option(T) (a NULL is none; the parameter of an owned base, text or bytes, is
-the option's `ref`), `arr` a vec(T) (borrowed: the vec's `ref`), `arr` of `opt` a vec(option(T)) (NULL elements);
-arrays are one-dimensional (an empty one has no dimensions). Values are postgres' binary formats (big endian;
-timestamptz = microseconds since 2000-01-01 UTC). Times are jiff-llvm.atz's (the jiff port, kit_native.py; the x86_64
-build, as this module is Linux's): `timestamp` is jiff's (`{second: i64, nanosecond: i32}`, the crate's jiff mode
-`jiff::Timestamp`), `fixed` the record `{timestamp: jiff timestamp, offset: jiff offset}`; a timestamp is sent as
-`timestamp_as_microsecond` minus 946684800000000 (2000-01-01 in microseconds since the epoch) and received through
-`timestamp_from_microsecond` of the column's microseconds plus that offset, so postgres' microsecond precision is kept
-both ways; a column outside jiff's timestamp range (-9999-01-01..9999-12-31) is `range`. `fixed`
-(`rt.codecs.fixed.result`) stands for the crate's chrono `DateTime<FixedOffset>`, an instant with its offset (jiff has
-no fixed-offset type: the record is this port's); a timestamptz carries no offset, so a result's is 0.
-good-ormning-pg.atz's `types` has no fixed_offset_time, so no parameter or field has it; only a literal does, which
+(`buffer`, `buffer_ref`: the client's, `postgres.buffer`.) A custom type is its base prim. `opt` is option(T) (a NULL is
+none; the parameter of an owned base, text or bytes, is the option's `ref`), `arr` a vec(T) (borrowed: the vec's `ref`),
+`arr` of `opt` a vec(option(T)) (NULL elements); arrays are one-dimensional (an empty one has no dimensions). Values are
+postgres' binary formats (big endian; timestamptz = microseconds since 2000-01-01 UTC). Times are jiff_llvm.atz's (the
+jiff port, kit_native.py; the x86_64 build, as this module is Linux's): `timestamp` is jiff's (`{second: i64,
+nanosecond: i32}`, the crate's jiff mode `jiff::Timestamp`), `fixed` the record `{timestamp: jiff timestamp, offset:
+jiff offset}`; a timestamp is sent as `timestamp_as_microsecond` minus 946684800000000 (2000-01-01 in microseconds since
+the epoch) and received through `timestamp_from_microsecond` of the column's microseconds plus that offset, so postgres'
+microsecond precision is kept both ways; a column outside jiff's timestamp range (-9999-01-01..9999-12-31) is `range`.
+`fixed` (`dynamic.codecs.fixed.result`) stands for the crate's chrono `DateTime<FixedOffset>`, an instant with its
+offset (jiff has no fixed-offset type: the record is this port's); a timestamptz carries no offset, so a result's is 0.
+good_ormning_pg.atz's `types` has no fixed_offset_time, so no parameter or field has it; only a literal does, which
 postgres types as text: its column is an `oid` error (as the crate's `DateTime<FixedOffset>` refuses a text column).
 
-Errors: `rt.error`, a union thrown (an llvm exception) by every coroutine:
-- `client {sql, error}`: the client's `error` (pg.error: io, protocol, auth, server) for the statement `sql` (an owned
-  copy of its text);
+Errors: `dynamic.error`, a union thrown (an llvm exception) by every coroutine:
+- `client {sql, error}`: the client's `error` (postgres.error: io, protocol, auth, server) for the statement `sql` (an
+  owned copy of its text);
 - `version {latest, found}`: the database is at a version past the migration's latest;
 - `null {sql, column}`: a NULL in a non-opt column (or a NULL element of a non-opt array);
 - `length {sql, column}`: a fixed-size value of another byte length;
@@ -89,94 +95,109 @@ Errors: `rt.error`, a union thrown (an llvm exception) by every coroutine:
 - `array {sql, column}`: a malformed array (not one dimension, a truncated header or element);
 - `rows {sql, count}`: a `one` query returned `count` rows.
 
-Ownership: owned parameters are borrowed for the call (`buf_ref`, option and vec `ref`s); results are owned by the
+Ownership: owned parameters are borrowed for the call (`buffer_ref`, option and vec `ref`s); results are owned by the
 caller; the coroutines hold nothing past a call.
 
 Not ported: the crate's generated Rust types (custom types are their base values; there are no newtypes), the
 `res_name` struct names (a record is structural), chrono (every time type is jiff's `timestamp`; `fixed` holds one
-with an offset), and `tokio_postgres::GenericClient` (the connection is postgres-uv.atz's, a transaction is the
+with an offset), and `tokio_postgres::GenericClient` (the connection is postgres_uv.atz's, a transaction is the
 statements on it).
 """
 
 from ..core import values
-from ..eco_mb import p
-from ..llvm.kit import Kit, eq_any
-from ..llvm.kit import co_record_const_t, co_record_t
-from ..target_mb import (
+from ..source_builder import entry
+from ..llvm.kit import Kit, equal_any
+from ..llvm.kit import coroutine_record_constant_type, coroutine_record_type
+from ..target_builder import (
     TargetLlvm,
-    a,
-    and_b,
+    argument,
+    and_bool,
     body,
-    const_arg,
+    const_argument,
     const_eval_in,
-    conv,
-    err_cve,
-    errs_t,
+    convert,
+    error_code_value,
+    errors_type,
     fail_module,
     graft,
     is_equal,
     loc,
     module_fail,
     module_must,
-    ok_cve,
-    opt_types_same,
-    ptr_at,
-    ret_m,
-    runtime_xx,
-    set_func,
+    ok_code_value,
+    option_types_same,
+    pointer_at,
+    return_method,
+    dynamic_xx,
+    set_function,
     spec_type,
-    ty_desc,
-    unwrap_cve_m,
-    up,
+    type_description,
+    unwrap_code_value_method,
+    lower_times,
     xx,
 )
 from ..uv import tasks
 from . import pg
 
-FILE = "good-ormning-pg-uv.atz"
+FILE = "good_ormning_pg_uv.atz"
 LABEL = "good_ormning_pg_uv"
-IMPORTS = ["lib", "vec", "option", "union", "enum", "jiff", "lt", "ex", "ex_str_of", "values", "gop"]
-_TG = TargetLlvm()
+IMPORTS = [
+    "lib",
+    "vec",
+    "option",
+    "union",
+    "enum",
+    "jiff",
+    "lifetimes",
+    "executor",
+    "byte_slice_of",
+    "values",
+    "good_ormning_pg",
+]
+_TARGET = TargetLlvm()
 
-# the members of the postgres-uv client the runtime takes (`pg_<name>` in its body)
-PG_SPEC = [
-    ("conn_mut", "type"),
-    ("buf", "type"),
-    ("buf_ref", "type"),
-    ("buf_mut", "type"),
+# the members of the postgres_uv client the dynamic record takes (`postgres_<name>` in its body)
+POSTGRES_SPEC = [
+    ("connection_mut", "type"),
+    ("buffer", "type"),
+    ("buffer_ref", "type"),
+    ("buffer_mut", "type"),
     ("oids_ref", "type"),
     ("columns_ref", "type"),
     ("result", "type"),
     ("error", "type"),
-    ("t_Column", "type"),
-    ("buf_new", "wrapper"),
+    ("type_Column", "type"),
+    ("buffer_new", "wrapper"),
     ("columns_new", "wrapper"),
     ("oids_new", "wrapper"),
     ("column_null", "wrapper"),
     ("column_value", "wrapper"),
-    ("query_params", ("rec", [("call", "wrapper")])),
+    ("query_parameters", ("record", [("call", "wrapper")])),
 ]
 # codec base -> (value type binding, owned (passed borrowed), parameter oid, array oid, result oids, array result oids)
 BASES = {
-    "i16": ("t_i16", False, 21, 1005, [21], [1005]),
-    "i32": ("t_i32", False, 23, 1007, [23], [1007]),
-    "i64": ("t_i64", False, 20, 1016, [20], [1016]),
-    "u32": ("t_u32", False, 20, 1016, [20], [1016]),
-    "f32": ("t_f32", False, 700, 1021, [700], [1021]),
-    "f64": ("t_f64", False, 701, 1022, [701], [1022]),
-    "bool": ("t_i1", False, 16, 1000, [16], [1000]),
-    "text": ("pg_buf", True, 25, 1009, [25, 1043, 1042, 19, 705], [1009, 1015, 1014, 1003]),
-    "bytes": ("pg_buf", True, 17, 1001, [17], [1001]),
-    "time": ("t_time", False, 1184, 1185, [1184], [1185]),
-    "fixed": ("t_fixed", False, 1184, 1185, [1184], [1185]),
+    "i16": ("type_i16", False, 21, 1005, [21], [1005]),
+    "i32": ("type_i32", False, 23, 1007, [23], [1007]),
+    "i64": ("type_i64", False, 20, 1016, [20], [1016]),
+    "u32": ("type_u32", False, 20, 1016, [20], [1016]),
+    "f32": ("type_f32", False, 700, 1021, [700], [1021]),
+    "f64": ("type_f64", False, 701, 1022, [701], [1022]),
+    "bool": ("type_i1", False, 16, 1000, [16], [1000]),
+    "text": ("postgres_buffer", True, 25, 1009, [25, 1043, 1042, 19, 705], [1009, 1015, 1014, 1003]),
+    "bytes": ("postgres_buffer", True, 17, 1001, [17], [1001]),
+    "time": ("type_time", False, 1184, 1185, [1184], [1185]),
+    "fixed": ("type_fixed", False, 1184, 1185, [1184], [1185]),
 }
 # fixed-size bases: their byte count
 SIZES = {"i16": 2, "i32": 4, "i64": 8, "u32": 8, "f32": 4, "f64": 8, "bool": 1, "time": 8, "fixed": 8}
 SHAPES = ["", "opt_", "arr_", "arr_opt_"]
-CODEC_NAMES = [s + b for b in BASES for s in SHAPES]
-CODEC_SPEC = ("rec", [("param", "type"), ("result", "type"), ("enc", "wrapper"), ("dec", "wrapper"), ("oid", "int")])
+CODEC_NAMES = [shape + base for base in BASES for shape in SHAPES]
+CODEC_SPEC = (
+    "record",
+    [("parameter", "type"), ("result", "type"), ("encode", "wrapper"), ("decode", "wrapper"), ("oid", "int")],
+)
 # the good-ormning prim -> the codec base
-PRIM_BASES = {
+PRIMITIVE_BASES = {
     "any_float": "f64",
     "any_int": "i32",
     "any_time": "time",
@@ -196,614 +217,980 @@ PRIM_BASES = {
     "utctime_s": "time",
 }
 ERROR_KINDS = {
-    "client": [("sql", "pg_buf"), ("error", "pg_error")],
-    "version": [("latest", "t_i64"), ("found", "t_i64")],
-    "null": [("sql", "pg_buf"), ("column", "t_usize")],
-    "length": [("sql", "pg_buf"), ("column", "t_usize")],
-    "oid": [("sql", "pg_buf"), ("column", "t_usize"), ("oid", "t_i32")],
-    "range": [("sql", "pg_buf"), ("column", "t_usize")],
-    "array": [("sql", "pg_buf"), ("column", "t_usize")],
-    "rows": [("sql", "pg_buf"), ("count", "t_usize")],
+    "client": [("sql", "postgres_buffer"), ("error", "postgres_error")],
+    "version": [("latest", "type_i64"), ("found", "type_i64")],
+    "null": [("sql", "postgres_buffer"), ("column", "type_usize")],
+    "length": [("sql", "postgres_buffer"), ("column", "type_usize")],
+    "oid": [("sql", "postgres_buffer"), ("column", "type_usize"), ("oid", "type_i32")],
+    "range": [("sql", "postgres_buffer"), ("column", "type_usize")],
+    "array": [("sql", "postgres_buffer"), ("column", "type_usize")],
+    "rows": [("sql", "postgres_buffer"), ("count", "type_usize")],
 }
-# the runtime's fixed statements
-STATIC_SQL = [("s_begin", "begin"), ("s_commit", "commit"), ("s_rollback", "rollback")]
-RT_SPEC = [
-    *[("pg_" + n, s) for n, s in PG_SPEC],
+# the dynamic record's fixed statements
+STATIC_SQL = [("sql_begin", "begin"), ("sql_commit", "commit"), ("sql_rollback", "rollback")]
+DYNAMIC_SPEC = [
+    *[("postgres_" + name, member_spec) for name, member_spec in POSTGRES_SPEC],
     ("result_ref", "type"),
     ("error", "type"),
-    *[("ek_" + k, "wrapper") for k in ERROR_KINDS],
+    *[("error_" + kind, "wrapper") for kind in ERROR_KINDS],
     ("text_copy", "wrapper"),
-    ("run", ("rec", [("call", "wrapper")])),
+    ("run", ("record", [("call", "wrapper")])),
     ("i64_some", "wrapper"),
     ("i64_none", "wrapper"),
-    *[(n, "wrapper") for n, _ in STATIC_SQL],
+    *[(name, "wrapper") for name, _ in STATIC_SQL],
     ("codecs", ("map", CODEC_SPEC)),
 ]
-PRIMS = ["i8", "u8", "i16", "i32", "i64", "u32", "u64", "f32", "f64", "i1", "usize", "void"]
+PRIMITIVES = ["i8", "u8", "i16", "i32", "i64", "u32", "u64", "f32", "f64", "i1", "usize", "void"]
 # 2000-01-01 (postgres' timestamp epoch) in microseconds since 1970-01-01
-PG_EPOCH_US = 946684800000000
-# the jiff functions and types the time codecs use: binding -> jiff-llvm.atz export
+POSTGRES_EPOCH_MICROSECONDS = 946684800000000
+# the jiff functions and types the time codecs use: binding -> jiff_llvm.atz export
 JIFF_PARTS = {
-    "t_time": "timestamp",
-    "t_offset": "offset",
-    "jf_as_us": "timestamp_as_microsecond",
-    "jf_from_us": "timestamp_from_microsecond",
+    "type_time": "timestamp",
+    "type_offset": "offset",
+    "jiff_as_microsecond": "timestamp_as_microsecond",
+    "jiff_from_microsecond": "timestamp_from_microsecond",
 }
 # the migration lock's retry wait (the crate's)
-RETRY_MS = 100
+RETRY_MILLISECONDS = 100
 
 
-class _Gen:
+class _Generator:
     """Staged code in the const functions' bodies (`Kit` depth 1: the bodies' host locals are lowered in)."""
 
-    def __init__(self, e):
-        self.e = e
-        self.k = Kit(e, 1)
+    def __init__(self, builder):
+        self.builder = builder
+        self.kit = Kit(builder, 1)
 
-    def lo(self, name):
-        return self.e.lower(self.e.v(name))
+    def lower_use(self, name):
+        return self.builder.lower(self.builder.use(name))
 
-    def call(self, name, *args):
-        e = self.e
-        return e.call(self.lo(name), args[0] if len(args) == 1 else e.tup(*args))
+    def call(self, name, *arguments):
+        builder = self.builder
+        return builder.call(self.lower_use(name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
 
-    def await_(self, co, *args):
-        """The coroutine `co` (the host local of its `call`) awaited in place."""
-        e = self.e
-        return e.call(self.lo(co), args[0] if len(args) == 1 else e.tup(*args))
+    def await_(self, coroutine, *arguments):
+        """The coroutine `coroutine` (the host local of its `call`) awaited in place."""
+        builder = self.builder
+        return builder.call(
+            self.lower_use(coroutine), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
+        )
 
-    def exec_(self, text):
-        """A statement without parameters (the owned byte vec binding `text`) run on `c`: its result."""
-        e = self.e
-        return e.mb.labeled(
-            "__x",
-            e.seq(
+    def execute(self, text):
+        """A statement without parameters (the owned byte vec binding `text`) run on `connection`: its result."""
+        builder = self.builder
+        return builder.module_builder.labeled(
+            "__execute",
+            builder.sequence(
                 # the (empty) type and parameter vecs, bound: the call borrows them
-                e.let("__xo", self.call("pg_oids_new", e.tup())),
-                e.let("__xc", self.call("pg_columns_new", e.tup())),
-                e.mb.return_to("__x", self.await_("run_call", e.v("c"), e.v(text), e.v("__xo"), e.v("__xc"))),
+                builder.let("__execute_oids", self.call("postgres_oids_new", builder.tuple())),
+                builder.let("__execute_columns", self.call("postgres_columns_new", builder.tuple())),
+                builder.module_builder.return_to(
+                    "__execute",
+                    self.await_(
+                        "run_call",
+                        builder.use("connection"),
+                        builder.use(text),
+                        builder.use("__execute_oids"),
+                        builder.use("__execute_columns"),
+                    ),
+                ),
             ),
         )
 
-    def us(self, n):
-        return self.k.num(n, "t_usize")
+    def usize(self, value):
+        return self.kit.number(value, "type_usize")
 
     def throw(self, kind, **fields):
-        e = self.e
-        return e.call(
-            e.lower(e.fld(e.v("lib"), "throw")),
-            e.call(self.lo("ek_" + kind), e.rec(*[p(k_, v) for k_, v in fields.items()])),
+        builder = self.builder
+        return builder.call(
+            builder.lower(builder.field(builder.use("lib"), "throw")),
+            builder.call(
+                self.lower_use("error_" + kind), builder.record(*[entry(key, value) for key, value in fields.items()])
+            ),
         )
 
     def throw_at(self, kind, **fields):
-        """A decoding failure of the column `j` of the query `sql` (both bindings)."""
-        e = self.e
-        return self.throw(kind, sql=self.call("text_copy", e.v("sql")), column=e.v("j"), **fields)
+        """A decoding failure of the column `column` of the query `sql` (both bindings)."""
+        builder = self.builder
+        return self.throw(kind, sql=self.call("text_copy", builder.use("sql")), column=builder.use("column"), **fields)
 
-    def owned_text(self, cs):
-        """A new owned byte vec of the text dependency host local `cs`."""
-        e = self.e
-        k = self.k
-        return e.mb.labeled(
-            "__tb",
-            e.seq(
-                e.let("__tb_b", self.call("pg_buf_new", e.tup())),
-                e.call(e.fld(e.v("__tb_b"), "extend"), e.mb.as_(e.tup(k.cstr(cs), k.clen(cs)), self.lo("ex_str_of"))),
-                e.mb.return_to("__tb", e.call_m0(e.v("__tb_b"), "move")),
+    def owned_text(self, c_string):
+        """A new owned byte vec of the text dependency host local `c_string`."""
+        builder = self.builder
+        kit = self.kit
+        return builder.module_builder.labeled(
+            "__owned_text",
+            builder.sequence(
+                builder.let("__owned_text_bytes", self.call("postgres_buffer_new", builder.tuple())),
+                builder.call(
+                    builder.field(builder.use("__owned_text_bytes"), "extend"),
+                    builder.module_builder.as_(
+                        builder.tuple(kit.c_string(c_string), kit.c_string_length(c_string)),
+                        self.lower_use("byte_slice_of"),
+                    ),
+                ),
+                builder.module_builder.return_to(
+                    "__owned_text", builder.call_method_no_argument(builder.use("__owned_text_bytes"), "move")
+                ),
             ),
         )
 
-    def run_text(self, cs, bind):
-        """Statements (a list): the text dependency host local `cs` run on `c`, its result bound as `bind`."""
-        e = self.e
-        return [e.let(bind + "_t", self.owned_text(cs)), e.let(bind, self.exec_(bind + "_t"))]
+    def run_text(self, c_string, binding):
+        """Statements (a list): the text dependency host local `c_string` run on `connection`, its result bound as
+        `binding`."""
+        builder = self.builder
+        return [
+            builder.let(binding + "_text", self.owned_text(c_string)),
+            builder.let(binding, self.execute(binding + "_text")),
+        ]
 
-    def be(self, b, at, n):
-        """The `n` bytes of the byte vec `b` from `at` as a big endian u64."""
-        return self.call("be_get", b, at, n)
+    def big_endian_get(self, buffer, at, count):
+        """The `count` bytes of the byte vec `buffer` from `at` as a big endian u64."""
+        return self.call("big_endian_get", buffer, at, count)
 
-    def put(self, b, x, n):
-        """Statement: the low `n` bytes of the u64 `x` pushed onto `b`, big endian."""
-        return self.call("be_put", b, x, self.us(n))
+    def big_endian_put(self, buffer, value, count):
+        """Statement: the low `count` bytes of the u64 `value` pushed onto `buffer`, big endian."""
+        return self.call("big_endian_put", buffer, value, self.usize(count))
 
-    def any_eq(self, x, values_):
-        k = self.k
-        return eq_any(self.e, x, [k.num(v, "t_i32") for v in values_], k.or_)
+    def equals_any(self, value, values_):
+        kit = self.kit
+        return equal_any(self.builder, value, [kit.number(accepted, "type_i32") for accepted in values_], kit.or_)
 
-    def dec_i64(self, r, sql):
-        """Column 0 of row 0 of the result binding `r` (the statement `sql`) as an i64."""
-        e = self.e
-        f = e.lower(e.fld(e.call_m(e.v("codecs"), "get", e.s("i64")), "dec"))
-        return e.call(f, e.tup(e.v(r), self.us(0), self.us(0), e.v(sql)))
+    def decode_i64(self, result, sql):
+        """Column 0 of row 0 of the result binding `result` (the statement `sql`) as an i64."""
+        builder = self.builder
+        decoder = builder.lower(
+            builder.field(builder.call_method(builder.use("codecs"), "get", builder.string("i64")), "decode")
+        )
+        return builder.call(decoder, builder.tuple(builder.use(result), self.usize(0), self.usize(0), builder.use(sql)))
 
 
-def _fn_t(e, params, ret):
-    return e.call(
-        e.fld(e.v("lib"), "fn_throws"),
-        e.rec(p("params", e.tup(*[e.v(t_) for t_ in params])), p("ret", e.v(ret)), p("throws", e.v("error"))),
+def _function_type(builder, parameters, return_type):
+    return builder.call(
+        builder.field(builder.use("lib"), "function_throws"),
+        builder.record(
+            entry("parameters", builder.tuple(*[builder.use(type_binding) for type_binding in parameters])),
+            entry("return_type", builder.use(return_type)),
+            entry("throws", builder.use("error")),
+        ),
     )
 
 
-def _dep(e, x, name, params, ret, body_, coro=False):
-    """A dependency of the runtime (a function, labeled `fn`; or a coroutine): `params` (name, type binding) pairs."""
-    x.append(
-        e.let(
+def _dependency(builder, statements, name, parameters, return_type, body_, coroutine=False):
+    """A dependency of the dynamic record (a function, labeled `function`; or a coroutine): `parameters` (name, type
+    binding) pairs."""
+    statements.append(
+        builder.let(
             name,
-            e.call(
-                e.fld(e.v("lib"), "coro_dep" if coro else "func_dep"),
-                e.rec(
-                    p("name", e.s("gopu_" + name)),
-                    p("params", e.tup(*[e.s(n) for n, _ in params])),
-                    p("ty", _fn_t(e, [t_ for _, t_ in params], ret)),
-                    p("body", e.stage(body_ if coro else e.mb.labeled("fn", body_))),
+            builder.call(
+                builder.field(builder.use("lib"), "coroutine_dependency" if coroutine else "function_dependency"),
+                builder.record(
+                    entry("name", builder.string("good_ormning_pg_uv_" + name)),
+                    entry(
+                        "parameters",
+                        builder.tuple(
+                            *[builder.string(parameter_name) for parameter_name, _type_binding in parameters]
+                        ),
+                    ),
+                    entry(
+                        "type",
+                        _function_type(
+                            builder, [type_binding for _type_binding, type_binding in parameters], return_type
+                        ),
+                    ),
+                    entry(
+                        "body", builder.stage(body_ if coroutine else builder.module_builder.labeled("function", body_))
+                    ),
                 ),
             ),
         )
     )
 
 
-def _scratch(g, uint):
-    """Statements binding `__sm`, a zeroed stack block a float's bits go through, and `__sp`, its address as a pointer
-    to the unsigned integer `uint`; and the pointer as one to a type named by its suffix (`f32`, `f64`)."""
-    e = g.e
-    lets = [
-        e.let("__sm", e.call(e.lower(e.fld(e.v("values"), "zero")), g.lo("t_scratch"))),
-        e.let(
-            "__sp",
-            e.call(e.lower(e.fld(e.v("lib"), "addr_of")), e.rec(p("value", e.v("__sm")), p("to", g.lo("t_p" + uint)))),
+def _scratch(generator, unsigned):
+    """Statements binding `__scratch_memory`, a zeroed stack block a float's bits go through, and `__scratch_pointer`,
+    its address as a pointer to the unsigned integer `unsigned`; and the pointer as one to a type named by its suffix
+    (`f32`, `f64`).
+    """
+    builder = generator.builder
+    statements = [
+        builder.let(
+            "__scratch_memory",
+            builder.call(
+                builder.lower(builder.field(builder.use("values"), "zero")), generator.lower_use("type_scratch")
+            ),
+        ),
+        builder.let(
+            "__scratch_pointer",
+            builder.call(
+                builder.lower(builder.field(builder.use("lib"), "address_of")),
+                builder.record(
+                    entry("value", builder.use("__scratch_memory")),
+                    entry("to", generator.lower_use("type_pointer_" + unsigned)),
+                ),
+            ),
         ),
     ]
-    return lets, lambda t_: conv(e, g.lo("ptr_cast"), e.v("__sp"), g.lo("t_p" + t_))
+    return statements, lambda type_suffix: convert(
+        builder,
+        generator.lower_use("pointer_cast"),
+        builder.use("__scratch_pointer"),
+        generator.lower_use("type_pointer_" + type_suffix),
+    )
 
 
-def _put_body(g, base):
-    """The body of `put_<base>(o, x)`: the binary form of `x` pushed onto the byte vec `o`."""
-    e = g.e
-    k = g.k
-    v = e.v
+def _put_body(generator, base):
+    """The body of `put_<base>(output, value)`: the binary form of `value` pushed onto the byte vec `output`."""
+    builder = generator.builder
+    kit = generator.kit
+    use = builder.use
     if base in ("text", "bytes"):
-        return e.call(e.fld(v("o"), "extend"), e.call(e.fld(v("x"), "slice"), e.tup()))
-    if base == "bool":
-        return e.call(e.fld(v("o"), "push"), e.if_else(v("x"), k.num(1, "t_u8"), k.num(0, "t_u8")))
-    if base == "time":
-        us_ = k.sub(g.call("jf_as_us", v("x")), k.num(PG_EPOCH_US, "t_i64"))
-        return g.put(v("o"), k.wrap(us_, "t_u64"), 8)
-    if base == "fixed":
-        return g.call("put_time", v("o"), e.fld(v("x"), "timestamp"))
-    if base in ("f32", "f64"):
-        uint = "u32" if base == "f32" else "u64"
-        lets, as_ = _scratch(g, uint)
-        return e.seq(
-            *lets,
-            e.mb.set(ptr_at(e, as_(base), e.n(0)), v("x")),
-            e.let("__bits", ptr_at(e, v("__sp"), e.n(0))),
-            g.put(v("o"), k.wrap(e.mb.as_(v("__bits"), g.lo("t_" + uint)), "t_u64"), SIZES[base]),
+        return builder.call(
+            builder.field(use("output"), "extend"), builder.call(builder.field(use("value"), "slice"), builder.tuple())
         )
-    return g.put(v("o"), k.wrap(v("x"), "t_u64"), SIZES[base])
+    if base == "bool":
+        return builder.call(
+            builder.field(use("output"), "push"),
+            builder.if_else(use("value"), kit.number(1, "type_u8"), kit.number(0, "type_u8")),
+        )
+    if base == "time":
+        microseconds = kit.subtract(
+            generator.call("jiff_as_microsecond", use("value")), kit.number(POSTGRES_EPOCH_MICROSECONDS, "type_i64")
+        )
+        return generator.big_endian_put(use("output"), kit.wrap(microseconds, "type_u64"), 8)
+    if base == "fixed":
+        return generator.call("put_time", use("output"), builder.field(use("value"), "timestamp"))
+    if base in ("f32", "f64"):
+        unsigned = "u32" if base == "f32" else "u64"
+        scratch_statements, pointer_as = _scratch(generator, unsigned)
+        return builder.sequence(
+            *scratch_statements,
+            builder.module_builder.set(pointer_at(builder, pointer_as(base), builder.number(0)), use("value")),
+            builder.let("__bits", pointer_at(builder, use("__scratch_pointer"), builder.number(0))),
+            generator.big_endian_put(
+                use("output"),
+                kit.wrap(
+                    builder.module_builder.as_(use("__bits"), generator.lower_use("type_" + unsigned)), "type_u64"
+                ),
+                SIZES[base],
+            ),
+        )
+    return generator.big_endian_put(use("output"), kit.wrap(use("value"), "type_u64"), SIZES[base])
 
 
-def _get_body(g, base):
-    """The body of `get_<base>(b, at, n, sql, j)`: the value of the `n` bytes of `b` from `at` (column `j`)."""
-    e = g.e
-    k = g.k
-    v = e.v
-    out = []
+def _get_body(generator, base):
+    """The body of `get_<base>(bytes, at, count, sql, column)`: the value of the `count` bytes of `bytes` from `at`
+    (column `column`)."""
+    builder = generator.builder
+    kit = generator.kit
+    use = builder.use
+    statements = []
     if base in SIZES:
-        out.append(k.if_(k.ne(v("n"), g.us(SIZES[base])), g.throw_at("length")))
-    raw = g.be(v("b"), v("at"), v("n"))
-    i64 = lambda n: k.num(n, "t_i64")  # noqa: E731
+        statements.append(
+            kit.if_(kit.not_equal(use("count"), generator.usize(SIZES[base])), generator.throw_at("length"))
+        )
+    raw = generator.big_endian_get(use("bytes"), use("at"), use("count"))
+
+    def i64(value):
+        return kit.number(value, "type_i64")
+
     if base in ("text", "bytes"):
-        sub = e.call(e.fld(e.call(e.fld(v("b"), "slice"), e.tup()), "sub"), e.tup(v("at"), k.add(v("at"), v("n"))))
-        out += [
-            e.let("o", g.call("pg_buf_new", e.tup())),
-            e.call(e.fld(v("o"), "extend"), sub),
-            k.ret(e.call_m0(v("o"), "move")),
+        sub_slice = builder.call(
+            builder.field(builder.call(builder.field(use("bytes"), "slice"), builder.tuple()), "sub"),
+            builder.tuple(use("at"), kit.add(use("at"), use("count"))),
+        )
+        statements += [
+            builder.let("output", generator.call("postgres_buffer_new", builder.tuple())),
+            builder.call(builder.field(use("output"), "extend"), sub_slice),
+            kit.return_(builder.call_method_no_argument(use("output"), "move")),
         ]
     elif base == "bool":
-        out.append(k.ret(k.ne(e.call(e.fld(v("b"), "at"), v("at")), k.num(0, "t_u8"))))
+        statements.append(
+            kit.return_(
+                kit.not_equal(builder.call(builder.field(use("bytes"), "at"), use("at")), kit.number(0, "type_u8"))
+            )
+        )
     elif base == "u32":
-        out += [
-            e.let("w", k.wrap(raw, "t_i64")),
-            k.if_(k.or_(k.lt(v("w"), i64(0)), k.gt(v("w"), i64(4294967295))), g.throw_at("range")),
-            k.ret(k.wrap(v("w"), "t_u32")),
+        statements += [
+            builder.let("wide", kit.wrap(raw, "type_i64")),
+            kit.if_(
+                kit.or_(kit.less(use("wide"), i64(0)), kit.greater(use("wide"), i64(4294967295))),
+                generator.throw_at("range"),
+            ),
+            kit.return_(kit.wrap(use("wide"), "type_u32")),
         ]
     elif base == "time":
-        made = g.call("jf_from_us", k.add(k.wrap(raw, "t_i64"), i64(PG_EPOCH_US)))
-        out.append(e.match_of(made, "__t", None, ("ok", k.ret(v("__t"))), ("err", g.throw_at("range"))))
+        decoded = generator.call(
+            "jiff_from_microsecond", kit.add(kit.wrap(raw, "type_i64"), i64(POSTGRES_EPOCH_MICROSECONDS))
+        )
+        statements.append(
+            builder.match_of(
+                decoded,
+                "__timestamp",
+                None,
+                ("ok", kit.return_(use("__timestamp"))),
+                ("err", generator.throw_at("range")),
+            )
+        )
     elif base == "fixed":
-        ts = g.call("get_time", v("b"), v("at"), v("n"), v("sql"), v("j"))
-        offset = e.mb.as_(e.rec(p("seconds", k.num(0, "t_i32"))), g.lo("t_offset"))
-        out.append(k.ret(e.mb.as_(e.rec(p("timestamp", ts), p("offset", offset)), g.lo("t_fixed"))))
+        timestamp = generator.call("get_time", use("bytes"), use("at"), use("count"), use("sql"), use("column"))
+        offset = builder.module_builder.as_(
+            builder.record(entry("seconds", kit.number(0, "type_i32"))), generator.lower_use("type_offset")
+        )
+        statements.append(
+            kit.return_(
+                builder.module_builder.as_(
+                    builder.record(entry("timestamp", timestamp), entry("offset", offset)),
+                    generator.lower_use("type_fixed"),
+                )
+            )
+        )
     elif base in ("f32", "f64"):
-        uint = "u32" if base == "f32" else "u64"
-        lets, as_ = _scratch(g, uint)
-        out += [
-            *lets,
-            e.mb.set(ptr_at(e, v("__sp"), e.n(0)), k.wrap(raw, "t_" + uint)),
-            e.let("__f", ptr_at(e, as_(base), e.n(0))),
-            k.ret(e.mb.as_(v("__f"), g.lo("t_" + base))),
+        unsigned = "u32" if base == "f32" else "u64"
+        scratch_statements, pointer_as = _scratch(generator, unsigned)
+        statements += [
+            *scratch_statements,
+            builder.module_builder.set(
+                pointer_at(builder, use("__scratch_pointer"), builder.number(0)), kit.wrap(raw, "type_" + unsigned)
+            ),
+            builder.let("__float", pointer_at(builder, pointer_as(base), builder.number(0))),
+            kit.return_(builder.module_builder.as_(use("__float"), generator.lower_use("type_" + base))),
         ]
     else:
-        out.append(k.ret(k.wrap(raw, BASES[base][0])))
-    return e.seq(*out)
+        statements.append(kit.return_(kit.wrap(raw, BASES[base][0])))
+    return builder.sequence(*statements)
 
 
-def _elem_put(g, base, b, x):
-    """Statements: the array element `x` (its length, then its bytes) pushed onto `b`."""
-    e = g.e
+def _element_put(generator, base, buffer, element):
+    """Statements: the array element `element` (its length, then its bytes) pushed onto `buffer`."""
+    builder = generator.builder
     return [
-        e.let("__et", g.call("pg_buf_new", e.tup())),
-        g.call("put_" + base, e.v("__et"), x),
-        g.put(b, g.k.wrap(e.fld(e.v("__et"), "len"), "t_u64"), 4),
-        e.call(e.fld(b, "extend"), e.call(e.fld(e.v("__et"), "slice"), e.tup())),
+        builder.let("__element_bytes", generator.call("postgres_buffer_new", builder.tuple())),
+        generator.call("put_" + base, builder.use("__element_bytes"), element),
+        generator.big_endian_put(
+            buffer, generator.kit.wrap(builder.field(builder.use("__element_bytes"), "len"), "type_u64"), 4
+        ),
+        builder.call(
+            builder.field(buffer, "extend"),
+            builder.call(builder.field(builder.use("__element_bytes"), "slice"), builder.tuple()),
+        ),
     ]
 
 
-def _enc_body(g, shape, base):
-    """The body of `enc_<shape><base>(x)`: the parameter `x` as a `Column`."""
-    e = g.e
-    k = g.k
-    v = e.v
-    b = v("b")
-    new_b = e.let("b", g.call("pg_buf_new", e.tup()))
-    done = k.ret(g.call("pg_column_value", e.call_m0(b, "move")))
+def _encode_body(generator, shape, base):
+    """The body of `encode_<shape><base>(value)`: the parameter `value` as a `Column`."""
+    builder = generator.builder
+    kit = generator.kit
+    use = builder.use
+    buffer = use("buffer")
+    new_buffer = builder.let("buffer", generator.call("postgres_buffer_new", builder.tuple()))
+    done = kit.return_(generator.call("postgres_column_value", builder.call_method_no_argument(buffer, "move")))
     if shape == "":
-        return e.seq(new_b, g.call("put_" + base, b, v("x")), done)
+        return builder.sequence(new_buffer, generator.call("put_" + base, buffer, use("value")), done)
     if shape == "opt_":
-        return e.match_of(
-            v("x"),
-            "xv",
+        return builder.match_of(
+            use("value"),
+            "some_value",
             None,
-            ("none", k.ret(g.call("pg_column_null", e.tup()))),
-            ("some", e.seq(new_b, g.call("put_" + base, b, v("xv")), done)),
+            ("none", kit.return_(generator.call("postgres_column_null", builder.tuple()))),
+            ("some", builder.sequence(new_buffer, generator.call("put_" + base, buffer, use("some_value")), done)),
         )
-    elem = e.call(e.fld(v("x"), "at"), v("i"))
+    element = builder.call(builder.field(use("value"), "at"), use("i"))
     if shape == "arr_":
-        put_elem = e.seq(*_elem_put(g, base, b, elem))
+        put_element = builder.sequence(*_element_put(generator, base, buffer, element))
     else:
-        put_elem = e.match_of(
-            elem,
-            "ev",
+        put_element = builder.match_of(
+            element,
+            "element_value",
             None,
-            ("none", g.put(b, k.num(4294967295, "t_u64"), 4)),
-            ("some", e.seq(*_elem_put(g, base, b, v("ev")))),
+            ("none", generator.big_endian_put(buffer, kit.number(4294967295, "type_u64"), 4)),
+            ("some", builder.sequence(*_element_put(generator, base, buffer, use("element_value")))),
         )
-    u64 = lambda n: k.num(n, "t_u64")  # noqa: E731
-    eoid = u64(BASES[base][2])
-    return e.seq(
-        new_b,
-        e.let("n", e.fld(v("x"), "len")),
+
+    def u64(value):
+        return kit.number(value, "type_u64")
+
+    element_oid = u64(BASES[base][2])
+    return builder.sequence(
+        new_buffer,
+        builder.let("count", builder.field(use("value"), "len")),
         # an empty array: no dimensions
-        k.if_(k.eq(v("n"), g.us(0)), g.put(b, u64(0), 4), g.put(b, u64(0), 4), g.put(b, eoid, 4), done),
+        kit.if_(
+            kit.equal(use("count"), generator.usize(0)),
+            generator.big_endian_put(buffer, u64(0), 4),
+            generator.big_endian_put(buffer, u64(0), 4),
+            generator.big_endian_put(buffer, element_oid, 4),
+            done,
+        ),
         # one dimension (the has-null flag 0: the server derives it), its size and lower bound 1, the elements
-        *[g.put(b, x_, 4) for x_ in [u64(1), u64(0), eoid, k.wrap(v("n"), "t_u64"), u64(1)]],
-        e.let("i", g.us(0)),
-        k.loop("l", k.if_(k.eq(v("i"), v("n")), k.brk("l")), put_elem, k.set(v("i"), k.add(v("i"), g.us(1)))),
+        *[
+            generator.big_endian_put(buffer, value, 4)
+            for value in [u64(1), u64(0), element_oid, kit.wrap(use("count"), "type_u64"), u64(1)]
+        ],
+        builder.let("i", generator.usize(0)),
+        kit.loop(
+            "loop",
+            kit.if_(kit.equal(use("i"), use("count")), kit.break_("loop")),
+            put_element,
+            kit.set(use("i"), kit.add(use("i"), generator.usize(1))),
+        ),
         done,
     )
 
 
-def _dec_array(g, shape, base, get):
-    """The decoding of an array column (`cv`, its bytes) into a vec."""
-    e = g.e
-    k = g.k
-    v = e.v
-    bl = v("bl")
-    i32 = lambda n: k.num(n, "t_i32")  # noqa: E731
-    i32_at = lambda at: k.wrap(g.be(v("cv"), at, g.us(4)), "t_i32")  # noqa: E731
+def _decode_array(generator, shape, base, get):
+    """The decoding of an array column (`column_value`, its bytes) into a vec."""
+    builder = generator.builder
+    kit = generator.kit
+    use = builder.use
+    byte_length = use("byte_length")
+
+    def i32(value):
+        return kit.number(value, "type_i32")
+
+    def i32_at(at):
+        return kit.wrap(generator.big_endian_get(use("column_value"), at, generator.usize(4)), "type_i32")
+
     if shape == "arr_opt_":
-        some = lambda x_: g.call("o_" + base + "_some", x_)  # noqa: E731
-        elem_null = e.call(e.fld(v("out"), "push"), g.call("o_" + base + "_none", e.tup()))
+
+        def some(value):
+            return generator.call("option_" + base + "_some", value)
+
+        element_null = builder.call(
+            builder.field(use("out"), "push"), generator.call("option_" + base + "_none", builder.tuple())
+        )
     else:
-        some = lambda x_: x_  # noqa: E731
-        elem_null = g.throw_at("null")
-    return e.seq(
-        e.let("bl", e.fld(v("cv"), "len")),
-        k.if_(k.lt(bl, g.us(12)), g.throw_at("array")),
-        e.let("nd", i32_at(g.us(0))),
-        e.let("eo", i32_at(g.us(8))),
-        e.let("out", g.call(("vo_" if shape == "arr_opt_" else "v_") + base + "_new", e.tup())),
-        k.if_(k.eq(v("nd"), i32(0)), k.ret(e.call_m0(v("out"), "move"))),
-        k.if_(k.or_(k.ne(v("nd"), i32(1)), k.lt(bl, g.us(20))), g.throw_at("array")),
-        k.if_(e.not_(g.any_eq(v("eo"), BASES[base][4])), g.throw_at("oid", oid=v("eo"))),
-        e.let("cnt", i32_at(g.us(12))),
-        k.if_(k.lt(v("cnt"), i32(0)), g.throw_at("array")),
-        e.let("n", k.wrap(v("cnt"), "t_usize")),
-        e.let("pos", g.us(20)),
-        e.let("ei", g.us(0)),
-        k.loop(
-            "l",
-            k.if_(k.eq(v("ei"), v("n")), k.brk("l")),
-            k.if_(k.gt(k.add(v("pos"), g.us(4)), bl), g.throw_at("array")),
-            e.let("el", i32_at(v("pos"))),
-            k.set(v("pos"), k.add(v("pos"), g.us(4))),
-            k.if_else(
-                k.eq(v("el"), i32(-1)),
-                elem_null,
-                e.seq(
-                    k.if_(k.lt(v("el"), i32(0)), g.throw_at("array")),
-                    e.let("ln", k.wrap(v("el"), "t_usize")),
-                    k.if_(k.gt(k.add(v("pos"), v("ln")), bl), g.throw_at("array")),
-                    e.call(e.fld(v("out"), "push"), some(get(v("pos"), v("ln")))),
-                    k.set(v("pos"), k.add(v("pos"), v("ln"))),
+
+        def some(value):
+            return value
+
+        element_null = generator.throw_at("null")
+    return builder.sequence(
+        builder.let("byte_length", builder.field(use("column_value"), "len")),
+        kit.if_(kit.less(byte_length, generator.usize(12)), generator.throw_at("array")),
+        builder.let("dimensions", i32_at(generator.usize(0))),
+        builder.let("element_oid", i32_at(generator.usize(8))),
+        builder.let(
+            "out", generator.call(("vec_option_" if shape == "arr_opt_" else "vec_") + base + "_new", builder.tuple())
+        ),
+        kit.if_(kit.equal(use("dimensions"), i32(0)), kit.return_(builder.call_method_no_argument(use("out"), "move"))),
+        kit.if_(
+            kit.or_(kit.not_equal(use("dimensions"), i32(1)), kit.less(byte_length, generator.usize(20))),
+            generator.throw_at("array"),
+        ),
+        kit.if_(
+            builder.not_(generator.equals_any(use("element_oid"), BASES[base][4])),
+            generator.throw_at("oid", oid=use("element_oid")),
+        ),
+        builder.let("element_count", i32_at(generator.usize(12))),
+        kit.if_(kit.less(use("element_count"), i32(0)), generator.throw_at("array")),
+        builder.let("count", kit.wrap(use("element_count"), "type_usize")),
+        builder.let("position", generator.usize(20)),
+        builder.let("element_index", generator.usize(0)),
+        kit.loop(
+            "loop",
+            kit.if_(kit.equal(use("element_index"), use("count")), kit.break_("loop")),
+            kit.if_(
+                kit.greater(kit.add(use("position"), generator.usize(4)), byte_length), generator.throw_at("array")
+            ),
+            builder.let("element_length", i32_at(use("position"))),
+            kit.set(use("position"), kit.add(use("position"), generator.usize(4))),
+            kit.if_else(
+                kit.equal(use("element_length"), i32(-1)),
+                element_null,
+                builder.sequence(
+                    kit.if_(kit.less(use("element_length"), i32(0)), generator.throw_at("array")),
+                    builder.let("length", kit.wrap(use("element_length"), "type_usize")),
+                    kit.if_(
+                        kit.greater(kit.add(use("position"), use("length")), byte_length), generator.throw_at("array")
+                    ),
+                    builder.call(builder.field(use("out"), "push"), some(get(use("position"), use("length")))),
+                    kit.set(use("position"), kit.add(use("position"), use("length"))),
                 ),
             ),
-            k.set(v("ei"), k.add(v("ei"), g.us(1))),
+            kit.set(use("element_index"), kit.add(use("element_index"), generator.usize(1))),
         ),
-        k.ret(e.call_m0(v("out"), "move")),
+        kit.return_(builder.call_method_no_argument(use("out"), "move")),
     )
 
 
-def _dec_body(g, shape, base):
-    """The body of `dec_<shape><base>(r, i, j, sql)`: column `j` of row `i` of the result `r` (of the query `sql`)."""
-    e = g.e
-    k = g.k
-    v = e.v
-    get = lambda at, n: g.call("get_" + base, v("cv"), at, n, v("sql"), v("j"))  # noqa: E731
-    accept = BASES[base][5] if shape.startswith("arr") else BASES[base][4]
-    column = e.call(e.fld(e.fld(e.call(e.fld(e.fld(v("r"), "rows"), "at"), v("i")), "columns"), "at"), v("j"))
-    null = k.ret(g.call("o_" + base + "_none", e.tup())) if shape == "opt_" else g.throw_at("null")
-    whole = get(g.us(0), e.fld(v("cv"), "len"))
+def _decode_body(generator, shape, base):
+    """The body of `decode_<shape><base>(result, row, column, sql)`: column `column` of row `row` of the result `result`
+    (of the query `sql`)."""
+    builder = generator.builder
+    kit = generator.kit
+    use = builder.use
+
+    def get(at, value):
+        return generator.call("get_" + base, use("column_value"), at, value, use("sql"), use("column"))
+
+    accepted_oids = BASES[base][5] if shape.startswith("arr") else BASES[base][4]
+    column = builder.call(
+        builder.field(
+            builder.field(
+                builder.call(builder.field(builder.field(use("result"), "rows"), "at"), use("row")), "columns"
+            ),
+            "at",
+        ),
+        use("column"),
+    )
+    null = (
+        kit.return_(generator.call("option_" + base + "_none", builder.tuple()))
+        if shape == "opt_"
+        else generator.throw_at("null")
+    )
+    whole = get(generator.usize(0), builder.field(use("column_value"), "len"))
     value = {
-        "": lambda: k.ret(whole),
-        "opt_": lambda: k.ret(g.call("o_" + base + "_some", whole)),
-        "arr_": lambda: _dec_array(g, shape, base, get),
-        "arr_opt_": lambda: _dec_array(g, shape, base, get),
+        "": lambda: kit.return_(whole),
+        "opt_": lambda: kit.return_(generator.call("option_" + base + "_some", whole)),
+        "arr_": lambda: _decode_array(generator, shape, base, get),
+        "arr_opt_": lambda: _decode_array(generator, shape, base, get),
     }[shape]()
-    return e.seq(
-        e.let("ft", e.fld(e.call(e.fld(e.fld(v("r"), "fields"), "at"), v("j")), "type_oid")),
-        k.if_(e.not_(g.any_eq(v("ft"), accept)), g.throw_at("oid", oid=v("ft"))),
-        e.match_of(column, "cv", None, ("null", null), ("value", value)),
+    return builder.sequence(
+        builder.let(
+            "field_type",
+            builder.field(
+                builder.call(builder.field(builder.field(use("result"), "fields"), "at"), use("column")), "type_oid"
+            ),
+        ),
+        kit.if_(
+            builder.not_(generator.equals_any(use("field_type"), accepted_oids)),
+            generator.throw_at("oid", oid=use("field_type")),
+        ),
+        builder.match_of(column, "column_value", None, ("null", null), ("value", value)),
     )
 
 
-def _lib_t(e, bind, factory, arg):
-    return e.let(bind, e.call(e.fld(e.v("lib"), factory), arg))
+def _library_type(builder, binding, factory, factory_argument):
+    return builder.let(binding, builder.call(builder.field(builder.use("lib"), factory), factory_argument))
 
 
-def _runtime_body(e):
-    """`runtime(pg)`: the host statements and the names of the record it yields."""
-    g = _Gen(e)
-    k = g.k
-    v = e.v
-    x = [e.let(n, e.lower(e.v(n))) for n in IMPORTS]
-    x += const_arg(e, LABEL + ".runtime", a(e, "argument"), ("rec", PG_SPEC), "pg", "pg")
-    for n, _ in PG_SPEC:
-        x.append(e.let("pg_" + n, e.fld(v("pg"), n)))
-    x.append(e.let("pg_query_params_call", e.fld(v("pg_query_params"), "call")))
-    for n in PRIMS:
-        x.append(e.let("t_" + n, e.fld(v("lib"), n)))
-    for n in ["u32", "u64", "f32", "f64"]:
-        x.append(_lib_t(e, "t_p" + n, "ptr", v("t_" + n)))
-    x.append(e.let("ptr_cast", e.fld(v("lib"), "ptr_cast")))
-    w_field = e.call(e.fld(v("lib"), "field"), e.rec(p("key", e.s("w")), p("ty", v("t_i64"))))
-    x.append(_lib_t(e, "t_scratch", "struct", e.rec(p("name", e.s("gopu.scratch")), p("fields", e.tup(w_field)))))
-    for bind, export in JIFF_PARTS.items():
-        x.append(e.let(bind, e.fld(v("jiff"), export)))
-    x.append(_lib_t(e, "t_fixed", "record", e.rec(p("timestamp", v("t_time")), p("offset", v("t_offset")))))
-    x.append(
-        e.let(
+def _dynamic_body(builder):
+    """`dynamic(postgres)`: the host statements and the names of the record it yields."""
+    generator = _Generator(builder)
+    kit = generator.kit
+    use = builder.use
+    statements = [builder.let(name, builder.lower(builder.use(name))) for name in IMPORTS]
+    statements += const_argument(
+        builder, LABEL + ".dynamic", argument(builder, "argument"), ("record", POSTGRES_SPEC), "postgres", "postgres"
+    )
+    for name, _ in POSTGRES_SPEC:
+        statements.append(builder.let("postgres_" + name, builder.field(use("postgres"), name)))
+    statements.append(
+        builder.let("postgres_query_parameters_call", builder.field(use("postgres_query_parameters"), "call"))
+    )
+    for name in PRIMITIVES:
+        statements.append(builder.let("type_" + name, builder.field(use("lib"), name)))
+    for name in ["u32", "u64", "f32", "f64"]:
+        statements.append(_library_type(builder, "type_pointer_" + name, "pointer", use("type_" + name)))
+    statements.append(builder.let("pointer_cast", builder.field(use("lib"), "pointer_cast")))
+    scratch_field = builder.call(
+        builder.field(use("lib"), "field"),
+        builder.record(entry("key", builder.string("word")), entry("type", use("type_i64"))),
+    )
+    statements.append(
+        _library_type(
+            builder,
+            "type_scratch",
+            "struct",
+            builder.record(
+                entry("name", builder.string("good_ormning_pg_uv.scratch")),
+                entry("fields", builder.tuple(scratch_field)),
+            ),
+        )
+    )
+    for jiff_binding, export in JIFF_PARTS.items():
+        statements.append(builder.let(jiff_binding, builder.field(use("jiff"), export)))
+    statements.append(
+        _library_type(
+            builder,
+            "type_fixed",
+            "record",
+            builder.record(entry("timestamp", use("type_time")), entry("offset", use("type_offset"))),
+        )
+    )
+    statements.append(
+        builder.let(
             "result_ref",
-            e.call(e.fld(v("lt"), "ref"), e.rec(p("xx", xx(e)), p("loc", loc(e)), p("type", v("pg_result")))),
+            builder.call(
+                builder.field(use("lifetimes"), "ref"),
+                builder.record(
+                    entry("xx", xx(builder)), entry("loc", loc(builder)), entry("type", use("postgres_result"))
+                ),
+            ),
         )
     )
     # the error
-    x.append(e.let("ek_d", e.call(e.fld(v("union"), "declare"), e.tup(*[e.s(k_) for k_ in ERROR_KINDS]))))
+    statements.append(
+        builder.let(
+            "error_declaration",
+            builder.call(
+                builder.field(use("union"), "declare"), builder.tuple(*[builder.string(kind) for kind in ERROR_KINDS])
+            ),
+        )
+    )
     payloads = []
     for kind, fields in ERROR_KINDS.items():
-        x.append(_lib_t(e, "ekp_" + kind, "record", e.rec(*[p(n, v(t_)) for n, t_ in fields])))
-        payloads.append(p(kind, v("ekp_" + kind)))
-    union_impl = e.rec(p("union", e.fld(v("ek_d"), "raw")), p("payloads", e.rec(*payloads)))
-    x.append(e.let("ek_i", e.call(e.fld(v("union"), "impl"), union_impl)))
-    x.append(e.let("error", e.fld(v("ek_i"), "type")))
+        statements.append(
+            _library_type(
+                builder,
+                "error_payload_" + kind,
+                "record",
+                builder.record(*[entry(name, use(type_binding)) for name, type_binding in fields]),
+            )
+        )
+        payloads.append(entry(kind, use("error_payload_" + kind)))
+    union_implementation = builder.record(
+        entry("union", builder.field(use("error_declaration"), "raw")), entry("payloads", builder.record(*payloads))
+    )
+    statements.append(
+        builder.let(
+            "error_implementation", builder.call(builder.field(use("union"), "implement"), union_implementation)
+        )
+    )
+    statements.append(builder.let("error", builder.field(use("error_implementation"), "type")))
     for kind in ERROR_KINDS:
-        x.append(e.let("ek_" + kind, e.call(e.fld(e.fld(v("ek_i"), "make"), "get"), e.s(kind))))
-    for name, text in STATIC_SQL:
-        x.append(_cstr(e, name, e.s("gopu_" + name), e.s(text)))
+        statements.append(
+            builder.let(
+                "error_" + kind,
+                builder.call(
+                    builder.field(builder.field(use("error_implementation"), "make"), "get"), builder.string(kind)
+                ),
+            )
+        )
+    for sql_binding, text in STATIC_SQL:
+        statements.append(
+            _c_string(builder, sql_binding, builder.string("good_ormning_pg_uv_" + sql_binding), builder.string(text))
+        )
     # the types of each base: its value, parameter, option and vecs
-    for base, (vt, owned, *_r) in BASES.items():
-        x.append(e.let("tv_" + base, v(vt)))
-        x.append(e.let("tp_" + base, v("pg_buf_ref") if owned else v(vt)))
-        x.append(e.let("o_" + base, e.call(e.fld(v("option"), "type"), v(vt))))
-        x.append(e.let("v_" + base, e.call(e.fld(v("vec"), "type"), v(vt))))
-        x.append(e.let("vo_" + base, e.call(e.fld(v("vec"), "type"), e.fld(v("o_" + base), "type"))))
+    for base, (value_type, owned, *_rest) in BASES.items():
+        statements.append(builder.let("value_type_" + base, use(value_type)))
+        statements.append(
+            builder.let("parameter_type_" + base, use("postgres_buffer_ref") if owned else use(value_type))
+        )
+        statements.append(
+            builder.let("option_" + base, builder.call(builder.field(use("option"), "type"), use(value_type)))
+        )
+        statements.append(builder.let("vec_" + base, builder.call(builder.field(use("vec"), "type"), use(value_type))))
+        statements.append(
+            builder.let(
+                "vec_option_" + base,
+                builder.call(builder.field(use("vec"), "type"), builder.field(use("option_" + base), "type")),
+            )
+        )
         for part in ["type", "ref", "some", "none"]:
-            x.append(e.let(f"o_{base}_{part}", e.fld(v("o_" + base), part)))
-        for vn in ["v_", "vo_"]:
+            statements.append(builder.let(f"option_{base}_{part}", builder.field(use("option_" + base), part)))
+        for vec_prefix in ["vec_", "vec_option_"]:
             for part in ["type", "ref", "new"]:
-                x.append(e.let(f"{vn}{base}_{part}", e.fld(v(vn + base), part)))
-    x.append(e.let("i64_some", v("o_i64_some")))
-    x.append(e.let("i64_none", v("o_i64_none")))
-    copied = e.call(e.fld(v("o"), "extend"), e.call(e.fld(v("s"), "slice"), e.tup()))
-    new_o = e.let("o", g.call("pg_buf_new", e.tup()))
-    _dep(e, x, "text_copy", [("s", "pg_buf_ref")], "pg_buf", e.seq(new_o, copied, k.ret(e.call_m0(v("o"), "move"))))
-    step = k.set(v("i"), k.add(v("i"), g.us(1)))
-    byte = k.wrap(e.call(e.fld(v("b"), "at"), k.add(v("at"), v("i"))), "t_u64")
-    _dep(
-        e,
-        x,
-        "be_get",
-        [("b", "pg_buf_ref"), ("at", "t_usize"), ("n", "t_usize")],
-        "t_u64",
-        e.seq(
-            e.let("r", k.num(0, "t_u64")),
-            e.let("i", g.us(0)),
-            k.loop(
-                "l",
-                k.if_(k.eq(v("i"), v("n")), k.brk("l")),
-                k.set(v("r"), k.or_(k.shl(v("r"), k.num(8, "t_u64")), byte)),
+                statements.append(
+                    builder.let(f"{vec_prefix}{base}_{part}", builder.field(use(vec_prefix + base), part))
+                )
+    statements.append(builder.let("i64_some", use("option_i64_some")))
+    statements.append(builder.let("i64_none", use("option_i64_none")))
+    copied = builder.call(
+        builder.field(use("output"), "extend"), builder.call(builder.field(use("source"), "slice"), builder.tuple())
+    )
+    new_output = builder.let("output", generator.call("postgres_buffer_new", builder.tuple()))
+    _dependency(
+        builder,
+        statements,
+        "text_copy",
+        [("source", "postgres_buffer_ref")],
+        "postgres_buffer",
+        builder.sequence(new_output, copied, kit.return_(builder.call_method_no_argument(use("output"), "move"))),
+    )
+    step = kit.set(use("i"), kit.add(use("i"), generator.usize(1)))
+    byte = kit.wrap(builder.call(builder.field(use("bytes"), "at"), kit.add(use("at"), use("i"))), "type_u64")
+    _dependency(
+        builder,
+        statements,
+        "big_endian_get",
+        [("bytes", "postgres_buffer_ref"), ("at", "type_usize"), ("count", "type_usize")],
+        "type_u64",
+        builder.sequence(
+            builder.let("result", kit.number(0, "type_u64")),
+            builder.let("i", generator.usize(0)),
+            kit.loop(
+                "loop",
+                kit.if_(kit.equal(use("i"), use("count")), kit.break_("loop")),
+                kit.set(use("result"), kit.or_(kit.shift_left(use("result"), kit.number(8, "type_u64")), byte)),
                 step,
             ),
-            k.ret(v("r")),
+            kit.return_(use("result")),
         ),
     )
-    _dep(
-        e,
-        x,
-        "be_put",
-        [("b", "pg_buf_mut"), ("x", "t_u64"), ("n", "t_usize")],
-        "t_void",
-        e.seq(
-            e.let("i", g.us(0)),
-            k.loop(
-                "l",
-                k.if_(k.eq(v("i"), v("n")), k.brk("l")),
-                e.let("sh", k.wrap(k.mul(k.sub(k.sub(v("n"), v("i")), g.us(1)), g.us(8)), "t_u64")),
-                e.call(e.fld(v("b"), "push"), k.wrap(k.ushr(v("x"), v("sh")), "t_u8")),
+    _dependency(
+        builder,
+        statements,
+        "big_endian_put",
+        [("buffer", "postgres_buffer_mut"), ("value", "type_u64"), ("count", "type_usize")],
+        "type_void",
+        builder.sequence(
+            builder.let("i", generator.usize(0)),
+            kit.loop(
+                "loop",
+                kit.if_(kit.equal(use("i"), use("count")), kit.break_("loop")),
+                builder.let(
+                    "shift",
+                    kit.wrap(
+                        kit.multiply(
+                            kit.subtract(kit.subtract(use("count"), use("i")), generator.usize(1)), generator.usize(8)
+                        ),
+                        "type_u64",
+                    ),
+                ),
+                builder.call(
+                    builder.field(use("buffer"), "push"),
+                    kit.wrap(kit.shift_right_unsigned(use("value"), use("shift")), "type_u8"),
+                ),
                 step,
             ),
         ),
     )
     # run((c, sql, oids, cols)): one statement through the extended protocol, a client failure thrown as `client`
-    caught = g.throw("client", sql=g.call("text_copy", v("sql")), error=e.call_m0(v("__pe"), "move"))
-    _dep(
-        e,
-        x,
+    caught = generator.throw(
+        "client",
+        sql=generator.call("text_copy", use("sql")),
+        error=builder.call_method_no_argument(use("__postgres_error"), "move"),
+    )
+    _dependency(
+        builder,
+        statements,
         "run",
-        [("c", "pg_conn_mut"), ("sql", "pg_buf_ref"), ("oids", "pg_oids_ref"), ("cols", "pg_columns_ref")],
-        "pg_result",
-        e.seq(
-            e.mb.try_catch_finally(
-                e.ret(g.await_("pg_query_params_call", v("c"), v("sql"), v("oids"), v("cols"))),
-                ("__pe", g.lo("pg_error"), caught),
+        [
+            ("connection", "postgres_connection_mut"),
+            ("sql", "postgres_buffer_ref"),
+            ("oids", "postgres_oids_ref"),
+            ("columns", "postgres_columns_ref"),
+        ],
+        "postgres_result",
+        builder.sequence(
+            builder.module_builder.try_catch_finally(
+                builder.return_(
+                    generator.await_(
+                        "postgres_query_parameters_call", use("connection"), use("sql"), use("oids"), use("columns")
+                    )
+                ),
+                ("__postgres_error", generator.lower_use("postgres_error"), caught),
                 None,
             ),
         ),
-        coro=True,
+        coroutine=True,
     )
     codecs = []
     for base in BASES:
-        _dep(e, x, "put_" + base, [("o", "pg_buf_mut"), ("x", "tp_" + base)], "t_void", _put_body(g, base))
-        get_params = [("b", "pg_buf_ref"), ("at", "t_usize"), ("n", "t_usize"), ("sql", "pg_buf_ref"), ("j", "t_usize")]
-        _dep(e, x, "get_" + base, get_params, "tv_" + base, _get_body(g, base))
+        _dependency(
+            builder,
+            statements,
+            "put_" + base,
+            [("output", "postgres_buffer_mut"), ("value", "parameter_type_" + base)],
+            "type_void",
+            _put_body(generator, base),
+        )
+        get_parameters = [
+            ("bytes", "postgres_buffer_ref"),
+            ("at", "type_usize"),
+            ("count", "type_usize"),
+            ("sql", "postgres_buffer_ref"),
+            ("column", "type_usize"),
+        ]
+        _dependency(
+            builder, statements, "get_" + base, get_parameters, "value_type_" + base, _get_body(generator, base)
+        )
         owned = BASES[base][1]
         for shape in SHAPES:
-            cn = shape + base
-            param, result = {
-                "": ("tp_" + base, "tv_" + base),
-                "opt_": (f"o_{base}_ref" if owned else f"o_{base}_type", f"o_{base}_type"),
-                "arr_": (f"v_{base}_ref", f"v_{base}_type"),
-                "arr_opt_": (f"vo_{base}_ref", f"vo_{base}_type"),
+            codec_name = shape + base
+            parameter, result = {
+                "": ("parameter_type_" + base, "value_type_" + base),
+                "opt_": (f"option_{base}_ref" if owned else f"option_{base}_type", f"option_{base}_type"),
+                "arr_": (f"vec_{base}_ref", f"vec_{base}_type"),
+                "arr_opt_": (f"vec_option_{base}_ref", f"vec_option_{base}_type"),
             }[shape]
-            _dep(e, x, "enc_" + cn, [("x", param)], "pg_t_Column", _enc_body(g, shape, base))
-            dec_params = [("r", "result_ref"), ("i", "t_usize"), ("j", "t_usize"), ("sql", "pg_buf_ref")]
-            _dep(e, x, "dec_" + cn, dec_params, result, _dec_body(g, shape, base))
+            _dependency(
+                builder,
+                statements,
+                "encode_" + codec_name,
+                [("value", parameter)],
+                "postgres_type_Column",
+                _encode_body(generator, shape, base),
+            )
+            decode_parameters = [
+                ("result", "result_ref"),
+                ("row", "type_usize"),
+                ("column", "type_usize"),
+                ("sql", "postgres_buffer_ref"),
+            ]
+            _dependency(
+                builder,
+                statements,
+                "decode_" + codec_name,
+                decode_parameters,
+                result,
+                _decode_body(generator, shape, base),
+            )
             oid = BASES[base][3] if shape.startswith("arr") else BASES[base][2]
-            fields = [("param", v(param)), ("result", v(result)), ("enc", v("enc_" + cn)), ("dec", v("dec_" + cn))]
-            codecs.append(p(cn, e.rec(*fields, p("oid", e.int_of(oid)))))
-    x.append(e.let("codecs", e.rec(*codecs)))
-    return x, [n for n, _ in RT_SPEC]
+            fields = [
+                ("parameter", use(parameter)),
+                ("result", use(result)),
+                ("encode", use("encode_" + codec_name)),
+                ("decode", use("decode_" + codec_name)),
+            ]
+            codecs.append(entry(codec_name, builder.record(*fields, entry("oid", builder.int_of(oid)))))
+    statements.append(builder.let("codecs", builder.record(*codecs)))
+    return statements, [name for name, _ in DYNAMIC_SPEC]
 
 
-def _lets(e):
-    """The start of a function body making coroutines: the imports lowered in, the primitive types (`t_<name>`)."""
-    x = [e.let(n, e.lower(e.v(n))) for n in IMPORTS]
-    for n in PRIMS:
-        x.append(e.let("t_" + n, e.fld(e.v("lib"), n)))
+def _lets(builder):
+    """The start of a function body making coroutines: the imports lowered in, the primitive types (`type_<name>`)."""
+    statements = [builder.let(name, builder.lower(builder.use(name))) for name in IMPORTS]
+    for name in PRIMITIVES:
+        statements.append(builder.let("type_" + name, builder.field(builder.use("lib"), name)))
     # tasks.Io's awaits name the target `llvm`
-    x.append(e.let("llvm", e.v("lib")))
-    return x
+    statements.append(builder.let("llvm", builder.use("lib")))
+    return statements
 
 
-def _rt_members(e):
-    """The runtime `k_rt`'s members bound by name (`codecs`: the host map of codecs by name)."""
-    v = e.v
-    x = [e.let(n, e.fld(v("k_rt"), n)) for n, _ in RT_SPEC]
-    x.append(e.let("run_call", e.fld(v("run"), "call")))
-    return x
+def _dynamic_members(builder):
+    """The dynamic record `given_dynamic`'s members bound by name (`codecs`: the host map of codecs by name)."""
+    use = builder.use
+    statements = [builder.let(name, builder.field(use("given_dynamic"), name)) for name, _ in DYNAMIC_SPEC]
+    statements.append(builder.let("run_call", builder.field(use("run"), "call")))
+    return statements
 
 
-def _push_stage(e, lst, expr):
-    return e.push(e.v(lst), e.stage(expr))
+def _push_stage(builder, list_name, expr):
+    return builder.push(builder.use(list_name), builder.stage(expr))
 
 
-def _key_of(e, s):
-    return e.mb.as_(s, e.mb.types_constkey())
+def _key_of(builder, text):
+    return builder.module_builder.as_(text, builder.module_builder.types_constkey())
 
 
-def _cstr(e, bind, name, text):
-    """Host statement: the text dependency `bind` (`name`, `text` host strings)."""
-    return e.let(bind, e.call(e.fld(e.v("lib"), "cstr_dep"), e.rec(p("name", name), p("text", text))))
-
-
-def _h_fn_t(e, params, ret):
-    """Host expression: the throwing function type over the host list of parameter types `params`."""
-    v = e.v
-    return e.call(e.fld(v("lib"), "h_fn_throws"), e.rec(p("params", params), p("ret", ret), p("throws", v("error"))))
-
-
-def _seq_expr(e, stmts):
-    """Host expression: the staged sequence of the host list of staged statements `stmts` (at `loc(e)`)."""
-    return e.call(
-        e.eval_builtin("expr_seq"), e.rec(p("loc", loc(e)), p("exprs", e.v(stmts)), p("return_stop", e.b(True)))
+def _c_string(builder, binding, name, text):
+    """Host statement: the text dependency `binding` (`name`, `text` host strings)."""
+    return builder.let(
+        binding,
+        builder.call(
+            builder.field(builder.use("lib"), "c_string_dependency"),
+            builder.record(entry("name", name), entry("text", text)),
+        ),
     )
 
 
-def _host_dep(e, bind, factory, name, params, ty_, body_):
-    """Host statement: the dependency `bind` made by the llvm module's `factory` (host values throughout)."""
-    fields = e.rec(p("name", name), p("params", params), p("ty", ty_), p("body", body_))
-    return e.let(bind, e.call(e.fld(e.v("lib"), factory), fields))
+def _host_function_type(builder, parameters, return_type):
+    """Host expression: the throwing function type over the host list of parameter types `parameters`."""
+    use = builder.use
+    return builder.call(
+        builder.field(use("lib"), "host_function_throws"),
+        builder.record(
+            entry("parameters", parameters), entry("return_type", return_type), entry("throws", use("error"))
+        ),
+    )
 
 
-def _strs(e, *items):
-    return e.list_new(e.mb.types_string(), *items)
+def _sequence_expression(builder, statements):
+    """Host expression: the staged sequence of the host list of staged statements `statements` (at `loc(builder)`)."""
+    return builder.call(
+        builder.eval_builtin("expr_seq"),
+        builder.record(
+            entry("loc", loc(builder)),
+            entry("exprs", builder.use(statements)),
+            entry("return_stop", builder.boolean(True)),
+        ),
+    )
 
 
-def _types(e, *items):
-    return e.list_new(e.mb.eval_type(), *items)
+def _host_dependency(builder, binding, factory, name, parameters, type_, body_):
+    """Host statement: the dependency `binding` made by the llvm module's `factory` (host values throughout)."""
+    fields = builder.record(
+        entry("name", name), entry("parameters", parameters), entry("type", type_), entry("body", body_)
+    )
+    return builder.let(binding, builder.call(builder.field(builder.use("lib"), factory), fields))
 
 
-def _fail(e, label, msg):
-    """Host statement: the const function's error result `<label>: <msg>`."""
-    return ret_m(e, err_cve(e, loc(e), e.cat(e.s(label + ": "), msg)))
+def _strings(builder, *items):
+    return builder.list_new(builder.module_builder.types_string(), *items)
 
 
-def _codec_key(e, ty):
-    """Host expression: the codec name of the good-ormning type `ty` (a `type` record `{arr, opt, type: {custom,
+def _types(builder, *items):
+    return builder.list_new(builder.module_builder.eval_type(), *items)
+
+
+def _fail(builder, label, message):
+    """Host statement: the const function's error result `<label>: <message>`."""
+    return return_method(
+        builder, error_code_value(builder, loc(builder), builder.concatenate(builder.string(label + ": "), message))
+    )
+
+
+def _codec_key(builder, type_):
+    """Host expression: the codec name of the good-ormning type `type_` (a `type` record `{arr, opt, type: {custom,
     type: type_prim}}`): `<shape><base>`, the base by the prim variant, the shape by the `arr`/`opt` flags."""
-    base = e.match_of(e.fld(ty, "type", "type"), "__pp", None, *[(tag, e.dstr(b)) for tag, b in PRIM_BASES.items()])
-    shape = e.if_else(
-        e.fld(ty, "arr"),
-        e.if_else(e.fld(ty, "opt"), e.dstr("arr_opt_"), e.dstr("arr_")),
-        e.if_else(e.fld(ty, "opt"), e.dstr("opt_"), e.dstr("")),
+    base = builder.match_of(
+        builder.field(type_, "type", "type"),
+        "__primitive",
+        None,
+        *[(primitive, builder.string_constant(codec_base)) for primitive, codec_base in PRIMITIVE_BASES.items()],
     )
-    return e.cat(shape, base)
+    shape = builder.if_else(
+        builder.field(type_, "arr"),
+        builder.if_else(
+            builder.field(type_, "opt"), builder.string_constant("arr_opt_"), builder.string_constant("arr_")
+        ),
+        builder.if_else(builder.field(type_, "opt"), builder.string_constant("opt_"), builder.string_constant("")),
+    )
+    return builder.concatenate(shape, base)
 
 
-def _query_args(e, order):
-    """Host statements binding `as` to the names `p<i>` of the built query `r`'s parameters in the order of the
-    coroutine's arguments: sorted by the position of their names in `order` (a host list of names), the unlisted ones
-    first (the crate's `arg_order`)."""
-    v = e.v
+def _query_arguments(builder, order):
+    """Host statements binding `argument_names` to the names `parameter_<i>` of the built query `built`'s parameters in
+    the order of the coroutine's arguments: sorted by the position of their names in `order` (a host list of names), the
+    unlisted ones first (the crate's `arg_order`)."""
+    use = builder.use
 
-    def pos(i):
-        return e.cat(e.s("p"), e.to_str(i))
+    def parameter_name(index):
+        return builder.concatenate(builder.string("parameter_"), builder.to_string(index))
 
-    listed = e.foreach(order, "on", e.if_only(e.eq(v("on"), e.fld(v("pa"), "name")), e.incr(e.fld(v("ls"), "v"))))
+    listed_count = builder.foreach(
+        order,
+        "order_name",
+        builder.if_only(
+            builder.equal(use("order_name"), builder.field(use("parameter"), "name")),
+            builder.increment(builder.field(use("listed"), "value")),
+        ),
+    )
     return [
-        e.let("as", _strs(e)),
-        e.let("ai", e.rec(p("v", e.int_of(0)))),
-        e.foreach(
-            e.fld(v("r"), "args"),
-            "pa",
-            e.seq(
-                e.let("ls", e.rec(p("v", e.int_of(0)))),
-                listed,
-                e.if_only(e.eq(e.fld(v("ls"), "v"), e.int_of(0)), e.push(v("as"), pos(e.fld(v("ai"), "v")))),
-                e.incr(e.fld(v("ai"), "v")),
+        builder.let("argument_names", _strings(builder)),
+        builder.let("argument_index", builder.record(entry("value", builder.int_of(0)))),
+        builder.foreach(
+            builder.field(use("built"), "args"),
+            "parameter",
+            builder.sequence(
+                builder.let("listed", builder.record(entry("value", builder.int_of(0)))),
+                listed_count,
+                builder.if_only(
+                    builder.equal(builder.field(use("listed"), "value"), builder.int_of(0)),
+                    builder.push(use("argument_names"), parameter_name(builder.field(use("argument_index"), "value"))),
+                ),
+                builder.increment(builder.field(use("argument_index"), "value")),
             ),
         ),
-        e.foreach(
+        builder.foreach(
             order,
-            "on",
-            e.seq(
-                e.let("aj", e.rec(p("v", e.int_of(0)))),
-                e.foreach(
-                    e.fld(v("r"), "args"),
-                    "pa",
-                    e.seq(
-                        e.if_only(e.eq(v("on"), e.fld(v("pa"), "name")), e.push(v("as"), pos(e.fld(v("aj"), "v")))),
-                        e.incr(e.fld(v("aj"), "v")),
+            "order_name",
+            builder.sequence(
+                builder.let("order_index", builder.record(entry("value", builder.int_of(0)))),
+                builder.foreach(
+                    builder.field(use("built"), "args"),
+                    "parameter",
+                    builder.sequence(
+                        builder.if_only(
+                            builder.equal(use("order_name"), builder.field(use("parameter"), "name")),
+                            builder.push(
+                                use("argument_names"), parameter_name(builder.field(use("order_index"), "value"))
+                            ),
+                        ),
+                        builder.increment(builder.field(use("order_index"), "value")),
                     ),
                 ),
             ),
@@ -811,540 +1198,819 @@ def _query_args(e, order):
     ]
 
 
-def _queries_body(e):
-    """`queries({rt, queries})`: the host statements and the staged record of the coroutines."""
-    g = _Gen(e)
-    k = g.k
-    v = e.v
+def _queries_body(builder):
+    """`queries({dynamic, queries})`: the host statements and the staged record of the coroutines."""
+    generator = _Generator(builder)
+    kit = generator.kit
+    use = builder.use
     label = LABEL + ".queries"
-    expr_t = e.mb.types_expr()
-    entry_t = e.mb.builtin("types", "expr_record_entry")
-    q_t = e.lower(e.fld(v("gop"), "query_res", "type"))
-    q_spec = ("rec", [("query", ("obj", q_t)), ("order", ("tuple", "str", e.mb.types_string()))])
-    x = _lets(e)
-    spec = ("rec", [("rt", ("rec", RT_SPEC)), ("queries", ("map", q_spec))])
-    x += const_arg(e, label, a(e, "argument"), spec, "k", "argument")
-    x += _rt_members(e)
+    expression_type = builder.module_builder.types_expr()
+    entry_type = builder.module_builder.builtin("types", "expr_record_entry")
+    query_type = builder.lower(builder.field(use("good_ormning_pg"), "query_res", "type"))
+    query_spec = (
+        "record",
+        [("query", ("object", query_type)), ("order", ("tuple", "string", builder.module_builder.types_string()))],
+    )
+    statements = _lets(builder)
+    spec = ("record", [("dynamic", ("record", DYNAMIC_SPEC)), ("queries", ("map", query_spec))])
+    statements += const_argument(builder, label, argument(builder, "argument"), spec, "given", "argument")
+    statements += _dynamic_members(builder)
 
     def stage_push(expr):
-        return _push_stage(e, "stmts", expr)
+        return _push_stage(builder, "statements", expr)
 
-    def codec(ck):
-        return e.call_m(v("codecs"), "get", ck)
+    def codec(codec_key):
+        return builder.call_method(use("codecs"), "get", codec_key)
 
-    def entry(key, value):
-        return e.call(e.eval_builtin("expr_record_entry"), e.rec(p("key", key), p("value", value)))
-
-    def finish(ret_t):
-        """The query's coroutine `gopu_<name>` (params, the staged statements, result `ret_t`) as its entry."""
-        return e.seq(
-            _host_dep(
-                e,
-                "co",
-                "coro_dep",
-                e.cat(e.s("gopu_"), v("qname")),
-                v("pnames"),
-                _h_fn_t(e, v("ptypes"), ret_t),
-                _seq_expr(e, "stmts"),
-            ),
-            e.push(v("entries"), entry(e.stage(e.lower(v("qname"))), e.stage(e.lower(v("co"))))),
+    def expression_entry(key, value):
+        return builder.call(
+            builder.eval_builtin("expr_record_entry"), builder.record(entry("key", key), entry("value", value))
         )
 
-    sql = v("__sql")
-    rows_len = e.fld(e.fld(v("__r"), "rows"), "len")
-    row_of = lambda i: g.call("row_make", v("__r"), i, sql)  # noqa: E731
-    col_index = k.num(e.lower(e.fld(v("oi"), "v")), "t_usize")
-    dec_call = e.call(e.lower(e.fld(v("od"), "dec")), e.tup(v("r"), v("i"), col_index, v("sql")))
-    param_use = e.mb.scope_use_key(e.lower(_key_of(e, v("pn"))))
+    def finish(return_type):
+        """The query's coroutine `good_ormning_pg_uv_<name>` (parameters, the staged statements, result `return_type`)
+        as its entry."""
+        return builder.sequence(
+            _host_dependency(
+                builder,
+                "coroutine",
+                "coroutine_dependency",
+                builder.concatenate(builder.string("good_ormning_pg_uv_"), use("query_name")),
+                use("parameter_names"),
+                _host_function_type(builder, use("parameter_types"), return_type),
+                _sequence_expression(builder, "statements"),
+            ),
+            builder.push(
+                use("entries"),
+                expression_entry(
+                    builder.stage(builder.lower(use("query_name"))), builder.stage(builder.lower(use("coroutine")))
+                ),
+            ),
+        )
+
+    sql = use("__sql")
+    rows_length = builder.field(builder.field(use("__result"), "rows"), "len")
+
+    def row_at(index):
+        return generator.call("row_make", use("__result"), index, sql)
+
+    column_index = kit.number(builder.lower(builder.field(use("output_index"), "value")), "type_usize")
+    decode_call = builder.call(
+        builder.lower(builder.field(use("output_codec"), "decode")),
+        builder.tuple(use("result"), use("row"), column_index, use("sql")),
+    )
+    parameter_use = builder.module_builder.scope_use_key(builder.lower(_key_of(builder, use("parameter_name"))))
 
     # the row: one output and no `res_name` is the value itself, else a record by output name
     def record():
-        return e.if_else(
-            e.fld(e.fld(v("r"), "res_name"), "is_some"),
-            e.mb.as_(e.b(True), e.mb.types_bool()),
-            e.not_(e.eq(e.fld(e.fld(v("r"), "returns"), "len"), e.int_of(1))),
+        return builder.if_else(
+            builder.field(builder.field(use("built"), "res_name"), "is_some"),
+            builder.module_builder.as_(builder.boolean(True), builder.module_builder.types_bool()),
+            builder.not_(
+                builder.equal(builder.field(builder.field(use("built"), "returns"), "len"), builder.int_of(1))
+            ),
         )
 
-    first_out = e.call_m(e.fld(v("r"), "returns"), "get", e.int_of(0))
+    first_output = builder.call_method(builder.field(use("built"), "returns"), "get", builder.int_of(0))
 
     def row_lets():
-        """Host statements binding `row_t` and `row_make(r, i, sql)` (the row of the result `r`), for a res count
-        with rows."""
+        """Host statements binding `row_type` and `row_make(result, row, sql)` (the row of the result `result`), for a
+        res count with rows."""
         return [
-            e.let("rt_", record()),
-            e.let(
-                "row_t",
-                e.if_else(
-                    v("rt_"),
-                    e.call(e.fld(v("lib"), "h_record"), v("rm")),
-                    e.fld(codec(_codec_key(e, e.fld(first_out, "type"))), "result"),
+            builder.let("row_is_record", record()),
+            builder.let(
+                "row_type",
+                builder.if_else(
+                    use("row_is_record"),
+                    builder.call(builder.field(use("lib"), "host_record"), use("row_members")),
+                    builder.field(codec(_codec_key(builder, builder.field(first_output, "type"))), "result"),
                 ),
             ),
-            e.let(
+            builder.let(
                 "row_body",
-                e.if_else(
-                    v("rt_"),
-                    e.call(e.eval_builtin("expr_record"), e.rec(p("loc", loc(e)), p("entries", v("rents")))),
-                    e.fld(e.call_m(v("rents"), "get", e.int_of(0)), "value"),
+                builder.if_else(
+                    use("row_is_record"),
+                    builder.call(
+                        builder.eval_builtin("expr_record"),
+                        builder.record(entry("loc", loc(builder)), entry("entries", use("row_entries"))),
+                    ),
+                    builder.field(builder.call_method(use("row_entries"), "get", builder.int_of(0)), "value"),
                 ),
             ),
-            _host_dep(
-                e,
+            _host_dependency(
+                builder,
                 "row_make",
-                "func_dep",
-                e.cat(e.s("gopu_row_"), v("qname")),
-                _strs(e, e.s("r"), e.s("i"), e.s("sql")),
-                _h_fn_t(e, _types(e, v("result_ref"), v("t_usize"), v("pg_buf_ref")), v("row_t")),
-                v("row_body"),
+                "function_dependency",
+                builder.concatenate(builder.string("good_ormning_pg_uv_row_"), use("query_name")),
+                _strings(builder, builder.string("result"), builder.string("row"), builder.string("sql")),
+                _host_function_type(
+                    builder,
+                    _types(builder, use("result_ref"), use("type_usize"), use("postgres_buffer_ref")),
+                    use("row_type"),
+                ),
+                use("row_body"),
             ),
         ]
 
-    one = e.seq(
+    one = builder.sequence(
         *row_lets(),
-        stage_push(k.if_(k.ne(rows_len, g.us(1)), g.throw("rows", sql=g.call("text_copy", sql), count=rows_len))),
-        stage_push(e.ret(row_of(g.us(0)))),
-        finish(v("row_t")),
-    )
-    maybe_one = e.seq(
-        *row_lets(),
-        e.let("ro", e.call(e.fld(v("option"), "type"), v("row_t"))),
         stage_push(
-            e.ret(
-                e.if_else(
-                    k.eq(rows_len, g.us(0)),
-                    e.call(e.lower(e.fld(v("ro"), "none")), e.tup()),
-                    e.call(e.lower(e.fld(v("ro"), "some")), row_of(g.us(0))),
+            kit.if_(
+                kit.not_equal(rows_length, generator.usize(1)),
+                generator.throw("rows", sql=generator.call("text_copy", sql), count=rows_length),
+            )
+        ),
+        stage_push(builder.return_(row_at(generator.usize(0)))),
+        finish(use("row_type")),
+    )
+    maybe_one = builder.sequence(
+        *row_lets(),
+        builder.let("row_option", builder.call(builder.field(use("option"), "type"), use("row_type"))),
+        stage_push(
+            builder.return_(
+                builder.if_else(
+                    kit.equal(rows_length, generator.usize(0)),
+                    builder.call(builder.lower(builder.field(use("row_option"), "none")), builder.tuple()),
+                    builder.call(builder.lower(builder.field(use("row_option"), "some")), row_at(generator.usize(0))),
                 )
             )
         ),
-        finish(e.fld(v("ro"), "type")),
+        finish(builder.field(use("row_option"), "type")),
     )
-    many = e.seq(
+    many = builder.sequence(
         *row_lets(),
-        e.let("rv", e.call(e.fld(v("vec"), "type"), v("row_t"))),
-        stage_push(e.let("__o", e.call(e.lower(e.fld(v("rv"), "new")), e.tup()))),
-        stage_push(e.let("__i", g.us(0))),
+        builder.let("row_vec", builder.call(builder.field(use("vec"), "type"), use("row_type"))),
         stage_push(
-            k.loop(
-                "rl",
-                k.if_(k.eq(v("__i"), rows_len), k.brk("rl")),
-                e.call(e.fld(v("__o"), "push"), row_of(v("__i"))),
-                k.set(v("__i"), k.add(v("__i"), g.us(1))),
+            builder.let("__rows", builder.call(builder.lower(builder.field(use("row_vec"), "new")), builder.tuple()))
+        ),
+        stage_push(builder.let("__index", generator.usize(0))),
+        stage_push(
+            kit.loop(
+                "rows_loop",
+                kit.if_(kit.equal(use("__index"), rows_length), kit.break_("rows_loop")),
+                builder.call(builder.field(use("__rows"), "push"), row_at(use("__index"))),
+                kit.set(use("__index"), kit.add(use("__index"), generator.usize(1))),
             )
         ),
-        stage_push(e.ret(e.call_m0(v("__o"), "move"))),
-        finish(e.fld(v("rv"), "type")),
+        stage_push(builder.return_(builder.call_method_no_argument(use("__rows"), "move"))),
+        finish(builder.field(use("row_vec"), "type")),
     )
-    ok = [
-        _cstr(e, "cs", e.cat(e.s("gopu_q_"), v("qname")), e.fld(v("r"), "sql")),
-        e.let("ptypes", _types(e, v("pg_conn_mut"))),
-        e.let("pnames", _strs(e, e.s("c"))),
-        e.let("stmts", e.list_new(expr_t)),
-        e.let("pi", e.rec(p("v", e.int_of(0)))),
-        stage_push(e.let("__sql", g.owned_text("cs"))),
-        stage_push(e.let("__oids", g.call("pg_oids_new", e.tup()))),
-        stage_push(e.let("__cols", g.call("pg_columns_new", e.tup()))),
-        # the statement's parameters `p0`.. ($1..): each its type oid and its binary value; the coroutine's
-        # parameters are in the function's argument order (`as`)
-        e.let("pts", e.map_new(e.mb.types_string(), e.mb.eval_type())),
-        e.foreach(
-            e.fld(v("r"), "args"),
-            "pa",
-            e.seq(
-                e.let("cd", codec(_codec_key(e, e.fld(v("pa"), "type")))),
-                e.let("pn", e.cat(e.s("p"), e.to_str(e.fld(v("pi"), "v")))),
-                e.incr(e.fld(v("pi"), "v")),
-                e.call_m(v("pts"), "put", e.tup(v("pn"), e.fld(v("cd"), "param"))),
-                stage_push(e.call(e.fld(v("__oids"), "push"), e.mb.as_(e.lower(e.fld(v("cd"), "oid")), g.lo("t_i32")))),
-                stage_push(e.call(e.fld(v("__cols"), "push"), e.call(e.lower(e.fld(v("cd"), "enc")), param_use))),
+    ok_statements = [
+        _c_string(
+            builder,
+            "c_string",
+            builder.concatenate(builder.string("good_ormning_pg_uv_query_"), use("query_name")),
+            builder.field(use("built"), "sql"),
+        ),
+        builder.let("parameter_types", _types(builder, use("postgres_connection_mut"))),
+        builder.let("parameter_names", _strings(builder, builder.string("connection"))),
+        builder.let("statements", builder.list_new(expression_type)),
+        builder.let("parameter_index", builder.record(entry("value", builder.int_of(0)))),
+        stage_push(builder.let("__sql", generator.owned_text("c_string"))),
+        stage_push(builder.let("__oids", generator.call("postgres_oids_new", builder.tuple()))),
+        stage_push(builder.let("__columns", generator.call("postgres_columns_new", builder.tuple()))),
+        # the statement's parameters `parameter_0`.. ($1..): each its type oid and its binary value; the coroutine's
+        # parameters are in the function's argument order (`argument_names`)
+        builder.let(
+            "parameter_types_by_name",
+            builder.map_new(builder.module_builder.types_string(), builder.module_builder.eval_type()),
+        ),
+        builder.foreach(
+            builder.field(use("built"), "args"),
+            "parameter",
+            builder.sequence(
+                builder.let("codec", codec(_codec_key(builder, builder.field(use("parameter"), "type")))),
+                builder.let(
+                    "parameter_name",
+                    builder.concatenate(
+                        builder.string("parameter_"), builder.to_string(builder.field(use("parameter_index"), "value"))
+                    ),
+                ),
+                builder.increment(builder.field(use("parameter_index"), "value")),
+                builder.call_method(
+                    use("parameter_types_by_name"),
+                    "put",
+                    builder.tuple(use("parameter_name"), builder.field(use("codec"), "parameter")),
+                ),
+                stage_push(
+                    builder.call(
+                        builder.field(use("__oids"), "push"),
+                        builder.module_builder.as_(
+                            builder.lower(builder.field(use("codec"), "oid")), generator.lower_use("type_i32")
+                        ),
+                    )
+                ),
+                stage_push(
+                    builder.call(
+                        builder.field(use("__columns"), "push"),
+                        builder.call(builder.lower(builder.field(use("codec"), "encode")), parameter_use),
+                    )
+                ),
             ),
         ),
-        *_query_args(e, e.fld(v("qin"), "order")),
-        e.foreach(
-            v("as"), "an", e.seq(e.push(v("pnames"), v("an")), e.push(v("ptypes"), e.call_m(v("pts"), "get", v("an"))))
+        *_query_arguments(builder, builder.field(use("query_input"), "order")),
+        builder.foreach(
+            use("argument_names"),
+            "argument_name",
+            builder.sequence(
+                builder.push(use("parameter_names"), use("argument_name")),
+                builder.push(
+                    use("parameter_types"),
+                    builder.call_method(use("parameter_types_by_name"), "get", use("argument_name")),
+                ),
+            ),
         ),
-        stage_push(e.let("__r", g.await_("run_call", v("c"), sql, v("__oids"), v("__cols")))),
-        # the outputs: each its decoder (`row_make(r, i, sql)` reads them)
-        e.let("rm", e.map_new(e.mb.types_constkey(), e.mb.eval_type())),
-        e.let("rents", e.list_new(entry_t)),
-        e.let("oi", e.rec(p("v", e.int_of(0)))),
-        e.foreach(
-            e.fld(v("r"), "returns"),
-            "pc",
-            e.seq(
-                e.let("od", codec(_codec_key(e, e.fld(v("pc"), "type")))),
-                e.let("on", e.fld(v("pc"), "name")),
-                e.call_m(v("rm"), "put", e.tup(_key_of(e, v("on")), e.fld(v("od"), "result"))),
-                e.push(v("rents"), entry(e.stage(e.lower(v("on"))), e.stage(dec_call))),
-                e.incr(e.fld(v("oi"), "v")),
+        stage_push(
+            builder.let(
+                "__result", generator.await_("run_call", use("connection"), sql, use("__oids"), use("__columns"))
+            )
+        ),
+        # the outputs: each its decoder (`row_make(result, row, sql)` reads them)
+        builder.let(
+            "row_members", builder.map_new(builder.module_builder.types_constkey(), builder.module_builder.eval_type())
+        ),
+        builder.let("row_entries", builder.list_new(entry_type)),
+        builder.let("output_index", builder.record(entry("value", builder.int_of(0)))),
+        builder.foreach(
+            builder.field(use("built"), "returns"),
+            "output",
+            builder.sequence(
+                builder.let("output_codec", codec(_codec_key(builder, builder.field(use("output"), "type")))),
+                builder.let("output_name", builder.field(use("output"), "name")),
+                builder.call_method(
+                    use("row_members"),
+                    "put",
+                    builder.tuple(_key_of(builder, use("output_name")), builder.field(use("output_codec"), "result")),
+                ),
+                builder.push(
+                    use("row_entries"),
+                    expression_entry(builder.stage(builder.lower(use("output_name"))), builder.stage(decode_call)),
+                ),
+                builder.increment(builder.field(use("output_index"), "value")),
             ),
         ),
         # the result staged by res count, then the coroutine of that result type (none: no result, no row)
-        e.match_of(
-            e.fld(v("r"), "res_count"),
-            "__rc",
+        builder.match_of(
+            builder.field(use("built"), "res_count"),
+            "__result_count",
             None,
-            ("none", finish(v("t_void"))),
+            ("none", finish(use("type_void"))),
             ("one", one),
             ("maybe_one", maybe_one),
             ("many", many),
         ),
     ]
-    failed = _fail(e, label, e.cat(v("qname"), e.s(": "), e.join(v("r"), "; ")))
-    per = [
-        e.let("qname", e.fld(v("qe"), "key")),
-        e.let("qin", e.fld(v("qe"), "value")),
-        e.match_of(e.fld(v("qin"), "query"), "r", None, ("ok", e.seq(*ok)), ("err", failed)),
+    failed_statement = _fail(
+        builder, label, builder.concatenate(use("query_name"), builder.string(": "), builder.join(use("built"), "; "))
+    )
+    per_query = [
+        builder.let("query_name", builder.field(use("query_entry"), "key")),
+        builder.let("query_input", builder.field(use("query_entry"), "value")),
+        builder.match_of(
+            builder.field(use("query_input"), "query"),
+            "built",
+            None,
+            ("ok", builder.sequence(*ok_statements)),
+            ("err", failed_statement),
+        ),
     ]
-    x.append(e.let("entries", e.list_new(entry_t)))
-    x.append(e.foreach(v("k_queries"), "qe", e.seq(*per)))
-    return x, e.call(e.eval_builtin("expr_record"), e.rec(p("loc", loc(e)), p("entries", v("entries"))))
+    statements.append(builder.let("entries", builder.list_new(entry_type)))
+    statements.append(builder.foreach(use("given_queries"), "query_entry", builder.sequence(*per_query)))
+    return statements, builder.call(
+        builder.eval_builtin("expr_record"),
+        builder.record(entry("loc", loc(builder)), entry("entries", use("entries"))),
+    )
 
 
-def _version_key(e, num):
-    """Host expression: the constkey `v<num>` of the version number `num` (a host long): its variant's name."""
-    return _key_of(e, e.cat(e.s("v"), e.to_str(num)))
+def _version_key(builder, number):
+    """Host expression: the constkey `version_<number>` of the version number `number` (a host long): its variant's
+    name."""
+    return _key_of(builder, builder.concatenate(builder.string("version_"), builder.to_string(number)))
 
 
-def _version_lets(e, versions):
+def _version_lets(builder, versions):
     """Host statements binding `version` to the type of the enumeration of the versions `versions` (a host list of
-    good-ormning-pg.atz's `migration_version` records): enum-llvm.atz's `type` over the constant tuple of the keys
-    `v<N>` in the list's order (the keys staged into a tuple expression evaluated in the host's own context,
+    good_ormning_pg.atz's `migration_version` records): enum_llvm.atz's `type` over the constant tuple of the keys
+    `version_<N>` in the list's order (the keys staged into a tuple expression evaluated in the host's own context,
     `_host_lets`, the enumeration made the same way)."""
-    v = e.v
-    tuple_ = e.call(e.eval_builtin("expr_tuple"), e.rec(p("loc", loc(e)), p("elements", v("vkeys"))))
-    made = e.stage(e.call(up(e, e.fld(v("enum"), "type"), 2), graft(e, v("vtup"))))
-    key = e.stage(e.lower(_version_key(e, e.fld(v("vn"), "version"))))
+    use = builder.use
+    keys_tuple = builder.call(
+        builder.eval_builtin("expr_tuple"),
+        builder.record(entry("loc", loc(builder)), entry("elements", use("version_keys"))),
+    )
+    made = builder.stage(
+        builder.call(lower_times(builder, builder.field(use("enum"), "type"), 2), graft(builder, use("version_tuple")))
+    )
+    key = builder.stage(builder.lower(_version_key(builder, builder.field(use("migration_version"), "version"))))
     return [
-        e.let("vkeys", e.list_new(e.mb.types_expr())),
-        e.foreach(versions, "vn", e.push(v("vkeys"), key)),
-        e.let("vtup", module_must(e, const_eval_in(e, xx(e), loc(e), tuple_))),
-        e.let("vcv", module_must(e, const_eval_in(e, xx(e), loc(e), made))),
-        *const_arg(e, LABEL + ".versions", v("vcv"), ("rec", [("type", "type")]), "ven", fail=fail_module(e)),
-        e.let("version", e.fld(v("ven"), "type")),
+        builder.let("version_keys", builder.list_new(builder.module_builder.types_expr())),
+        builder.foreach(versions, "migration_version", builder.push(use("version_keys"), key)),
+        builder.let(
+            "version_tuple", module_must(builder, const_eval_in(builder, xx(builder), loc(builder), keys_tuple))
+        ),
+        builder.let(
+            "version_code_value", module_must(builder, const_eval_in(builder, xx(builder), loc(builder), made))
+        ),
+        *const_argument(
+            builder,
+            LABEL + ".versions",
+            use("version_code_value"),
+            ("record", [("type", "type")]),
+            "version_enumeration",
+            fail=fail_module(builder),
+        ),
+        builder.let("version", builder.field(use("version_enumeration"), "type")),
     ]
 
 
-def _migration_ok(e, label, res):
-    """Host expression: the `migration` record of the `migration_res` host value `res`; a failed build throws the
+def _migration_ok(builder, label, result):
+    """Host expression: the `migration` record of the `migration_res` host value `result`; a failed build throws the
     function's compile error with the build's messages."""
-    failed = module_fail(e, loc(e), e.cat(e.s(label + ": the migration: "), e.join(e.v("mr"), "; ")))
-    return e.match_of(res, "mr", None, ("ok", e.v("mr")), ("err", failed))
+    failed = module_fail(
+        builder,
+        loc(builder),
+        builder.concatenate(builder.string(label + ": the migration: "), builder.join(builder.use("built"), "; ")),
+    )
+    return builder.match_of(result, "built", None, ("ok", builder.use("built")), ("err", failed))
 
 
-def _versions_body(e):
+def _versions_body(builder):
     """`versions(migration_res)` (a host function): its statements, returning the version enumeration's type."""
-    v = e.v
-    x = _lets(e)
-    x.append(e.let("k_migration", v("arg")))
+    use = builder.use
+    statements = _lets(builder)
+    statements.append(builder.let("given_migration", use("arg")))
     # the enumeration is made in the host's own context: a block of its own after the argument was read
-    h = _host_lets(e)
-    h.append(e.let("mg", _migration_ok(e, LABEL + ".versions", v("k_migration"))))
-    h += _version_lets(e, e.fld(v("mg"), "versions"))
-    x.append(e.ret(e.mb.labeled("__h", e.seq(*h, e.mb.return_to("__h", v("version"))))))
-    return x
+    host_statements = _host_lets(builder)
+    host_statements.append(
+        builder.let("built_migration", _migration_ok(builder, LABEL + ".versions", use("given_migration")))
+    )
+    host_statements += _version_lets(builder, builder.field(use("built_migration"), "versions"))
+    statements.append(
+        builder.return_(
+            builder.module_builder.labeled(
+                "__host", builder.sequence(*host_statements, builder.module_builder.return_to("__host", use("version")))
+            )
+        )
+    )
+    return statements
 
 
-def _host_lets(e):
-    """Host statements binding `arg` to the host's own `{xx, loc}` context (`xx(e)`, `loc(e)`: this module's location)
-    in a host function's body making types or composing bodies: in a block of its own, after the function's argument
-    (`arg` too) was read."""
+def _host_lets(builder):
+    """Host statements binding `arg` to the host's own `{xx, loc}` context (`xx(builder)`, `loc(builder)`: this module's
+    location) in a host function's body making types or composing bodies: in a block of its own, after the function's
+    argument (`arg` too) was read."""
     return [
-        e.let("hloc", e.call(e.eval_builtin("expr_loc"), e.stage(e.seq()))),
-        e.let("arg", e.rec(p("xx", runtime_xx(e)), p("loc", e.v("hloc")))),
+        builder.let("host_location", builder.call(builder.eval_builtin("expr_loc"), builder.stage(builder.sequence()))),
+        builder.let(
+            "arg", builder.record(entry("xx", dynamic_xx(builder)), entry("loc", builder.use("host_location")))
+        ),
     ]
 
 
-def _callback_check(e, fail):
-    """Host statement: the callback's declared type (`k_callback`, when some) is `(version, pg_conn_mut) -> void
-    throws error`, else `fail`."""
-    v = e.v
-    hxx = xx(e)
-    cp = v("cp")
-    params = e.fld(cp, "params")
-    fits = and_b(
-        e,
-        e.eq(e.fld(params, "len"), e.int_of(2)),
-        and_b(
-            e,
-            is_equal(e, hxx, e.call_m(params, "get", e.int_of(0)), v("version")),
-            and_b(
-                e,
-                is_equal(e, hxx, e.call_m(params, "get", e.int_of(1)), v("pg_conn_mut")),
-                and_b(
-                    e,
-                    is_equal(e, hxx, e.fld(cp, "ret"), v("t_void")),
-                    opt_types_same(e, hxx, e.fld(cp, "throws"), e.opt_some(e.mb.eval_type(), v("error"))),
+def _callback_check(builder, fail):
+    """Host statement: the callback's declared type (`given_callback`, when some) is `(version,
+    postgres_connection_mut) -> void throws error`, else `fail`."""
+    use = builder.use
+    host_xx = xx(builder)
+    callback_parts = use("callback_parts")
+    parameters = builder.field(callback_parts, "parameters")
+    fits = and_bool(
+        builder,
+        builder.equal(builder.field(parameters, "len"), builder.int_of(2)),
+        and_bool(
+            builder,
+            is_equal(builder, host_xx, builder.call_method(parameters, "get", builder.int_of(0)), use("version")),
+            and_bool(
+                builder,
+                is_equal(
+                    builder,
+                    host_xx,
+                    builder.call_method(parameters, "get", builder.int_of(1)),
+                    use("postgres_connection_mut"),
+                ),
+                and_bool(
+                    builder,
+                    is_equal(builder, host_xx, builder.field(callback_parts, "return_type"), use("type_void")),
+                    option_types_same(
+                        builder,
+                        host_xx,
+                        builder.field(callback_parts, "throws"),
+                        builder.option_some(builder.module_builder.eval_type(), use("error")),
+                    ),
                 ),
             ),
         ),
     )
-    wanted = e.cat(
-        e.s(" is not (version, connection) -> void throws the runtime's error, ("),
-        ty_desc(e, v("version")),
-        e.s(", "),
-        ty_desc(e, v("pg_conn_mut")),
-        e.s(") -> void throws "),
-        ty_desc(e, v("error")),
+    wanted = builder.concatenate(
+        builder.string(" is not (version, connection) -> void throws the dynamic record's error, ("),
+        type_description(builder, use("version")),
+        builder.string(", "),
+        type_description(builder, use("postgres_connection_mut")),
+        builder.string(") -> void throws "),
+        type_description(builder, use("error")),
     )
-    return e.match_of(
-        v("k_callback"),
-        "cb",
+    return builder.match_of(
+        use("given_callback"),
+        "callback",
         None,
         (
             "some",
-            e.seq(
-                e.let(
-                    "cp_o", e.call(e.fld(v("lib"), "h_fn_parts"), e.rec(p("xx", hxx), p("ty", e.fld(v("cb"), "ty"))))
+            builder.sequence(
+                builder.let(
+                    "callback_parts_option",
+                    builder.call(
+                        builder.field(use("lib"), "host_function_parts"),
+                        builder.record(entry("xx", host_xx), entry("type", builder.field(use("callback"), "type"))),
+                    ),
                 ),
-                e.if_only(
-                    e.not_(e.fld(v("cp_o"), "is_some")),
-                    fail(e.s("the callback is not a coroutine (its `ty` is not a function type)")),
+                builder.if_only(
+                    builder.not_(builder.field(use("callback_parts_option"), "is_some")),
+                    fail(builder.string("the callback is not a coroutine (its `type` is not a function type)")),
                 ),
-                e.let("cp", e.fld(v("cp_o"), "value")),
-                e.if_only(
-                    e.not_(fits), fail(e.cat(e.s("the callback's type "), ty_desc(e, e.fld(v("cb"), "ty")), wanted))
+                builder.let("callback_parts", builder.field(use("callback_parts_option"), "value")),
+                builder.if_only(
+                    builder.not_(fits),
+                    fail(
+                        builder.concatenate(
+                            builder.string("the callback's type "),
+                            type_description(builder, builder.field(use("callback"), "type")),
+                            wanted,
+                        )
+                    ),
                 ),
             ),
         ),
-        ("none", e.seq()),
+        ("none", builder.sequence()),
     )
 
 
-def _migration_body(e):
-    """`migration({rt, migration, version, callback})` (a host function): its statements, returning the host record
+def _migration_body(builder):
+    """`migration({dynamic, migration, version, callback})` (a host function): its statements, returning the host record
     `{migrate, get_schema_version}`."""
-    g = _Gen(e)
-    k = g.k
-    v = e.v
-    io = tasks.Io(e, k)
+    generator = _Generator(builder)
+    kit = generator.kit
+    use = builder.use
+    io = tasks.Io(builder, kit)
     label = LABEL + ".migration"
-    expr_t = e.mb.types_expr()
-    x = _lets(e)
-    x += [e.let("k_rt", a(e, "rt")), e.let("k_migration", a(e, "migration")), e.let("k_callback", a(e, "callback"))]
-    x.append(e.let("version", a(e, "version")))
-    x += _rt_members(e)
+    expression_type = builder.module_builder.types_expr()
+    statements = _lets(builder)
+    statements += [
+        builder.let("given_dynamic", argument(builder, "dynamic")),
+        builder.let("given_migration", argument(builder, "migration")),
+        builder.let("given_callback", argument(builder, "callback")),
+    ]
+    statements.append(builder.let("version", argument(builder, "version")))
+    statements += _dynamic_members(builder)
     # the rest in a block of its own: `arg` is the host's own context there (the type checks, the composed bodies)
-    h = _host_lets(e)
+    host_statements = _host_lets(builder)
 
-    def fail(msg):
-        return module_fail(e, loc(e), e.cat(e.s(label + ": "), msg))
+    def fail(message):
+        return module_fail(builder, loc(builder), builder.concatenate(builder.string(label + ": "), message))
 
-    def m(name):
-        return e.fld(v("mg"), name)
+    def migration_field(name):
+        return builder.field(use("built_migration"), name)
 
-    num = e.fld(v("mv"), "version")
-    newer = k.lt(v("ver"), k.num(e.lower(num), "t_i64"))
-    i64_enc = e.lower(e.fld(e.call_m(v("codecs"), "get", e.s("i64")), "enc"))
-    set_version = k.if_(
+    version_number = builder.field(use("migration_version"), "version")
+    newer = kit.less(use("database_version"), kit.number(builder.lower(version_number), "type_i64"))
+    i64_encode = builder.lower(
+        builder.field(builder.call_method(use("codecs"), "get", builder.string("i64")), "encode")
+    )
+    set_version = kit.if_(
         newer,
-        e.let("__vt", g.owned_text("s_set")),
-        e.let("__vo", g.call("pg_oids_new", e.tup())),
-        e.call(e.fld(v("__vo"), "push"), k.num(20, "t_i32")),
-        e.let("__vc", g.call("pg_columns_new", e.tup())),
-        e.call(e.fld(v("__vc"), "push"), e.call(i64_enc, k.num(e.lower(num), "t_i64"))),
-        e.let("__vr", g.await_("run_call", v("c"), v("__vt"), v("__vo"), v("__vc"))),
+        builder.let("__version_text", generator.owned_text("sql_set")),
+        builder.let("__version_oids", generator.call("postgres_oids_new", builder.tuple())),
+        builder.call(builder.field(use("__version_oids"), "push"), kit.number(20, "type_i32")),
+        builder.let("__version_columns", generator.call("postgres_columns_new", builder.tuple())),
+        builder.call(
+            builder.field(use("__version_columns"), "push"),
+            builder.call(i64_encode, kit.number(builder.lower(version_number), "type_i64")),
+        ),
+        builder.let(
+            "__version_result",
+            generator.await_(
+                "run_call", use("connection"), use("__version_text"), use("__version_oids"), use("__version_columns")
+            ),
+        ),
     )
     # the callback awaited in place on the version's variant (the enumeration's constant at the version's index, as
     # its constructors make it: a constant integer in range) and the connection (lent for the await)
-    variant = e.mb.as_(e.lower(e.fld(v("vi"), "v")), e.lower(v("version")))
-    callback_call = e.call(e.lower(e.fld(v("cb"), "call")), e.tup(variant, v("c")))
-    latest = k.num(e.lower(e.fld(v("latest"), "v")), "t_i64")
-    h += [
-        e.let("mg", _migration_ok(e, label, v("k_migration"))),
-        _callback_check(e, fail),
-        *[_cstr(e, "s_" + n, e.s("gopu_m_" + n), m(n)) for n in ["lock", "unlock", "get_version", "set_version"]],
-        e.let("s_set", v("s_set_version")),
-        e.let("s_get", v("s_get_version")),
+    variant = builder.module_builder.as_(
+        builder.lower(builder.field(use("version_index"), "value")), builder.lower(use("version"))
+    )
+    callback_call = builder.call(
+        builder.lower(builder.field(use("callback"), "call")), builder.tuple(variant, use("connection"))
+    )
+    latest = kit.number(builder.lower(builder.field(use("latest"), "value")), "type_i64")
+    host_statements += [
+        builder.let("built_migration", _migration_ok(builder, label, use("given_migration"))),
+        _callback_check(builder, fail),
+        *[
+            _c_string(
+                builder,
+                "sql_" + statement_name,
+                builder.string("good_ormning_pg_uv_migration_" + statement_name),
+                migration_field(statement_name),
+            )
+            for statement_name in ["lock", "unlock", "get_version", "set_version"]
+        ],
+        builder.let("sql_set", use("sql_set_version")),
+        builder.let("sql_get", use("sql_get_version")),
         # the init statements (both coroutines start with them)
-        e.let("inits", e.list_new(expr_t)),
-        e.let("ii", e.rec(p("v", e.int_of(0)))),
-        e.foreach(
-            m("init"),
-            "is",
-            e.seq(
-                _cstr(e, "cs", e.cat(e.s("gopu_m_init_"), e.to_str(e.fld(v("ii"), "v"))), v("is")),
-                e.incr(e.fld(v("ii"), "v")),
-                _push_stage(e, "inits", e.let("__it", g.owned_text("cs"))),
-                _push_stage(e, "inits", e.let("__ir", g.exec_("__it"))),
+        builder.let("inits", builder.list_new(expression_type)),
+        builder.let("init_index", builder.record(entry("value", builder.int_of(0)))),
+        builder.foreach(
+            migration_field("initialize"),
+            "init_statement",
+            builder.sequence(
+                _c_string(
+                    builder,
+                    "c_string",
+                    builder.concatenate(
+                        builder.string("good_ormning_pg_uv_migration_init_"),
+                        builder.to_string(builder.field(use("init_index"), "value")),
+                    ),
+                    use("init_statement"),
+                ),
+                builder.increment(builder.field(use("init_index"), "value")),
+                _push_stage(builder, "inits", builder.let("__init_text", generator.owned_text("c_string"))),
+                _push_stage(builder, "inits", builder.let("__init_result", generator.execute("__init_text"))),
             ),
         ),
-        # the steps over the database's version `ver`: per newer version, its statements, the version set, the callback
-        e.let("steps", e.list_new(expr_t)),
-        e.let("latest", e.rec(p("v", e.mb.as_(e.n(-1), e.mb.types_long())))),
-        e.let("vi", e.rec(p("v", e.int_of(0)))),
-        e.foreach(
-            m("versions"),
-            "mv",
-            e.seq(
-                e.mb.set(e.fld(v("latest"), "v"), num),
-                e.let("si", e.rec(p("v", e.int_of(0)))),
-                e.foreach(
-                    e.fld(v("mv"), "statements"),
-                    "st",
-                    e.seq(
-                        _cstr(
-                            e,
-                            "cs",
-                            e.cat(e.s("gopu_m_"), e.to_str(num), e.s("_"), e.to_str(e.fld(v("si"), "v"))),
-                            v("st"),
+        # the steps over the database's version `database_version`: per newer version, its statements, the version set,
+        # the callback
+        builder.let("steps", builder.list_new(expression_type)),
+        builder.let(
+            "latest",
+            builder.record(
+                entry("value", builder.module_builder.as_(builder.number(-1), builder.module_builder.types_long()))
+            ),
+        ),
+        builder.let("version_index", builder.record(entry("value", builder.int_of(0)))),
+        builder.foreach(
+            migration_field("versions"),
+            "migration_version",
+            builder.sequence(
+                builder.module_builder.set(builder.field(use("latest"), "value"), version_number),
+                builder.let("statement_index", builder.record(entry("value", builder.int_of(0)))),
+                builder.foreach(
+                    builder.field(use("migration_version"), "statements"),
+                    "statement",
+                    builder.sequence(
+                        _c_string(
+                            builder,
+                            "c_string",
+                            builder.concatenate(
+                                builder.string("good_ormning_pg_uv_migration_"),
+                                builder.to_string(version_number),
+                                builder.string("_"),
+                                builder.to_string(builder.field(use("statement_index"), "value")),
+                            ),
+                            use("statement"),
                         ),
-                        e.incr(e.fld(v("si"), "v")),
+                        builder.increment(builder.field(use("statement_index"), "value")),
                         _push_stage(
-                            e, "steps", k.if_(newer, e.let("__st", g.owned_text("cs")), e.let("__sr", g.exec_("__st")))
+                            builder,
+                            "steps",
+                            kit.if_(
+                                newer,
+                                builder.let("__step_text", generator.owned_text("c_string")),
+                                builder.let("__step_result", generator.execute("__step_text")),
+                            ),
                         ),
                     ),
                 ),
-                _push_stage(e, "steps", set_version),
-                e.match_of(
-                    v("k_callback"),
-                    "cb",
+                _push_stage(builder, "steps", set_version),
+                builder.match_of(
+                    use("given_callback"),
+                    "callback",
                     None,
-                    ("some", _push_stage(e, "steps", k.if_(newer, callback_call))),
-                    ("none", e.seq()),
+                    ("some", _push_stage(builder, "steps", kit.if_(newer, callback_call))),
+                    ("none", builder.sequence()),
                 ),
-                e.incr(e.fld(v("vi"), "v")),
+                builder.increment(builder.field(use("version_index"), "value")),
             ),
         ),
-        _host_dep(
-            e,
-            "steps_co",
-            "coro_dep",
-            e.s("gopu_migrate_steps"),
-            _strs(e, e.s("c"), e.s("ver")),
-            _h_fn_t(e, _types(e, v("pg_conn_mut"), v("t_i64")), v("t_void")),
-            _seq_expr(e, "steps"),
+        _host_dependency(
+            builder,
+            "steps_coroutine",
+            "coroutine_dependency",
+            builder.string("good_ormning_pg_uv_migrate_steps"),
+            _strings(builder, builder.string("connection"), builder.string("database_version")),
+            _host_function_type(
+                builder, _types(builder, use("postgres_connection_mut"), use("type_i64")), use("type_void")
+            ),
+            _sequence_expression(builder, "steps"),
         ),
     ]
-    # migrate(c): the init statements, then the crate's locked loop
+    # migrate(connection): the init statements, then the crate's locked loop
 
     def rolled_back(body_):
         """`body_` (a statement or value) inside the transaction: a failure in it sends `rollback`, then is rethrown
         (what tokio's `Transaction` drop does when `?` leaves)."""
-        return e.mb.try_catch_finally(
+        return builder.module_builder.try_catch_finally(
             body_,
             (
-                "__me",
-                g.lo("error"),
-                e.seq(
-                    *g.run_text("s_rollback", "__mr"),
-                    e.call(e.lower(e.fld(v("lib"), "throw")), e.call_m0(v("__me"), "move")),
+                "__migration_error",
+                generator.lower_use("error"),
+                builder.sequence(
+                    *generator.run_text("sql_rollback", "__rollback_result"),
+                    builder.call(
+                        builder.lower(builder.field(use("lib"), "throw")),
+                        builder.call_method_no_argument(use("__migration_error"), "move"),
+                    ),
                 ),
             ),
             None,
         )
 
-    lock_loop = k.loop(
-        "lk",
-        *g.run_text("s_begin", "__b"),
-        e.let("__l_t", g.owned_text("s_lock")),
-        e.let("__l", rolled_back(g.exec_("__l_t"))),
-        k.if_(
-            k.eq(e.fld(e.fld(v("__l"), "rows"), "len"), g.us(0)),
-            *g.run_text("s_rollback", "__rb"),
-            e.let("__sl", io.ex("stream_loop", e.fld(v("c"), "stream"))),
-            e.let("__w", io.await_op(io.ex("sleep", v("__sl"), k.num(RETRY_MS, "t_u64")))),
-            k.cont("lk"),
+    lock_loop = kit.loop(
+        "lock_loop",
+        *generator.run_text("sql_begin", "__begin"),
+        builder.let("__lock_text", generator.owned_text("sql_lock")),
+        builder.let("__lock", rolled_back(generator.execute("__lock_text"))),
+        kit.if_(
+            kit.equal(builder.field(builder.field(use("__lock"), "rows"), "len"), generator.usize(0)),
+            *generator.run_text("sql_rollback", "__rollback"),
+            builder.let("__stream_loop", io.executor_call("stream_loop", builder.field(use("connection"), "stream"))),
+            builder.let(
+                "__wait",
+                io.await_operation(
+                    io.executor_call("sleep", use("__stream_loop"), kit.number(RETRY_MILLISECONDS, "type_u64"))
+                ),
+            ),
+            kit.continue_("lock_loop"),
         ),
         rolled_back(
-            e.seq(
-                e.let("__v", g.dec_i64("__l", "__l_t")),
-                k.if_(k.gt(v("__v"), latest), g.throw("version", latest=latest, found=v("__v"))),
-                e.call(e.lower(e.fld(v("steps_co"), "call")), e.tup(v("c"), v("__v"))),
-                *g.run_text("s_unlock", "__u"),
-                *g.run_text("s_commit", "__cm"),
-                e.seq(),
+            builder.sequence(
+                builder.let("__version", generator.decode_i64("__lock", "__lock_text")),
+                kit.if_(
+                    kit.greater(use("__version"), latest),
+                    generator.throw("version", latest=latest, found=use("__version")),
+                ),
+                builder.call(
+                    builder.lower(builder.field(use("steps_coroutine"), "call")),
+                    builder.tuple(use("connection"), use("__version")),
+                ),
+                *generator.run_text("sql_unlock", "__unlock"),
+                *generator.run_text("sql_commit", "__commit"),
+                builder.sequence(),
             )
         ),
-        k.brk("lk"),
+        kit.break_("lock_loop"),
     )
-    none = g.call("i64_none", e.tup())
-    get_version = e.ret(
-        e.mb.labeled(
-            "gv",
-            e.seq(
-                *g.run_text("s_get", "__g"),
-                k.if_(k.eq(e.fld(e.fld(v("__g"), "rows"), "len"), g.us(0)), e.mb.return_to("gv", none)),
-                e.let("__gv", g.dec_i64("__g", "__g_t")),
-                e.mb.return_to(
-                    "gv", e.if_else(k.eq(v("__gv"), k.num(-1, "t_i64")), none, g.call("i64_some", v("__gv")))
+    none = generator.call("i64_none", builder.tuple())
+    get_version = builder.return_(
+        builder.module_builder.labeled(
+            "get_version_block",
+            builder.sequence(
+                *generator.run_text("sql_get", "__get_version"),
+                kit.if_(
+                    kit.equal(builder.field(builder.field(use("__get_version"), "rows"), "len"), generator.usize(0)),
+                    builder.module_builder.return_to("get_version_block", none),
+                ),
+                builder.let("__found_version", generator.decode_i64("__get_version", "__get_version_text")),
+                builder.module_builder.return_to(
+                    "get_version_block",
+                    builder.if_else(
+                        kit.equal(use("__found_version"), kit.number(-1, "type_i64")),
+                        none,
+                        generator.call("i64_some", use("__found_version")),
+                    ),
                 ),
             ),
         )
     )
-    for name, last, ret in [
-        ("migrate", lock_loop, v("t_void")),
-        ("get_schema_version", get_version, e.fld(e.call(e.fld(v("option"), "type"), v("t_i64")), "type")),
+    for name, last, return_type in [
+        ("migrate", lock_loop, use("type_void")),
+        (
+            "get_schema_version",
+            get_version,
+            builder.field(builder.call(builder.field(use("option"), "type"), use("type_i64")), "type"),
+        ),
     ]:
-        h += [
-            e.let("body_" + name, e.list_new(expr_t)),
-            e.foreach(v("inits"), "ie", e.push(v("body_" + name), v("ie"))),
-            _push_stage(e, "body_" + name, last),
-            _host_dep(
-                e,
+        host_statements += [
+            builder.let("body_" + name, builder.list_new(expression_type)),
+            builder.foreach(use("inits"), "init_expression", builder.push(use("body_" + name), use("init_expression"))),
+            _push_stage(builder, "body_" + name, last),
+            _host_dependency(
+                builder,
                 name,
-                "coro_dep",
-                e.s("gopu_" + name),
-                _strs(e, e.s("c")),
-                _h_fn_t(e, _types(e, v("pg_conn_mut")), ret),
-                _seq_expr(e, "body_" + name),
+                "coroutine_dependency",
+                builder.string("good_ormning_pg_uv_" + name),
+                _strings(builder, builder.string("connection")),
+                _host_function_type(builder, _types(builder, use("postgres_connection_mut")), return_type),
+                _sequence_expression(builder, "body_" + name),
             ),
         ]
-    made = e.rec(p("migrate", v("migrate")), p("get_schema_version", v("get_schema_version")))
-    x.append(e.ret(e.mb.labeled("__h", e.seq(*h, e.mb.return_to("__h", made)))))
-    return x
+    made = builder.record(entry("migrate", use("migrate")), entry("get_schema_version", use("get_schema_version")))
+    statements.append(
+        builder.return_(
+            builder.module_builder.labeled(
+                "__host", builder.sequence(*host_statements, builder.module_builder.return_to("__host", made))
+            )
+        )
+    )
+    return statements
 
 
-def cf(e, top, label, name, x, staged):
-    """The const function `name` (`label` its qualified name; its binding `<name>_b`, in the definition set `d`) over
-    the host statements `x`, yielding the constant `staged` evaluates to; it declares the module-level exception
-    type (the dependencies' misuse)."""
-    top.append(e.let(name + "_b", e.call_m(e.v("d"), "const_func", e.s(label))))
-    result = ret_m(e, ok_cve(e, unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), staged))))
+def const_function(builder, top, label, name, statements, staged):
+    """The const function `name` (`label` its qualified name; its binding `<name>_definition`, in the definition set
+    `definer`) over the host statements `statements`, yielding the constant `staged` evaluates to; it declares the
+    module-level exception type (the dependencies' misuse)."""
     top.append(
-        e.call_m(
-            e.v(name + "_b"),
+        builder.let(
+            name + "_definition", builder.call_method(builder.use("definer"), "const_func", builder.string(label))
+        )
+    )
+    result = return_method(
+        builder,
+        ok_code_value(
+            builder, unwrap_code_value_method(builder, const_eval_in(builder, xx(builder), loc(builder), staged))
+        ),
+    )
+    top.append(
+        builder.call_method(
+            builder.use(name + "_definition"),
             "impl",
-            e.rec(
-                p("impl_body", e.stage(body(e, *x, result))),
-                p("exception_type", e.option_type_some(errs_t(e))),
-                p("description", e.opt_none(e.mb.types_string())),
+            builder.record(
+                entry("impl_body", builder.stage(body(builder, *statements, result))),
+                entry("exception_type", builder.option_type_some(errors_type(builder))),
+                entry("description", builder.option_none(builder.module_builder.types_string())),
             ),
         )
     )
 
 
-def module(e):
+def module(builder):
     top = []
-    _TG.imports(e, top, libs=("vec", "option", "union", "enum", "jiff"))
-    top.append(e.let("lt", e.import_local("lifetimes", "lifetimes.atz")))
-    top.append(e.let("ex", e.import_local("executor", "executor-uv.atz")))
-    top.append(e.let("values", e.import_local("values", values.FILE)))
-    top.append(e.let("t_u8", e.fld(e.v("lib"), "u8")))
-    tasks.bind_text(e, top)
-    top.append(e.let("gop", e.import_local("gop", pg.FILE)))
-    top.append(e.let("d", e.define()))
-    top.append(e.option_type_let())
-    x, members = _runtime_body(e)
-    cf(e, top, LABEL + ".runtime", "runtime", x, e.stage(e.lower(e.rec(*[p(m_, e.v(m_)) for m_ in members]))))
-    x, staged = _queries_body(e)
-    cf(e, top, LABEL + ".queries", "queries", x, staged)
-    # versions and migration: host functions over the application's values (the migration's build result; its
-    # coroutine as an option of a coroutine record, `callback_t`)
-    m_t = e.fld(e.v("gop"), "migration_res", "type")
-    set_func(e, top, LABEL, "versions", m_t, e.mb.eval_type(), e.seq(*_versions_body(e)), exc=errs_t(e))
-    co_t = co_record_t(e)
-    top.append(e.let("callback_t", e.mb.call(e.mb.types_option(), co_t)))
-    # `rt` as the host record a constant function's result is (`run`: a whole coroutine record, which the const_arg
-    # spec reads a part of)
-    rt_t = e.rec(*[p(n, co_record_const_t(e) if n == "run" else spec_type(e, s_)) for n, s_ in RT_SPEC])
-    mig_arg_t = e.rec(
-        p("rt", rt_t), p("migration", m_t), p("version", e.mb.eval_type()), p("callback", e.v("callback_t"))
+    _TARGET.imports(builder, top, libraries=("vec", "option", "union", "enum", "jiff"))
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")))
+    top.append(builder.let("executor", builder.import_local("executor", "executor_uv.atz")))
+    top.append(builder.let("values", builder.import_local("values", values.FILE)))
+    top.append(builder.let("type_u8", builder.field(builder.use("lib"), "u8")))
+    tasks.bind_text(builder, top)
+    top.append(builder.let("good_ormning_pg", builder.import_local("good_ormning_pg", pg.FILE)))
+    top.append(builder.let("definer", builder.define()))
+    top.append(builder.option_type_let())
+    statements, members = _dynamic_body(builder)
+    const_function(
+        builder,
+        top,
+        LABEL + ".dynamic",
+        "dynamic",
+        statements,
+        builder.stage(builder.lower(builder.record(*[entry(member, builder.use(member)) for member in members]))),
     )
-    mig_ret_t = e.rec(p("migrate", co_t), p("get_schema_version", co_t))
-    set_func(e, top, LABEL, "migration", mig_arg_t, mig_ret_t, e.seq(*_migration_body(e)), exc=errs_t(e))
-    top.append(e.finish(e.v("d")))
-    exported = [p(n, e.fld(e.v(n + "_b"), "func")) for n in ["runtime", "queries"]]
-    names = ["versions", "migration", "callback_t"]
-    top.append(e.ret(e.rec(*exported, *[p(n, e.v(n)) for n in names])))
+    statements, staged = _queries_body(builder)
+    const_function(builder, top, LABEL + ".queries", "queries", statements, staged)
+    # versions and migration: host functions over the application's values (the migration's build result; its
+    # coroutine as an option of a coroutine record, `callback_type`)
+    migration_type = builder.field(builder.use("good_ormning_pg"), "migration_res", "type")
+    set_function(
+        builder,
+        top,
+        LABEL,
+        "versions",
+        migration_type,
+        builder.module_builder.eval_type(),
+        builder.sequence(*_versions_body(builder)),
+        exception_type=errors_type(builder),
+    )
+    coroutine_type = coroutine_record_type(builder)
+    top.append(
+        builder.let("callback_type", builder.module_builder.call(builder.module_builder.types_option(), coroutine_type))
+    )
+    # `dynamic` as the host record a constant function's result is (`run`: a whole coroutine record, which the const_arg
+    # spec reads a part of)
+    dynamic_type = builder.record(
+        *[
+            entry(name, coroutine_record_constant_type(builder) if name == "run" else spec_type(builder, member_spec))
+            for name, member_spec in DYNAMIC_SPEC
+        ]
+    )
+    migration_argument_type = builder.record(
+        entry("dynamic", dynamic_type),
+        entry("migration", migration_type),
+        entry("version", builder.module_builder.eval_type()),
+        entry("callback", builder.use("callback_type")),
+    )
+    migration_result_type = builder.record(
+        entry("migrate", coroutine_type), entry("get_schema_version", coroutine_type)
+    )
+    set_function(
+        builder,
+        top,
+        LABEL,
+        "migration",
+        migration_argument_type,
+        migration_result_type,
+        builder.sequence(*_migration_body(builder)),
+        exception_type=errors_type(builder),
+    )
+    top.append(builder.finish(builder.use("definer")))
+    exported = [
+        entry(name, builder.field(builder.use(name + "_definition"), "func")) for name in ["dynamic", "queries"]
+    ]
+    names = ["versions", "migration", "callback_type"]
+    top.append(builder.return_(builder.record(*exported, *[entry(name, builder.use(name)) for name in names])))
     return top

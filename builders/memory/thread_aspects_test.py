@@ -1,4 +1,4 @@
-"""thread-aspects-test.atz (an llvm app): values.atz's thread aspects (`is_send`, `is_sync`, `is_detach`: constant
+"""thread_aspects_test.atz (an llvm app): values.atz's thread aspects (`is_send`, `is_sync`, `is_detach`: constant
 bools, the fail-closed walks over a type's own answer or its parts) over the types the ecosystem gives a frame:
 numbers, structs and tuples of them, a struct holding a raw pointer, a function type, an owned type declared for
 threads (`destructor.type_thread`) and one that is not, their borrows (a shared borrow moves when its under is shared,
@@ -8,170 +8,260 @@ elements are) and of a record holding a raw pointer (neither), a mutex of an int
 one thread at a time reaches the element) and of a record holding a raw pointer (neither), an atomic shared pointer
 to the mutex of an int (both), static slots of an int and of that pointer (both: their handles are addresses
 of shareable values), and `void` (no answer, no parts: refused). It
-prints one line per case, `<n>:<send><sync><detach>` with 1 for yes; the expected output is the checked answer."""
+prints one line per case, `<index>:<send><sync><detach>` with 1 for yes; the expected output is the checked answer."""
 
 from ..llvm.kit import Kit
-from ..eco_mb import p
+from ..source_builder import entry
 from ..root_mode import APP, platform_let, root_mode_finish
 from . import destructor
 
 # (name, the type binding, expected send, sync, detach)
 CASES = [
-    ("int", "t_i32", 1, 1, 1),
-    ("struct_nums", "t_nums", 1, 1, 1),
-    ("tuple_nums", "t_tnums", 1, 1, 1),
-    ("struct_ptr", "t_holder", 0, 0, 1),
-    ("tuple_ptr", "t_tptr", 0, 0, 1),
-    ("fn", "t_fn", 1, 1, 1),
-    ("owned_plain", "blk_t", 0, 0, 1),
-    ("owned_thread", "tblk_t", 1, 1, 1),
-    ("ref_thread", "tblk_ref", 1, 1, 0),
-    ("mut_thread", "tblk_mut", 1, 1, 0),
-    ("ref_plain", "blk_ref", 0, 0, 0),
-    ("mut_plain", "blk_mut", 0, 0, 0),
-    ("leveled", "rec_l1", 0, 0, 0),
-    ("level_holder", "rec_t", 0, 0, 0),
-    ("level_ref", "L0", 0, 0, 0),
-    ("shared", "sh_t", 0, 0, 1),
-    ("box", "bx_t", 1, 1, 1),
-    ("box_ptr", "bxp_t", 0, 0, 1),
-    ("vec", "vc_t", 1, 1, 1),
-    ("vec_ptr", "vcp_t", 0, 0, 1),
-    ("mutex_int", "mx_t", 1, 1, 1),
-    ("mutex_ptr", "mxp_t", 0, 0, 1),
-    ("arc_mutex", "arc_t", 1, 1, 1),
-    ("static_int", "sti_t", 1, 1, 1),
-    ("static_arc", "sta_t", 1, 1, 1),
-    ("void", "t_void", 0, 0, 0),
+    ("int", "type_i32", 1, 1, 1),
+    ("struct_numbers", "type_numbers", 1, 1, 1),
+    ("tuple_numbers", "type_tuple_numbers", 1, 1, 1),
+    ("struct_pointer", "type_holder", 0, 0, 1),
+    ("tuple_pointer", "type_tuple_pointer", 0, 0, 1),
+    ("function", "type_function", 1, 1, 1),
+    ("owned_plain", "block_type", 0, 0, 1),
+    ("owned_thread", "thread_block_type", 1, 1, 1),
+    ("ref_thread", "thread_block_ref", 1, 1, 0),
+    ("mut_thread", "thread_block_mut", 1, 1, 0),
+    ("ref_plain", "block_ref", 0, 0, 0),
+    ("mut_plain", "block_mut", 0, 0, 0),
+    ("leveled", "record_level_1", 0, 0, 0),
+    ("level_holder", "record_type", 0, 0, 0),
+    ("level_ref", "level_0", 0, 0, 0),
+    ("shared", "shared_type", 0, 0, 1),
+    ("box", "box_type", 1, 1, 1),
+    ("box_pointer", "box_pointer_type", 0, 0, 1),
+    ("vec", "vec_type", 1, 1, 1),
+    ("vec_pointer", "vec_pointer_type", 0, 0, 1),
+    ("mutex_int", "mutex_type", 1, 1, 1),
+    ("mutex_pointer", "mutex_pointer_type", 0, 0, 1),
+    ("arc_mutex", "arc_type", 1, 1, 1),
+    ("static_int", "static_int_type", 1, 1, 1),
+    ("static_arc", "static_arc_type", 1, 1, 1),
+    ("void", "type_void", 0, 0, 0),
 ]
 
 
 def expected():
     """The stdout the app prints."""
-    return "".join(f"{i}:{s}{y}{d}\n" for i, (_, _, s, y, d) in enumerate(CASES))
+    return "".join(f"{i}:{send}{sync}{detach}\n" for i, (_, _, send, sync, detach) in enumerate(CASES))
 
 
-def module(e, mode=APP):
-    k = Kit(e)
+def module(builder, mode=APP):
+    kit = Kit(builder)
     top = []
-    k.bind(top)
-    v = e.v
-    top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
-    top.append(e.let("c", e.import_local("libc", "libc-hosted.atz")))
-    top.append(e.let("values", e.import_local("values", "values.atz")))
-    top.append(e.let("destructor", e.import_local("destructor", destructor.FILE_SYS)))
-    top.append(e.let("lifetimes", e.import_local("lifetimes", "lifetimes-sys.atz")))
-    top.append(e.let("box", e.import_local("box", "box-llvm.atz")))
-    top.append(e.let("shared", e.import_local("shared", "shared-llvm.atz")))
-    top.append(e.let("t_nums", k.struct_t("ta.nums", [("a", "t_i32"), ("b", "t_f64")])))
-    top.append(e.let("t_tnums", k.tuple_t(["t_i32", "t_u8"])))
-    top.append(e.let("t_holder", k.struct_t("ta.holder", [("p", "t_pv"), ("n", "t_i32")])))
-    top.append(e.let("t_tptr", k.tuple_t(["t_i32", "t_pu8"])))
-    top.append(e.let("t_fn", k.fn_t(["t_i32"], "t_i32")))
-    top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
+    kit.bind(top)
+    use = builder.use
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
+    top.append(builder.let("libc", builder.import_local("libc", "libc_hosted.atz")))
+    top.append(builder.let("values", builder.import_local("values", "values.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", destructor.FILE_SYS)))
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
+    top.append(builder.let("box", builder.import_local("box", "box_llvm.atz")))
+    top.append(builder.let("shared", builder.import_local("shared", "shared_llvm.atz")))
     top.append(
-        e.let(
-            "blk_r",
-            e.call(
-                e.fld(v("destructor"), "type"),
-                e.rec(p("under", v("t_pv")), p("destroy", e.stage(k.lib("c", "free", v("self"))))),
-            ),
+        builder.let(
+            "type_numbers", kit.struct_type("thread_aspects.numbers", [("integer", "type_i32"), ("float", "type_f64")])
         )
     )
+    top.append(builder.let("type_tuple_numbers", kit.tuple_type(["type_i32", "type_u8"])))
     top.append(
-        e.let(
-            "tblk_r",
-            e.call(
-                e.fld(v("destructor"), "type_thread"),
-                e.rec(
-                    p("under", v("t_pv")),
-                    p("destroy", e.stage(k.lib("c", "free", v("self")))),
-                    p("send", e.b(True)),
-                    p("sync", e.b(True)),
+        builder.let(
+            "type_holder",
+            kit.struct_type("thread_aspects.holder", [("pointer", "type_pointer_void"), ("number", "type_i32")]),
+        )
+    )
+    top.append(builder.let("type_tuple_pointer", kit.tuple_type(["type_i32", "type_pointer_u8"])))
+    top.append(builder.let("type_function", kit.function_type(["type_i32"], "type_i32")))
+    top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
+    top.append(
+        builder.let(
+            "block_destructor",
+            builder.call(
+                builder.field(use("destructor"), "type"),
+                builder.record(
+                    entry("under", use("type_pointer_void")),
+                    entry("destroy", builder.stage(kit.library_call("libc", "free", use("self")))),
                 ),
             ),
         )
     )
-    for r in ["blk", "tblk"]:
-        for f, part in [("_t", "type"), ("_ref", "ref"), ("_mut", "mut")]:
-            top.append(e.let(r + f, e.fld(v(r + "_r"), part)))
-    k.dep(top, "noop", ["x"], ["t_i32"], "t_void", k.ret())
-    top.append(e.let("lt", e.call(e.fld(v("lifetimes"), "set"), e.rec(p("name", e.s("lt")), p("count", e.n(2))))))
     top.append(
-        e.let(
-            "L0",
-            e.call(e.fld(v("lifetimes"), "at"), e.rec(p("set", v("lt")), p("index", e.n(0)), p("under", v("t_pv")))),
-        )
-    )
-    top.append(e.let("rec_u", e.call(k.llvm("record"), e.rec(p("b", v("L0")), p("x", v("t_i32"))))))
-    top.append(
-        e.let(
-            "rec_r",
-            e.call(
-                e.fld(v("destructor"), "type"),
-                e.rec(p("under", v("rec_u")), p("destroy", e.stage(k.call("noop", e.fld(v("self"), "x"))))),
+        builder.let(
+            "thread_block_destructor",
+            builder.call(
+                builder.field(use("destructor"), "type_thread"),
+                builder.record(
+                    entry("under", use("type_pointer_void")),
+                    entry("destroy", builder.stage(kit.library_call("libc", "free", use("self")))),
+                    entry("send", builder.boolean(True)),
+                    entry("sync", builder.boolean(True)),
+                ),
             ),
         )
     )
-    top.append(e.let("rec_t", e.fld(v("rec_r"), "type")))
+    for block_name in ["block", "thread_block"]:
+        for suffix, part in [("_type", "type"), ("_ref", "ref"), ("_mut", "mut")]:
+            top.append(builder.let(block_name + suffix, builder.field(use(block_name + "_destructor"), part)))
+    kit.dependency(top, "noop", ["value"], ["type_i32"], "type_void", kit.return_())
     top.append(
-        e.let(
-            "rec_l1",
-            e.fld(
-                e.call(
-                    e.fld(v("destructor"), "leveled"),
-                    e.rec(p("type", v("rec_t")), p("set", v("lt")), p("level", e.n(1))),
+        builder.let(
+            "lifetime_set",
+            builder.call(
+                builder.field(use("lifetimes"), "set"),
+                builder.record(entry("name", builder.string("lifetime_set")), entry("count", builder.number(2))),
+            ),
+        )
+    )
+    top.append(
+        builder.let(
+            "level_0",
+            builder.call(
+                builder.field(use("lifetimes"), "at"),
+                builder.record(
+                    entry("set", use("lifetime_set")),
+                    entry("index", builder.number(0)),
+                    entry("under", use("type_pointer_void")),
+                ),
+            ),
+        )
+    )
+    top.append(
+        builder.let(
+            "record_under",
+            builder.call(
+                kit.llvm("record"),
+                builder.record(entry("level_reference", use("level_0")), entry("value", use("type_i32"))),
+            ),
+        )
+    )
+    top.append(
+        builder.let(
+            "record_destructor",
+            builder.call(
+                builder.field(use("destructor"), "type"),
+                builder.record(
+                    entry("under", use("record_under")),
+                    entry("destroy", builder.stage(kit.call("noop", builder.field(use("self"), "value")))),
+                ),
+            ),
+        )
+    )
+    top.append(builder.let("record_type", builder.field(use("record_destructor"), "type")))
+    top.append(
+        builder.let(
+            "record_level_1",
+            builder.field(
+                builder.call(
+                    builder.field(use("destructor"), "leveled"),
+                    builder.record(
+                        entry("type", use("record_type")),
+                        entry("set", use("lifetime_set")),
+                        entry("level", builder.number(1)),
+                    ),
                 ),
                 "type",
             ),
         )
     )
-    top.append(e.let("sh_t", e.fld(e.call(e.fld(v("shared"), "type"), v("t_i32")), "type")))
-    top.append(e.let("bx_t", e.fld(e.call(e.fld(v("box"), "type"), v("t_i32")), "type")))
-    top.append(e.let("t_hrec", k.record_t([("p", "t_pv"), ("n", "t_i32")])))
-    top.append(e.let("bxp_t", e.fld(e.call(e.fld(v("box"), "type"), v("t_hrec")), "type")))
-    top.append(e.let("vec", e.import_local("vec", "vec-llvm.atz")))
-    top.append(e.let("vc_t", e.fld(e.call(e.fld(v("vec"), "type"), v("t_i32")), "type")))
-    top.append(e.let("vcp_t", e.fld(e.call(e.fld(v("vec"), "type"), v("t_hrec")), "type")))
-    top.append(e.let("mutex", e.import_local("mutex", "mutex-uv.atz")))
-    top.append(e.let("arc", e.import_local("shared_atomic", "shared-atomic-llvm.atz")))
-    top.append(e.let("mx_t", e.fld(e.call(e.fld(v("mutex"), "type"), v("t_i32")), "type")))
-    top.append(e.let("mxp_t", e.fld(e.call(e.fld(v("mutex"), "type"), v("t_hrec")), "type")))
-    top.append(e.let("arc_t", e.fld(e.call(e.fld(v("arc"), "type"), v("mx_t")), "type")))
-    top.append(e.let("static", e.import_local("static", "static-llvm.atz")))
-    top.append(e.let("sti_t", e.fld(e.call(e.fld(v("static"), "type"), v("t_i32")), "type")))
-    top.append(e.let("sta_t", e.fld(e.call(e.fld(v("static"), "type"), v("arc_t")), "type")))
-    k.text(top, "s_case", "%d:")
-    k.text(top, "s_one", "1")
-    k.text(top, "s_zero", "0")
-    k.text(top, "s_nl", "\n")
+    top.append(
+        builder.let(
+            "shared_type", builder.field(builder.call(builder.field(use("shared"), "type"), use("type_i32")), "type")
+        )
+    )
+    top.append(
+        builder.let("box_type", builder.field(builder.call(builder.field(use("box"), "type"), use("type_i32")), "type"))
+    )
+    top.append(
+        builder.let("type_holder_record", kit.record_type([("pointer", "type_pointer_void"), ("number", "type_i32")]))
+    )
+    top.append(
+        builder.let(
+            "box_pointer_type",
+            builder.field(builder.call(builder.field(use("box"), "type"), use("type_holder_record")), "type"),
+        )
+    )
+    top.append(builder.let("vec", builder.import_local("vec", "vec_llvm.atz")))
+    top.append(
+        builder.let("vec_type", builder.field(builder.call(builder.field(use("vec"), "type"), use("type_i32")), "type"))
+    )
+    top.append(
+        builder.let(
+            "vec_pointer_type",
+            builder.field(builder.call(builder.field(use("vec"), "type"), use("type_holder_record")), "type"),
+        )
+    )
+    top.append(builder.let("mutex", builder.import_local("mutex", "mutex_uv.atz")))
+    top.append(builder.let("arc", builder.import_local("shared_atomic", "shared_atomic_llvm.atz")))
+    top.append(
+        builder.let(
+            "mutex_type", builder.field(builder.call(builder.field(use("mutex"), "type"), use("type_i32")), "type")
+        )
+    )
+    top.append(
+        builder.let(
+            "mutex_pointer_type",
+            builder.field(builder.call(builder.field(use("mutex"), "type"), use("type_holder_record")), "type"),
+        )
+    )
+    top.append(
+        builder.let(
+            "arc_type", builder.field(builder.call(builder.field(use("arc"), "type"), use("mutex_type")), "type")
+        )
+    )
+    top.append(builder.let("static", builder.import_local("static", "static_llvm.atz")))
+    top.append(
+        builder.let(
+            "static_int_type",
+            builder.field(builder.call(builder.field(use("static"), "type"), use("type_i32")), "type"),
+        )
+    )
+    top.append(
+        builder.let(
+            "static_arc_type",
+            builder.field(builder.call(builder.field(use("static"), "type"), use("arc_type")), "type"),
+        )
+    )
+    kit.text(top, "string_case", "%d:")
+    kit.text(top, "string_one", "1")
+    kit.text(top, "string_zero", "0")
+    kit.text(top, "string_newline", "\n")
 
-    def printf(*args):
-        return e.call(k.lof("c", "printf"), e.tup(*args))
+    def printf(*arguments):
+        return builder.call(kit.lower_field("libc", "printf"), builder.tuple(*arguments))
 
-    def digit(aspect, ty):
-        return e.if_else(
-            e.call(k.lof("values", "is_" + aspect), k.lo(ty)), printf(k.cstr("s_one")), printf(k.cstr("s_zero"))
+    def digit(aspect, type_name):
+        return builder.if_else(
+            builder.call(kit.lower_field("values", "is_" + aspect), kit.lower_use(type_name)),
+            printf(kit.c_string("string_one")),
+            printf(kit.c_string("string_zero")),
         )
 
     body = []
-    for i, (_, ty, _, _, _) in enumerate(CASES):
-        body.append(printf(k.cstr("s_case"), k.i32(i)))
+    for i, (_, type_name, _, _, _) in enumerate(CASES):
+        body.append(printf(kit.c_string("string_case"), kit.i32(i)))
         for aspect in ["send", "sync", "detach"]:
-            body.append(digit(aspect, ty))
-        body.append(printf(k.cstr("s_nl")))
-    body.append(e.ret(k.i32(0)))
-    top.append(platform_let(e))
+            body.append(digit(aspect, type_name))
+        body.append(printf(kit.c_string("string_newline")))
+    body.append(builder.return_(kit.i32(0)))
+    top.append(platform_let(builder))
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(
-                    p("mod", v("ll")), p("params", e.tup()), p("ty", v("main_fn_t")), p("body", e.stage(e.seq(*body)))
+            builder.call(
+                builder.field(builder.use("platform"), "main_function"),
+                builder.record(
+                    entry("module", use("llvm_module")),
+                    entry("parameters", builder.tuple()),
+                    entry("type", use("main_function_type")),
+                    entry("body", builder.stage(builder.sequence(*body))),
                 ),
             ),
         )
     )
-    top.append(root_mode_finish(mode, e, e.v("platform"), v("ll")))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), use("llvm_module")))
     return top

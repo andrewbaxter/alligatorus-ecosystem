@@ -1,6 +1,0 @@
-{
-  "module": "../../code/jvm/jvm-jar-test.atz",
-  "mode": "run",
-  "stdout": "hello from a jar, 0 args\n",
-  "status": 0
-}

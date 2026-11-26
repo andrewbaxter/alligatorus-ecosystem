@@ -1,5 +1,0 @@
-{
-  "module": "../../code/llvm/llvm-record-test-wasm32-unknown-wasi.atz",
-  "mode": "run",
-  "stdout": ""
-}

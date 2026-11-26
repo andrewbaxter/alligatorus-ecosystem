@@ -13,11 +13,23 @@ system time zone (now.py reads the platform's), on every kit.
   (`rule`, posix.py's parse and its errors). The value is the environment's bytes (`bytes`: not necessarily UTF-8).
   jiff-core's identifier limit applies only without an allocator (jiff has one)."""
 
-from .duration import SD
+from .duration import SIGNED_DURATION
 from .posix import TZ
-from .spec import FIXTURES, I64_MAX, I64_MIN, NANOS_PER_SEC, Case, enum, error, fixture, fn, kit_fn, struct
+from .spec import (
+    FIXTURES,
+    I64_MAX,
+    I64_MIN,
+    NANOSECONDS_PER_SECOND,
+    Case,
+    enum,
+    error,
+    fixture,
+    function,
+    kit_function,
+    struct,
+)
 from .text import TEXT
-from .timestamp import TS
+from .timestamp import TIMESTAMP
 from .tzif import BYTES
 from .zoned import ZONED_REF
 
@@ -26,131 +38,193 @@ TZ_ENV = enum("tz_env", ("rule", TZ), ("implementation", TEXT))
 
 # a run of `bytes` (`start` to `end`, within it), the data itself (a view where the kit has views): the value of an
 # environment's entry (now.py)
-kit_fn("bytes_sub", [("b", BYTES), ("start", "i64"), ("end", "i64")], BYTES)
+kit_function("bytes_slice", [("bytes", BYTES), ("start", "i64"), ("end", "i64")], BYTES)
 
 error("signed_duration_convert_system_time")
 error("tz_env_colon_invalid_utf8")
 
 
-@fn(
+@function(
     "signed_duration_system_until",
     [("time1", SYSTEM_TIME), ("time2", SYSTEM_TIME)],
-    SD,
+    SIGNED_DURATION,
     fallible=True,
-    calls=["i128_from_i64", "i128_sub", "i128_add", "i128_lt", "i128_to_i64"],
+    calls=["i128_from_i64", "i128_subtract", "i128_add", "i128_less", "i128_to_i64"],
 )
-def signed_duration_system_until(c):
+def signed_duration_system_until(context):
     """`time2.duration_since(time1)` (or its error's duration, negated): the seconds' difference as an i128 (two
     i64s' difference exceeds an i64), the nanoseconds' given its sign, and its seconds within a signed duration's
     (`-i64::MAX` to `i64::MAX`: the unsigned duration of either direction is at most `i64::MAX` seconds)."""
-    t = lambda which, f: c.get(c.p(which), f)  # noqa: E731
-    i128 = lambda n: c.call("i128_from_i64", c.k64(n))  # noqa: E731
-    v = c.v
-    return c.seq(
-        c.let(
-            "ds",
-            c.call(
-                "i128_sub",
-                c.call("i128_from_i64", t("time2", "seconds")),
-                c.call("i128_from_i64", t("time1", "seconds")),
+
+    def parameter_field(which, field):
+        return context.get(context.parameter(which), field)
+
+    def i128_of(value):
+        return context.call("i128_from_i64", context.constant_i64(value))
+
+    use = context.use
+    return context.sequence(
+        context.let(
+            "second_difference",
+            context.call(
+                "i128_subtract",
+                context.call("i128_from_i64", parameter_field("time2", "seconds")),
+                context.call("i128_from_i64", parameter_field("time1", "seconds")),
             ),
         ),
-        c.let("dn", c.sub(t("time2", "nanoseconds"), t("time1", "nanoseconds"))),
+        context.let(
+            "nanosecond_difference",
+            context.subtract(parameter_field("time2", "nanoseconds"), parameter_field("time1", "nanoseconds")),
+        ),
         # the nanoseconds take the seconds' sign (a signed duration's parts share it)
-        c.if_(
-            c.and_(c.call("i128_lt", i128(0), v("ds")), c.lt(v("dn"), c.k32(0))),
-            c.seq(
-                c.set(v("ds"), c.call("i128_sub", v("ds"), i128(1))),
-                c.set(v("dn"), c.add(v("dn"), c.k32(NANOS_PER_SEC))),
+        context.if_(
+            context.and_(
+                context.call("i128_less", i128_of(0), use("second_difference")),
+                context.less(use("nanosecond_difference"), context.constant_i32(0)),
+            ),
+            context.sequence(
+                context.set(
+                    use("second_difference"), context.call("i128_subtract", use("second_difference"), i128_of(1))
+                ),
+                context.set(
+                    use("nanosecond_difference"),
+                    context.add(use("nanosecond_difference"), context.constant_i32(NANOSECONDS_PER_SECOND)),
+                ),
             ),
         ),
-        c.if_(
-            c.and_(c.call("i128_lt", v("ds"), i128(0)), c.gt(v("dn"), c.k32(0))),
-            c.seq(
-                c.set(v("ds"), c.call("i128_add", v("ds"), i128(1))),
-                c.set(v("dn"), c.sub(v("dn"), c.k32(NANOS_PER_SEC))),
+        context.if_(
+            context.and_(
+                context.call("i128_less", use("second_difference"), i128_of(0)),
+                context.greater(use("nanosecond_difference"), context.constant_i32(0)),
+            ),
+            context.sequence(
+                context.set(use("second_difference"), context.call("i128_add", use("second_difference"), i128_of(1))),
+                context.set(
+                    use("nanosecond_difference"),
+                    context.subtract(use("nanosecond_difference"), context.constant_i32(NANOSECONDS_PER_SECOND)),
+                ),
             ),
         ),
-        c.match(
-            c.call("i128_to_i64", v("ds")),
+        context.match(
+            context.call("i128_to_i64", use("second_difference")),
             [
                 (
                     "some",
-                    c.seq(
-                        c.if_(c.eq(v("secs"), c.k64(I64_MIN)), c.fail("signed_duration_convert_system_time")),
-                        c.ret(c.new(SD, secs=v("secs"), nanos=v("dn"))),
+                    context.sequence(
+                        context.if_(
+                            context.equal(use("seconds"), context.constant_i64(I64_MIN)),
+                            context.fail("signed_duration_convert_system_time"),
+                        ),
+                        context.return_(
+                            context.new(SIGNED_DURATION, secs=use("seconds"), nanos=use("nanosecond_difference"))
+                        ),
                     ),
                 ),
-                ("none", c.fail("signed_duration_convert_system_time")),
+                ("none", context.fail("signed_duration_convert_system_time")),
             ],
-            bind="secs",
+            bind="seconds",
         ),
     )
 
 
-def _epoch(c):
-    return c.new(SYSTEM_TIME, seconds=c.k64(0), nanoseconds=c.k32(0))
+def _epoch(context):
+    return context.new(SYSTEM_TIME, seconds=context.constant_i64(0), nanoseconds=context.constant_i32(0))
 
 
-@fn(
+@function(
     "timestamp_try_from_system_time",
     [("system_time", SYSTEM_TIME)],
-    TS,
+    TIMESTAMP,
     fallible=True,
     calls=["signed_duration_system_until", "timestamp_from_duration"],
 )
-def timestamp_try_from_system_time(c):
-    return c.seq(
-        c.let("dur", c.call("signed_duration_system_until", _epoch(c), c.p("system_time"))),
-        c.ret(c.call("timestamp_from_duration", c.v("dur"))),
+def timestamp_try_from_system_time(context):
+    return context.sequence(
+        context.let(
+            "duration", context.call("signed_duration_system_until", _epoch(context), context.parameter("system_time"))
+        ),
+        context.return_(context.call("timestamp_from_duration", context.use("duration"))),
     )
 
 
-def _from_timestamp(c, ts):
-    """The system time of the timestamp `ts()` (a thunk): the Unix epoch plus or minus its duration, whose
+def _from_timestamp(context, timestamp):
+    """The system time of the timestamp `timestamp()` (a thunk): the Unix epoch plus or minus its duration, whose
     nanoseconds a `timespec` keeps non-negative."""
-    return c.if_(
-        c.lt(c.get(ts(), "nanosecond"), c.k32(0)),
-        c.ret(
-            c.new(
+    return context.if_(
+        context.less(context.get(timestamp(), "nanosecond"), context.constant_i32(0)),
+        context.return_(
+            context.new(
                 SYSTEM_TIME,
-                seconds=c.sub(c.get(ts(), "second"), c.k64(1)),
-                nanoseconds=c.add(c.get(ts(), "nanosecond"), c.k32(NANOS_PER_SEC)),
+                seconds=context.subtract(context.get(timestamp(), "second"), context.constant_i64(1)),
+                nanoseconds=context.add(
+                    context.get(timestamp(), "nanosecond"), context.constant_i32(NANOSECONDS_PER_SECOND)
+                ),
             )
         ),
-        c.ret(c.new(SYSTEM_TIME, seconds=c.get(ts(), "second"), nanoseconds=c.get(ts(), "nanosecond"))),
+        context.return_(
+            context.new(
+                SYSTEM_TIME,
+                seconds=context.get(timestamp(), "second"),
+                nanoseconds=context.get(timestamp(), "nanosecond"),
+            )
+        ),
     )
 
 
-@fn("system_time_from_timestamp", [("timestamp", TS)], SYSTEM_TIME)
-def system_time_from_timestamp(c):
-    return _from_timestamp(c, lambda: c.p("timestamp"))
+@function("system_time_from_timestamp", [("timestamp", TIMESTAMP)], SYSTEM_TIME)
+def system_time_from_timestamp(context):
+    return _from_timestamp(context, lambda: context.parameter("timestamp"))
 
 
-@fn("zoned_to_system_time", [("zoned", ZONED_REF)], SYSTEM_TIME)
-def zoned_to_system_time(c):
-    return _from_timestamp(c, lambda: c.get(c.p("zoned"), "timestamp"))
+@function("zoned_to_system_time", [("zoned", ZONED_REF)], SYSTEM_TIME)
+def zoned_to_system_time(context):
+    return _from_timestamp(context, lambda: context.get(context.parameter("zoned"), "timestamp"))
 
 
-@fn(
+@function(
     "tz_env_parse",
     [("value", BYTES)],
     TZ_ENV,
     fallible=True,
-    calls=["bytes_len", "bytes_byte", "bytes_text", "tzif_utf8_valid", "posix_tz_parse"],
+    calls=["bytes_length", "bytes_byte", "bytes_text", "tzif_utf8_valid", "posix_tz_parse"],
 )
-def tz_env_parse(c):
-    n = lambda: c.call("bytes_len", c.p("value"))  # noqa: E731
-    colon = c.and_(c.gt(n(), c.k64(0)), c.eq(c.call("bytes_byte", c.p("value"), c.k64(0)), c.k(ord(":"), "i32")))
-    implementation = c.seq(
-        c.if_(
-            c.not_(c.call("tzif_utf8_valid", c.p("value"), c.k64(1), n())),
-            c.fail("tz_env_colon_invalid_utf8"),
+def tz_env_parse(context):
+    def length():
+        return context.call("bytes_length", context.parameter("value"))
+
+    colon = context.and_(
+        context.greater(length(), context.constant_i64(0)),
+        context.equal(
+            context.call("bytes_byte", context.parameter("value"), context.constant_i64(0)),
+            context.constant(ord(":"), "i32"),
         ),
-        c.ret(c.enum(TZ_ENV, "implementation", c.call("bytes_text", c.p("value"), c.k64(1), n()))),
     )
-    rule = c.ret(c.enum(TZ_ENV, "rule", c.call("posix_tz_parse", c.call("bytes_text", c.p("value"), c.k64(0), n()))))
-    return c.if_(colon, implementation, rule)
+    implementation = context.sequence(
+        context.if_(
+            context.not_(
+                context.call("tzif_utf8_valid", context.parameter("value"), context.constant_i64(1), length())
+            ),
+            context.fail("tz_env_colon_invalid_utf8"),
+        ),
+        context.return_(
+            context.enum(
+                TZ_ENV,
+                "implementation",
+                context.call("bytes_text", context.parameter("value"), context.constant_i64(1), length()),
+            )
+        ),
+    )
+    rule = context.return_(
+        context.enum(
+            TZ_ENV,
+            "rule",
+            context.call(
+                "posix_tz_parse",
+                context.call("bytes_text", context.parameter("value"), context.constant_i64(0), length()),
+            ),
+        )
+    )
+    return context.if_(colon, implementation, rule)
 
 
 # --- cases ---
@@ -158,67 +232,67 @@ def tz_env_parse(c):
 CASES = []
 
 
-def case(fn_, *args):
-    CASES.append(Case(fn_, list(args)))
+def case(function_name, *arguments):
+    CASES.append(Case(function_name, list(arguments)))
 
 
-def st(seconds, nanoseconds=0):
+def system_time(seconds, nanoseconds=0):
     return {"seconds": seconds, "nanoseconds": nanoseconds}
 
 
-def ts(second, nanosecond=0):
+def timestamp(second, nanosecond=0):
     return {"second": second, "nanosecond": nanosecond}
 
 
-EPOCH = st(0)
+EPOCH = system_time(0)
 _TIMES = [
     EPOCH,
-    st(0, 1),
-    st(1, 5),
-    st(-1, 999_999_999),
-    st(1_700_000_000, 123_456_789),
-    st(-1_700_000_000, 1),
-    st(I64_MIN),
-    st(I64_MIN, 1),
-    st(I64_MIN + 1),
-    st(I64_MAX, 999_999_999),
-    st(I64_MAX),
-    st(-1),
-    st(-1, 500_000_000),
+    system_time(0, 1),
+    system_time(1, 5),
+    system_time(-1, 999_999_999),
+    system_time(1_700_000_000, 123_456_789),
+    system_time(-1_700_000_000, 1),
+    system_time(I64_MIN),
+    system_time(I64_MIN, 1),
+    system_time(I64_MIN + 1),
+    system_time(I64_MAX, 999_999_999),
+    system_time(I64_MAX),
+    system_time(-1),
+    system_time(-1, 500_000_000),
 ]
-for _a in _TIMES:
-    for _b in _TIMES:
-        case("signed_duration_system_until", _a, _b)
+for _time1 in _TIMES:
+    for _time2 in _TIMES:
+        case("signed_duration_system_until", _time1, _time2)
 
-for _t in _TIMES + [
-    st(253402207200 - 1, 999_999_999),
-    st(253402207200),
-    st(253402207201),
-    st(-377705023201),
-    st(-377705023201, 999_999_999),
-    st(-377705023202, 999_999_999),
+for _time in _TIMES + [
+    system_time(253402207200 - 1, 999_999_999),
+    system_time(253402207200),
+    system_time(253402207201),
+    system_time(-377705023201),
+    system_time(-377705023201, 999_999_999),
+    system_time(-377705023202, 999_999_999),
 ]:
-    case("timestamp_try_from_system_time", _t)
+    case("timestamp_try_from_system_time", _time)
 
-for _ts in [
-    ts(0),
-    ts(1),
-    ts(-1),
-    ts(0, -1),
-    ts(-1, -999_999_999),
-    ts(1_700_000_000, 5),
-    ts(-1_700_000_000, -5),
-    ts(-377705023201),
-    ts(253402207200 - 1, 999_999_999),
+for _timestamp in [
+    timestamp(0),
+    timestamp(1),
+    timestamp(-1),
+    timestamp(0, -1),
+    timestamp(-1, -999_999_999),
+    timestamp(1_700_000_000, 5),
+    timestamp(-1_700_000_000, -5),
+    timestamp(-377705023201),
+    timestamp(253402207200 - 1, 999_999_999),
 ]:
-    case("system_time_from_timestamp", _ts)
+    case("system_time_from_timestamp", _timestamp)
 
 
 def _zoned_cases():
-    from .zoned import NY, zoned
+    from .zoned import NEW_YORK, zoned
 
-    for _ts in [ts(0), ts(-1, -1), ts(1_700_000_000, 7)]:
-        case("zoned_to_system_time", zoned(_ts, NY))
+    for _ts in [timestamp(0), timestamp(-1, -1), timestamp(1_700_000_000, 7)]:
+        case("zoned_to_system_time", zoned(_ts, NEW_YORK))
 
 
 _zoned_cases()
@@ -241,12 +315,12 @@ _TZ_VALUES = [
     ("space", b" "),
 ]
 _TZ_FIXTURES = [fixture("tz_env_" + _name, _data) for _name, _data in _TZ_VALUES]
-for _fx in _TZ_FIXTURES:
-    case("tz_env_parse", _fx)
+for _fixture in _TZ_FIXTURES:
+    case("tz_env_parse", _fixture)
 
 # --- the oracle ---
 
-_ST = "st_of({seconds}, {nanoseconds})"
+_SYSTEM_TIME_ORACLE = "st_of({seconds}, {nanoseconds})"
 
 ORACLE = {
     "signed_duration_system_until": "jiff::SignedDuration::system_until({ST0}, {ST1})",
@@ -256,7 +330,7 @@ ORACLE = {
     "tz_env_parse": "jiff_core::tz::posix::TzEnv::parse({B0}).map(TzEnvOut)",
 }
 
-ORACLE_ARGS = {SYSTEM_TIME: ("ST", _ST)}
+ORACLE_ARGS = {SYSTEM_TIME: ("ST", _SYSTEM_TIME_ORACLE)}
 
 ORACLE_ENUM_ARGS = {}
 
@@ -265,7 +339,7 @@ ORACLE_ENUM_ARGS = {}
 # the fixtures of this area (tzif.py's ORACLE_OUT holds those registered before it)
 ORACLE_OUT = (
     "".join(
-        "static FX_{}: &[u8] = &[{}];\n".format(name.upper(), ", ".join(str(b) for b in FIXTURES[name]))
+        "static FX_{}: &[u8] = &[{}];\n".format(name.upper(), ", ".join(str(byte) for byte in FIXTURES[name]))
         for name in _TZ_FIXTURES
     )
     + r"""

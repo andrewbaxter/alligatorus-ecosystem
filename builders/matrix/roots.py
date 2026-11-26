@@ -1,34 +1,35 @@
 """matrix-<target>-<case>.atz: one case of the matrix (spec.py, cases.py) on one target, through its kit; and for a
-negative case, matrix-<target>-<case>-<check>-<types>.atz: one rejected check on one op assignment.
+negative case, matrix-<target>-<case>-<check>-<types>.atz: one rejected check on one operand assignment.
 
-The root stages each of the case's checks once per op assignment of the set it runs over, calls it with its ops
-and reports a failure through the kit when the check yields false. The case's functions are defined once per type
-a check calls them with (`<fn>_<type>`).
+The root stages each of the case's checks once per operand assignment of the set it runs over, calls it with its
+operands and reports a failure through the kit when the check yields false. The case's functions are defined once per
+type a check calls them with (`<function>_<type>`).
 
 A rejected module stages its one check without reading its result: it must fail to build, and only rejecting the
 rejected form may make it fail.
 
 A kit is a module (`KITS`, by its table's target: kits.py holds each kit's table, its types and exclusions) with
-`program(e, matrix_file, decls, fns, stmts)`: the
-root's expressions, with `decls` (DeclInst) and `fns` (FnInst) defined and `stmts(body)` the checks, where a body
-(the context code is staged in) gives `ty(name)`, `bool_t()`, `matrix()`, `fn(key)`, `decl(key)` (the
-declaration's op value), `decl_type(key)` (its type), `param(name)` (in a function body) and `fail(index, label)`.
-A member, parameter or return type is given as `ty(body)`, the type in that body. `decls` are in definition order:
-each names only earlier ones, except that any may name a struct, so a kit declares every struct by name (its type,
-fields not yet given) before defining any declaration, then gives each struct its fields in its place in the order
-(a self-referential or mutually recursive struct, through an option, needs this; spec.Decl)."""
+`program(builder, matrix_file, declarations, functions, statements)`: the
+root's expressions, with `declarations` (DeclarationInstance) and `functions` (FunctionInstance) defined and
+`statements(body)` the checks, where a body (the context code is staged in) gives `type_(name)`, `boolean_type()`,
+`matrix()`, `function(key)`, `declaration(key)` (the declaration's operand value), `declaration_type(key)` (its type),
+`parameter(name)` (in a function body) and `fail(index, label)`. A member, parameter or return type is given as
+`type_in(body)`, the type in that body. `declarations` are in definition order: each names only earlier ones, except
+that any may name a struct, so a kit declares every struct by name (its type, fields not yet given) before defining any
+declaration, then gives each struct its fields in its place in the order (a self-referential or mutually recursive
+struct, through an option, needs this; spec.Declaration)."""
 
 from collections import namedtuple
 
 from . import cases, kit_dynamic, kit_glsl, kit_java, kit_js, kit_llvm, kits, spec, table
 
-# `params`: (name, ty); `ret`: ty or None; `call(body)`: the body's const function call; `valued`: the call yields
-# the function's return value (else it is the body's statement and returns itself).
-FnInst = namedtuple("FnInst", ["key", "params", "ret", "call", "valued"])
-# `kind`: spec.STRUCT, UNION, OPTION, IFACE or IMPL; `members`: (name, ty or None: no payload); for an IMPL
-# `iface` (the interface's key), `inner` (ty) and `members` (method, call(body): the method body's const function
-# call, with the object's inner value bound as `inner`).
-DeclInst = namedtuple("DeclInst", ["key", "kind", "members", "iface", "inner"])
+# `parameters`: (name, type_in); `return_type`: type_in or None; `call(body)`: the body's const function call; `valued`:
+# the call yields the function's return value (else it is the body's statement and returns itself).
+FunctionInstance = namedtuple("FunctionInstance", ["key", "parameters", "return_type", "call", "valued"])
+# `kind`: spec.STRUCT, UNION, OPTION, INTERFACE or IMPLEMENTATION; `members`: (name, type_in or None: no payload); for
+# an IMPLEMENTATION `interface` (the interface's key), `inner` (type_in) and `members` (method, call(body): the method
+# body's const function call, with the object's inner value bound as `inner`).
+DeclarationInstance = namedtuple("DeclarationInstance", ["key", "kind", "members", "interface", "inner"])
 
 # The kit module of each kit's table, by target.
 KITS = {
@@ -40,142 +41,175 @@ KITS = {
 }
 
 
-def _fn_key(name, t):
-    return name + "_" + t
+def _function_key(name, type_name):
+    return name + "_" + type_name
 
 
 def _export(name, bad):
     return cases.bad_export(name) if bad else name
 
 
-def _ty(case, ref, t):
-    """The `ty(body)` of the type ref `ref` ("t", "b" or a declaration's name) for the type `t`."""
-    if ref == "t":
-        return lambda body: body.ty(t)
-    if ref == "b":
-        return lambda body: body.bool_t()
-    assert ref in {d.name for d in case.decls}, ref
-    return lambda body: body.decl_type(_fn_key(ref, t))
+def _type_in(case, ref, type_name):
+    """The `type_in(body)` of the type ref `ref` ("type", "boolean" or a declaration's name) for the type
+    `type_name`."""
+    if ref == "type":
+        return lambda body: body.type_(type_name)
+    if ref == "boolean":
+        return lambda body: body.boolean_type()
+    assert ref in {declaration.name for declaration in case.declarations}, ref
+    return lambda body: body.declaration_type(_function_key(ref, type_name))
 
 
-def _decl_ops(e, case, body, t):
-    return [e.p(d.name, body.decl(_fn_key(d.name, t))) for d in case.decls]
+def _declaration_operands(builder, case, body, type_name):
+    return [
+        builder.entry(declaration.name, body.declaration(_function_key(declaration.name, type_name)))
+        for declaration in case.declarations
+    ]
 
 
-def _fn_inst(e, case, fn, t, bad):
+def _function_instance(builder, case, function, type_name, bad):
     def call(body):
-        ops = [e.p("t", body.ty(t)), e.p("b", body.bool_t())] + _decl_ops(e, case, body, t)
-        ops.extend(e.p(name, body.param(name)) for name, _ in fn.params)
-        ops.extend(e.p(callee, body.fn(_fn_key(callee, t))) for callee in fn.calls)
-        name = _export(cases.fn_export(case.id, fn), bad and fn.bad)
-        return e.call(e.fld(body.matrix(), name), e.rec(*ops))
+        operands = [
+            builder.entry("type", body.type_(type_name)),
+            builder.entry("boolean", body.boolean_type()),
+        ] + _declaration_operands(builder, case, body, type_name)
+        operands.extend(builder.entry(name, body.parameter(name)) for name, _ in function.parameters)
+        operands.extend(
+            builder.entry(callee, body.function(_function_key(callee, type_name))) for callee in function.calls
+        )
+        name = _export(cases.function_export(case.id, function), bad and function.bad)
+        return builder.call(builder.field(body.matrix(), name), builder.record(*operands))
 
-    return FnInst(
-        _fn_key(fn.name, t),
-        [(name, _ty(case, ref, t)) for name, ref in fn.params],
-        None if fn.ret is None else _ty(case, fn.ret, t),
+    return FunctionInstance(
+        _function_key(function.name, type_name),
+        [(name, _type_in(case, ref, type_name)) for name, ref in function.parameters],
+        None if function.return_type is None else _type_in(case, function.return_type, type_name),
         call,
-        fn.ret is not None and not fn.block,
+        function.return_type is not None and not function.block,
     )
 
 
-def _decl_insts(e, case, runs):
+def _declaration_instances(builder, case, runs):
     """Every declared type of the case once per type a check runs with, in declaration order (a declaration refers
     to earlier ones and to structs, declared first)."""
-    ts = []
-    for _, a in runs:
-        t = dict(a).get("t")
-        if t not in ts:
-            ts.append(t)
-    return [_decl_inst(e, case, d, t) for t in ts for d in case.decls]
+    type_names = []
+    for _, assignment in runs:
+        type_name = dict(assignment).get("type")
+        if type_name not in type_names:
+            type_names.append(type_name)
+    return [
+        _declaration_instance(builder, case, declaration, type_name)
+        for type_name in type_names
+        for declaration in case.declarations
+    ]
 
 
-def _decl_inst(e, case, d, t):
-    key = _fn_key(d.name, t)
-    if d.kind != spec.IMPL:
-        members = [(name, None if ref is None else _ty(case, ref, t)) for name, ref in d.members]
-        return DeclInst(key, d.kind, members, None, None)
+def _declaration_instance(builder, case, declaration, type_name):
+    key = _function_key(declaration.name, type_name)
+    if declaration.kind != spec.IMPLEMENTATION:
+        members = [(name, None if ref is None else _type_in(case, ref, type_name)) for name, ref in declaration.members]
+        return DeclarationInstance(key, declaration.kind, members, None, None)
 
     def method(name):
         def call(body):
-            ops = [e.p("t", body.ty(t)), e.p("inner", body.param("inner"))]
-            return e.call(e.fld(body.matrix(), cases.method_export(case.id, d.name, name)), e.rec(*ops))
+            operands = [builder.entry("type", body.type_(type_name)), builder.entry("inner", body.parameter("inner"))]
+            return builder.call(
+                builder.field(body.matrix(), cases.method_export(case.id, declaration.name, name)),
+                builder.record(*operands),
+            )
 
         return call
 
-    members = [(name, method(name)) for name, _ in d.members]
-    return DeclInst(key, d.kind, members, _fn_key(d.iface, t), _ty(case, d.inner, t))
+    members = [(name, method(name)) for name, _ in declaration.members]
+    return DeclarationInstance(
+        key,
+        declaration.kind,
+        members,
+        _function_key(declaration.interface, type_name),
+        _type_in(case, declaration.inner, type_name),
+    )
 
 
 def _runs(kit, case, only):
     """(check, assignment) pairs the root runs: every check on every assignment, or `only`."""
     if only is not None:
         return [only]
-    return [(check, a) for check in case.checks for a in table.check_assignments(kit, check)]
+    return [(check, assignment) for check in case.checks for assignment in table.check_assignments(kit, check)]
 
 
-def _fn_insts(e, case, runs, bad):
+def _function_instances(builder, case, runs, bad):
     """Every case function once per type a check calls it with, in case order."""
-    fns = {fn.name: fn for fn in case.fns}
-    wanted = [(name, dict(a).get("t")) for check, a in runs for name in check.ops if name in fns]
+    functions = {function.name: function for function in case.functions}
+    wanted = [
+        (name, dict(assignment).get("type"))
+        for check, assignment in runs
+        for name in check.operands
+        if name in functions
+    ]
     out = []
     seen = set()
     while wanted:
-        name, t = wanted.pop(0)
-        if (name, t) in seen:
+        name, type_name = wanted.pop(0)
+        if (name, type_name) in seen:
             continue
-        seen.add((name, t))
-        out.append(_fn_inst(e, case, fns[name], t, bad))
-        wanted.extend((callee, t) for callee in fns[name].calls)
+        seen.add((name, type_name))
+        out.append(_function_instance(builder, case, functions[name], type_name, bad))
+        wanted.extend((callee, type_name) for callee in functions[name].calls)
     return out
 
 
-def _stmts(e, case, runs, bad):
-    fns = {fn.name for fn in case.fns}
-    decls = {d.name for d in case.decls}
+def _statements(builder, case, runs, bad):
+    function_names = {function.name for function in case.functions}
+    declaration_names = {declaration.name for declaration in case.declarations}
 
     def value(body, name, types):
-        if name == "b":
-            return body.bool_t()
-        if name in fns:
-            return body.fn(_fn_key(name, types["t"]))
-        if name in decls:
-            return body.decl(_fn_key(name, types["t"]))
-        if name == "k":
-            return e.n(types["k"])
-        return body.ty(types[name])
+        if name == "boolean":
+            return body.boolean_type()
+        if name in function_names:
+            return body.function(_function_key(name, types["type"]))
+        if name in declaration_names:
+            return body.declaration(_function_key(name, types["type"]))
+        if name == "constant":
+            return builder.number(types["constant"])
+        return body.type_(types[name])
 
-    def stmts(body):
+    def statements(body):
         out = []
         for index, (check, assignment) in enumerate(runs, 1):
             types = dict(assignment)
-            ops = [e.p(name, value(body, name, types)) for name in check.ops]
-            call = e.call(e.fld(body.matrix(), _export(check.name, bad and check.bad)), e.rec(*ops))
+            operands = [builder.entry(name, value(body, name, types)) for name in check.operands]
+            call = builder.call(
+                builder.field(body.matrix(), _export(check.name, bad and check.bad)), builder.record(*operands)
+            )
             if bad:
-                out.append(e.seq(call, e.seq()))
+                out.append(builder.sequence(call, builder.sequence()))
                 continue
-            label = " ".join([case.id, check.name] + [str(n) for _, n in assignment])
-            out.append(e.if_only(e.not_(call), body.fail(index, label)))
+            label = " ".join([case.id, check.name] + [str(value) for _, value in assignment])
+            out.append(builder.if_only(builder.not_(call), body.fail(index, label)))
         return out
 
-    return stmts
+    return statements
 
 
-def module(e, target, case_id, bad=None):
+def module(builder, target, case_id, bad=None):
     """The root of a case, or with `bad` = (check name, assignment name) the rejected module of one check."""
-    kit = next(k for k in kits.KITS if k.target == target)
+    kit = next(candidate for candidate in kits.KITS if candidate.target == target)
     case = spec.case(case_id)
     only = None
     if bad is not None:
         check_name, assignment_name = bad
-        check = next(c for c in case.checks if c.name == check_name)
-        assignment = next(a for a in table.check_assignments(kit, check) if spec.assignment_name(a) == assignment_name)
+        check = next(candidate for candidate in case.checks if candidate.name == check_name)
+        assignment = next(
+            candidate
+            for candidate in table.check_assignments(kit, check)
+            if spec.assignment_name(candidate) == assignment_name
+        )
         only = (check, assignment)
     runs = _runs(kit, case, only)
     return KITS[target].program(
-        e,
+        builder,
         cases.FILE,
-        _decl_insts(e, case, runs),
-        _fn_insts(e, case, runs, bad is not None),
-        _stmts(e, case, runs, bad is not None),
+        _declaration_instances(builder, case, runs),
+        _function_instances(builder, case, runs, bad is not None),
+        _statements(builder, case, runs, bad is not None),
     )

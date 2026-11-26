@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Builds calligraphy.atz and runs it in the editor host page (tests/tools/editor-host.html) in headless chromium: two pen
+# Builds calligraphy.atz and runs it in the editor host page (tests/tools/editor_host.html) in headless chromium: two pen
 # strokes are recorded (two undo levels), smoothed and painted, and the PNG is written (a valid PNG at 300 dpi);
 # dragging a spline node makes an edit based on the stroke's smoothing, clicking the node again makes the next
 # channel active, a segment's geometry changes and undoes, and changing the smoothing removes the edit in the same
@@ -7,7 +7,7 @@
 # Usage: the check of calligraphy.att (`at test`): $OUT holds the files the test reads from the build.
 set -eu
 W="$OUT"
-cp "../tools/editor-host.html" "$W/"
+cp "../tools/editor_host.html" "$W/"
 cat > "$W/extra.json" <<'JSON'
 [{"until": "host.idle()"},
  {"eval": "new Promise((ok, fail) => { const t0 = Date.now(); const poll = () => { if (host.files['calligraphy.png'] !== undefined) ok(true); else if (Date.now() - t0 > 60000) fail(new Error('no PNG after 60 s')); else setTimeout(poll, 100); }; poll(); })"},
@@ -27,19 +27,19 @@ cat > "$W/extra.json" <<'JSON'
  {"eval": "(() => { document.querySelectorAll('.ed_layer')[1].click(); const r = document.querySelectorAll('input[type=range]')[4]; r.value = '2.5'; r.dispatchEvent(new Event('input')); const d = JSON.parse(host.docText()); const after = [Object.keys(d.splines).length, d.smoothing_layer['0'].a].join(','); host.undo(); const u = JSON.parse(host.docText()); return [after, Object.keys(u.splines).length, Object.keys(u.smoothing).length].join('|'); })()"},
  {"eval": "host.errors.length"}]
 JSON
-python3 -I "../tools/editor-strokes.py" "$W/events.json" "$W/extra.json"
-node "../tools/browser.mjs" "$W" --page editor-host.html --until 'host.idle()' --events "$W/events.json" > "$W/out.txt"
+python3 -I "../tools/editor_strokes.py" "$W/events.json" "$W/extra.json"
+node "../tools/browser.mjs" "$W" --page editor_host.html --until 'host.idle()' --events "$W/events.json" > "$W/out.txt"
 # the document with the edit, reopened in a fresh editor (as merman does on the next open): the edit is read back
 # from the document alone (no fit yet), and clicking its node works
-sed -n '6p' "$W/out.txt" | sed 's/^eval: "\(.*\)"$/\1/' | python3 -I -c 'import sys, urllib.parse; sys.stdout.write(urllib.parse.unquote(sys.stdin.read().strip()))' > "$W/reopen-doc.json"
-cat > "$W/reopen-events.json" <<'JSON'
+sed -n '6p' "$W/out.txt" | sed 's/^eval: "\(.*\)"$/\1/' | python3 -I -c 'import sys, urllib.parse; sys.stdout.write(urllib.parse.unquote(sys.stdin.read().strip()))' > "$W/reopen_doc.json"
+cat > "$W/reopen_events.json" <<'JSON'
 [{"until": "host.idle()"},
  {"eval": "[host.errors.length, Object.keys(JSON.parse(host.docText()).splines).join()].join('|')"},
  {"pointer": {"type": "pointerdown", "target": ".ed_canvas canvas:nth-of-type(3)", "x": 150, "y": 120}},
  {"pointer": {"type": "pointerup", "target": ".ed_canvas canvas:nth-of-type(3)", "x": 150, "y": 120}},
  {"eval": "[host.errors.length, document.querySelectorAll('.ed_status')[0].textContent].join('|')"}]
 JSON
-node "../tools/browser.mjs" "$W" --page "editor-host.html?name=calligraphy.json&docfile=reopen-doc.json" --until 'host.idle()' --events "$W/reopen-events.json" > "$W/reopen.txt"
+node "../tools/browser.mjs" "$W" --page "editor_host.html?name=calligraphy.json&docfile=reopen_doc.json" --until 'host.idle()' --events "$W/reopen_events.json" > "$W/reopen.txt"
 reopened="$(tr '\n' ' ' < "$W/reopen.txt")"
 rm -rf "$W/main.wasm" "$W/frames.json"
 sed -n '3p' "$W/out.txt" | sed 's/^eval: "\(.*\)"$/\1/' | base64 -d > "$W/out.png"

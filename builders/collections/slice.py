@@ -1,247 +1,296 @@
-"""slice-llvm.atz: bounds-checked views over a run of elements.
+"""slice_llvm.atz: bounds-checked views over a run of elements.
 
-`slice.type(elem)` yields `{type, idx, of}` for a constant element type `elem` (which must have values.atz's `size`
-aspect). A slice is the target's tuple `(ptr(elem), usize)` (the data pointer and the length: `usize`, the triple's)
-viewed as its own type, so it binds, is assigned, passed and returned exactly like that tuple; `(ptr, len) as of` makes
-one (`of` is the constructing type; the cast's result is the slice type), and nothing else does: a pair never coerces
-into a slice. On a slice value:
+`slice.type(element)` yields `{type, index, of}` for a constant element type `element` (which must have values.atz's
+`size` aspect). A slice is the target's tuple `(ptr(element), usize)` (the data pointer and the length: `usize`, the
+triple's) viewed as its own type, so it binds, is assigned, passed and returned exactly like that tuple; `(ptr, len) as
+of` makes one (`of` is the constructing type; the cast's result is the slice type), and nothing else does: a pair never
+coerces into a slice. On a slice value:
 `len` and `data` are its parts (places; `data`'s places are plain places of the element type, so reading an element
 that drops through it is the unsafe path); `at(i)` is the element's in-place use (through its type's element aspect,
-values.atz's `elem_i`: an owned type's is a mutable borrow); `sub((from, to))` is the sub-slice. Both trap
-(`llvm.trap`) when the index or range is out of bounds, through the `slice_idx` and
-`slice_range` dependencies (`func_dep`), which a module gets when its code first uses them; `idx` is the
-`slice_idx` dependency's callable type, for other bounds-checked element access (vec's `at`). A slice never owns its
+values.atz's `element_aspect`: an owned type's is a mutable borrow); `sub((from, to))` is the sub-slice. Both trap
+(`llvm.trap`) when the index or range is out of bounds, through the `slice_index` and
+`slice_range` dependencies (`function_dependency`), which a module gets when its code first uses them; `index` is the
+`slice_index` dependency's callable type, for other bounds-checked element access (vec's `at`). A slice never owns its
 elements.
 """
 
-from .. import target_mb as tm
+from .. import target_builder
 
 from ..core import values
-from ..eco_mb import p
-from ..target_mb import (
+from ..source_builder import entry
+from ..target_builder import (
     TargetLlvm,
     tuple_elements,
-    a,
-    acc,
-    and_b,
+    argument,
+    aspect_call,
+    and_bool,
     body,
     cast_to_panic,
     cast_value,
     const_eval_in,
-    const_fn,
-    const_type_arg,
-    cve_has,
-    def_iface,
-    def_obj,
-    err_cve,
+    const_function,
+    const_type_argument,
+    code_value_has_value,
+    define_interface,
+    define_object,
+    error_code_value,
     graft,
     handle_methods,
     handle_type,
-    has,
-    in_,
-    int_t,
+    has_aspect,
+    inner_field,
+    int_type,
     is_equal,
     loc,
-    mk,
+    construct,
     no_cast_to,
-    ok_cve,
-    ret_m,
+    ok_code_value,
+    return_method,
     retag_values,
     self_type,
     staged_in,
-    t,
-    ty,
-    ty_desc,
+    object_type,
+    eval_type,
+    type_description,
     type_can_cast_from,
-    unwrap_cve_m,
+    unwrap_code_value_method,
     xx,
 )
 from .vec import size_of
 
-FILE = "slice-llvm.atz"
+FILE = "slice_llvm.atz"
 
 METHODS = ["at", "sub"]
 # What a slice type carries: the element, pointer, usize and tuple types, the two checking dependencies (callable
 # types) and the element size.
-BASE = ["elem", "pelem", "usize", "pt", "idx", "range", "elem_size"]
+BASE = ["element", "pointer_element", "usize", "tuple_type", "index", "range", "element_size"]
 
 # Stage depths, as in vec.py: dependency bodies are staged in the const function's host body, two below the module;
 # the setup staged in the caller's context also sits two below the module.
-BODY_MOD = 2
+BODY_MODULE = 2
 
 
-def _arg(e, i):
-    return e.call_m(e.v("args"), "get", e.int_of(i))
+def _tuple_argument(builder, i):
+    return builder.call_method(builder.use("sub_arguments"), "get", builder.int_of(i))
 
 
-def _idx_body(e, tg):
-    """slice_idx(i, len) -> usize: `i` when i < len, else a trap."""
-    d = BODY_MOD
-    return e.seq(
-        e.if_only(e.mb.operator_ge(e.v("i"), e.v("len")), tg.trap(e, d)),
-        e.ret(e.v("i")),
+def _index_body(builder, target):
+    """slice_index(index, length) -> usize: `index` when index < length, else a trap."""
+    module_depth = BODY_MODULE
+    return builder.sequence(
+        builder.if_only(
+            builder.module_builder.operator_ge(builder.use("index"), builder.use("length")),
+            target.trap(builder, module_depth),
+        ),
+        builder.return_(builder.use("index")),
     )
 
 
-def _range_body(e, tg):
-    """slice_range(from, to, len) -> usize: `to - from` when from <= to <= len, else a trap."""
-    d = BODY_MOD
-    return e.seq(
-        e.if_only(e.mb.operator_lt(e.v("to"), e.v("from")), tg.trap(e, d)),
-        e.if_only(e.mb.operator_gt(e.v("to"), e.v("len")), tg.trap(e, d)),
-        e.ret(e.mb.operator_sub(e.v("to"), e.v("from"))),
+def _range_body(builder, target):
+    """slice_range(from, to, length) -> usize: `to - from` when from <= to <= length, else a trap."""
+    module_depth = BODY_MODULE
+    return builder.sequence(
+        builder.if_only(
+            builder.module_builder.operator_lt(builder.use("to"), builder.use("from")),
+            target.trap(builder, module_depth),
+        ),
+        builder.if_only(
+            builder.module_builder.operator_gt(builder.use("to"), builder.use("length")),
+            target.trap(builder, module_depth),
+        ),
+        builder.return_(builder.module_builder.operator_sub(builder.use("to"), builder.use("from"))),
     )
 
 
-def _deps(e, tg, out):
+def _dependencies(builder, target, out):
     """In the const function's host body: the checking dependencies (constants from here on)."""
-    for fn, fn_t, params, fbody in [
-        ("idx", "idx_t", ("i", "len"), _idx_body(e, tg)),
-        ("range", "range_t", ("from", "to", "len"), _range_body(e, tg)),
+    for local_name, function_type_name, parameters, dependency_body in [
+        ("index", "index_type", ("index", "length"), _index_body(builder, target)),
+        ("range", "range_type", ("from", "to", "length"), _range_body(builder, target)),
     ]:
         out.append(
-            e.let(
-                fn,
-                tm.func_dep(
-                    e,
-                    e.lower(e.fld(e.v("lib"), "h_func_dep")),
-                    e.s("slice_" + fn),
-                    params,
-                    e.lower(e.v(fn_t)),
-                    e.stage(fbody),
+            builder.let(
+                local_name,
+                target_builder.function_dependency(
+                    builder,
+                    builder.lower(builder.field(builder.use("lib"), "host_function_dependency")),
+                    builder.string("slice_" + local_name),
+                    parameters,
+                    builder.lower(builder.use(function_type_name)),
+                    builder.stage(dependency_body),
                 ),
             )
         )
 
 
-def _setup(e):
-    """Staged in the caller's context: the slice type for `elem` over the lowered dependencies and types."""
+def _setup(builder):
+    """Staged in the caller's context: the slice type for `element` over the lowered dependencies and types."""
     out = []
     for name in BASE:
-        out.append(e.let(name, e.lower(e.v(name))))
+        out.append(builder.let(name, builder.lower(builder.use(name))))
     out.append(
-        e.ret(
-            e.rec(
-                p("type", e.lower(e.v("sl_t"))),
-                p("idx", e.v("idx")),
-                p("of", e.lower(e.v("of_t"))),
+        builder.return_(
+            builder.record(
+                entry("type", builder.lower(builder.use("slice_type"))),
+                entry("index", builder.use("index")),
+                entry("of", builder.lower(builder.use("of_type"))),
             )
         )
     )
-    return e.mb.seq(out)
+    return builder.module_builder.sequence(out)
 
 
-def _objs(e, x, tg):
-    # `idx` and `range` are dependencies: their lowering wrappers.
+def _objects(builder, statements, target):
+    # `index` and `range` are dependencies: their lowering wrappers.
     fields = [
-        p(
-            f,
-            (int_t(e) if f == "elem_size" else e.mb.eval_value() if f in ("idx", "range") else ty(e)),
+        entry(
+            field_name,
+            (
+                int_type(builder)
+                if field_name == "element_size"
+                else builder.module_builder.eval_value() if field_name in ("index", "range") else eval_type(builder)
+            ),
         )
-        for f in BASE
+        for field_name in BASE
     ]
 
     # The parts: places over the receiver cast to the tuple (a handle casts to its representation).
     places = {
-        "data": lambda self_as: e.mb.field(self_as("pt"), e.n(0)),
-        "len": lambda self_as: e.mb.field(self_as("pt"), e.n(1)),
+        "data": lambda self_as: builder.module_builder.field(self_as("tuple_type"), builder.number(0)),
+        "len": lambda self_as: builder.module_builder.field(self_as("tuple_type"), builder.number(1)),
     }
     handle_type(
-        e,
-        x,
-        "sl",
-        "sl_m",
+        builder,
+        statements,
+        "slice_handle",
+        "slice_handle_interface",
         "slice",
         fields,
         places,
         METHODS,
-        under="pt",
+        under="tuple_type",
         from_under=False,
-        desc_expr=e.cat(e.s("slice("), ty_desc(e, in_(e, "elem")), e.s(")")),
-        identity="elem",
+        description_expression=builder.concatenate(
+            builder.string("slice("), type_description(builder, inner_field(builder, "element")), builder.string(")")
+        ),
+        identity="element",
     )
     # `of`: the constructing type, the one way to make a slice from a (pointer, length) pair: casting the pair to it
     # yields the slice (the cast's result has the slice type, not `of`).
-    def_iface(e, x, "slof_m", p("sl", ty(e)))
-    def_obj(e, x, "slof", "slice constructor", e.rec(p("sl", ty(e))))
-    x.append(e.impl_interface(e.v("slof"), t(e, "slof_m"), p("sl", in_(e, "sl"))))
+    define_interface(builder, statements, "slice_constructor_interface", entry("slice", eval_type(builder)))
+    define_object(
+        builder,
+        statements,
+        "slice_constructor",
+        "slice constructor",
+        builder.record(entry("slice", eval_type(builder))),
+    )
+    statements.append(
+        builder.implement_interface(
+            builder.use("slice_constructor"),
+            object_type(builder, "slice_constructor_interface"),
+            entry("slice", inner_field(builder, "slice")),
+        )
+    )
     self_type(
-        e,
-        x,
-        "slof",
-        e.cat(e.s("constructor of "), ty_desc(e, in_(e, "sl"))),
-        e.mb.if_of([], e.opt_none(e.mb.types_aspect())),
+        builder,
+        statements,
+        "slice_constructor",
+        builder.concatenate(
+            builder.string("constructor of "), type_description(builder, inner_field(builder, "slice"))
+        ),
+        builder.module_builder.if_of([], builder.option_none(builder.module_builder.types_aspect())),
         body(
-            e,
-            e.ret(
+            builder,
+            builder.return_(
                 type_can_cast_from(
-                    e,
-                    xx(e),
-                    loc(e),
-                    acc(e, xx(e), in_(e, "sl"), "sl_m", "pt"),
-                    a(e, "source_type"),
+                    builder,
+                    xx(builder),
+                    loc(builder),
+                    aspect_call(
+                        builder, xx(builder), inner_field(builder, "slice"), "slice_handle_interface", "tuple_type"
+                    ),
+                    argument(builder, "source_type"),
                 )
             ),
         ),
         body(
-            e,
-            e.if_only(
-                e.not_(cve_has(e, a(e, "cv"))),
-                ret_m(e, err_cve(e, loc(e), "slice.of: the pair is missing")),
+            builder,
+            builder.if_only(
+                builder.not_(code_value_has_value(builder, argument(builder, "cv"))),
+                return_method(builder, error_code_value(builder, loc(builder), "slice.of: the pair is missing")),
             ),
-            e.let("pt", acc(e, xx(e), in_(e, "sl"), "sl_m", "pt")),
-            e.let(
-                "tv",
-                unwrap_cve_m(e, cast_value(e, xx(e), loc(e), e.v("pt"), a(e, "cv"))),
+            builder.let(
+                "tuple_type",
+                aspect_call(
+                    builder, xx(builder), inner_field(builder, "slice"), "slice_handle_interface", "tuple_type"
+                ),
             ),
-            e.ret(ok_cve(e, retag_values(e, e.v("tv"), in_(e, "sl")))),
+            builder.let(
+                "tuple_value",
+                unwrap_code_value_method(
+                    builder,
+                    cast_value(builder, xx(builder), loc(builder), builder.use("tuple_type"), argument(builder, "cv")),
+                ),
+            ),
+            builder.return_(
+                ok_code_value(builder, retag_values(builder, builder.use("tuple_value"), inner_field(builder, "slice")))
+            ),
         ),
-        no_cast_to(e),
-        cast_to_panic(e),
+        no_cast_to(builder),
+        cast_to_panic(builder),
         body(
-            e,
-            e.ret(
-                and_b(
-                    e,
-                    has(e, xx(e), a(e, "other"), "slof_m"),
+            builder,
+            builder.return_(
+                and_bool(
+                    builder,
+                    has_aspect(builder, xx(builder), argument(builder, "other"), "slice_constructor_interface"),
                     is_equal(
-                        e,
-                        xx(e),
-                        in_(e, "sl"),
-                        acc(e, xx(e), a(e, "other"), "slof_m", "sl"),
+                        builder,
+                        xx(builder),
+                        inner_field(builder, "slice"),
+                        aspect_call(
+                            builder, xx(builder), argument(builder, "other"), "slice_constructor_interface", "slice"
+                        ),
                     ),
                 )
             ),
         ),
     )
 
-    def tv():
-        return graft(e, e.v("tv"))
+    def tuple_value():
+        return graft(builder, builder.use("tuple_value"))
 
     def data():
-        return e.mb.as_(e.mb.field(tv(), e.n(0)), e.lower(e.v("pelem")))
+        return builder.module_builder.as_(
+            builder.module_builder.field(tuple_value(), builder.number(0)),
+            builder.lower(builder.use("pointer_element")),
+        )
 
     def length():
-        return e.mb.field(tv(), e.n(1))
+        return builder.module_builder.field(tuple_value(), builder.number(1))
 
     def method_body(kind):
         if kind == "at":
             # the element's place, used through its type's element aspect (host: the code value itself)
-            return unwrap_cve_m(
-                e,
-                e.call(
-                    e.lower(e.fld(e.v("values"), "elem_use_fn")),
-                    e.rec(
-                        p("xx", xx(e)),
-                        p("loc", loc(e)),
-                        p(
+            return unwrap_code_value_method(
+                builder,
+                builder.call(
+                    builder.lower(builder.field(builder.use("values"), "element_use_function")),
+                    builder.record(
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry(
                             "cv",
                             staged_in(
-                                e,
-                                tm.ptr_at(
-                                    e,
+                                builder,
+                                target_builder.pointer_at(
+                                    builder,
                                     data(),
-                                    e.call(e.lower(e.v("idx")), e.tup(graft(e, a(e, "argument")), length())),
+                                    builder.call(
+                                        builder.lower(builder.use("index")),
+                                        builder.tuple(graft(builder, argument(builder, "argument")), length()),
+                                    ),
                                 ),
                             ),
                         ),
@@ -250,26 +299,28 @@ def _objs(e, x, tg):
             )
         if kind == "sub":
             # sub((from, to)): the arguments run once each; the range check traps before the pointer moves.
-            return e.mb.labeled(
+            return builder.module_builder.labeled(
                 "sub",
-                e.seq(
-                    e.let("from", graft(e, _arg(e, 0))),
-                    e.let("to", graft(e, _arg(e, 1))),
-                    e.let(
-                        "n",
-                        e.call(
-                            e.lower(e.v("range")),
-                            e.tup(e.v("from"), e.v("to"), length()),
+                builder.sequence(
+                    builder.let("from", graft(builder, _tuple_argument(builder, 0))),
+                    builder.let("to", graft(builder, _tuple_argument(builder, 1))),
+                    builder.let(
+                        "count",
+                        builder.call(
+                            builder.lower(builder.use("range")),
+                            builder.tuple(builder.use("from"), builder.use("to"), length()),
                         ),
                     ),
-                    e.mb.return_to(
+                    builder.module_builder.return_to(
                         "sub",
-                        e.mb.as_(
-                            e.tup(
-                                tg.elem_ptr(e, data(), e.v("from"), e.lower(e.v("pelem"))),
-                                e.v("n"),
+                        builder.module_builder.as_(
+                            builder.tuple(
+                                target.element_pointer(
+                                    builder, data(), builder.use("from"), builder.lower(builder.use("pointer_element"))
+                                ),
+                                builder.use("count"),
                             ),
-                            e.lower(e.v("slof_t")),
+                            builder.lower(builder.use("constructor_type")),
                         ),
                     ),
                 ),
@@ -277,114 +328,134 @@ def _objs(e, x, tg):
         raise AssertionError(kind)
 
     handle_methods(
-        e,
-        x,
-        "sl",
-        "sl_m",
+        builder,
+        statements,
+        "slice_handle",
+        "slice_handle_interface",
         fields,
         METHODS,
         method_body,
         host=("at",),
         prelude=lambda: [
-            e.let("tv", retag_values(e, e.v("recv"), e.v("pt"))),
-            e.let("slof_t", e.mb.as_(mk(e, "slof", p("sl", in_(e, "ht"))), ty(e))),
-            e.let("ptr_cast", e.lower(e.fld(e.v("lib"), "ptr_cast"))),
+            builder.let("tuple_value", retag_values(builder, builder.use("receiver"), builder.use("tuple_type"))),
+            builder.let(
+                "constructor_type",
+                builder.module_builder.as_(
+                    construct(builder, "slice_constructor", entry("slice", inner_field(builder, "handle_type"))),
+                    eval_type(builder),
+                ),
+            ),
+            builder.let("pointer_cast", builder.lower(builder.field(builder.use("lib"), "pointer_cast"))),
         ],
         method_prelude={
             "sub": tuple_elements(
-                e,
+                builder,
                 "slice.sub: argument must be a tuple of 2 values",
-                a(e, "argument"),
-                "args",
+                argument(builder, "argument"),
+                "sub_arguments",
                 2,
             )
         },
     )
 
 
-def module(e):
-    tg = TargetLlvm()
-    x = []
-    tg.imports(e, x)
-    x.append(e.let("values", e.import_local("values", values.FILE)))
-    x.append(e.let("d", e.define()))
-    x.append(e.option_type_let())
-    x.append(e.let("usize", e.fld(e.v("lib"), "usize")))
-    for name, count in [("idx_t", 2), ("range_t", 3)]:
-        x.append(
-            e.let(
+def module(builder):
+    target = TargetLlvm()
+    statements = []
+    target.imports(builder, statements)
+    statements.append(builder.let("values", builder.import_local("values", values.FILE)))
+    statements.append(builder.let("definer", builder.define()))
+    statements.append(builder.option_type_let())
+    statements.append(builder.let("usize", builder.field(builder.use("lib"), "usize")))
+    for name, count in [("index_type", 2), ("range_type", 3)]:
+        statements.append(
+            builder.let(
                 name,
-                e.call(
-                    e.fld(e.v("lib"), "fn"),
-                    e.rec(
-                        p("params", e.tup(*[e.v("usize") for _ in range(count)])),
-                        p("ret", e.v("usize")),
+                builder.call(
+                    builder.field(builder.use("lib"), "function"),
+                    builder.record(
+                        entry("parameters", builder.tuple(*[builder.use("usize") for _ in range(count)])),
+                        entry("return_type", builder.use("usize")),
                     ),
                 ),
             )
         )
-    _objs(e, x, tg)
+    _objects(builder, statements, target)
     parts = [
-        e.let("argv", a(e, "argument")),
-        e.if_only(
-            e.not_(cve_has(e, e.v("argv"))),
-            ret_m(e, err_cve(e, loc(e), "slice.type: argument has no value")),
+        builder.let("argument_value", argument(builder, "argument")),
+        builder.if_only(
+            builder.not_(code_value_has_value(builder, builder.use("argument_value"))),
+            return_method(builder, error_code_value(builder, loc(builder), "slice.type: argument has no value")),
         ),
-        *const_type_arg(e, "slice.type", e.v("argv"), "elem"),
-        *size_of(e, "slice.type", e.v("elem"), "elem_size"),
+        *const_type_argument(builder, "slice.type", builder.use("argument_value"), "element"),
+        *size_of(builder, "slice.type", builder.use("element"), "element_size"),
     ]
-    _deps(e, tg, parts)
-    parts.append(e.let("usize", e.lower(e.v("usize"))))
-    parts.append(e.let("pelem", e.call(e.lower(e.fld(e.v("lib"), "h_ptr")), e.v("elem"))))
+    _dependencies(builder, target, parts)
+    parts.append(builder.let("usize", builder.lower(builder.use("usize"))))
     parts.append(
-        e.let(
-            "pt",
-            e.call(
-                e.lower(e.fld(e.v("lib"), "h_tuple")),
-                e.list_new(e.mb.eval_type(), e.v("pelem"), e.v("usize")),
+        builder.let(
+            "pointer_element",
+            builder.call(builder.lower(builder.field(builder.use("lib"), "host_pointer")), builder.use("element")),
+        )
+    )
+    parts.append(
+        builder.let(
+            "tuple_type",
+            builder.call(
+                builder.lower(builder.field(builder.use("lib"), "host_tuple")),
+                builder.list_new(
+                    builder.module_builder.eval_type(), builder.use("pointer_element"), builder.use("usize")
+                ),
             ),
         )
     )
     # The slice type and its constructor's function value, made here (constants) for the setup to lower.
     parts.append(
-        e.let(
-            "sl_t",
-            e.mb.as_(
-                e.call(
-                    e.lower(e.fld(e.v("sl"), "new")),
-                    e.rec(*[p(f, e.v(f)) for f in BASE]),
+        builder.let(
+            "slice_type",
+            builder.module_builder.as_(
+                builder.call(
+                    builder.lower(builder.field(builder.use("slice_handle"), "new")),
+                    builder.record(*[entry(field_name, builder.use(field_name)) for field_name in BASE]),
                 ),
-                e.mb.eval_type(),
+                builder.module_builder.eval_type(),
             ),
         )
     )
     parts.append(
-        e.let(
-            "of_t",
-            e.mb.as_(
-                e.call(e.lower(e.fld(e.v("slof"), "new")), e.rec(p("sl", e.v("sl_t")))),
-                e.mb.eval_type(),
+        builder.let(
+            "of_type",
+            builder.module_builder.as_(
+                builder.call(
+                    builder.lower(builder.field(builder.use("slice_constructor"), "new")),
+                    builder.record(entry("slice", builder.use("slice_type"))),
+                ),
+                builder.module_builder.eval_type(),
             ),
         )
     )
     parts.append(
-        e.ret(
-            e.eresult_ok(
-                e.mb.types_cve(),
-                unwrap_cve_m(e, const_eval_in(e, xx(e), loc(e), e.stage(_setup(e)))),
+        builder.return_(
+            builder.eresult_ok(
+                builder.module_builder.types_code_value(),
+                unwrap_code_value_method(
+                    builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(_setup(builder)))
+                ),
             )
         )
     )
-    const_fn(
-        e,
-        x,
-        "slice_b",
+    const_function(
+        builder,
+        statements,
+        "slice_function",
         "slice.type",
-        body(e, *parts),
-        result=("rec", [("type", "type"), ("idx", "wrapper"), ("of", "type")]),
-        arg="type",
+        body(builder, *parts),
+        result=("record", [("type", "type"), ("index", "wrapper"), ("of", "type")]),
+        argument_spec="type",
     )
-    x.append(e.finish(e.v("d")))
-    x.append(e.ret(e.rec(p("type", e.fld(e.v("slice_b"), "func")))))
+    statements.append(builder.finish(builder.use("definer")))
+    statements.append(
+        builder.return_(builder.record(entry("type", builder.field(builder.use("slice_function"), "func"))))
+    )
 
-    return x
+    return statements

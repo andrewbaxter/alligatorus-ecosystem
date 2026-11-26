@@ -1,26 +1,26 @@
 """The crate's postgres integration tests (good-ormning `source/integration_tests`: `build_pg.rs` and `tests/pg.rs`),
-ported as data for good-ormning-pg-db-<case>.atz (pg_db_test.py), which runs each case on a real database through the
-async postgres client and good-ormning-pg-uv.atz's typed query functions.
+ported as data for good_ormning_pg_db_<case>.atz (pg_db_test.py), which runs each case on a real database through the
+async postgres client and good_ormning_pg_uv.atz's typed query functions.
 
-A case is `{name, db, versions, steps}`:
+A case is `{name, database, versions, steps}`:
 - `name`: the test's name without `test_`.
-- `db`: the crate's database name (`db_name` of build_pg.rs, the `good_module!` name).
+- `database`: the crate's database name (`db_name` of build_pg.rs, the `good_module!` name).
 - `versions`: `[(number, ops), ...]`, consecutive numbers in migration order, `ops` a version as in pg_spec.py (the
   version builder ops: `custom`, `table`, `field`, `index`, `pk`, `fk`), in build_pg.rs's builder call order.
 - `steps`, run in order on a fresh database:
   - `("migrate", callbacks)`: the crate's `migrate(db, callback)` (always to the latest version): `callbacks` is
     `{version: [query step, ...]}`, the callback's arm for that version (`dbm::Db<Name>Versions::V<n>`): its query steps
     run on the migration's transaction right after that version's statements and version number (`{}` is `None`).
-  - `("query", version, query, params, expect)`: `query` built against version `version` (the macro's version argument,
-    else the latest), then run with `params`, its result checked by `expect`.
+  - `("query", version, query, parameters, expect)`: `query` built against version `version` (the macro's version
+    argument, else the latest), then run with `parameters`, its result checked by `expect`.
     `query` is a pg_spec.py query (`("select", source, clauses, res_count)`, `("insert", table, values, clauses,
     res_count)`, `("update", table, values, clauses, res_count)`, `("delete", table, clauses, res_count)`) whose
     res_count is the macro's: `good_query!` none, `good_query_opt!` maybe_one, `good_query_one!` one,
     `good_query_many!` many.
-    `params` is `[(name, type, value), ...]` in the macro's parameter order (the order of the generated function's
-    arguments): every `("param", name, type)` of the query once, `type` its pg_spec.py type (`(prim or "ct:<custom
-    id>", mods...)`, mods `"opt"`, `"arr"`; the macro's `string` is `str`, `utctime_s_chrono` `utctime_s`, a custom
-    type name `ct:<name>`), `value` the value the test passes.
+    `parameters` is `[(name, type, value), ...]` in the macro's parameter order (the order of the generated function's
+    arguments): every `("param", name, type)` of the query once, `type` its pg_spec.py type (`(primitive or
+    "ct:<custom id>", modifiers...)`, modifiers `"opt"`, `"arr"`; the macro's `string` is `str`, `utctime_s_chrono`
+    `utctime_s`, a custom type name `ct:<name>`), `value` the value the test passes.
     `expect`:
     - `("ok",)`: the query succeeds, its result unchecked;
     - `("fail",)`: the query fails (the test's `.is_err()`);
@@ -32,38 +32,38 @@ A case is `{name, db, versions, steps}`:
     - `("unordered", rows, types)`: a many query returns `rows` in some order (the test sorts the result before
       comparing);
     - `("partial", [checks, ...], types)`: the query returns exactly `len(checks)` rows (one: its single row) and row
-      `i`'s outputs named in `checks[i]` (`{output: check}`) pass their check: `("eq", value)` or `("after", ms)` (a
-      time later than `ms`); the other outputs are unchecked.
+      `i`'s outputs named in `checks[i]` (`{output: check}`) pass their check: `("eq", value)` or `("after",
+      milliseconds)` (a time later than `milliseconds`); the other outputs are unchecked.
     A row is its value when the query has one output (the crate's generated function returns the value itself), else
     `{output name: value}`.
     `types`, the last element of an expectation reading outputs, is the expected type of every compared output (the
     driver asserts the built query's output types): a bare type when the query has one output, else `{output name:
     type}` naming exactly the compared outputs (`eq`: all of them; `partial`: the checked ones; an output the test
     never compares has no entry), None when no output is compared (`("eq", None, None)`, a maybe_one without row). A
-    type is written like a parameter's: `(prim or "ct:<custom id>", mods...)` (`("i64",)`, `("i32", "opt")`,
-    `("str", "opt")`, `("ct:MyI64",)`), the prim one of PRIMS. The types are the Rust test's assertions: the literal's
-    suffix (`1i64`, `4000000000u32`, `5.0f64`), `Some(..)` against a plain value (an optional output; a maybe_one's
-    `Some(row)` is the row's presence, not an option output), `String`/`&str` str, `true` bool, a float literal f64,
-    a compared variable's or struct field's declared type (`ref_date`, `MyI64(7)`, `x_0`), an unsuffixed int literal
-    the i32 of the compared field (the queries' fields are declared i32 in build_pg.rs) except where postgres fixes
-    the result type and the test's tokio-postgres decoding is strict about it (`count(..)` i64 like the `1i64`
-    assertions on `count(*)`, `with ordinality` i64, `generate_series(int, int)` and a `1` literal i32), an
+    type is written like a parameter's: `(primitive or "ct:<custom id>", modifiers...)` (`("i64",)`, `("i32", "opt")`,
+    `("str", "opt")`, `("ct:MyI64",)`), the primitive one of PRIMITIVES. The types are the Rust test's assertions: the
+    literal's suffix (`1i64`, `4000000000u32`, `5.0f64`), `Some(..)` against a plain value (an optional output; a
+    maybe_one's `Some(row)` is the row's presence, not an option output), `String`/`&str` str, `true` bool, a float
+    literal f64, a compared variable's or struct field's declared type (`ref_date`, `MyI64(7)`, `x_0`), an unsuffixed
+    int literal the i32 of the compared field (the queries' fields are declared i32 in build_pg.rs) except where
+    postgres fixes the result type and the test's tokio-postgres decoding is strict about it (`count(..)` i64 like the
+    `1i64` assertions on `count(*)`, `with ordinality` i64, `generate_series(int, int)` and a `1` literal i32), an
     `is_none()`/`None` on a one query the field's declared optional type.
   - `("sql", text)`: the statement `text` run as is on the connection (the test's raw `db.0.execute(text, &[])`).
 Values (parameters and results), by the type of the parameter or output: integers (i16, i32, i64, u32, auto) int,
 f32/f64 float, bool bool, str str, bytes bytes, None NULL (an opt value, a maybe_one without row), a list an arr value,
-a utctime (utctime_s, utctime_ms, any_time) int milliseconds since the epoch (UTC), a fixed offset time `(ms, offset
-minutes)`, a custom type its base type's value (the test's Rust newtype unwrapped).
+a utctime (utctime_s, utctime_ms, any_time) int milliseconds since the epoch (UTC), a fixed offset time `(milliseconds,
+offset minutes)`, a custom type its base type's value (the test's Rust newtype unwrapped).
 
 Queries are what the crate's query macro (macros/src/convert/pg.rs) makes of each test's SQL:
 - a column reference is `("fref", table, field)` (`Expr::Field`; table "" for a bare `"field"`);
 - a number literal is `("anyint", n)` if it parses as an i64 else `("anyfloat", x)`, a string `("str", text)`, `true`/
   `false` `("bool", b)`, `null` (also of `is [not] null`) `("null", "any_null")` (type AnyNull, which pg_spec.py's
-  `("null", prim)` can't name: the driver renders it); `-1` is `("prefix", "minus", ("anyint", 1))`, `(x)` `("paren",
-  x)`, `(a, b)` and `in (a, b)`'s list `("tuple", [...])`, `array[..]` `("array", [...])`, `x = any(y)` `("bin", "in",
-  x, y)`, `x in (select ..)` `("bin", "in", x, ("subsel", select))`;
+  `("null", primitive)` can't name: the driver renders it); `-1` is `("prefix", "minus", ("anyint", 1))`, `(x)`
+  `("paren", x)`, `(a, b)` and `in (a, b)`'s list `("tuple", [...])`, `array[..]` `("array", [...])`, `x = any(y)`
+  `("bin", "in", x, y)`, `x in (select ..)` `("bin", "in", x, ("subsel", select))`;
 - `count(*)` is `("fn", "count", ("i32", 1))`, `count(distinct x)` `("fn", "count_distinct", x)`, the macro's known
-  functions their helpers.rs helper (`("fn", ...)` of pg_spec.py: `fn_fixed` with its return prim and opt, ...);
+  functions their helpers.rs helper (`("fn", ...)` of pg_spec.py: `fn_fixed` with its return primitive and opt, ...);
   `filter (where c)` and an in-argument `order by` make `("agg", call, filter or None, [(x, order), ...])` (the call
   `call` with its filter and order by set, which pg_spec.py can't express: the driver renders it, like
   sqlite_db_test.py's);
@@ -91,8 +91,8 @@ Port differences from the Rust tests:
 - The tests' server (pglite through tokio-postgres) is the driver's: a postgres cluster per case.
 """
 
-# the prims of parameter and output types (the docstring's value kinds)
-PRIMS = [
+# the primitives of parameter and output types (the docstring's value kinds)
+PRIMITIVES = [
     "i16",
     "i32",
     "i64",
@@ -120,7 +120,12 @@ CUSTOMS = [
     ("MyUtctimeJiff", "utctime_s"),
 ]
 # param_custom's fields x_0.. (their custom types) and the values the test inserts
-CUSTOM_FIELDS = [c for c, _ in CUSTOMS[:8]] + ["MyUtctimeChrono", "MyUtctimeChrono", "MyUtctimeJiff", "MyUtctimeJiff"]
+CUSTOM_FIELDS = [custom_name for custom_name, _ in CUSTOMS[:8]] + [
+    "MyUtctimeChrono",
+    "MyUtctimeChrono",
+    "MyUtctimeJiff",
+    "MyUtctimeJiff",
+]
 CUSTOM_VALUES = [
     True,
     13,
@@ -136,84 +141,84 @@ CUSTOM_VALUES = [
     929355237000,
 ]
 # 1937-12-01 00:00:00 UTC (param_utctime_chrono), ms
-DATE = -1012521600000
+DATE_MILLISECONDS = -1012521600000
 # 2020-01-01 00:00:00 UTC (fixes_pg's `now()` lower bound), ms
-Y2020 = 1577836800000
+YEAR_2020 = 1577836800000
 
 
-def custom(cid):
-    """The custom type `cid` of build_pg.rs (`rust_type("integration_tests::<cid>")`)."""
-    return ("custom", cid, "integration_tests::" + cid, dict(CUSTOMS)[cid])
+def custom(custom_id):
+    """The custom type `custom_id` of build_pg.rs (`rust_type("integration_tests::<custom_id>")`)."""
+    return ("custom", custom_id, "integration_tests::" + custom_id, dict(CUSTOMS)[custom_id])
 
 
 # ---- query trees
 
 
-def p(name, prim, *mods):
-    return ("param", name, (prim,) + mods)
+def parameter(name, primitive, *modifiers):
+    return ("param", name, (primitive,) + modifiers)
 
 
-def f(table, field):
+def field_reference(table, field):
     """`"table"."field"` (table "" for a bare `"field"`)."""
     return ("fref", table, field)
 
 
-def ai(n):
-    return ("anyint", n)
+def any_int(number):
+    return ("anyint", number)
 
 
-def af(x):
-    return ("anyfloat", x)
+def any_float(number):
+    return ("anyfloat", number)
 
 
-def s(text):
+def string(text):
     return ("str", text)
 
 
-def bl(b):
-    return ("bool", b)
+def boolean(value):
+    return ("bool", value)
 
 
 NULL = ("null", "any_null")
 
 
-def nm(name, x):
-    return ("named", name, x)
+def named(name, tree):
+    return ("named", name, tree)
 
 
-def ex(x):
-    return ("expr", x)
+def expression(tree):
+    return ("expr", tree)
 
 
-def rf(table, field):
+def returned_field(table, field):
     """`"table"."field" as "field"`."""
-    return nm(field, f(table, field))
+    return named(field, field_reference(table, field))
 
 
-def bn(op, a, b):
-    return ("bin", op, a, b)
+def binary(operator, left, right):
+    return ("bin", operator, left, right)
 
 
-def eq(a, b):
-    return bn("equals", a, b)
+def equals(left, right):
+    return binary("equals", left, right)
 
 
-def and_(a, b):
-    return bn("and", a, b)
+def and_(left, right):
+    return binary("and", left, right)
 
 
-def neg(n):
-    return ("prefix", "minus", ai(n))
+def negative(number):
+    return ("prefix", "minus", any_int(number))
 
 
-def tid(table):
+def table_id(table):
     return ("table_id", table)
 
 
 COUNT = ("fn", "count", ("i32", 1))  # `count(*)`
 
 
-def sel(source, **clauses):
+def select_tree(source, **clauses):
     """A select (pg_spec.py's 3-tuple, for subselects, CTEs, junctions, insert sources): a table source is aliased by
     its table name unless `alias` is given, as the macro names every table source."""
     if source[0] == "table_id" and "alias" not in clauses:
@@ -221,40 +226,40 @@ def sel(source, **clauses):
     return ("select", source, clauses)
 
 
-def select(rc, source, **clauses):
-    return sel(source, **clauses) + (rc,)
+def select(result_count, source, **clauses):
+    return select_tree(source, **clauses) + (result_count,)
 
 
-def get(rc, table, *fields, **clauses):
+def get(result_count, table, *fields, **clauses):
     """`select "table"."field" as "field", ... from "table" ...`."""
-    return select(rc, tid(table), returns=[rf(table, x) for x in fields], **clauses)
+    return select(result_count, table_id(table), returns=[returned_field(table, field) for field in fields], **clauses)
 
 
 def count(table, where):
     """`select count(*) as "x" from "table" where ...` (one)."""
-    return select("one", tid(table), returns=[nm("x", COUNT)], where=where)
+    return select("one", table_id(table), returns=[named("x", COUNT)], where=where)
 
 
 def join(type_, table, on, alias=None):
     """A join of the table `table` (aliased by its name unless `alias`)."""
-    return (type_, tid(table), table if alias is None else alias, on)
+    return (type_, table_id(table), table if alias is None else alias, on)
 
 
-def insert(table, values, rc="none", **clauses):
-    return ("insert", table, values, clauses, rc)
+def insert(table, values, result_count="none", **clauses):
+    return ("insert", table, values, clauses, result_count)
 
 
-def update(table, values, rc="none", **clauses):
-    return ("update", table, values, clauses, rc)
+def update(table, values, result_count="none", **clauses):
+    return ("update", table, values, clauses, result_count)
 
 
-def delete(table, rc="none", **clauses):
-    return ("delete", table, clauses, rc)
+def delete(table, result_count="none", **clauses):
+    return ("delete", table, clauses, result_count)
 
 
-def insert_lits(table, *pairs):
+def insert_literals(table, *pairs):
     """`insert into "table" ("field", ...) values (literal, ...)`, the pairs `(field, expr)`."""
-    return q(insert(table, list(pairs)))
+    return query_step(insert(table, list(pairs)))
 
 
 # ---- steps and expectations
@@ -265,13 +270,13 @@ SOME = ("some",)
 MIGRATE = ("migrate", {})
 
 
-def res(value, types=None):
+def result_is(value, types=None):
     """The result is `value`, its compared outputs of the types `types` (None when none is compared)."""
     return ("eq", value, types)
 
 
-def rows_len(n):
-    return ("len", n)
+def rows_length(count):
+    return ("len", count)
 
 
 def unordered(rows, types):
@@ -281,7 +286,10 @@ def unordered(rows, types):
 def partial(*rows, types):
     return (
         "partial",
-        [{k: v if isinstance(v, tuple) else ("eq", v) for k, v in r.items()} for r in rows],
+        [
+            {output: check if isinstance(check, tuple) else ("eq", check) for output, check in row.items()}
+            for row in rows
+        ],
         types,
     )
 
@@ -293,24 +301,24 @@ I64 = ("i64",)
 I64_OPT = ("i64", "opt")
 
 
-def param_types(x, out):
-    """Collects the `("param", name, type)` of the query tree `x` into `out` (`{name: type}`)."""
-    if isinstance(x, tuple) and len(x) == 3 and x[0] == "param" and isinstance(x[1], str):
-        out.setdefault(x[1], x[2])
-    elif isinstance(x, (tuple, list)):
-        for y in x:
-            param_types(y, out)
-    elif isinstance(x, dict):
-        for y in x.values():
-            param_types(y, out)
+def parameter_types(tree, out):
+    """Collects the `("param", name, type)` of the query tree `tree` into `out` (`{name: type}`)."""
+    if isinstance(tree, tuple) and len(tree) == 3 and tree[0] == "param" and isinstance(tree[1], str):
+        out.setdefault(tree[1], tree[2])
+    elif isinstance(tree, (tuple, list)):
+        for item in tree:
+            parameter_types(item, out)
+    elif isinstance(tree, dict):
+        for item in tree.values():
+            parameter_types(item, out)
 
 
-def q(query, expect=OK, version=None, **params):
-    """A query step; `params` the parameter values in the macro's order (their types from the query), `version` None
+def query_step(query, expect=OK, version=None, **parameters):
+    """A query step; `parameters` the parameter values in the macro's order (their types from the query), `version` None
     for the latest version."""
     types = {}
-    param_types(query, types)
-    return ("query", version, query, [(n, types[n], v) for n, v in params.items()], expect)
+    parameter_types(query, types)
+    return ("query", version, query, [(name, types[name], value) for name, value in parameters.items()], expect)
 
 
 def migrate(callbacks):
@@ -322,14 +330,25 @@ def resolve(step, latest):
     if step[0] == "query" and step[1] is None:
         return ("query", latest) + step[2:]
     if step[0] == "migrate":
-        return ("migrate", {v: [resolve(x, latest) for x in xs] for v, xs in step[1].items()})
+        return (
+            "migrate",
+            {
+                version: [resolve(callback_step, latest) for callback_step in steps]
+                for version, steps in step[1].items()
+            },
+        )
     return step
 
 
-def case(name, db, steps):
-    versions = SCHEMAS[db]
+def case(name, database, steps):
+    versions = SCHEMAS[database]
     latest = versions[-1][0]
-    return {"name": name, "db": "pg_gen_" + db, "versions": versions, "steps": [resolve(x, latest) for x in steps]}
+    return {
+        "name": name,
+        "database": "pg_gen_" + database,
+        "versions": versions,
+        "steps": [resolve(step, latest) for step in steps],
+    }
 
 
 # ---- build_pg.rs's databases (the db name without `pg_gen_`)
@@ -337,7 +356,7 @@ def case(name, db, steps):
 
 def table(name, *fields):
     """A table and its fields `(name, type)`."""
-    return [("table", name)] + [("field", name, fn, ft) for fn, ft in fields]
+    return [("table", name)] + [("field", name, field_name, field_type) for field_name, field_type in fields]
 
 
 def one(*ops):
@@ -363,9 +382,9 @@ SCHEMAS = {
     "param_opt_i32": bananna("i32", "opt"),
     "param_opt_i32_null": bananna("i32", "opt"),
     "param_custom": one(
-        *[custom(c) for c, _ in CUSTOMS],
+        *[custom(custom_name) for custom_name, _ in CUSTOMS],
         ("table", "bananna"),
-        *[("field", "bananna", "x_" + str(i), ("ct:" + c,)) for i, c in enumerate(CUSTOM_FIELDS)],
+        *[("field", "bananna", "x_" + str(i), ("ct:" + custom_name,)) for i, custom_name in enumerate(CUSTOM_FIELDS)],
     ),
     "param_opt_custom": one(custom("MyString"), *table("bananna", ("hizat", ("ct:MyString", "opt")))),
     "insert_on_conflict_do_nothing": one(
@@ -537,28 +556,33 @@ SCHEMAS = {
 # ---- the tests
 
 
-def join_case(name, join_type, rc, b_rows, two_rows, expect):
+def join_case(name, join_type, result_count, b_rows, two_rows, expect):
     """A select_join test: `b` and `select_join_two` rows inserted by the migrate callback (version 1), then
     `select "b"."three" as "three", "select_join_two"."two" as "two" from "b" <join_type> join "select_join_two" on
     ("b"."hizat"::text) = "select_join_two"."hizat"` (no `on` for a cross join)."""
     on = (
         None
         if join_type == "cross"
-        else eq(("paren", ("cast", f("b", "hizat"), ("str",))), f("select_join_two", "hizat"))
+        else equals(
+            ("paren", ("cast", field_reference("b", "hizat"), ("str",))), field_reference("select_join_two", "hizat")
+        )
     )
-    callback = [insert_lits("b", ("hizat", s(h)), ("three", ai(t))) for h, t in b_rows] + [
-        insert_lits("select_join_two", ("hizat", s(h)), ("two", s(t))) for h, t in two_rows
+    callback = [
+        insert_literals("b", ("hizat", string(hizat)), ("three", any_int(value))) for hizat, value in b_rows
+    ] + [
+        insert_literals("select_join_two", ("hizat", string(hizat)), ("two", string(value)))
+        for hizat, value in two_rows
     ]
     return case(
         name,
         "select_join",
         [
             migrate({1: callback}),
-            q(
+            query_step(
                 select(
-                    rc,
-                    tid("b"),
-                    returns=[rf("b", "three"), rf("select_join_two", "two")],
+                    result_count,
+                    table_id("b"),
+                    returns=[returned_field("b", "three"), returned_field("select_join_two", "two")],
                     joins=[join(join_type, "select_join_two", on)],
                 ),
                 expect,
@@ -569,21 +593,26 @@ def join_case(name, join_type, rc, b_rows, two_rows, expect):
 
 def pairs(table_, *rows):
     """Inserts of `($1, $2)` (i32) into `table_`'s `hizat`, `hizat2`."""
-    return [q(insert(table_, [("hizat", p("p1", "i32")), ("hizat2", p("p2", "i32"))]), p1=a, p2=b_) for a, b_ in rows]
+    return [
+        query_step(
+            insert(table_, [("hizat", parameter("p1", "i32")), ("hizat2", parameter("p2", "i32"))]), p1=hizat, p2=hizat2
+        )
+        for hizat, hizat2 in rows
+    ]
 
 
 def tuples_insert():
     return ("sql", "insert into bannanana (hizat, hizat2) values ('a', 1), ('b', 2), ('c', 3)")
 
 
-T_NAME = ex(f("t", "name"))  # `"t"."name"`
-NAME_A = eq(f("t", "name"), s("a"))  # `"t"."name" = 'a'`
-BY_NAME = [(f("t", "name"), "asc")]
+TABLE_T_NAME = expression(field_reference("t", "name"))  # `"t"."name"`
+NAME_A = equals(field_reference("t", "name"), string("a"))  # `"t"."name" = 'a'`
+BY_NAME = [(field_reference("t", "name"), "asc")]
 
 
-def t_names(**clauses):
+def table_t_names(**clauses):
     """`select "t"."name" from "t" ...` (many)."""
-    return select("many", tid("t"), returns=[T_NAME], **clauses)
+    return select("many", table_id("t"), returns=[TABLE_T_NAME], **clauses)
 
 
 def string_agg(*args):
@@ -594,144 +623,176 @@ def array_to_string(*args):
     return ("fn", "fixed", "array_to_string", list(args), "str", "always")
 
 
-def is_json(x, negated, kind, unique_keys):
-    return ("is_json", x, negated, kind, unique_keys)
+def is_json(tree, negated, kind, unique_keys):
+    return ("is_json", tree, negated, kind, unique_keys)
 
 
-NULLIF_N = ("fn", "nullif", f("t", "n"), ai(2))  # `nullif("t"."n", 2)`
+NULLIF_N = ("fn", "nullif", field_reference("t", "n"), any_int(2))  # `nullif("t"."n", 2)`
 
 FIXES = [
     MIGRATE,
-    q(
+    query_step(
         insert(
             "t",
             [],
             rows=(
                 ["name", "n", "f", "u"],
                 [
-                    [s("a"), ai(1), af(1.5), ai(4000000000)],
-                    [s("b"), ai(2), af(2.5), ai(1)],
-                    [s("c"), ai(2), af(3.5), ai(2)],
+                    [string("a"), any_int(1), any_float(1.5), any_int(4000000000)],
+                    [string("b"), any_int(2), any_float(2.5), any_int(1)],
+                    [string("c"), any_int(2), any_float(3.5), any_int(2)],
                 ],
             ),
         )
     ),
-    q(
-        t_names(
+    query_step(
+        table_t_names(
             where=and_(
-                bn("greater_than_equal_to", f("t", "n"), p("p2", "i32")),
-                bn("less_than_equal_to", f("t", "n"), p("p1", "i32")),
+                binary("greater_than_equal_to", field_reference("t", "n"), parameter("p2", "i32")),
+                binary("less_than_equal_to", field_reference("t", "n"), parameter("p1", "i32")),
             ),
             order=BY_NAME,
         ),
-        res(["a"], STR),
+        result_is(["a"], STR),
         p1=1,
         p2=0,
     ),
-    q(
-        t_names(
-            where=and_(eq(f("t", "n"), p("p2", "i32")), bn("not_equals", f("t", "name"), p("p1", "str"))), order=BY_NAME
+    query_step(
+        table_t_names(
+            where=and_(
+                equals(field_reference("t", "n"), parameter("p2", "i32")),
+                binary("not_equals", field_reference("t", "name"), parameter("p1", "str")),
+            ),
+            order=BY_NAME,
         ),
-        res(["c"], STR),
+        result_is(["c"], STR),
         p1="b",
         p2=2,
     ),
-    q(
+    query_step(
         insert(
             "t",
-            [("name", s("a")), ("n", ai(9)), ("f", af(9.5)), ("u", p("p1", "u32"))],
+            [("name", string("a")), ("n", any_int(9)), ("f", any_float(9.5)), ("u", parameter("p1", "u32"))],
             conflict=("do_nothing_on", ["name"]),
         ),
         p1=7,
     ),
-    q(select("one", tid("t"), returns=[nm("c", ("fn", "count", f("t", "id")))]), res(3, I64)),
-    q(select("one", tid("t"), returns=[ex(f("t", "u"))], where=NAME_A), res(4000000000, ("u32",))),
-    q(insert("u", [("uname", p("p1", "str")), ("t_id", p("p2", "i64", "opt"))]), p1="x", p2=1),
-    q(select("one", tid("t"), returns=[nm("c", ("fn", "count_distinct", f("t", "n")))]), res(2, I64)),
-    q(
+    query_step(
+        select("one", table_id("t"), returns=[named("c", ("fn", "count", field_reference("t", "id")))]),
+        result_is(3, I64),
+    ),
+    query_step(
+        select("one", table_id("t"), returns=[expression(field_reference("t", "u"))], where=NAME_A),
+        result_is(4000000000, ("u32",)),
+    ),
+    query_step(insert("u", [("uname", parameter("p1", "str")), ("t_id", parameter("p2", "i64", "opt"))]), p1="x", p2=1),
+    query_step(
+        select("one", table_id("t"), returns=[named("c", ("fn", "count_distinct", field_reference("t", "n")))]),
+        result_is(2, I64),
+    ),
+    query_step(
         select(
             "one",
             ("empty",),
-            returns=[nm("x", ("subsel", sel(tid("t"), returns=[T_NAME], where=eq(f("t", "n"), ai(99)))))],
-        ),
-        res(None, STR_OPT),
-    ),
-    q(
-        select(
-            "many",
-            tid("t"),
-            returns=[nm("h", f("t", "name"))],
-            junctions=[("union", sel(tid("u"), returns=[nm("h", f("u", "uname"))]))],
-            order=[(f("", "h"), "desc")],
-            limit=ai(2),
-        ),
-        res(["x", "c"], STR),
-    ),
-    # `select *`: t's then u's fields, each sorted by id
-    q(
-        select(
-            "many",
-            tid("t"),
-            returns=[rf("t", c) for c in ["f", "id", "n", "name", "u", "x"]] + [rf("u", c) for c in ["t_id", "uname"]],
-            joins=[join("inner", "u", eq(f("u", "t_id"), f("t", "id")))],
-        ),
-        partial({"name": "a", "uname": "x", "t_id": 1}, types={"name": STR, "uname": STR, "t_id": I64_OPT}),
-    ),
-    q(
-        t_names(where=bn("in", f("t", "n"), ("tuple", [p("p1", "i32", "arr")])), order=BY_NAME),
-        res(["b", "c"], STR),
-        p1=[2, 3],
-    ),
-    q(
-        t_names(where=bn("in", f("t", "name"), p("p1", "str", "arr")), order=BY_NAME),
-        res(["a", "c"], STR),
-        p1=["a", "c"],
-    ),
-    q(
-        select(
-            "many",
-            tid("t"),
-            alias="a",
-            returns=[nm("an", f("a", "name"))],
-            joins=[
-                join(
-                    "inner", "t", and_(eq(f("a", "n"), f("b", "n")), bn("not_equals", f("a", "id"), f("b", "id"))), "b"
+            returns=[
+                named(
+                    "x",
+                    (
+                        "subsel",
+                        select_tree(
+                            table_id("t"), returns=[TABLE_T_NAME], where=equals(field_reference("t", "n"), any_int(99))
+                        ),
+                    ),
                 )
             ],
         ),
-        rows_len(2),
+        result_is(None, STR_OPT),
     ),
-    q(
+    query_step(
         select(
             "many",
-            ("subsel", sel(tid("t"), returns=[T_NAME])),
-            alias="s",
-            returns=[nm("nm", f("s", "name"))],
-            order=[(f("", "nm"), "asc")],
+            table_id("t"),
+            returns=[named("h", field_reference("t", "name"))],
+            junctions=[("union", select_tree(table_id("u"), returns=[named("h", field_reference("u", "uname"))]))],
+            order=[(field_reference("", "h"), "desc")],
+            limit=any_int(2),
         ),
-        rows_len(3),
+        result_is(["x", "c"], STR),
     ),
-    q(
+    # `select *`: t's then u's fields, each sorted by id
+    query_step(
         select(
             "many",
-            tid("c"),
-            returns=[ex(f("c", "n"))],
+            table_id("t"),
+            returns=[returned_field("t", field_name) for field_name in ["f", "id", "n", "name", "u", "x"]]
+            + [returned_field("u", field_name) for field_name in ["t_id", "uname"]],
+            joins=[join("inner", "u", equals(field_reference("u", "t_id"), field_reference("t", "id")))],
+        ),
+        partial({"name": "a", "uname": "x", "t_id": 1}, types={"name": STR, "uname": STR, "t_id": I64_OPT}),
+    ),
+    query_step(
+        table_t_names(
+            where=binary("in", field_reference("t", "n"), ("tuple", [parameter("p1", "i32", "arr")])), order=BY_NAME
+        ),
+        result_is(["b", "c"], STR),
+        p1=[2, 3],
+    ),
+    query_step(
+        table_t_names(where=binary("in", field_reference("t", "name"), parameter("p1", "str", "arr")), order=BY_NAME),
+        result_is(["a", "c"], STR),
+        p1=["a", "c"],
+    ),
+    query_step(
+        select(
+            "many",
+            table_id("t"),
+            alias="a",
+            returns=[named("an", field_reference("a", "name"))],
+            joins=[
+                join(
+                    "inner",
+                    "t",
+                    and_(
+                        equals(field_reference("a", "n"), field_reference("b", "n")),
+                        binary("not_equals", field_reference("a", "id"), field_reference("b", "id")),
+                    ),
+                    "b",
+                )
+            ],
+        ),
+        rows_length(2),
+    ),
+    query_step(
+        select(
+            "many",
+            ("subsel", select_tree(table_id("t"), returns=[TABLE_T_NAME])),
+            alias="s",
+            returns=[named("nm", field_reference("s", "name"))],
+            order=[(field_reference("", "nm"), "asc")],
+        ),
+        rows_length(3),
+    ),
+    query_step(
+        select(
+            "many",
+            table_id("c"),
+            returns=[expression(field_reference("c", "n"))],
             with_=(
                 True,
                 [
                     (
                         "c",
                         [("n", None)],
-                        sel(
+                        select_tree(
                             ("empty",),
-                            returns=[ex(ai(1))],
+                            returns=[expression(any_int(1))],
                             junctions=[
                                 (
                                     "union_all",
-                                    sel(
-                                        tid("c"),
-                                        returns=[ex(bn("plus", f("c", "n"), ai(1)))],
-                                        where=bn("less_than", f("c", "n"), ai(3)),
+                                    select_tree(
+                                        table_id("c"),
+                                        returns=[expression(binary("plus", field_reference("c", "n"), any_int(1)))],
+                                        where=binary("less_than", field_reference("c", "n"), any_int(3)),
                                     ),
                                 )
                             ],
@@ -740,216 +801,300 @@ FIXES = [
                 ],
             ),
         ),
-        res([1, 2, 3], I32),
+        result_is([1, 2, 3], I32),
     ),
-    q(
+    query_step(
         select(
             "many",
-            tid("c"),
-            returns=[ex(f("c", "name"))],
-            order=[(f("c", "name"), "asc")],
-            with_=(False, [("c", [("name", None)], sel(tid("t"), returns=[T_NAME]))]),
+            table_id("c"),
+            returns=[expression(field_reference("c", "name"))],
+            order=[(field_reference("c", "name"), "asc")],
+            with_=(False, [("c", [("name", None)], select_tree(table_id("t"), returns=[TABLE_T_NAME]))]),
         ),
-        rows_len(3),
+        rows_length(3),
     ),
-    q(
+    query_step(
         select(
             "many",
-            tid("t"),
+            table_id("t"),
             returns=[
-                nm("v", ("fn", "coalesce", [f("t", "x"), ai(0)])),
-                nm("s", ("cast", f("t", "n"), ("str",))),
-                nm("up", ("fn", "str_to_str", "upper", f("t", "name"))),
-                nm("l", ("fn", "length", f("t", "name"))),
-                nm("a", ("fn", "abs", bn("multiply", f("t", "f"), ai(2)))),
+                named("v", ("fn", "coalesce", [field_reference("t", "x"), any_int(0)])),
+                named("s", ("cast", field_reference("t", "n"), ("str",))),
+                named("up", ("fn", "str_to_str", "upper", field_reference("t", "name"))),
+                named("l", ("fn", "length", field_reference("t", "name"))),
+                named("a", ("fn", "abs", binary("multiply", field_reference("t", "f"), any_int(2)))),
             ],
-            where=and_(bn("greater_than", f("t", "f"), af(1.5)), bn("less_than", f("t", "f"), ai(10))),
+            where=and_(
+                binary("greater_than", field_reference("t", "f"), any_float(1.5)),
+                binary("less_than", field_reference("t", "f"), any_int(10)),
+            ),
             order=BY_NAME,
         ),
-        res(
+        result_is(
             [{"v": 0, "s": "2", "up": "B", "l": 1, "a": 5.0}, {"v": 0, "s": "2", "up": "C", "l": 1, "a": 7.0}],
             {"v": I64, "s": STR, "up": STR, "l": I32, "a": ("f64",)},
         ),
     ),
-    q(
+    query_step(
         insert(
             "t",
-            [("name", s("a")), ("n", ai(5)), ("f", af(5.5)), ("u", ai(5))],
-            conflict=("do_update", ["name"], [("n", f("excluded", "n"))]),
+            [("name", string("a")), ("n", any_int(5)), ("f", any_float(5.5)), ("u", any_int(5))],
+            conflict=("do_update", ["name"], [("n", field_reference("excluded", "n"))]),
         )
     ),
-    q(select("one", tid("t"), returns=[ex(f("t", "n"))], where=NAME_A), res(5, I32)),
-    q(t_names(distinct_on=[f("t", "n")], order=[(f("t", "n"), "asc"), (f("t", "name"), "asc")]), res(["b", "a"], STR)),
-    q(t_names(joins=[join("cross", "u", None)], where=eq(f("u", "t_id"), f("t", "id"))), rows_len(1)),
+    query_step(
+        select("one", table_id("t"), returns=[expression(field_reference("t", "n"))], where=NAME_A), result_is(5, I32)
+    ),
+    query_step(
+        table_t_names(
+            distinct_on=[field_reference("t", "n")],
+            order=[(field_reference("t", "n"), "asc"), (field_reference("t", "name"), "asc")],
+        ),
+        result_is(["b", "a"], STR),
+    ),
+    query_step(
+        table_t_names(
+            joins=[join("cross", "u", None)], where=equals(field_reference("u", "t_id"), field_reference("t", "id"))
+        ),
+        rows_length(1),
+    ),
     # `join "t" as "b" using ("n")`
-    q(
+    query_step(
         select(
             "many",
-            tid("t"),
+            table_id("t"),
             alias="a",
-            returns=[nm("an", f("a", "name"))],
-            joins=[join("inner", "t", eq(f("a", "n"), f("b", "n")), "b")],
-            where=bn("not_equals", f("a", "id"), f("b", "id")),
+            returns=[named("an", field_reference("a", "name"))],
+            joins=[join("inner", "t", equals(field_reference("a", "n"), field_reference("b", "n")), "b")],
+            where=binary("not_equals", field_reference("a", "id"), field_reference("b", "id")),
         ),
-        rows_len(2),
+        rows_length(2),
     ),
-    q(update("t", [("n", ai(7))], alias="a", where=eq(f("u", "t_id"), f("a", "id")), **{"from": [(tid("u"), "u")]})),
-    q(select("one", tid("t"), returns=[ex(f("t", "n"))], where=NAME_A), res(7, I32)),
-    q(
+    query_step(
+        update(
+            "t",
+            [("n", any_int(7))],
+            alias="a",
+            where=equals(field_reference("u", "t_id"), field_reference("a", "id")),
+            **{"from": [(table_id("u"), "u")]},
+        )
+    ),
+    query_step(
+        select("one", table_id("t"), returns=[expression(field_reference("t", "n"))], where=NAME_A), result_is(7, I32)
+    ),
+    query_step(
         delete(
             "u",
             alias="x",
-            using=[(tid("t"), "t")],
-            where=and_(eq(f("t", "id"), f("x", "t_id")), eq(f("t", "n"), ai(7))),
+            using=[(table_id("t"), "t")],
+            where=and_(
+                equals(field_reference("t", "id"), field_reference("x", "t_id")),
+                equals(field_reference("t", "n"), any_int(7)),
+            ),
         )
     ),
-    q(
+    query_step(
         select(
             "one",
-            tid("t"),
+            table_id("t"),
             returns=[
-                nm("s", ("fn", "fixed", "substr", [f("t", "name"), ai(1), ai(1)], "str", "any_arg")),
-                nm("r", ("fn", "same_as_first", "floor", [f("t", "f")])),
-                nm("c", ("fn", "fixed", "concat", [f("t", "name"), s("!")], "str", "any_arg")),
-                nm("t", ("fn", "fixed", "now", [], "any_time", "never")),
+                named(
+                    "s",
+                    ("fn", "fixed", "substr", [field_reference("t", "name"), any_int(1), any_int(1)], "str", "any_arg"),
+                ),
+                named("r", ("fn", "same_as_first", "floor", [field_reference("t", "f")])),
+                named("c", ("fn", "fixed", "concat", [field_reference("t", "name"), string("!")], "str", "any_arg")),
+                named("t", ("fn", "fixed", "now", [], "any_time", "never")),
             ],
             where=NAME_A,
         ),
         partial(
-            {"s": "a", "r": 1.0, "c": "a!", "t": ("after", Y2020)},
+            {"s": "a", "r": 1.0, "c": "a!", "t": ("after", YEAR_2020)},
             types={"s": STR, "r": ("f64",), "c": STR, "t": ("any_time",)},
         ),
     ),
-    q(select("one", tid("t"), returns=[nm("g", string_agg(f("t", "name"), s(",")))], where=NAME_A), res("a", STR_OPT)),
-    q(t_names(order=[(NULLIF_N, "asc_nulls_first"), (f("t", "name"), "asc")]), res(["b", "c", "a"], STR)),
-    q(t_names(order=[(NULLIF_N, "desc_nulls_last"), (f("t", "name"), "asc")]), res(["a", "b", "c"], STR)),
-    q(
+    query_step(
         select(
             "one",
-            tid("t"),
+            table_id("t"),
+            returns=[named("g", string_agg(field_reference("t", "name"), string(",")))],
+            where=NAME_A,
+        ),
+        result_is("a", STR_OPT),
+    ),
+    query_step(
+        table_t_names(order=[(NULLIF_N, "asc_nulls_first"), (field_reference("t", "name"), "asc")]),
+        result_is(["b", "c", "a"], STR),
+    ),
+    query_step(
+        table_t_names(order=[(NULLIF_N, "desc_nulls_last"), (field_reference("t", "name"), "asc")]),
+        result_is(["a", "b", "c"], STR),
+    ),
+    query_step(
+        select(
+            "one",
+            table_id("t"),
             returns=[
-                nm(
+                named(
                     "g",
                     (
                         "agg",
-                        string_agg(f("t", "name"), s(",")),
+                        string_agg(field_reference("t", "name"), string(",")),
                         None,
-                        [(NULLIF_N, "asc_nulls_first"), (f("t", "name"), "desc")],
+                        [(NULLIF_N, "asc_nulls_first"), (field_reference("t", "name"), "desc")],
                     ),
                 )
             ],
         ),
-        res("c,b,a", STR_OPT),
+        result_is("c,b,a", STR_OPT),
     ),
-    q(
+    query_step(
         select(
             "many",
-            tid("t"),
+            table_id("t"),
             alias="x",
-            returns=[ex(f("x", "name")), ex(f("l", "c"))],
+            returns=[expression(field_reference("x", "name")), expression(field_reference("l", "c"))],
             joins=[
                 (
                     "cross",
-                    ("lateral", sel(tid("t"), alias="y", returns=[nm("c", COUNT)], where=eq(f("y", "n"), f("x", "n")))),
+                    (
+                        "lateral",
+                        select_tree(
+                            table_id("t"),
+                            alias="y",
+                            returns=[named("c", COUNT)],
+                            where=equals(field_reference("y", "n"), field_reference("x", "n")),
+                        ),
+                    ),
                     "l",
                     None,
                 )
             ],
-            order=[(f("x", "name"), "asc")],
+            order=[(field_reference("x", "name"), "asc")],
         ),
-        res([{"name": "a", "c": 1}, {"name": "b", "c": 2}, {"name": "c", "c": 2}], {"name": STR, "c": I64}),
+        result_is([{"name": "a", "c": 1}, {"name": "b", "c": 2}, {"name": "c", "c": 2}], {"name": STR, "c": I64}),
     ),
-    q(
+    query_step(
         select(
             "many",
-            tid("t"),
+            table_id("t"),
             alias="x",
-            returns=[ex(f("x", "name")), ex(f("g", "i"))],
-            joins=[("cross", ("func", "generate_series", [ai(1), f("x", "n")], False, ["i"]), "g", None)],
-            where=eq(f("x", "name"), s("b")),
-            order=[(f("g", "i"), "asc")],
+            returns=[expression(field_reference("x", "name")), expression(field_reference("g", "i"))],
+            joins=[
+                ("cross", ("func", "generate_series", [any_int(1), field_reference("x", "n")], False, ["i"]), "g", None)
+            ],
+            where=equals(field_reference("x", "name"), string("b")),
+            order=[(field_reference("g", "i"), "asc")],
         ),
-        res([{"name": "b", "i": 1}, {"name": "b", "i": 2}], {"name": STR, "i": I32}),
+        result_is([{"name": "b", "i": 1}, {"name": "b", "i": 2}], {"name": STR, "i": I32}),
     ),
-    q(
+    query_step(
         select(
             "many",
-            ("func", "unnest", [("array", [s("x"), s("y")])], True, ["v", "i"]),
+            ("func", "unnest", [("array", [string("x"), string("y")])], True, ["v", "i"]),
             alias="u",
-            returns=[ex(f("u", "v")), ex(f("u", "i"))],
-            order=[(f("u", "i"), "asc")],
+            returns=[expression(field_reference("u", "v")), expression(field_reference("u", "i"))],
+            order=[(field_reference("u", "i"), "asc")],
         ),
-        res([{"v": "x", "i": 1}, {"v": "y", "i": 2}], {"v": STR, "i": I64}),
+        result_is([{"v": "x", "i": 1}, {"v": "y", "i": 2}], {"v": STR, "i": I64}),
     ),
-    q(
+    query_step(
         select(
             "many",
-            ("func", "generate_series", [ai(5), ai(6)], True, []),
+            ("func", "generate_series", [any_int(5), any_int(6)], True, []),
             alias="g",
-            returns=[ex(f("g", "g")), ex(f("g", "ordinality"))],
-            order=[(f("g", "g"), "asc")],
+            returns=[expression(field_reference("g", "g")), expression(field_reference("g", "ordinality"))],
+            order=[(field_reference("g", "g"), "asc")],
         ),
-        res([{"g": 5, "ordinality": 1}, {"g": 6, "ordinality": 2}], {"g": I32, "ordinality": I64}),
+        result_is([{"g": 5, "ordinality": 1}, {"g": 6, "ordinality": 2}], {"g": I32, "ordinality": I64}),
     ),
-    q(
-        t_names(
-            where=bn(
+    query_step(
+        table_t_names(
+            where=binary(
                 "or",
-                bn(
+                binary(
                     "in",
-                    f("t", "name"),
-                    ("subsel", sel(("empty",), returns=[nm("s", array_to_string(("array", [s("a"), s("x")]), s("")))])),
+                    field_reference("t", "name"),
+                    (
+                        "subsel",
+                        select_tree(
+                            ("empty",),
+                            returns=[named("s", array_to_string(("array", [string("a"), string("x")]), string("")))],
+                        ),
+                    ),
                 ),
-                eq(f("t", "name"), array_to_string(("array", [s("b")]), s(""))),
+                equals(field_reference("t", "name"), array_to_string(("array", [string("b")]), string(""))),
             ),
             order=BY_NAME,
         ),
-        res(["b"], STR),
+        result_is(["b"], STR),
     ),
-    q(t_names(where=bn("in", f("t", "n"), ("array", [ai(2), ai(9)])), order=BY_NAME), res(["b", "c"], STR)),
-    q(
+    query_step(
+        table_t_names(
+            where=binary("in", field_reference("t", "n"), ("array", [any_int(2), any_int(9)])), order=BY_NAME
+        ),
+        result_is(["b", "c"], STR),
+    ),
+    query_step(
         select(
             "one",
-            tid("t"),
+            table_id("t"),
             returns=[
-                nm("a", is_json(s('{"a": 1}'), False, "object", None)),
-                nm("b", is_json(s("[1]"), False, "object", None)),
-                nm("c", is_json(s("x"), True, None, None)),
-                nm("d", is_json(s('{"a": 1, "a": 2}'), False, None, True)),
-                nm("e", is_json(f("t", "name"), False, "scalar", None)),
+                named("a", is_json(string('{"a": 1}'), False, "object", None)),
+                named("b", is_json(string("[1]"), False, "object", None)),
+                named("c", is_json(string("x"), True, None, None)),
+                named("d", is_json(string('{"a": 1, "a": 2}'), False, None, True)),
+                named("e", is_json(field_reference("t", "name"), False, "scalar", None)),
             ],
             where=NAME_A,
         ),
-        res({"a": True, "b": False, "c": True, "d": False, "e": False}, {k: ("bool",) for k in "abcde"}),
+        result_is(
+            {"a": True, "b": False, "c": True, "d": False, "e": False}, {output: ("bool",) for output in "abcde"}
+        ),
     ),
-    q(
+    query_step(
         select(
             "one",
-            tid("t"),
-            returns=[nm("g", ("agg", string_agg(f("t", "name"), s(",")), None, [(f("t", "name"), "desc")]))],
+            table_id("t"),
+            returns=[
+                named(
+                    "g",
+                    (
+                        "agg",
+                        string_agg(field_reference("t", "name"), string(",")),
+                        None,
+                        [(field_reference("t", "name"), "desc")],
+                    ),
+                )
+            ],
         ),
-        res("c,b,a", STR_OPT),
+        result_is("c,b,a", STR_OPT),
     ),
-    q(t_names(order=BY_NAME, offset=ai(1), fetch=(ai(1), False)), res(["b"], STR)),
-    q(t_names(order=[(f("t", "n"), "asc")], fetch=(ai(1), True)), unordered(["b", "c"], STR)),
-    q(t_names(where=NAME_A, locks=[("update", [], "wait")]), res(["a"], STR)),
-    q(
+    query_step(table_t_names(order=BY_NAME, offset=any_int(1), fetch=(any_int(1), False)), result_is(["b"], STR)),
+    query_step(
+        table_t_names(order=[(field_reference("t", "n"), "asc")], fetch=(any_int(1), True)), unordered(["b", "c"], STR)
+    ),
+    query_step(table_t_names(where=NAME_A, locks=[("update", [], "wait")]), result_is(["a"], STR)),
+    query_step(
         select(
             "many",
-            tid("t"),
+            table_id("t"),
             alias="x",
-            returns=[ex(f("x", "name"))],
-            where=eq(f("x", "name"), s("a")),
+            returns=[expression(field_reference("x", "name"))],
+            where=equals(field_reference("x", "name"), string("a")),
             locks=[("share", ["x"], "skip_locked")],
         ),
-        res(["a"], STR),
+        result_is(["a"], STR),
     ),
-    q(t_names(where=NAME_A, locks=[("update", ["t"], "nowait")]), res(["a"], STR)),
+    query_step(table_t_names(where=NAME_A, locks=[("update", ["t"], "nowait")]), result_is(["a"], STR)),
     # one with several rows is an error
-    q(select("one", tid("t"), returns=[T_NAME]), FAIL),
+    query_step(select("one", table_id("t"), returns=[TABLE_T_NAME]), FAIL),
 ]
 
-HIBBO_WITH = (False, [("hibbo", [("zathi", None)], sel(tid("b"), returns=[nm("zathi", f("b", "hizat"))]))])
+HIBBO_WITH = (
+    False,
+    [("hibbo", [("zathi", None)], select_tree(table_id("b"), returns=[named("zathi", field_reference("b", "hizat"))]))],
+)
 
 CASES = [
     case(
@@ -957,8 +1102,8 @@ CASES = [
         "base_insert",
         [
             MIGRATE,
-            q(insert("bannanana", [("hizat", p("p1", "str"))]), p1="soy"),
-            q(get("one", "bannanana", "hizat"), res("soy", STR)),
+            query_step(insert("bannanana", [("hizat", parameter("p1", "str"))]), p1="soy"),
+            query_step(get("one", "bannanana", "hizat"), result_is("soy", STR)),
         ],
     ),
     case(
@@ -966,10 +1111,10 @@ CASES = [
         "delete",
         [
             MIGRATE,
-            insert_lits("b", ("hizat", s("seeon"))),
-            q(get("maybe_one", "b", "hizat"), res("seeon", STR)),
-            q(delete("b")),
-            q(get("maybe_one", "b", "hizat"), res(None)),
+            insert_literals("b", ("hizat", string("seeon"))),
+            query_step(get("maybe_one", "b", "hizat"), result_is("seeon", STR)),
+            query_step(delete("b")),
+            query_step(get("maybe_one", "b", "hizat"), result_is(None)),
         ],
     ),
     case(
@@ -977,22 +1122,22 @@ CASES = [
         "delete_cte",
         [
             MIGRATE,
-            insert_lits("b", ("hizat", s("seeon"))),
-            q(
+            insert_literals("b", ("hizat", string("seeon"))),
+            query_step(
                 delete(
                     "b",
                     with_=HIBBO_WITH,
                     where=(
                         "exists",
-                        sel(
-                            tid("hibbo"),
-                            returns=[rf("hibbo", "zathi")],
-                            where=eq(f("hibbo", "zathi"), f("b", "hizat")),
+                        select_tree(
+                            table_id("hibbo"),
+                            returns=[returned_field("hibbo", "zathi")],
+                            where=equals(field_reference("hibbo", "zathi"), field_reference("b", "hizat")),
                         ),
                     ),
                 )
             ),
-            q(get("maybe_one", "b", "hizat"), res(None)),
+            query_step(get("maybe_one", "b", "hizat"), result_is(None)),
         ],
     ),
     case(
@@ -1000,10 +1145,10 @@ CASES = [
         "delete_returning",
         [
             MIGRATE,
-            insert_lits("b", ("hizat", s("seeon"))),
-            q(get("maybe_one", "b", "hizat"), SOME),
-            q(delete("b", where=eq(f("b", "hizat"), p("p1", "str"))), p1="seeon"),
-            q(get("maybe_one", "b", "hizat"), res(None)),
+            insert_literals("b", ("hizat", string("seeon"))),
+            query_step(get("maybe_one", "b", "hizat"), SOME),
+            query_step(delete("b", where=equals(field_reference("b", "hizat"), parameter("p1", "str"))), p1="seeon"),
+            query_step(get("maybe_one", "b", "hizat"), result_is(None)),
         ],
     ),
     case(
@@ -1011,39 +1156,52 @@ CASES = [
         "delete_where",
         [
             MIGRATE,
-            insert_lits("ba", ("hizat", s("seeon"))),
-            q(delete("ba", where=eq(f("ba", "hizat"), p("p1", "str"))), p1="nozo"),
-            q(get("maybe_one", "ba", "hizat"), res("seeon", STR)),
-            q(delete("ba", where=eq(f("ba", "hizat"), p("p1", "str"))), p1="seeon"),
-            q(get("maybe_one", "ba", "hizat"), res(None)),
+            insert_literals("ba", ("hizat", string("seeon"))),
+            query_step(delete("ba", where=equals(field_reference("ba", "hizat"), parameter("p1", "str"))), p1="nozo"),
+            query_step(get("maybe_one", "ba", "hizat"), result_is("seeon", STR)),
+            query_step(delete("ba", where=equals(field_reference("ba", "hizat"), parameter("p1", "str"))), p1="seeon"),
+            query_step(get("maybe_one", "ba", "hizat"), result_is(None)),
         ],
     ),
     # good_query_combinations' two databases: steps 1 and 3 (pg_gen_default), 2 and 4 (pg_gen_base_insert)
     case(
         "good_query_combinations",
         "default",
-        [MIGRATE, insert_lits("default_table", ("id", ai(1))), q(insert("default_table", [("id", ai(2))]), version=0)],
+        [
+            MIGRATE,
+            insert_literals("default_table", ("id", any_int(1))),
+            query_step(insert("default_table", [("id", any_int(2))]), version=0),
+        ],
     ),
     case(
         "good_query_combinations_custom",
         "base_insert",
         [
             MIGRATE,
-            insert_lits("bannanana", ("hizat", s("test"))),
-            q(insert("bannanana", [("hizat", s("test2"))]), version=1),
+            insert_literals("bannanana", ("hizat", string("test"))),
+            query_step(insert("bannanana", [("hizat", string("test2"))]), version=1),
         ],
     ),
     *[
         case(
             name,
-            db,
+            database,
             [
                 MIGRATE,
-                q(insert("bananna", [("hizat", p("p1", "i32"))]), p1=22),
-                q(get("one", "bananna", "hizat", where=eq(f("bananna", "hizat"), p("p1", "i32"))), res(22, I32), p1=22),
+                query_step(insert("bananna", [("hizat", parameter("p1", "i32"))]), p1=22),
+                query_step(
+                    get(
+                        "one",
+                        "bananna",
+                        "hizat",
+                        where=equals(field_reference("bananna", "hizat"), parameter("p1", "i32")),
+                    ),
+                    result_is(22, I32),
+                    p1=22,
+                ),
             ],
         )
-        for name, db in [
+        for name, database in [
             ("inline_param_i32", "inline_param_i32"),
             ("inline_param_i32_common_syntax", "inline_param_i32_common"),
         ]
@@ -1053,18 +1211,18 @@ CASES = [
         "insert_on_conflict_do_nothing",
         [MIGRATE]
         + [
-            q(
+            query_step(
                 insert(
                     "bannanana",
-                    [("hizat", p("p1", "str"))],
+                    [("hizat", parameter("p1", "str"))],
                     "maybe_one",
                     conflict=("do_nothing",),
-                    returns=[nm("one", ai(1))],
+                    returns=[named("one", any_int(1))],
                 ),
                 expect,
                 p1="soy",
             )
-            for expect in [SOME, res(None)]
+            for expect in [SOME, result_is(None)]
         ],
     ),
     case(
@@ -1072,15 +1230,19 @@ CASES = [
         "insert_on_conflict_update",
         [MIGRATE]
         + [
-            q(
+            query_step(
                 insert(
                     "bannanana",
-                    [("hizat", p("p1", "str")), ("two", p("p2", "i32"))],
+                    [("hizat", parameter("p1", "str")), ("two", parameter("p2", "i32"))],
                     "one",
-                    conflict=("do_update", ["hizat"], [("two", bn("plus", f("bannanana", "two"), ai(1)))]),
-                    returns=[rf("bannanana", "two")],
+                    conflict=(
+                        "do_update",
+                        ["hizat"],
+                        [("two", binary("plus", field_reference("bannanana", "two"), any_int(1)))],
+                    ),
+                    returns=[returned_field("bannanana", "two")],
                 ),
-                res(want, I32),
+                result_is(want, I32),
                 p1=hizat,
                 p2=two,
             )
@@ -1091,19 +1253,25 @@ CASES = [
         "migrate_add_field",
         "migrate_add_field",
         [
-            migrate({0: [q(insert("bannna", [("hizat", s("nizoot"))]), version=0)]}),
-            q(
+            migrate({0: [query_step(insert("bannna", [("hizat", string("nizoot"))]), version=0)]}),
+            query_step(
                 get("maybe_one", "bannna", "hizat", "zomzom", "zamzam", "zemzem"),
-                res(
+                result_is(
                     {"hizat": "nizoot", "zomzom": True, "zamzam": 7, "zemzem": 5},
                     {"hizat": STR, "zomzom": ("bool",), "zamzam": ("ct:MyI64",), "zemzem": ("ct:MyI64",)},
                 ),
             ),
-            q(update("bannna", [("zamzam", neg(9)), ("zemzem", ("paren", ai(4)))])),
-            insert_lits("bannna", ("hizat", s("b")), ("zomzom", bl(False)), ("zamzam", neg(1)), ("zemzem", ai(2))),
-            q(
-                get("many", "bannna", "hizat", "zamzam", "zemzem", order=[(f("bannna", "hizat"), "asc")]),
-                res(
+            query_step(update("bannna", [("zamzam", negative(9)), ("zemzem", ("paren", any_int(4)))])),
+            insert_literals(
+                "bannna",
+                ("hizat", string("b")),
+                ("zomzom", boolean(False)),
+                ("zamzam", negative(1)),
+                ("zemzem", any_int(2)),
+            ),
+            query_step(
+                get("many", "bannna", "hizat", "zamzam", "zemzem", order=[(field_reference("bannna", "hizat"), "asc")]),
+                result_is(
                     [
                         {"hizat": "b", "zamzam": -1, "zemzem": 2},
                         {"hizat": "nizoot", "zamzam": -9, "zemzem": 4},
@@ -1120,16 +1288,22 @@ CASES = [
             migrate(
                 {
                     0: [
-                        q(insert("bananna", [("hizat", s("a")), ("zomzom", ai(1))]), version=0),
-                        q(insert("peel", [("bananna_hizat", s("a")), ("bananna_zomzom", ai(1))]), version=0),
+                        query_step(insert("bananna", [("hizat", string("a")), ("zomzom", any_int(1))]), version=0),
+                        query_step(
+                            insert("peel", [("bananna_hizat", string("a")), ("bananna_zomzom", any_int(1))]), version=0
+                        ),
                     ],
-                    2: [q(insert("peel", [("bananna_hizat", s("a")), ("bananna_zomzom", ai(1))]), version=2)],
+                    2: [
+                        query_step(
+                            insert("peel", [("bananna_hizat", string("a")), ("bananna_zomzom", any_int(1))]), version=2
+                        )
+                    ],
                 }
             ),
-            insert_lits("banana", ("zomzom", ai(2))),
-            insert_lits("peel", ("bananna_zomzom", ai(2))),
+            insert_literals("banana", ("zomzom", any_int(2))),
+            insert_literals("peel", ("bananna_zomzom", any_int(2))),
             # the foreign key is enforced
-            q(insert("peel", [("bananna_zomzom", ai(3))]), FAIL),
+            query_step(insert("peel", [("bananna_zomzom", any_int(3))]), FAIL),
         ],
     ),
     case(
@@ -1137,35 +1311,41 @@ CASES = [
         "migrate_indices",
         [
             MIGRATE,
-            insert_lits("banana", ("hizat2", s("a"))),
+            insert_literals("banana", ("hizat2", string("a"))),
             # the index is unique
-            q(insert("banana", [("hizat2", s("a"))]), FAIL),
+            query_step(insert("banana", [("hizat2", string("a"))]), FAIL),
         ],
     ),
     case(
         "migrate_add_table",
         "migrate_add_table",
-        [MIGRATE, q(insert("migrate_add_table_two", [("two", p("p1", "i32"))]), p1=23)],
+        [MIGRATE, query_step(insert("migrate_add_table_two", [("two", parameter("p1", "i32"))]), p1=23)],
     ),
     case("migrate_make_field_optional", "migrate_make_field_optional", [MIGRATE]),
     case(
         "migrate_pre_migration",
         "migrate_pre_migration",
-        [migrate({0: [q(insert("migrate_pre_migration_v0_two", [("two", ai(7))]), version=0)]})],
+        [migrate({0: [query_step(insert("migrate_pre_migration_v0_two", [("two", any_int(7))]), version=0)]})],
     ),
     case(
         "migrate_remove_field",
         "migrate_remove_field",
-        [MIGRATE, q(insert("bnanaa", [("hizat", p("p1", "str"))]), p1="yordol")],
+        [MIGRATE, query_step(insert("bnanaa", [("hizat", parameter("p1", "str"))]), p1="yordol")],
     ),
     case("migrate_remove_table", "migrate_remove_table", [MIGRATE]),
-    case("migrate_rename_field", "migrate_rename_field", [MIGRATE, insert_lits("bannna", ("hizat", s("nizoot")))]),
+    case(
+        "migrate_rename_field",
+        "migrate_rename_field",
+        [MIGRATE, insert_literals("bannna", ("hizat", string("nizoot")))],
+    ),
     case(
         "migrate_rename_table",
         "migrate_rename_table",
         [
-            migrate({0: [q(insert("migrate_rename_table_bnanana", [("hizat", s("survives"))]), version=0)]}),
-            q(get("maybe_one", "bana", "hizat"), res("survives", STR)),
+            migrate(
+                {0: [query_step(insert("migrate_rename_table_bnanana", [("hizat", string("survives"))]), version=0)]}
+            ),
+            query_step(get("maybe_one", "bana", "hizat"), result_is("survives", STR)),
         ],
     ),
     case(
@@ -1173,26 +1353,29 @@ CASES = [
         "nested_paren",
         [MIGRATE]
         + [
-            q(
-                insert("t", [("val", p("p1", "i32")), ("a", p("p2", "bool")), ("b", p("p3", "bool"))]),
-                p1=val,
-                p2=a,
-                p3=b_,
+            query_step(
+                insert(
+                    "t",
+                    [("val", parameter("p1", "i32")), ("a", parameter("p2", "bool")), ("b", parameter("p3", "bool"))],
+                ),
+                p1=value,
+                p2=a_value,
+                p3=b_value,
             )
-            for val, a, b_ in [(1, False, True), (2, True, False), (3, False, False)]
+            for value, a_value, b_value in [(1, False, True), (2, True, False), (3, False, False)]
         ]
         + [
-            q(
+            query_step(
                 get(
                     "many",
                     "t",
                     "val",
                     where=and_(
-                        bn("greater_than", f("t", "val"), p("p1", "i32")),
-                        ("paren", bn("or", f("t", "a"), f("t", "b"))),
+                        binary("greater_than", field_reference("t", "val"), parameter("p1", "i32")),
+                        ("paren", binary("or", field_reference("t", "a"), field_reference("t", "b"))),
                     ),
                 ),
-                res([2], I32),
+                result_is([2], I32),
                 p1=1,
             )
         ],
@@ -1202,17 +1385,21 @@ CASES = [
         "param_custom",
         [
             MIGRATE,
-            q(
+            query_step(
                 insert(
-                    "bananna", [("x_" + str(i), p("p" + str(i + 1), "ct:" + c)) for i, c in enumerate(CUSTOM_FIELDS)]
+                    "bananna",
+                    [
+                        ("x_" + str(i), parameter("p" + str(i + 1), "ct:" + custom_name))
+                        for i, custom_name in enumerate(CUSTOM_FIELDS)
+                    ],
                 ),
-                **{"p" + str(i + 1): v for i, v in enumerate(CUSTOM_VALUES)},
+                **{"p" + str(i + 1): value for i, value in enumerate(CUSTOM_VALUES)},
             ),
-            q(
+            query_step(
                 get("one", "bananna", *["x_" + str(i) for i in range(len(CUSTOM_FIELDS))]),
-                res(
-                    {"x_" + str(i): v for i, v in enumerate(CUSTOM_VALUES)},
-                    {"x_" + str(i): ("ct:" + c,) for i, c in enumerate(CUSTOM_FIELDS)},
+                result_is(
+                    {"x_" + str(i): value for i, value in enumerate(CUSTOM_VALUES)},
+                    {"x_" + str(i): ("ct:" + custom_name,) for i, custom_name in enumerate(CUSTOM_FIELDS)},
                 ),
             ),
         ],
@@ -1222,8 +1409,8 @@ CASES = [
         "param_i32",
         [
             MIGRATE,
-            q(insert("bananna", [("hizat", p("p1", "i32"))]), p1=22),
-            q(get("one", "bananna", "hizat"), res(22, I32)),
+            query_step(insert("bananna", [("hizat", parameter("p1", "i32"))]), p1=22),
+            query_step(get("one", "bananna", "hizat"), result_is(22, I32)),
         ],
     ),
     case(
@@ -1231,8 +1418,8 @@ CASES = [
         "param_opt_custom",
         [
             MIGRATE,
-            q(insert("bananna", [("hizat", p("p1", "ct:MyString", "opt"))]), p1="higgins"),
-            q(get("one", "bananna", "hizat"), res("higgins", ("ct:MyString", "opt"))),
+            query_step(insert("bananna", [("hizat", parameter("p1", "ct:MyString", "opt"))]), p1="higgins"),
+            query_step(get("one", "bananna", "hizat"), result_is("higgins", ("ct:MyString", "opt"))),
         ],
     ),
     case(
@@ -1240,8 +1427,8 @@ CASES = [
         "param_opt_i32",
         [
             MIGRATE,
-            q(insert("bananna", [("hizat", p("p1", "i32", "opt"))]), p1=47),
-            q(get("one", "bananna", "hizat"), res(47, ("i32", "opt"))),
+            query_step(insert("bananna", [("hizat", parameter("p1", "i32", "opt"))]), p1=47),
+            query_step(get("one", "bananna", "hizat"), result_is(47, ("i32", "opt"))),
         ],
     ),
     case(
@@ -1249,8 +1436,8 @@ CASES = [
         "param_opt_i32_null",
         [
             MIGRATE,
-            insert_lits("bananna", ("hizat", NULL)),
-            q(get("one", "bananna", "hizat"), res(None, ("i32", "opt"))),
+            insert_literals("bananna", ("hizat", NULL)),
+            query_step(get("one", "bananna", "hizat"), result_is(None, ("i32", "opt"))),
         ],
     ),
     case(
@@ -1258,8 +1445,8 @@ CASES = [
         "param_utctime_chrono",
         [
             MIGRATE,
-            q(insert("bananna", [("hizat", p("p1", "utctime_s"))]), p1=DATE),
-            q(get("one", "bananna", "hizat"), res(DATE, ("utctime_s",))),
+            query_step(insert("bananna", [("hizat", parameter("p1", "utctime_s"))]), p1=DATE_MILLISECONDS),
+            query_step(get("one", "bananna", "hizat"), result_is(DATE_MILLISECONDS, ("utctime_s",))),
         ],
     ),
     case(
@@ -1267,8 +1454,11 @@ CASES = [
         "base_insert",
         [
             MIGRATE,
-            insert_lits("bannanana", ("hizat", s("a")), ("hizat2", ai(5))),
-            q(count("bannanana", ("between", f("", "hizat2"), False, ai(1), ai(10))), res(1, I64)),
+            insert_literals("bannanana", ("hizat", string("a")), ("hizat2", any_int(5))),
+            query_step(
+                count("bannanana", ("between", field_reference("", "hizat2"), False, any_int(1), any_int(10))),
+                result_is(1, I64),
+            ),
         ],
     ),
     case(
@@ -1276,24 +1466,29 @@ CASES = [
         "base_insert",
         [
             MIGRATE,
-            insert_lits("bannanana", ("hizat", s("a")), ("hizat2", ai(5))),
-            q(
+            insert_literals("bannanana", ("hizat", string("a")), ("hizat2", any_int(5))),
+            query_step(
                 select(
                     "one",
-                    tid("bannanana"),
+                    table_id("bannanana"),
                     returns=[
-                        nm(
+                        named(
                             "res",
                             (
                                 "case",
                                 None,
-                                [(bn("greater_than", f("", "hizat2"), ai(0)), s("positive"))],
-                                s("non-positive"),
+                                [
+                                    (
+                                        binary("greater_than", field_reference("", "hizat2"), any_int(0)),
+                                        string("positive"),
+                                    )
+                                ],
+                                string("non-positive"),
                             ),
                         )
                     ],
                 ),
-                res("positive", STR),
+                result_is("positive", STR),
             ),
         ],
     ),
@@ -1302,15 +1497,15 @@ CASES = [
         "query_collate",
         [
             MIGRATE,
-            insert_lits("bananna", ("hizat", s("abc"))),
-            q(
+            insert_literals("bananna", ("hizat", string("abc"))),
+            query_step(
                 select(
                     "one",
-                    tid("bananna"),
-                    returns=[nm("x", f("", "hizat"))],
-                    where=eq(("collate", f("", "hizat"), "C"), s("abc")),
+                    table_id("bananna"),
+                    returns=[named("x", field_reference("", "hizat"))],
+                    where=equals(("collate", field_reference("", "hizat"), "C"), string("abc")),
                 ),
-                res("abc", STR),
+                result_is("abc", STR),
             ),
         ],
     ),
@@ -1319,12 +1514,16 @@ CASES = [
         "query_concat",
         [
             MIGRATE,
-            q(insert("bananna", [("hizat", p("p1", "str"))]), p1="hello"),
-            q(
+            query_step(insert("bananna", [("hizat", parameter("p1", "str"))]), p1="hello"),
+            query_step(
                 select(
-                    "one", tid("bananna"), returns=[nm("out", bn("string_concat", f("bananna", "hizat"), s(" world")))]
+                    "one",
+                    table_id("bananna"),
+                    returns=[
+                        named("out", binary("string_concat", field_reference("bananna", "hizat"), string(" world")))
+                    ],
                 ),
-                res("hello world", STR),
+                result_is("hello world", STR),
             ),
         ],
     ),
@@ -1333,18 +1532,22 @@ CASES = [
         "query_correlated_subquery",
         [
             MIGRATE,
-            insert_lits("b", ("hizat", s("seeon"))),
-            insert_lits("snap", ("hizat", s("seeon"))),
-            q(
+            insert_literals("b", ("hizat", string("seeon"))),
+            insert_literals("snap", ("hizat", string("seeon"))),
+            query_step(
                 delete(
                     "b",
                     where=(
                         "exists",
-                        sel(tid("snap"), returns=[ex(ai(1))], where=eq(f("b", "hizat"), f("snap", "hizat"))),
+                        select_tree(
+                            table_id("snap"),
+                            returns=[expression(any_int(1))],
+                            where=equals(field_reference("b", "hizat"), field_reference("snap", "hizat")),
+                        ),
                     ),
                 )
             ),
-            q(get("maybe_one", "b", "hizat"), res(None)),
+            query_step(get("maybe_one", "b", "hizat"), result_is(None)),
         ],
     ),
     case(
@@ -1352,26 +1555,35 @@ CASES = [
         "query_cte_subquery",
         [
             MIGRATE,
-            insert_lits("bananna", ("hizat", s("a"))),
-            q(
+            insert_literals("bananna", ("hizat", string("a"))),
+            query_step(
                 select(
                     "one",
                     ("empty",),
                     returns=[
-                        nm(
+                        named(
                             "x",
                             (
                                 "subsel",
-                                sel(
-                                    tid("t"),
-                                    returns=[ex(f("", "v"))],
-                                    with_=(False, [("t", [("v", None)], sel(("empty",), returns=[nm("v", ai(1))]))]),
+                                select_tree(
+                                    table_id("t"),
+                                    returns=[expression(field_reference("", "v"))],
+                                    with_=(
+                                        False,
+                                        [
+                                            (
+                                                "t",
+                                                [("v", None)],
+                                                select_tree(("empty",), returns=[named("v", any_int(1))]),
+                                            )
+                                        ],
+                                    ),
                                 ),
                             ),
                         )
                     ],
                 ),
-                res(1, ("i32", "opt")),
+                result_is(1, ("i32", "opt")),
             ),
         ],
     ),
@@ -1380,17 +1592,31 @@ CASES = [
         "query_filter",
         [MIGRATE]
         + [
-            q(insert("bananna", [("hizat", p("p1", "str")), ("two", p("p2", "i32"))]), p1=hizat, p2=two)
+            query_step(
+                insert("bananna", [("hizat", parameter("p1", "str")), ("two", parameter("p2", "i32"))]),
+                p1=hizat,
+                p2=two,
+            )
             for hizat, two in [("a", 10), ("b", 20)]
         ]
         + [
-            q(
+            query_step(
                 select(
                     "one",
-                    tid("bananna"),
-                    returns=[nm("x", ("agg", ("fn", "sum", f("", "two")), eq(f("", "hizat"), s("a")), []))],
+                    table_id("bananna"),
+                    returns=[
+                        named(
+                            "x",
+                            (
+                                "agg",
+                                ("fn", "sum", field_reference("", "two")),
+                                equals(field_reference("", "hizat"), string("a")),
+                                [],
+                            ),
+                        )
+                    ],
                 ),
-                res(10, I64_OPT),
+                result_is(10, I64_OPT),
             )
         ],
     ),
@@ -1399,17 +1625,17 @@ CASES = [
         "query_having",
         [
             MIGRATE,
-            insert_lits("bananna", ("hizat", s("a")), ("two", ai(10))),
-            insert_lits("bananna", ("hizat", s("b")), ("two", ai(20))),
-            q(
+            insert_literals("bananna", ("hizat", string("a")), ("two", any_int(10))),
+            insert_literals("bananna", ("hizat", string("b")), ("two", any_int(20))),
+            query_step(
                 select(
                     "many",
-                    tid("bananna"),
-                    returns=[nm("x", f("", "hizat"))],
-                    group=[f("", "hizat")],
-                    having=bn("greater_than", ("fn", "sum", f("", "two")), ai(15)),
+                    table_id("bananna"),
+                    returns=[named("x", field_reference("", "hizat"))],
+                    group=[field_reference("", "hizat")],
+                    having=binary("greater_than", ("fn", "sum", field_reference("", "two")), any_int(15)),
                 ),
-                res(["b"], STR),
+                result_is(["b"], STR),
             ),
         ],
     ),
@@ -1418,9 +1644,14 @@ CASES = [
         "query_is_distinct_from",
         [
             MIGRATE,
-            insert_lits("bananna", ("hizat", NULL)),
-            q(count("bananna", bn("is_distinct_from", f("", "hizat"), s("abc"))), res(1, I64)),
-            q(count("bananna", bn("is_not_distinct_from", f("", "hizat"), NULL)), res(1, I64)),
+            insert_literals("bananna", ("hizat", NULL)),
+            query_step(
+                count("bananna", binary("is_distinct_from", field_reference("", "hizat"), string("abc"))),
+                result_is(1, I64),
+            ),
+            query_step(
+                count("bananna", binary("is_not_distinct_from", field_reference("", "hizat"), NULL)), result_is(1, I64)
+            ),
         ],
     ),
     case(
@@ -1428,15 +1659,15 @@ CASES = [
         "query_is_null",
         [
             MIGRATE,
-            q(insert("bananna", [("hizat", p("p1", "str"))]), p1="not null"),
-            q(
+            query_step(insert("bananna", [("hizat", parameter("p1", "str"))]), p1="not null"),
+            query_step(
                 select(
                     "one",
-                    tid("bananna"),
-                    returns=[nm("count", COUNT)],
-                    where=bn("is_not", f("bananna", "hizat"), NULL),
+                    table_id("bananna"),
+                    returns=[named("count", COUNT)],
+                    where=binary("is_not", field_reference("bananna", "hizat"), NULL),
                 ),
-                res(1, I64),
+                result_is(1, I64),
             ),
         ],
     ),
@@ -1445,10 +1676,15 @@ CASES = [
         "query_like",
         [
             MIGRATE,
-            q(insert("bananna", [("hizat", p("p1", "str"))]), p1="apple pie"),
-            q(
-                get("one", "bananna", "hizat", where=("like", f("bananna", "hizat"), p("p1", "str"), None, False)),
-                res("apple pie", STR),
+            query_step(insert("bananna", [("hizat", parameter("p1", "str"))]), p1="apple pie"),
+            query_step(
+                get(
+                    "one",
+                    "bananna",
+                    "hizat",
+                    where=("like", field_reference("bananna", "hizat"), parameter("p1", "str"), None, False),
+                ),
+                result_is("apple pie", STR),
                 p1="apple%",
             ),
         ],
@@ -1458,26 +1694,32 @@ CASES = [
         "query_like_escape",
         [
             MIGRATE,
-            insert_lits("bananna", ("hizat", s("a%b"))),
-            q(count("bananna", ("like", f("", "hizat"), s("a!%b"), s("!"), False)), res(1, I64)),
+            insert_literals("bananna", ("hizat", string("a%b"))),
+            query_step(
+                count("bananna", ("like", field_reference("", "hizat"), string("a!%b"), string("!"), False)),
+                result_is(1, I64),
+            ),
         ],
     ),
     case(
         "query_row_number",
         "query_row_number",
         [MIGRATE]
-        + [q(insert("bananna", [("hizat", p("p1", "str"))]), p1=v) for v in ["a", "b"]]
+        + [query_step(insert("bananna", [("hizat", parameter("p1", "str"))]), p1=value) for value in ["a", "b"]]
         + [
-            q(
+            query_step(
                 select(
                     "many",
-                    tid("bananna"),
+                    table_id("bananna"),
                     returns=[
-                        rf("bananna", "hizat"),
-                        nm("row_num", ("window", ("fn", "row_number"), [], [(f("bananna", "hizat"), "asc")], None)),
+                        returned_field("bananna", "hizat"),
+                        named(
+                            "row_num",
+                            ("window", ("fn", "row_number"), [], [(field_reference("bananna", "hizat"), "asc")], None),
+                        ),
                     ],
                 ),
-                res([{"hizat": "a", "row_num": 1}, {"hizat": "b", "row_num": 2}], {"hizat": STR, "row_num": I64}),
+                result_is([{"hizat": "a", "row_num": 1}, {"hizat": "b", "row_num": 2}], {"hizat": STR, "row_num": I64}),
             )
         ],
     ),
@@ -1487,24 +1729,31 @@ CASES = [
         [
             MIGRATE,
             tuples_insert(),
-            q(
+            query_step(
                 select(
                     "many",
-                    tid("bannanana"),
-                    returns=[ex(f("", "hizat"))],
-                    where=bn("less_than", ("tuple", [f("", "hizat"), f("", "hizat2")]), ("tuple", [s("b"), ai(3)])),
-                    order=[(f("", "hizat"), "asc")],
+                    table_id("bannanana"),
+                    returns=[expression(field_reference("", "hizat"))],
+                    where=binary(
+                        "less_than",
+                        ("tuple", [field_reference("", "hizat"), field_reference("", "hizat2")]),
+                        ("tuple", [string("b"), any_int(3)]),
+                    ),
+                    order=[(field_reference("", "hizat"), "asc")],
                 ),
-                res(["a", "b"], STR),
+                result_is(["a", "b"], STR),
             ),
-            q(
+            query_step(
                 select(
                     "many",
-                    tid("bannanana"),
-                    returns=[ex(f("", "hizat"))],
-                    where=eq(("tuple", [f("", "hizat"), f("", "hizat2")]), ("tuple", [s("b"), ai(2)])),
+                    table_id("bannanana"),
+                    returns=[expression(field_reference("", "hizat"))],
+                    where=equals(
+                        ("tuple", [field_reference("", "hizat"), field_reference("", "hizat2")]),
+                        ("tuple", [string("b"), any_int(2)]),
+                    ),
                 ),
-                res(["b"], STR),
+                result_is(["b"], STR),
             ),
         ],
     ),
@@ -1514,19 +1763,19 @@ CASES = [
         [
             MIGRATE,
             tuples_insert(),
-            q(
+            query_step(
                 select(
                     "many",
-                    tid("bannanana"),
-                    returns=[ex(f("", "hizat"))],
-                    where=bn(
+                    table_id("bannanana"),
+                    returns=[expression(field_reference("", "hizat"))],
+                    where=binary(
                         "in",
-                        ("tuple", [f("", "hizat"), f("", "hizat2")]),
-                        ("tuple", [("tuple", [s("a"), ai(1)]), ("tuple", [s("c"), ai(3)])]),
+                        ("tuple", [field_reference("", "hizat"), field_reference("", "hizat2")]),
+                        ("tuple", [("tuple", [string("a"), any_int(1)]), ("tuple", [string("c"), any_int(3)])]),
                     ),
-                    order=[(f("", "hizat"), "asc")],
+                    order=[(field_reference("", "hizat"), "asc")],
                 ),
-                res(["a", "c"], STR),
+                result_is(["a", "c"], STR),
             ),
         ],
     ),
@@ -1535,12 +1784,17 @@ CASES = [
         "base_insert",
         [
             MIGRATE,
-            q(
+            query_step(
                 select(
                     "many",
-                    tid("bannanana"),
-                    returns=[nm("hizat", f("", "hizat"))],
-                    junctions=[("union", sel(tid("bannanana"), returns=[nm("hizat", f("", "hizat"))]))],
+                    table_id("bannanana"),
+                    returns=[named("hizat", field_reference("", "hizat"))],
+                    junctions=[
+                        (
+                            "union",
+                            select_tree(table_id("bannanana"), returns=[named("hizat", field_reference("", "hizat"))]),
+                        )
+                    ],
                 )
             ),
         ],
@@ -1549,26 +1803,29 @@ CASES = [
         "query_window_frame",
         "query_window_frame",
         [MIGRATE]
-        + [q(insert("bananna", [("hizat", s("key")), ("two", p("p1", "i32"))]), p1=i) for i in [1, 2, 3]]
         + [
-            q(
+            query_step(insert("bananna", [("hizat", string("key")), ("two", parameter("p1", "i32"))]), p1=i)
+            for i in [1, 2, 3]
+        ]
+        + [
+            query_step(
                 select(
                     "many",
-                    tid("bananna"),
+                    table_id("bananna"),
                     returns=[
-                        nm(
+                        named(
                             "x",
                             (
                                 "window",
-                                ("fn", "sum", f("", "two")),
+                                ("fn", "sum", field_reference("", "two")),
                                 [],
-                                [(f("", "two"), "asc")],
+                                [(field_reference("", "two"), "asc")],
                                 ("rows", ("unbounded_preceding",), ("current_row",), None),
                             ),
                         )
                     ],
                 ),
-                res([1, 3, 6], I64_OPT),
+                result_is([1, 3, 6], I64_OPT),
             )
         ],
     ),
@@ -1577,21 +1834,21 @@ CASES = [
         "repeated_param",
         [MIGRATE]
         + [
-            q(
+            query_step(
                 insert(
                     "genrerank",
                     [
-                        ("date", p("p1", "i32")),
-                        ("genre", p("p2", "str")),
-                        ("secondary", p("p3", "str")),
-                        ("sort", p("p4", "i32")),
-                        ("rank", p("p5", "i32")),
-                        ("track", p("p6", "str")),
+                        ("date", parameter("p1", "i32")),
+                        ("genre", parameter("p2", "str")),
+                        ("secondary", parameter("p3", "str")),
+                        ("sort", parameter("p4", "i32")),
+                        ("rank", parameter("p5", "i32")),
+                        ("track", parameter("p6", "str")),
                     ],
                     conflict=(
                         "do_update",
                         ["genre", "secondary", "sort", "track"],
-                        [("date", p("p1", "i32")), ("rank", p("p5", "i32"))],
+                        [("date", parameter("p1", "i32")), ("rank", parameter("p5", "i32"))],
                     ),
                 ),
                 p1=date,
@@ -1603,19 +1860,22 @@ CASES = [
             )
             for date, rank in [(20260501, 10), (20260502, 5)]
         ]
-        + [q(get("one", "genrerank", "date"), res(20260502, I32)), q(get("one", "genrerank", "rank"), res(5, I32))],
+        + [
+            query_step(get("one", "genrerank", "date"), result_is(20260502, I32)),
+            query_step(get("one", "genrerank", "rank"), result_is(5, I32)),
+        ],
     ),
     case(
         "returning_wildcard",
         "base_insert",
         [
             MIGRATE,
-            q(
+            query_step(
                 insert(
                     "bannanana",
-                    [("hizat", s("hi"))],
+                    [("hizat", string("hi"))],
                     "one",
-                    returns=[rf("bannanana", "hizat"), rf("bannanana", "hizat2")],
+                    returns=[returned_field("bannanana", "hizat"), returned_field("bannanana", "hizat2")],
                 ),
                 partial({"hizat": "hi"}, types={"hizat": STR}),
             ),
@@ -1627,18 +1887,21 @@ CASES = [
         [MIGRATE]
         + pairs("select_cte_bannanana", (1, 7), (1, 99))
         + [
-            q(
+            query_step(
                 select(
                     "many",
-                    tid("hibbo"),
-                    returns=[rf("hibbo", "zathi")],
+                    table_id("hibbo"),
+                    returns=[returned_field("hibbo", "zathi")],
                     with_=(
                         False,
                         [
                             (
                                 "hibbo",
                                 [("zathi", None)],
-                                sel(tid("select_cte_bannanana"), returns=[rf("select_cte_bannanana", "hizat2")]),
+                                select_tree(
+                                    table_id("select_cte_bannanana"),
+                                    returns=[returned_field("select_cte_bannanana", "hizat2")],
+                                ),
                             )
                         ],
                     ),
@@ -1653,12 +1916,12 @@ CASES = [
         [MIGRATE]
         + pairs("bannanana", (1, 7), (1, 99), (2, 3), (2, 10))
         + [
-            q(
+            query_step(
                 select(
                     "many",
-                    tid("bannanana"),
-                    returns=[nm("hizat2", ("fn", "sum", f("bannanana", "hizat2")))],
-                    group=[f("bannanana", "hizat")],
+                    table_id("bannanana"),
+                    returns=[named("hizat2", ("fn", "sum", field_reference("bannanana", "hizat2")))],
+                    group=[field_reference("bannanana", "hizat")],
                 ),
                 unordered([13, 106], I64_OPT),
             )
@@ -1670,16 +1933,16 @@ CASES = [
         "one",
         [("key", 33)],
         [("key", "no")],
-        res({"three": 33, "two": "no"}, {"three": I32, "two": STR_OPT}),
+        result_is({"three": 33, "two": "no"}, {"three": I32, "two": STR_OPT}),
     ),
-    join_case("select_join_cross", "cross", "many", [("a", 1), ("b", 2)], [("x", "y"), ("z", "w")], rows_len(4)),
+    join_case("select_join_cross", "cross", "many", [("a", 1), ("b", 2)], [("x", "y"), ("z", "w")], rows_length(4)),
     join_case(
         "select_join_full",
         "full",
         "many",
         [("key", 33), ("lonely", 44)],
         [("key", "yes"), ("orphan", "no")],
-        rows_len(3),
+        rows_length(3),
     ),
     join_case(
         "select_join_inner",
@@ -1687,45 +1950,50 @@ CASES = [
         "many",
         [("key", 33), ("nomatch", 44)],
         [("key", "yes")],
-        res([{"three": 33, "two": "yes"}], {"three": I32, "two": STR}),
+        result_is([{"three": 33, "two": "yes"}], {"three": I32, "two": STR}),
     ),
     join_case(
-        "select_join_right", "right", "many", [("key", 33)], [("key", "yes"), ("nomatch", "orphan")], rows_len(2)
+        "select_join_right", "right", "many", [("key", 33)], [("key", "yes"), ("nomatch", "orphan")], rows_length(2)
     ),
     case(
         "select_limit",
         "select_limit",
         [MIGRATE]
-        + [q(insert("bannanana", [("hizat", p("p1", "str"))]), p1="soy")] * 3
-        + [q(get("many", "bannanana", "hizat", limit=ai(2)), rows_len(2))],
+        + [query_step(insert("bannanana", [("hizat", parameter("p1", "str"))]), p1="soy")] * 3
+        + [query_step(get("many", "bannanana", "hizat", limit=any_int(2)), rows_length(2))],
     ),
     case(
         "select_offset",
         "select_offset",
         [MIGRATE]
-        + [q(insert("bannanana", [("hizat", p("p1", "i32"))]), p1=v) for v in range(5)]
+        + [query_step(insert("bannanana", [("hizat", parameter("p1", "i32"))]), p1=value) for value in range(5)]
         + [
-            q(
+            query_step(
                 get(
                     "many",
                     "bannanana",
                     "hizat",
-                    order=[(f("bannanana", "hizat"), "asc")],
-                    limit=ai(2),
-                    offset=p("p1", "i64"),
+                    order=[(field_reference("bannanana", "hizat"), "asc")],
+                    limit=any_int(2),
+                    offset=parameter("p1", "i64"),
                 ),
-                res(want, I32),
-                p1=off,
+                result_is(want, I32),
+                p1=offset,
             )
-            for off, want in [(2, [2, 3]), (4, [4])]
+            for offset, want in [(2, [2, 3]), (4, [4])]
         ],
     ),
     case(
         "select_order",
         "select_order",
         [MIGRATE]
-        + [q(insert("bannanana", [("hizat", p("p1", "i32"))]), p1=v) for v in [0, 12, 9]]
-        + [q(get("many", "bannanana", "hizat", order=[(f("bannanana", "hizat"), "asc")]), res([0, 9, 12], I32))],
+        + [query_step(insert("bannanana", [("hizat", parameter("p1", "i32"))]), p1=value) for value in [0, 12, 9]]
+        + [
+            query_step(
+                get("many", "bannanana", "hizat", order=[(field_reference("bannanana", "hizat"), "asc")]),
+                result_is([0, 9, 12], I32),
+            )
+        ],
     ),
     case(
         "select_window",
@@ -1733,17 +2001,17 @@ CASES = [
         [MIGRATE]
         + pairs("select_window_bannanana", (1, 7), (1, 99), (2, 3), (2, 10))
         + [
-            q(
+            query_step(
                 select(
                     "many",
-                    tid("select_window_bannanana"),
+                    table_id("select_window_bannanana"),
                     returns=[
-                        nm(
+                        named(
                             "hizat2",
                             (
                                 "window",
-                                ("fn", "sum", f("select_window_bannanana", "hizat2")),
-                                [f("select_window_bannanana", "hizat")],
+                                ("fn", "sum", field_reference("select_window_bannanana", "hizat2")),
+                                [field_reference("select_window_bannanana", "hizat")],
                                 [],
                                 None,
                             ),
@@ -1758,25 +2026,30 @@ CASES = [
         "set_ops_all",
         "set_ops_all",
         [MIGRATE]
-        + [insert_lits("b", ("hizat", s(v))) for v in ["a", "a", "b"]]
+        + [insert_literals("b", ("hizat", string(value))) for value in ["a", "a", "b"]]
         + [
-            q(
+            query_step(
                 select(
                     "many",
                     ("empty",),
-                    returns=[nm("h", s("a"))],
-                    junctions=[("intersect_all", sel(tid("b"), returns=[nm("h", f("b", "hizat"))]))],
+                    returns=[named("h", string("a"))],
+                    junctions=[
+                        (
+                            "intersect_all",
+                            select_tree(table_id("b"), returns=[named("h", field_reference("b", "hizat"))]),
+                        )
+                    ],
                 ),
-                rows_len(1),
+                rows_length(1),
             ),
-            q(
+            query_step(
                 select(
                     "many",
-                    tid("b"),
-                    returns=[nm("h", f("b", "hizat"))],
-                    junctions=[("except_all", sel(("empty",), returns=[nm("h", s("a"))]))],
+                    table_id("b"),
+                    returns=[named("h", field_reference("b", "hizat"))],
+                    junctions=[("except_all", select_tree(("empty",), returns=[named("h", string("a"))]))],
                 ),
-                rows_len(2),
+                rows_length(2),
             ),
         ],
     ),
@@ -1785,10 +2058,10 @@ CASES = [
         "update",
         [
             MIGRATE,
-            insert_lits("bananna", ("hizat", s("yog"))),
-            q(get("one", "bananna", "hizat"), res("yog", STR)),
-            q(update("bananna", [("hizat", s("tep"))])),
-            q(get("one", "bananna", "hizat"), res("tep", STR)),
+            insert_literals("bananna", ("hizat", string("yog"))),
+            query_step(get("one", "bananna", "hizat"), result_is("yog", STR)),
+            query_step(update("bananna", [("hizat", string("tep"))])),
+            query_step(get("one", "bananna", "hizat"), result_is("tep", STR)),
         ],
     ),
     case(
@@ -1796,24 +2069,35 @@ CASES = [
         "update_returning",
         [
             MIGRATE,
-            insert_lits("b", ("hizat", s("yog"))),
-            q(update("b", [("hizat", s("tep"))], "maybe_one", returns=[rf("b", "hizat")]), res("tep", STR)),
+            insert_literals("b", ("hizat", string("yog"))),
+            query_step(
+                update("b", [("hizat", string("tep"))], "maybe_one", returns=[returned_field("b", "hizat")]),
+                result_is("tep", STR),
+            ),
         ],
     ),
     case(
         "update_where",
         "update_where",
-        [MIGRATE, insert_lits("ban", ("hizat", s("yog"))), q(get("one", "ban", "hizat"), res("yog", STR))]
+        [
+            MIGRATE,
+            insert_literals("ban", ("hizat", string("yog"))),
+            query_step(get("one", "ban", "hizat"), result_is("yog", STR)),
+        ]
         + [
             step
             for where, want in [("yog2", "yog"), ("yog", "tep")]
             for step in [
-                q(
-                    update("ban", [("hizat", p("p1", "str"))], where=eq(f("ban", "hizat"), p("p2", "str"))),
+                query_step(
+                    update(
+                        "ban",
+                        [("hizat", parameter("p1", "str"))],
+                        where=equals(field_reference("ban", "hizat"), parameter("p2", "str")),
+                    ),
                     p1="tep",
                     p2=where,
                 ),
-                q(get("one", "ban", "hizat"), res(want, STR)),
+                query_step(get("one", "ban", "hizat"), result_is(want, STR)),
             ]
         ],
     ),
@@ -1823,9 +2107,9 @@ CASES = [
 
 def file_of(name):
     """The module file of the case `name`."""
-    return "good-ormning-pg-db-" + name.replace("_", "-") + ".atz"
+    return "good_ormning_pg_db_" + name + ".atz"
 
 
 def registry_entries():
     """The registry entries of the cases' modules (registry.py)."""
-    return [(file_of(c["name"]), "pg_db_test", (c["name"],)) for c in CASES]
+    return [(file_of(case_entry["name"]), "pg_db_test", (case_entry["name"],)) for case_entry in CASES]

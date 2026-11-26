@@ -1,99 +1,122 @@
-"""jiff-tzdb.atz (registry): the bundled time zone database (tzdb.py), built as the module compiles, once (its
+"""jiff_tzdb.atz (registry): the bundled time zone database (tzdb.py), built as the module compiles, once (its
 importers get the values): tz 2026e's sources read at compile time (`source_files`) through `tzdb_bundle_compile`
-(tzdb_compile.py) of the database builder's kit (kit_dynamic.FILE_BUILD: jiff-dynamic.atz's functions building it,
-since jiff-dynamic.atz itself imports this module for its `tzdb_bundled`), flattened into the three primitive lists
+(tzdb_compile.py) of the database builder's kit (kit_dynamic.FILE_BUILD: jiff_dynamic.atz's functions building it,
+since jiff_dynamic.atz itself imports this module for its `tzdb_bundled`), flattened into the three primitive lists
 every kit reads (`flat_lets`: a constant list of primitives converts and embeds as one block of data, where a list
 of lists converts per element)."""
 
-from ..eco_mb import p
+from ..source_builder import entry
 from . import kit_dynamic, zic_db
 
-FILE = "jiff-tzdb.atz"
+FILE = "jiff_tzdb.atz"
 
 
-def module(e):
-    """jiff-tzdb.atz: the bundled database, built as the module compiles (once: importers get the value): tz 2026e's
-    sources (each opened with `open_git` at zic_db.TZ_COMMIT) through FILE_BUILD's `tzdb_bundle_compile`, flattened (`flat_lets`);
-    exports the record of the three flat lists, FLAT (the sources are the pinned database: their failing to compile
-    is a panic)."""
-    x = [e.let("jiff", e.import_local("jiff", kit_dynamic.FILE_BUILD)), *build(e)]
-    x += flat_lets(e, lambda: e.v("tzdb_bundled"))
-    x.append(e.ret(e.rec(*[p(n, e.v(n)) for n in FLAT])))
-    return x
+def module(builder):
+    """jiff_tzdb.atz: the bundled database, built as the module compiles (once: importers get the value): tz 2026e's
+    sources (each opened with `open_git` at zic_db.TZ_COMMIT) through FILE_BUILD's `tzdb_bundle_compile`, flattened
+    (`flat_lets`); exports the record of the three flat lists, FLAT (the sources are the pinned database: their failing
+    to compile is a panic)."""
+    statements = [builder.let("jiff", builder.import_local("jiff", kit_dynamic.FILE_BUILD)), *build(builder)]
+    statements += flat_lets(builder, lambda: builder.use("tzdb_bundled"))
+    statements.append(builder.return_(builder.record(*[entry(name, builder.use(name)) for name in FLAT])))
+    return statements
 
 
-# The flat lists jiff-tzdb.atz exports (`flat_lets`), each bound under its name by `lists`.
+# The flat lists jiff_tzdb.atz exports (`flat_lets`), each bound under its name by `lists`.
 FLAT = ["tzdb_name_bytes", "tzdb_data_bytes", "tzdb_index"]
 
 
-def lists(e):
-    """Module-level statements binding FLAT's lists, the database (jiff-tzdb.atz's export, `flat_lets`'s constant
+def lists(builder):
+    """Module-level statements binding FLAT's lists, the database (jiff_tzdb.atz's export, `flat_lets`'s constant
     lists), each under its name."""
-    x = [e.let("tzdb_lists", e.import_local("tzdb", FILE))]
-    return x + [e.let(n, e.fld(e.v("tzdb_lists"), n)) for n in FLAT]
+    statements = [builder.let("tzdb_lists", builder.import_local("tzdb", FILE))]
+    return statements + [builder.let(name, builder.field(builder.use("tzdb_lists"), name)) for name in FLAT]
 
 
-def flat_lets(e, bundle):
+def flat_lets(builder, bundle):
     """Module-level statements (dynamic code) flattening the `tzdb_bundle` `bundle()` (a thunk) into FLAT's three
     `list(int)`: `tzdb_name_bytes` (the names' bytes, one after another), `tzdb_data_bytes` (each stored TZif data's
     bytes, one after another) and `tzdb_index` (four per name, in order: its name's start and end in the names'
     bytes, its data's start and end in the data's bytes)."""
-    mb = e.mb
-    i = lambda: e.call_m(e.v("tzdb_i"), "wrap", mb.types_int())  # noqa: E731
+    module_builder = builder.module_builder
 
-    def byte(list_, b):
-        return e.push(e.v(list_), mb.operator_and(e.call_m(e.v(b), "wrap", mb.types_int()), e.int_of(255)))
+    def index():
+        return builder.call_method(builder.use("tzdb_name_index"), "wrap", module_builder.types_int())
+
+    def byte(list_, byte_name):
+        return builder.push(
+            builder.use(list_),
+            module_builder.operator_and(
+                builder.call_method(builder.use(byte_name), "wrap", module_builder.types_int()), builder.int_of(255)
+            ),
+        )
 
     def at(list_, index):
-        return e.call_m(e.v(list_), "get", index)
+        return builder.call_method(builder.use(list_), "get", index)
 
     def size(list_):
-        return e.call_m(e.fld(e.v(list_), "len"), "wrap", mb.types_int())
+        return builder.call_method(builder.field(builder.use(list_), "len"), "wrap", module_builder.types_int())
 
     starts = [
-        e.push(e.v("tzdb_starts"), size("tzdb_data_bytes")),
-        e.foreach(e.v("tzdb_t"), "tzdb_b", byte("tzdb_data_bytes", "tzdb_b")),
+        builder.push(builder.use("tzdb_starts"), size("tzdb_data_bytes")),
+        builder.foreach(builder.use("tzdb_tzif"), "tzdb_byte", byte("tzdb_data_bytes", "tzdb_byte")),
     ]
-    data = lambda: e.call_m(at("tzdb_which", i()), "wrap", mb.types_int())  # noqa: E731
+
+    def data():
+        return builder.call_method(at("tzdb_data_index", index()), "wrap", module_builder.types_int())
+
     names = [
-        e.push(e.v("tzdb_index"), size("tzdb_name_bytes")),
-        e.foreach(e.v("tzdb_n"), "tzdb_b", byte("tzdb_name_bytes", "tzdb_b")),
-        e.push(e.v("tzdb_index"), size("tzdb_name_bytes")),
-        e.push(e.v("tzdb_index"), at("tzdb_starts", data())),
-        e.push(e.v("tzdb_index"), at("tzdb_starts", mb.operator_add(data(), e.int_of(1)))),
-        mb.set(e.v("tzdb_i"), mb.operator_add(e.v("tzdb_i"), e.int_of(1))),
+        builder.push(builder.use("tzdb_index"), size("tzdb_name_bytes")),
+        builder.foreach(builder.use("tzdb_name"), "tzdb_byte", byte("tzdb_name_bytes", "tzdb_byte")),
+        builder.push(builder.use("tzdb_index"), size("tzdb_name_bytes")),
+        builder.push(builder.use("tzdb_index"), at("tzdb_starts", data())),
+        builder.push(
+            builder.use("tzdb_index"), at("tzdb_starts", module_builder.operator_add(data(), builder.int_of(1)))
+        ),
+        module_builder.set(
+            builder.use("tzdb_name_index"),
+            module_builder.operator_add(builder.use("tzdb_name_index"), builder.int_of(1)),
+        ),
     ]
     return [
-        e.let("tzdb_which", e.fld(bundle(), "index")),
-        *[e.let(n, e.list_new(mb.types_int())) for n in FLAT],
-        e.let("tzdb_starts", e.list_new(mb.types_int())),
-        e.foreach(e.fld(bundle(), "tzifs"), "tzdb_t", e.seq(*starts)),
-        e.push(e.v("tzdb_starts"), size("tzdb_data_bytes")),
-        e.let("tzdb_i", e.int_of(0)),
-        e.foreach(e.fld(bundle(), "names"), "tzdb_n", e.seq(*names)),
+        builder.let("tzdb_data_index", builder.field(bundle(), "index")),
+        *[builder.let(name, builder.list_new(module_builder.types_int())) for name in FLAT],
+        builder.let("tzdb_starts", builder.list_new(module_builder.types_int())),
+        builder.foreach(builder.field(bundle(), "tzifs"), "tzdb_tzif", builder.sequence(*starts)),
+        builder.push(builder.use("tzdb_starts"), size("tzdb_data_bytes")),
+        builder.let("tzdb_name_index", builder.int_of(0)),
+        builder.foreach(builder.field(bundle(), "names"), "tzdb_name", builder.sequence(*names)),
     ]
 
 
-def build(e):
-    """jiff-tzdb.atz's statements binding `tzdb_bundled`, the `tzdb_bundle` of the database, over the database
+def build(builder):
+    """jiff_tzdb.atz's statements binding `tzdb_bundled`, the `tzdb_bundle` of the database, over the database
     builder's kit (kit_dynamic.FILE_BUILD) bound as `jiff`."""
-    x = []
-    x += source_files(e)
-    built = e.match_of(
-        e.call(e.fld(e.v("jiff"), "tzdb_bundle_compile"), e.v("tzdb_files")),
-        "tzdb_r",
+    statements = []
+    statements += source_files(builder)
+    built = builder.match_of(
+        builder.call(builder.field(builder.use("jiff"), "tzdb_bundle_compile"), builder.use("tzdb_files")),
+        "tzdb_compiled",
         None,
-        e.p("ok", e.v("tzdb_r")),
-        e.p("err", e.mb.panic(e.s("jiff: the bundled time zone database failed to compile"))),
+        builder.entry("ok", builder.use("tzdb_compiled")),
+        builder.entry(
+            "err",
+            builder.module_builder.panic(builder.string("jiff: the bundled time zone database failed to compile")),
+        ),
     )
-    x.append(e.let("tzdb_bundled", built))
-    return x
+    statements.append(builder.let("tzdb_bundled", built))
+    return statements
 
 
-def source_files(e):
+def source_files(builder):
     """Module-level statements binding `tzdb_files`, a `list(byte)` per source file (`text`s of the dynamic kit) of
     the tz repository at zic_db.TZ_COMMIT (each opened with `open_git`), in zic_db.TZ_FILES's order."""
-    out = [e.let("tzdb_files", e.list_new(kit_dynamic.text_t(e)))]
+    out = [builder.let("tzdb_files", builder.list_new(kit_dynamic.text_type(builder)))]
     for name in zic_db.TZ_FILES:
-        out.append(e.push(e.v("tzdb_files"), e.file_bytes(e.open_git(zic_db.TZ_REPO, zic_db.TZ_COMMIT, name))))
+        out.append(
+            builder.push(
+                builder.use("tzdb_files"),
+                builder.file_bytes(builder.open_git(zic_db.TZ_REPOSITORY, zic_db.TZ_COMMIT, name)),
+            )
+        )
     return out

@@ -1,6 +1,0 @@
-{
-  "module": "../../code/memory/borrow-ref-test-wasm32-unknown-wasi.atz",
-  "mode": "run",
-  "stdout": "",
-  "status": 0
-}

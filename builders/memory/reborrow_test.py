@@ -1,370 +1,696 @@
-"""reborrow-test.atz: an llvm app checking that a borrow passed to a coroutine awaited in place (its `call`, llvm
-coro.py) is lent for the await: the caller uses its borrow again after it. The exit status is the number of failed
+"""reborrow_test.atz: an llvm app checking that a borrow passed to a coroutine awaited in place (its `call`, llvm
+coroutine.py) is lent for the await: the caller uses its borrow again after it. The exit status is the number of failed
 checks:
-- `bump(m)` (a mutable borrow of an i32) suspends once, then adds 1 through the borrow; `twice(m)` awaits `bump(m)`
-  twice on its own borrow parameter (nested reborrows), then adds 10 through it; `pair(a, b)` (two mutable borrows)
-  adds 1 to each; `outer(n)` awaits `bump(q)`, `twice(q)` and `pair(q, r)` on owned locals (`destructor.local`:
-  borrows come only from owned values) `q = r = n`, then adds 100 to
-  `q`: `outer(1)` is q + r = 115 + 2;
-- the same over an owned block (destructor.atz, freed when it drops): `mark(b)` (a mutable borrow of the block)
-  suspends, then adds 1 to the block's first i32; `mark2(b)` awaits `mark(b)` twice, then adds 10; `bouter(n)` awaits
-  `mark(bb)` and `mark2(bb)` on a block it owns, marked `n`, and reads the mark: `bouter(1)` is 14;
+- `bump(borrow)` (a mutable borrow of an i32) suspends once, then adds 1 through the borrow; `twice(borrow)` awaits
+`bump(borrow)`
+  twice on its own borrow parameter (nested reborrows), then adds 10 through it; `pair(first, second)` (two mutable
+  borrows) adds 1 to each; `outer(value)` awaits `bump(first_local)`, `twice(first_local)` and
+  `pair(first_local, second_local)` on owned locals (`destructor.local`: borrows come only from owned values)
+  `first_local = second_local = value`, then adds 100 to `first_local`: `outer(1)` is first_local + second_local = 115 +
+  2;
+- the same over an owned block (destructor.atz, freed when it drops): `mark_block(block_borrow)` (a mutable borrow of
+the block)
+  suspends, then adds 1 to the block's first i32; `mark_block_twice(block_borrow)` awaits `mark_block(block_borrow)`
+  twice, then adds 10; `block_outer(value)` awaits `mark_block(owned_block)` and `mark_block_twice(owned_block)` on a
+  block it owns, marked `value`, and reads the mark: `block_outer(1)` is 14;
 - disjoint parts of one borrow passed to two mutable parameters of one call (every argument borrow of a call is held
-  for it, so only overlapping ones conflict): `cfields(m)` (a mutable borrow of a record {n, k}) awaits
-  `pair(m.n, m.k)` and yields n + k, awaited by `outer` on a local {n: 1, k: 2} (`outer(1)` is 117 + 5); `fsum(m)`, a
-  plain function, calls the plain `ppair(m.n, m.k)` (the same as `pair`) and yields n + k: 5 on {n: 1, k: 2};
+  for it, so only overlapping ones conflict): `coroutine_fields(borrow)` (a mutable borrow of a record {value, mark})
+  awaits `pair(borrow.value, borrow.mark)` and yields value + mark, awaited by `outer` on a local {value: 1, mark: 2}
+  (`outer(1)` is 117 + 5); `field_sum(borrow)`, a plain function, calls the plain
+  `plain_pair(borrow.value, borrow.mark)` (the same as `pair`) and yields value + mark: 5 on {value: 1, mark: 2};
 - a mutable borrow parameter passed whole to a call in a loop and assigned through after it (the call's hold ends with
-  the call): `fstep(m)` runs three rounds of `padd(m, d)` (adds `d` to `m.n`) with `d` copied out of `m.k` before
-  the call, then `m.k += 1`, and yields `m.n`: 10 on {n: 1, k: 2};
+  the call): `field_step(borrow)` runs three rounds of `plain_add(borrow, amount)` (adds `amount` to `borrow.value`)
+  with `amount` copied out of `borrow.mark` before the call, then `borrow.mark += 1`, and yields `borrow.value`: 10 on
+  {value: 1, mark: 2};
 - an owned block cast to a shared borrow twice, the two arguments of one call (shared reservations allow each
-  other): `bboth(n)` calls `bshare(bb as ref, bb as ref)` (the sum of both marks) on a block marked `n`: 2 on 1;
-  the same from a borrow binding (a cast of a borrow to a borrow reserves at its kind too): `bbboth(n)` passes the
-  block to `bbshare(m)` (a mutable borrow parameter), which yields `bshare(m as ref, m as ref)`: 2 on 1; and with
-  the first argument a labeled block's result (`lboth(n)`: `bshare(land(bb as ref), bb as ref)`, the landing value
-  holding the block's shared borrow until the call has it): 2 on 1.
+  other): `block_both(value)` calls `block_share(owned_block as ref, owned_block as ref)` (the sum of both marks) on a
+  block marked `value`: 2 on 1; the same from a borrow binding (a cast of a borrow to a borrow reserves at its kind
+  too): `borrow_block_both(value)` passes the block to `borrow_block_share(borrow)` (a mutable borrow parameter), which
+  yields `block_share(borrow as ref, borrow as ref)`: 2 on 1; and with the first argument a labeled block's result
+  (`landed_both(value)`: `block_share(land(owned_block as ref), owned_block as ref)`, the landing value holding the
+  block's shared borrow until the call has it): 2 on 1.
 
-ERR_MODES each build one coroutine that must fail to compile: `new` keeps a local's borrow in a frame made by `new`
+ERROR_MODES each build one coroutine that must fail to compile: `new` keeps a local's borrow in a frame made by `new`
 (the frame can be spawned or stored: nothing bounds how long it holds the borrow), `init` the same in a frame
 allocation `init` fills, `owned_new` an owned block's borrow in a frame by value, and `twice_held` passes the same
-owned block to both mutable borrows of `bpair` in one awaited call (the first is held by the call while the second
-is taken). Plain functions, called from `main`: `twice_held_plain` the same in a plain call (`bpairp`), `ref_mut` the
-block as both a mutable and a shared borrow of one call (`bmixed`), `cast_move` the block cast to a mutable borrow and
-moved, the two arguments of one call (`bmove`: the borrow would outlive the move), `cast_mut_use` the block cast to a
-mutable borrow and read (its mark, a shared use), the two arguments of one call (`bmuse`: the cast's reservation is
-mutable, so it excludes the read), `cast_mut_ref` the block cast to a mutable and to a shared borrow, the two
-arguments of `bmixed`, `bcast_mut_use` and `bcast_mut_ref` the same two calls from a borrow binding (`bbad(m)`, a
-mutable borrow parameter passed the block: `bmuse(m as mut, marker(m))`, `bmixed(m as mut, m as ref)`: the reborrow's
-reservation is mutable), `land_mut_use` the block's mutable borrow as a labeled block's result, read before the call
-has it (`bmuse(land(bb as mut), marker(bb))`: the landing value holds the carried borrow until it is consumed),
-`field_twice` one field of a record borrow as both mutable borrows of `ppair`.
+owned block to both mutable borrows of `block_pair` in one awaited call (the first is held by the call while the second
+is taken). Plain functions, called from `main`: `twice_held_plain` the same in a plain call (`block_pair_plain`),
+`ref_mut` the block as both a mutable and a shared borrow of one call (`block_mixed`), `cast_move` the block cast to a
+mutable borrow and moved, the two arguments of one call (`block_move`: the borrow would outlive the move),
+`cast_mut_use` the block cast to a mutable borrow and read (its mark, a shared use), the two arguments of one call
+(`block_mutable_use`: the cast's reservation is mutable, so it excludes the read), `cast_mut_ref` the block cast to a
+mutable and to a shared borrow, the two arguments of `block_mixed`, `borrow_cast_mut_use` and `borrow_cast_mut_ref` the
+same two calls from a borrow binding (`borrow_bad(borrow)`, a mutable borrow parameter passed the block:
+`block_mutable_use(borrow as mut, marker(borrow))`, `block_mixed(borrow as mut, borrow as ref)`: the reborrow's
+reservation is mutable), `land_mut_use` the block's mutable borrow as a labeled block's result, read before the call has
+it (`block_mutable_use(land(owned_block as mut), marker(owned_block))`: the landing value holds the carried borrow until
+it is consumed), `field_twice` one field of a record borrow as both mutable borrows of `plain_pair`.
 """
 
-from ..eco_mb import p
-from ..llvm.app import fails_check, frame_dep, func, llvm_setup, main_func
+from ..source_builder import entry
+from ..llvm.app import fails_check, frame_dependency, module_function, llvm_setup, main_function
 from .counted import block_marker, marked_block
 from ..root_mode import APP, root_mode_finish
 
-PLAIN_ERRS = [
+PLAIN_ERRORS = [
     "twice_held_plain",
     "ref_mut",
     "field_twice",
     "cast_move",
     "cast_mut_use",
     "cast_mut_ref",
-    "bcast_mut_use",
-    "bcast_mut_ref",
+    "borrow_cast_mut_use",
+    "borrow_cast_mut_ref",
     "land_mut_use",
 ]
-ERR_MODES = ["new", "init", "owned_new", "twice_held", *PLAIN_ERRS]
-# PLAIN_ERRS: the modes whose failing call is in a plain function (`bad`, called from `main`).
+ERROR_MODES = ["new", "init", "owned_new", "twice_held", *PLAIN_ERRORS]
+# PLAIN_ERRORS: the modes whose failing call is in a plain function (`bad`, called from `main`).
 
 
-def _fn_t(e, params, ret):
-    return e.call(e.fld(e.v("llvm"), "fn"), e.rec(p("params", e.tup(*params)), p("ret", ret)))
+def _function_type(builder, parameters, result):
+    return builder.call(
+        builder.field(builder.use("llvm"), "function"),
+        builder.record(entry("parameters", builder.tuple(*parameters)), entry("return_type", result)),
+    )
 
 
-def module(e, mode=APP):
-    err = mode[4:] if mode.startswith("err_") else None
+def module(builder, mode=APP):
+    error = mode.removeprefix("error_") if mode.startswith("error_") else None
     top = []
-    llvm_setup(e, top)
-    top.append(e.let("lt", e.import_local("lifetimes", "lifetimes-sys.atz")))
-    top.append(e.let("destructor", e.import_local("destructor", "destructor-sys.atz")))
-    top.append(e.let("i32_mut", e.call(e.fld(e.v("lt"), "mut_type"), e.v("t_i32"))))
-    top.append(e.let("t_pv", e.call(e.fld(e.v("llvm"), "ptr"), e.fld(e.v("llvm"), "void"))))
-    top.append(e.let("t_pi32", e.call(e.fld(e.v("llvm"), "ptr"), e.v("t_i32"))))
-    top.append(e.let("ptr_cast", e.fld(e.v("llvm"), "ptr_cast")))
+    llvm_setup(builder, top)
+    top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes_sys.atz")))
+    top.append(builder.let("destructor", builder.import_local("destructor", "destructor_sys.atz")))
     top.append(
-        e.let(
-            "blk",
-            e.call(
-                e.fld(e.v("destructor"), "type"),
-                e.rec(
-                    p("under", e.v("t_pv")),
-                    p("destroy", e.stage(e.call(e.lower(e.fld(e.v("c"), "free")), e.v("self")))),
+        builder.let(
+            "i32_mutable", builder.call(builder.field(builder.use("lifetimes"), "mut_type"), builder.use("type_i32"))
+        )
+    )
+    top.append(
+        builder.let(
+            "type_pointer_void",
+            builder.call(builder.field(builder.use("llvm"), "pointer"), builder.field(builder.use("llvm"), "void")),
+        )
+    )
+    top.append(
+        builder.let(
+            "type_pointer_i32", builder.call(builder.field(builder.use("llvm"), "pointer"), builder.use("type_i32"))
+        )
+    )
+    top.append(builder.let("pointer_cast", builder.field(builder.use("llvm"), "pointer_cast")))
+    top.append(
+        builder.let(
+            "block",
+            builder.call(
+                builder.field(builder.use("destructor"), "type"),
+                builder.record(
+                    entry("under", builder.use("type_pointer_void")),
+                    entry(
+                        "destroy",
+                        builder.stage(
+                            builder.call(builder.lower(builder.field(builder.use("libc"), "free")), builder.use("self"))
+                        ),
+                    ),
                 ),
             ),
         )
     )
-    for f in ["type", "own", "ref", "mut"]:
-        top.append(e.let("blk_" + f, e.fld(e.v("blk"), f)))
-    top.append(e.let("rec_t", e.call(e.fld(e.v("llvm"), "record"), e.rec(p("n", e.v("t_i32")), p("k", e.v("t_i32"))))))
-    top.append(e.let("rec_mut", e.call(e.fld(e.v("lt"), "mut_type"), e.v("rec_t"))))
+    for field in ["type", "own", "ref", "mut"]:
+        top.append(builder.let("block_" + field, builder.field(builder.use("block"), field)))
+    top.append(
+        builder.let(
+            "record_type",
+            builder.call(
+                builder.field(builder.use("llvm"), "record"),
+                builder.record(entry("value", builder.use("type_i32")), entry("mark", builder.use("type_i32"))),
+            ),
+        )
+    )
+    top.append(
+        builder.let(
+            "record_mutable",
+            builder.call(builder.field(builder.use("lifetimes"), "mut_type"), builder.use("record_type")),
+        )
+    )
     # the owned locals lent by reference (a plain value never converts to a borrow)
-    for name, of in [("i32_l", "t_i32"), ("rec_l", "rec_t")]:
-        top.append(e.let(name + "_own", e.fld(e.call(e.fld(e.v("destructor"), "local"), e.v(of)), "own")))
-    top.append(e.let("rec_fn_t", _fn_t(e, [e.v("rec_mut")], e.v("t_i32"))))
-    top.append(e.let("bmixed_fn_t", _fn_t(e, [e.v("blk_mut"), e.v("blk_ref")], e.v("t_i32"))))
-    top.append(e.let("bmove_fn_t", _fn_t(e, [e.v("blk_mut"), e.v("blk_type")], e.v("t_i32"))))
-    top.append(e.let("bmuse_fn_t", _fn_t(e, [e.v("blk_mut"), e.v("t_i32")], e.v("t_i32"))))
-    top.append(e.let("bshare_fn_t", _fn_t(e, [e.v("blk_ref"), e.v("blk_ref")], e.v("t_i32"))))
-    top.append(e.let("mut_fn_t", _fn_t(e, [e.v("i32_mut")], e.v("t_i32"))))
-    top.append(e.let("pair_fn_t", _fn_t(e, [e.v("i32_mut"), e.v("i32_mut")], e.v("t_i32"))))
-    top.append(e.let("blk_fn_t", _fn_t(e, [e.v("blk_mut")], e.v("t_i32"))))
-    top.append(e.let("bpair_fn_t", _fn_t(e, [e.v("blk_mut"), e.v("blk_mut")], e.v("t_i32"))))
-    top.append(e.let("i32_fn_t", _fn_t(e, [e.v("t_i32")], e.v("t_i32"))))
-    top.append(e.let("padd_fn_t", _fn_t(e, [e.v("rec_mut"), e.v("t_i32")], e.fld(e.v("llvm"), "void"))))
-    top.append(e.let("main_fn_t", _fn_t(e, [], e.v("t_i32"))))
+    for name, of in [("i32_owned_local", "type_i32"), ("record_owned_local", "record_type")]:
+        top.append(
+            builder.let(
+                name,
+                builder.field(builder.call(builder.field(builder.use("destructor"), "local"), builder.use(of)), "own"),
+            )
+        )
+    top.append(
+        builder.let(
+            "record_function_type", _function_type(builder, [builder.use("record_mutable")], builder.use("type_i32"))
+        )
+    )
+    top.append(
+        builder.let(
+            "block_mixed_function_type",
+            _function_type(builder, [builder.use("block_mut"), builder.use("block_ref")], builder.use("type_i32")),
+        )
+    )
+    top.append(
+        builder.let(
+            "block_move_function_type",
+            _function_type(builder, [builder.use("block_mut"), builder.use("block_type")], builder.use("type_i32")),
+        )
+    )
+    top.append(
+        builder.let(
+            "block_mutable_use_function_type",
+            _function_type(builder, [builder.use("block_mut"), builder.use("type_i32")], builder.use("type_i32")),
+        )
+    )
+    top.append(
+        builder.let(
+            "block_share_function_type",
+            _function_type(builder, [builder.use("block_ref"), builder.use("block_ref")], builder.use("type_i32")),
+        )
+    )
+    top.append(
+        builder.let(
+            "mutable_function_type", _function_type(builder, [builder.use("i32_mutable")], builder.use("type_i32"))
+        )
+    )
+    top.append(
+        builder.let(
+            "pair_function_type",
+            _function_type(builder, [builder.use("i32_mutable"), builder.use("i32_mutable")], builder.use("type_i32")),
+        )
+    )
+    top.append(
+        builder.let("block_function_type", _function_type(builder, [builder.use("block_mut")], builder.use("type_i32")))
+    )
+    top.append(
+        builder.let(
+            "block_pair_function_type",
+            _function_type(builder, [builder.use("block_mut"), builder.use("block_mut")], builder.use("type_i32")),
+        )
+    )
+    top.append(
+        builder.let("i32_function_type", _function_type(builder, [builder.use("type_i32")], builder.use("type_i32")))
+    )
+    top.append(
+        builder.let(
+            "plain_add_function_type",
+            _function_type(
+                builder,
+                [builder.use("record_mutable"), builder.use("type_i32")],
+                builder.field(builder.use("llvm"), "void"),
+            ),
+        )
+    )
+    top.append(builder.let("main_function_type", _function_type(builder, [], builder.use("type_i32"))))
 
-    def lo(name):
-        return e.lower(e.v(name))
+    def lower_use(name):
+        return builder.lower(builder.use(name))
 
-    def lof(base, name):
-        return e.lower(e.fld(e.v(base), name))
+    def lower_field(base, name):
+        return builder.lower(builder.field(builder.use(base), name))
 
-    def i32(n):
-        return e.mb.as_(e.n(n), lo("t_i32"))
+    def i32(value):
+        return builder.module_builder.as_(builder.number(value), lower_use("type_i32"))
 
-    def add(place, n):
-        return e.mb.set(place, e.mb.operator_add(place, e.n(n)))
+    def add(place, amount):
+        return builder.module_builder.set(place, builder.module_builder.operator_add(place, builder.number(amount)))
 
-    def coro(name, params, fn_t, *stmts):
-        top.append(func(e, "llvm", "ll", name, params, fn_t, e.seq(*stmts), kind="coro_fn"))
+    def coroutine(name, parameters, function_type, *statements):
+        top.append(
+            module_function(
+                builder,
+                "llvm",
+                "llvm_module",
+                name,
+                parameters,
+                function_type,
+                builder.sequence(*statements),
+                kind="coroutine_function",
+            )
+        )
 
-    def plain(name, params, fn_t, *stmts):
-        top.append(func(e, "llvm", "ll", name, params, fn_t, e.seq(*stmts)))
+    def plain(name, parameters, function_type, *statements):
+        top.append(
+            module_function(
+                builder, "llvm", "llvm_module", name, parameters, function_type, builder.sequence(*statements)
+            )
+        )
 
-    def pcall(name, *args):
-        return e.call(lo(name), args[0] if len(args) == 1 else e.tup(*args))
+    def plain_call(name, *arguments):
+        return builder.call(lower_use(name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments))
 
-    def call(name, *args):
-        return e.call(lof(name, "call"), args[0] if len(args) == 1 else e.tup(*args))
+    def call(name, *arguments):
+        return builder.call(
+            lower_field(name, "call"), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
+        )
 
     def suspend():
-        return e.call(lof("llvm", "suspend"), e.tup())
+        return builder.call(lower_field("llvm", "suspend"), builder.tuple())
 
     def local(name):
-        """An owned local i32 `name` (`destructor.local`) holding `n`."""
-        return e.let(name, e.mb.as_(e.mb.operator_add(e.v("n"), e.n(0)), lo("i32_l_own")))
+        """An owned local i32 `name` (`destructor.local`) holding `value`."""
+        return builder.let(
+            name,
+            builder.module_builder.as_(
+                builder.module_builder.operator_add(builder.use("value"), builder.number(0)),
+                lower_use("i32_owned_local"),
+            ),
+        )
 
-    def rec_local(n, k):
-        """An owned local record {n, k}."""
-        return e.mb.as_(e.mb.as_(e.rec(p("n", n), p("k", k)), lo("rec_t")), lo("rec_l_own"))
+    def record_local(first, second):
+        """An owned local record {value, mark}."""
+        return builder.module_builder.as_(
+            builder.module_builder.as_(
+                builder.record(entry("value", first), entry("mark", second)), lower_use("record_type")
+            ),
+            lower_use("record_owned_local"),
+        )
 
-    def marker(b):
-        return block_marker(e, lo, b)
+    def marker(block):
+        return block_marker(builder, lower_use, block)
 
-    def land(v):
-        """A labeled block whose result is `v` (the value lands at the block's landing)."""
-        return e.mb.labeled("__land", e.mb.return_to("__land", v))
+    def land(value):
+        """A labeled block whose result is `value` (the value lands at the block's landing)."""
+        return builder.module_builder.labeled("__land", builder.module_builder.return_to("__land", value))
 
     def block():
-        """Statements: a block `bb` owned by the coroutine, marked `n`."""
-        return marked_block(e, lo, "bb", e.v("n"))
+        """Statements: a block `owned_block` owned by the coroutine, marked `value`."""
+        return marked_block(builder, lower_use, "owned_block", builder.use("value"))
 
-    coro("bump", ["m"], "mut_fn_t", suspend(), add(e.v("m"), 1), e.ret(e.mb.operator_add(e.v("m"), e.n(0))))
-    coro(
-        "twice",
-        ["m"],
-        "mut_fn_t",
-        e.let("a", call("bump", e.v("m"))),
-        e.let("b", call("bump", e.v("m"))),
-        add(e.v("m"), 10),
-        e.ret(e.mb.operator_add(e.v("m"), e.n(0))),
-    )
-    coro(
-        "pair",
-        ["a", "b"],
-        "pair_fn_t",
+    coroutine(
+        "bump",
+        ["borrow"],
+        "mutable_function_type",
         suspend(),
-        add(e.v("a"), 1),
-        add(e.v("b"), 1),
-        e.ret(e.mb.operator_add(e.v("a"), e.v("b"))),
+        add(builder.use("borrow"), 1),
+        builder.return_(builder.module_builder.operator_add(builder.use("borrow"), builder.number(0))),
+    )
+    coroutine(
+        "twice",
+        ["borrow"],
+        "mutable_function_type",
+        builder.let("first_result", call("bump", builder.use("borrow"))),
+        builder.let("second_result", call("bump", builder.use("borrow"))),
+        add(builder.use("borrow"), 10),
+        builder.return_(builder.module_builder.operator_add(builder.use("borrow"), builder.number(0))),
+    )
+    coroutine(
+        "pair",
+        ["first", "second"],
+        "pair_function_type",
+        suspend(),
+        add(builder.use("first"), 1),
+        add(builder.use("second"), 1),
+        builder.return_(builder.module_builder.operator_add(builder.use("first"), builder.use("second"))),
     )
     plain(
-        "ppair",
-        ["a", "b"],
-        "pair_fn_t",
-        add(e.v("a"), 1),
-        add(e.v("b"), 1),
-        e.ret(e.mb.operator_add(e.v("a"), e.v("b"))),
+        "plain_pair",
+        ["first", "second"],
+        "pair_function_type",
+        add(builder.use("first"), 1),
+        add(builder.use("second"), 1),
+        builder.return_(builder.module_builder.operator_add(builder.use("first"), builder.use("second"))),
     )
 
-    def nk_sum():
-        return e.ret(e.mb.operator_add(e.fld(e.v("m"), "n"), e.fld(e.v("m"), "k")))
+    def field_sum():
+        return builder.return_(
+            builder.module_builder.operator_add(
+                builder.field(builder.use("borrow"), "value"), builder.field(builder.use("borrow"), "mark")
+            )
+        )
 
-    coro("mark", ["b"], "blk_fn_t", suspend(), add(marker(e.v("b")), 1), e.ret(marker(e.v("b"))))
-    coro(
-        "mark2",
-        ["b"],
-        "blk_fn_t",
-        e.let("a", call("mark", e.v("b"))),
-        e.let("a2", call("mark", e.v("b"))),
-        add(marker(e.v("b")), 10),
-        e.ret(marker(e.v("b"))),
+    coroutine(
+        "mark_block",
+        ["block_borrow"],
+        "block_function_type",
+        suspend(),
+        add(marker(builder.use("block_borrow")), 1),
+        builder.return_(marker(builder.use("block_borrow"))),
     )
-    if err == "twice_held":
-        coro("bpair", ["a", "b"], "bpair_fn_t", suspend(), e.ret(marker(e.v("a"))))
-    if err is None:
-        coro(
-            "cfields", ["m"], "rec_fn_t", e.let("c", call("pair", e.fld(e.v("m"), "n"), e.fld(e.v("m"), "k"))), nk_sum()
+    coroutine(
+        "mark_block_twice",
+        ["block_borrow"],
+        "block_function_type",
+        builder.let("first_result", call("mark_block", builder.use("block_borrow"))),
+        builder.let("second_result", call("mark_block", builder.use("block_borrow"))),
+        add(marker(builder.use("block_borrow")), 10),
+        builder.return_(marker(builder.use("block_borrow"))),
+    )
+    if error == "twice_held":
+        coroutine(
+            "block_pair",
+            ["first", "second"],
+            "block_pair_function_type",
+            suspend(),
+            builder.return_(marker(builder.use("first"))),
+        )
+    if error is None:
+        coroutine(
+            "coroutine_fields",
+            ["borrow"],
+            "record_function_type",
+            builder.let(
+                "pair_result",
+                call(
+                    "pair", builder.field(builder.use("borrow"), "value"), builder.field(builder.use("borrow"), "mark")
+                ),
+            ),
+            field_sum(),
         )
         plain(
-            "fsum", ["m"], "rec_fn_t", e.let("c", pcall("ppair", e.fld(e.v("m"), "n"), e.fld(e.v("m"), "k"))), nk_sum()
+            "field_sum",
+            ["borrow"],
+            "record_function_type",
+            builder.let(
+                "pair_result",
+                plain_call(
+                    "plain_pair",
+                    builder.field(builder.use("borrow"), "value"),
+                    builder.field(builder.use("borrow"), "mark"),
+                ),
+            ),
+            field_sum(),
         )
         plain(
-            "padd",
-            ["m", "d"],
-            "padd_fn_t",
-            e.mb.set(e.fld(e.v("m"), "n"), e.mb.operator_add(e.fld(e.v("m"), "n"), e.v("d"))),
+            "plain_add",
+            ["borrow", "amount"],
+            "plain_add_function_type",
+            builder.module_builder.set(
+                builder.field(builder.use("borrow"), "value"),
+                builder.module_builder.operator_add(
+                    builder.field(builder.use("borrow"), "value"), builder.use("amount")
+                ),
+            ),
         )
         plain(
-            "fstep",
-            ["m"],
-            "rec_fn_t",
-            e.let("left", i32(3)),
-            e.mb.labeled(
+            "field_step",
+            ["borrow"],
+            "record_function_type",
+            builder.let("left", i32(3)),
+            builder.module_builder.labeled(
                 "work",
-                e.mb.loop(
-                    e.seq(
-                        e.if_only(e.not_(e.mb.operator_gt(e.v("left"), e.n(0))), e.mb.return_label("work")),
-                        e.let("d", e.fld(e.v("m"), "k")),
-                        pcall("padd", e.v("m"), e.v("d")),
-                        add(e.fld(e.v("m"), "k"), 1),
-                        e.mb.set(e.v("left"), e.mb.operator_sub(e.v("left"), e.n(1))),
+                builder.module_builder.loop(
+                    builder.sequence(
+                        builder.if_only(
+                            builder.not_(builder.module_builder.operator_gt(builder.use("left"), builder.number(0))),
+                            builder.module_builder.return_label("work"),
+                        ),
+                        builder.let("amount", builder.field(builder.use("borrow"), "mark")),
+                        plain_call("plain_add", builder.use("borrow"), builder.use("amount")),
+                        add(builder.field(builder.use("borrow"), "mark"), 1),
+                        builder.module_builder.set(
+                            builder.use("left"),
+                            builder.module_builder.operator_sub(builder.use("left"), builder.number(1)),
+                        ),
                     )
                 ),
             ),
-            e.ret(e.mb.operator_add(e.fld(e.v("m"), "n"), e.n(0))),
+            builder.return_(
+                builder.module_builder.operator_add(builder.field(builder.use("borrow"), "value"), builder.number(0))
+            ),
         )
-        coro(
+        coroutine(
             "outer",
-            ["n"],
-            "i32_fn_t",
-            local("q"),
-            e.let("a", call("bump", e.v("q"))),
-            e.let("b", call("twice", e.v("q"))),
-            local("r"),
-            e.let("c", call("pair", e.v("q"), e.v("r"))),
-            add(e.v("q"), 100),
-            e.let("s", rec_local(i32(1), i32(2))),
-            e.let("d", call("cfields", e.v("s"))),
-            e.ret(e.mb.operator_add(e.mb.operator_add(e.v("q"), e.v("r")), e.v("d"))),
+            ["value"],
+            "i32_function_type",
+            local("first_local"),
+            builder.let("bump_result", call("bump", builder.use("first_local"))),
+            builder.let("twice_result", call("twice", builder.use("first_local"))),
+            local("second_local"),
+            builder.let("pair_result", call("pair", builder.use("first_local"), builder.use("second_local"))),
+            add(builder.use("first_local"), 100),
+            builder.let("record", record_local(i32(1), i32(2))),
+            builder.let("field_total", call("coroutine_fields", builder.use("record"))),
+            builder.return_(
+                builder.module_builder.operator_add(
+                    builder.module_builder.operator_add(builder.use("first_local"), builder.use("second_local")),
+                    builder.use("field_total"),
+                )
+            ),
         )
-        coro(
-            "bouter",
-            ["n"],
-            "i32_fn_t",
+        coroutine(
+            "block_outer",
+            ["value"],
+            "i32_function_type",
             *block(),
-            e.let("a", call("mark", e.v("bb"))),
-            e.let("a2", call("mark2", e.v("bb"))),
-            e.ret(marker(e.v("bb"))),
+            builder.let("first_result", call("mark_block", builder.use("owned_block"))),
+            builder.let("second_result", call("mark_block_twice", builder.use("owned_block"))),
+            builder.return_(marker(builder.use("owned_block"))),
         )
         plain(
-            "bshare",
-            ["a", "b"],
-            "bshare_fn_t",
-            e.ret(e.mb.operator_add(marker(e.v("a")), marker(e.v("b")))),
+            "block_share",
+            ["first", "second"],
+            "block_share_function_type",
+            builder.return_(
+                builder.module_builder.operator_add(marker(builder.use("first")), marker(builder.use("second")))
+            ),
         )
         plain(
-            "bboth",
-            ["n"],
-            "i32_fn_t",
+            "block_both",
+            ["value"],
+            "i32_function_type",
             *block(),
-            e.ret(pcall("bshare", e.mb.as_(e.v("bb"), lo("blk_ref")), e.mb.as_(e.v("bb"), lo("blk_ref")))),
+            builder.return_(
+                plain_call(
+                    "block_share",
+                    builder.module_builder.as_(builder.use("owned_block"), lower_use("block_ref")),
+                    builder.module_builder.as_(builder.use("owned_block"), lower_use("block_ref")),
+                )
+            ),
         )
         plain(
-            "bbshare",
-            ["m"],
-            "blk_fn_t",
-            e.ret(pcall("bshare", e.mb.as_(e.v("m"), lo("blk_ref")), e.mb.as_(e.v("m"), lo("blk_ref")))),
+            "borrow_block_share",
+            ["borrow"],
+            "block_function_type",
+            builder.return_(
+                plain_call(
+                    "block_share",
+                    builder.module_builder.as_(builder.use("borrow"), lower_use("block_ref")),
+                    builder.module_builder.as_(builder.use("borrow"), lower_use("block_ref")),
+                )
+            ),
         )
-        plain("bbboth", ["n"], "i32_fn_t", *block(), e.ret(pcall("bbshare", e.v("bb"))))
         plain(
-            "lboth",
-            ["n"],
-            "i32_fn_t",
+            "borrow_block_both",
+            ["value"],
+            "i32_function_type",
             *block(),
-            e.ret(pcall("bshare", land(e.mb.as_(e.v("bb"), lo("blk_ref"))), e.mb.as_(e.v("bb"), lo("blk_ref")))),
+            builder.return_(plain_call("borrow_block_share", builder.use("owned_block"))),
         )
-        top.append(frame_dep(e, "outer"))
-        top.append(frame_dep(e, "bouter"))
-        check = fails_check(e)
+        plain(
+            "landed_both",
+            ["value"],
+            "i32_function_type",
+            *block(),
+            builder.return_(
+                plain_call(
+                    "block_share",
+                    land(builder.module_builder.as_(builder.use("owned_block"), lower_use("block_ref"))),
+                    builder.module_builder.as_(builder.use("owned_block"), lower_use("block_ref")),
+                )
+            ),
+        )
+        top.append(frame_dependency(builder, "outer"))
+        top.append(frame_dependency(builder, "block_outer"))
+        check = fails_check(builder)
 
-        def run(co, frame, n, want):
-            label = "drive_" + co
+        def run(coroutine, frame, argument, want):
+            label = "drive_" + coroutine
             return [
-                e.let(frame, e.call(lo(co + "_frame"), e.tup())),
-                e.call(lof(co, "init"), e.tup(e.v(frame), i32(n))),
-                e.mb.labeled(
-                    label, e.mb.loop(e.if_only(e.call(lof(co, "resume"), e.v(frame)), e.mb.return_label(label)))
+                builder.let(frame, builder.call(lower_use(coroutine + "_frame"), builder.tuple())),
+                builder.call(lower_field(coroutine, "init"), builder.tuple(builder.use(frame), i32(argument))),
+                builder.module_builder.labeled(
+                    label,
+                    builder.module_builder.loop(
+                        builder.if_only(
+                            builder.call(lower_field(coroutine, "resume"), builder.use(frame)),
+                            builder.module_builder.return_label(label),
+                        )
+                    ),
                 ),
-                check(e.eq(e.call(lof(co, "result"), e.v(frame)), e.n(want))),
+                check(
+                    builder.equal(
+                        builder.call(lower_field(coroutine, "result"), builder.use(frame)), builder.number(want)
+                    )
+                ),
             ]
 
         checks = [
-            e.let("fails", i32(0)),
-            *run("outer", "of", 1, 122),
-            *run("bouter", "bf", 1, 14),
-            e.let("s", rec_local(i32(1), i32(2))),
-            check(e.eq(pcall("fsum", e.v("s")), e.n(5))),
-            e.let("s2", rec_local(i32(1), i32(2))),
-            check(e.eq(pcall("fstep", e.v("s2")), e.n(10))),
-            check(e.eq(pcall("bboth", i32(1)), e.n(2))),
-            check(e.eq(pcall("bbboth", i32(1)), e.n(2))),
-            check(e.eq(pcall("lboth", i32(1)), e.n(2))),
-            e.ret(e.v("fails")),
+            builder.let("fails", i32(0)),
+            *run("outer", "outer_instance", 1, 122),
+            *run("block_outer", "block_outer_instance", 1, 14),
+            builder.let("record", record_local(i32(1), i32(2))),
+            check(builder.equal(plain_call("field_sum", builder.use("record")), builder.number(5))),
+            builder.let("second_record", record_local(i32(1), i32(2))),
+            check(builder.equal(plain_call("field_step", builder.use("second_record")), builder.number(10))),
+            check(builder.equal(plain_call("block_both", i32(1)), builder.number(2))),
+            check(builder.equal(plain_call("borrow_block_both", i32(1)), builder.number(2))),
+            check(builder.equal(plain_call("landed_both", i32(1)), builder.number(2))),
+            builder.return_(builder.use("fails")),
         ]
-    elif err in PLAIN_ERRS:
-        plain("bpairp", ["a", "b"], "bpair_fn_t", e.ret(marker(e.v("a"))))
-        plain("bmixed", ["a", "b"], "bmixed_fn_t", e.ret(marker(e.v("a"))))
-        plain("bmove", ["a", "b"], "bmove_fn_t", e.ret(marker(e.v("a"))))
-        plain("bmuse", ["a", "b"], "bmuse_fn_t", e.ret(marker(e.v("a"))))
+    elif error in PLAIN_ERRORS:
+        plain(
+            "block_pair_plain",
+            ["first", "second"],
+            "block_pair_function_type",
+            builder.return_(marker(builder.use("first"))),
+        )
+        plain(
+            "block_mixed",
+            ["first", "second"],
+            "block_mixed_function_type",
+            builder.return_(marker(builder.use("first"))),
+        )
+        plain(
+            "block_move", ["first", "second"], "block_move_function_type", builder.return_(marker(builder.use("first")))
+        )
+        plain(
+            "block_mutable_use",
+            ["first", "second"],
+            "block_mutable_use_function_type",
+            builder.return_(marker(builder.use("first"))),
+        )
         bodies = {
-            "twice_held_plain": [*block(), e.let("c", pcall("bpairp", e.v("bb"), e.v("bb")))],
-            "ref_mut": [*block(), e.let("c", pcall("bmixed", e.v("bb"), e.v("bb")))],
+            "twice_held_plain": [
+                *block(),
+                builder.let(
+                    "result", plain_call("block_pair_plain", builder.use("owned_block"), builder.use("owned_block"))
+                ),
+            ],
+            "ref_mut": [
+                *block(),
+                builder.let(
+                    "result", plain_call("block_mixed", builder.use("owned_block"), builder.use("owned_block"))
+                ),
+            ],
             "cast_move": [
                 *block(),
-                e.let(
-                    "c", pcall("bmove", e.mb.as_(e.v("bb"), lo("blk_mut")), e.call(e.fld(e.v("bb"), "move"), e.tup()))
+                builder.let(
+                    "result",
+                    plain_call(
+                        "block_move",
+                        builder.module_builder.as_(builder.use("owned_block"), lower_use("block_mut")),
+                        builder.call(builder.field(builder.use("owned_block"), "move"), builder.tuple()),
+                    ),
                 ),
             ],
             "cast_mut_use": [
                 *block(),
-                e.let("c", pcall("bmuse", e.mb.as_(e.v("bb"), lo("blk_mut")), marker(e.v("bb")))),
+                builder.let(
+                    "result",
+                    plain_call(
+                        "block_mutable_use",
+                        builder.module_builder.as_(builder.use("owned_block"), lower_use("block_mut")),
+                        marker(builder.use("owned_block")),
+                    ),
+                ),
             ],
             "cast_mut_ref": [
                 *block(),
-                e.let("c", pcall("bmixed", e.mb.as_(e.v("bb"), lo("blk_mut")), e.mb.as_(e.v("bb"), lo("blk_ref")))),
+                builder.let(
+                    "result",
+                    plain_call(
+                        "block_mixed",
+                        builder.module_builder.as_(builder.use("owned_block"), lower_use("block_mut")),
+                        builder.module_builder.as_(builder.use("owned_block"), lower_use("block_ref")),
+                    ),
+                ),
             ],
-            "bcast_mut_use": [*block(), e.let("c", pcall("bbad", e.v("bb")))],
-            "bcast_mut_ref": [*block(), e.let("c", pcall("bbad", e.v("bb")))],
+            "borrow_cast_mut_use": [
+                *block(),
+                builder.let("result", plain_call("borrow_bad", builder.use("owned_block"))),
+            ],
+            "borrow_cast_mut_ref": [
+                *block(),
+                builder.let("result", plain_call("borrow_bad", builder.use("owned_block"))),
+            ],
             "land_mut_use": [
                 *block(),
-                e.let("c", pcall("bmuse", land(e.mb.as_(e.v("bb"), lo("blk_mut"))), marker(e.v("bb")))),
+                builder.let(
+                    "result",
+                    plain_call(
+                        "block_mutable_use",
+                        land(builder.module_builder.as_(builder.use("owned_block"), lower_use("block_mut"))),
+                        marker(builder.use("owned_block")),
+                    ),
+                ),
             ],
             "field_twice": [
-                e.let("s", rec_local(e.v("n"), e.v("n"))),
-                e.let("c", pcall("fsame", e.v("s"))),
+                builder.let("record", record_local(builder.use("value"), builder.use("value"))),
+                builder.let("result", plain_call("field_same", builder.use("record"))),
             ],
         }
-        if err == "field_twice":
-            plain("fsame", ["m"], "rec_fn_t", e.ret(pcall("ppair", e.fld(e.v("m"), "n"), e.fld(e.v("m"), "n"))))
-        if err == "bcast_mut_use":
-            plain("bbad", ["m"], "blk_fn_t", e.ret(pcall("bmuse", e.mb.as_(e.v("m"), lo("blk_mut")), marker(e.v("m")))))
-        if err == "bcast_mut_ref":
+        if error == "field_twice":
             plain(
-                "bbad",
-                ["m"],
-                "blk_fn_t",
-                e.ret(pcall("bmixed", e.mb.as_(e.v("m"), lo("blk_mut")), e.mb.as_(e.v("m"), lo("blk_ref")))),
+                "field_same",
+                ["borrow"],
+                "record_function_type",
+                builder.return_(
+                    plain_call(
+                        "plain_pair",
+                        builder.field(builder.use("borrow"), "value"),
+                        builder.field(builder.use("borrow"), "value"),
+                    )
+                ),
             )
-        plain("bad", ["n"], "i32_fn_t", *bodies[err], e.ret(e.v("n")))
-        checks = [e.ret(pcall("bad", i32(1)))]
+        if error == "borrow_cast_mut_use":
+            plain(
+                "borrow_bad",
+                ["borrow"],
+                "block_function_type",
+                builder.return_(
+                    plain_call(
+                        "block_mutable_use",
+                        builder.module_builder.as_(builder.use("borrow"), lower_use("block_mut")),
+                        marker(builder.use("borrow")),
+                    )
+                ),
+            )
+        if error == "borrow_cast_mut_ref":
+            plain(
+                "borrow_bad",
+                ["borrow"],
+                "block_function_type",
+                builder.return_(
+                    plain_call(
+                        "block_mixed",
+                        builder.module_builder.as_(builder.use("borrow"), lower_use("block_mut")),
+                        builder.module_builder.as_(builder.use("borrow"), lower_use("block_ref")),
+                    )
+                ),
+            )
+        plain("bad", ["value"], "i32_function_type", *bodies[error], builder.return_(builder.use("value")))
+        checks = [builder.return_(plain_call("bad", i32(1)))]
     else:
-        top.append(frame_dep(e, "bump"))
+        top.append(frame_dependency(builder, "bump"))
         bodies = {
-            "new": [local("q"), e.let("f", e.call(lof("bump", "new"), e.v("q")))],
-            "init": [local("q"), e.call(lof("bump", "init"), e.tup(e.call(lo("bump_frame"), e.tup()), e.v("q")))],
-            "owned_new": [*block(), e.let("f", e.call(lof("mark", "new"), e.v("bb")))],
-            "twice_held": [*block(), e.let("c", call("bpair", e.v("bb"), e.v("bb")))],
+            "new": [
+                local("local"),
+                builder.let("frame", builder.call(lower_field("bump", "new"), builder.use("local"))),
+            ],
+            "init": [
+                local("local"),
+                builder.call(
+                    lower_field("bump", "init"),
+                    builder.tuple(builder.call(lower_use("bump_frame"), builder.tuple()), builder.use("local")),
+                ),
+            ],
+            "owned_new": [
+                *block(),
+                builder.let("frame", builder.call(lower_field("mark_block", "new"), builder.use("owned_block"))),
+            ],
+            "twice_held": [
+                *block(),
+                builder.let("result", call("block_pair", builder.use("owned_block"), builder.use("owned_block"))),
+            ],
         }
-        coro("bad", ["n"], "i32_fn_t", *bodies[err], e.ret(e.v("n")))
-        top.append(frame_dep(e, "bad"))
+        coroutine("bad", ["value"], "i32_function_type", *bodies[error], builder.return_(builder.use("value")))
+        top.append(frame_dependency(builder, "bad"))
         checks = [
-            e.let("f", e.call(lo("bad_frame"), e.tup())),
-            e.call(lof("bad", "init"), e.tup(e.v("f"), i32(1))),
-            e.ret(i32(0)),
+            builder.let("frame", builder.call(lower_use("bad_frame"), builder.tuple())),
+            builder.call(lower_field("bad", "init"), builder.tuple(builder.use("frame"), i32(1))),
+            builder.return_(i32(0)),
         ]
-    top.append(main_func(e, "ll", "main_fn_t", e.seq(*checks)))
-    top.append(root_mode_finish(APP, e, e.v("platform"), e.v("ll")))
+    top.append(main_function(builder, "llvm_module", "main_function_type", builder.sequence(*checks)))
+    top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
     return top

@@ -1,0 +1,13 @@
+{
+  "module": "../../code/javascript/js_exception_test.atz",
+  "mode": "build",
+  "files": {
+    "main.js": [
+      "main.js"
+    ]
+  },
+  "check": [
+    "sh",
+    "js_exception_test.sh"
+  ]
+}

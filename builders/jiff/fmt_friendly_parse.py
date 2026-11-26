@@ -21,15 +21,15 @@ Errors: jiff's `fmt::friendly::Error` (`friendly_<kind>`), the shared parsers' (
 hybrid ones (`fmt_hybrid_duration_<kind>`). jiff's context `Failed` wraps every error of the friendly parse
 (including the unparsed input's): the function names it, so it isn't kept."""
 
-from .fmt_util import O_I32
+from .fmt_util import OPTION_I32
 from .round import RANK, UNIT, UNITS
 from .spec import I64_MAX, I64_MIN, Case, error, option, struct
-from .zicc_lang import zfn
+from .zicc_lang import zicc_function
 
-PARSED_UNIT = struct("friendly_parsed_unit", ("unit", UNIT), ("pos", "i64"))
-# the options the zfn sources name (`option_<ty>`)
+PARSED_UNIT = struct("friendly_parsed_unit", ("unit", UNIT), ("position", "i64"))
+# the options the zicc_function sources name (`option_<type>`)
 option(PARSED_UNIT)
-struct("friendly_parsed_hms", ("minute", "i64"), ("second", "i64"), ("fraction", O_I32), ("pos", "i64"))
+struct("friendly_parsed_hms", ("minute", "i64"), ("second", "i64"), ("fraction", OPTION_I32), ("position", "i64"))
 
 error("friendly_empty")
 error("friendly_expected_colon_after_minute")
@@ -104,21 +104,23 @@ LABELS = [
     ("h", "hour"),
     ("d", "day"),
 ]
-assert all(u in UNITS for _, u in LABELS) and len({lb for lb, _ in LABELS}) == len(LABELS)
+assert all(unit in UNITS for _, unit in LABELS) and len({label for label, _ in LABELS}) == len(LABELS)
 # jiff's order is the labels' by length, longest first: its first match is the longest label the input starts with
-assert [len(lb.encode()) for lb, _ in LABELS] == sorted((len(lb.encode()) for lb, _ in LABELS), reverse=True)
+assert [len(label.encode()) for label, _ in LABELS] == sorted(
+    (len(label.encode()) for label, _ in LABELS), reverse=True
+)
 
 WHITESPACE = [" ", "\t", "\n", "\r", "\x0c"]
 
 
-def _ws(b):
-    """A zicc_lang bool: the byte `b` is jiff's `is_whitespace`."""
-    return "(" + " || ".join(f"{b} == {ord(ch)}" for ch in WHITESPACE) + ")"
+def _whitespace(byte):
+    """A zicc_lang bool: the byte `byte` is jiff's `is_whitespace`."""
+    return "(" + " || ".join(f"{byte} == {ord(character)}" for character in WHITESPACE) + ")"
 
 
-def _byte(b):
-    """The zicc_lang literal of the byte `b` (a char literal when printable ASCII)."""
-    return f"'{chr(b)}'" if 0x61 <= b <= 0x7A else str(b)
+def _byte(byte):
+    """The zicc_lang literal of the byte `byte` (a char literal when printable ASCII)."""
+    return f"'{chr(byte)}'" if 0x61 <= byte <= 0x7A else str(byte)
 
 
 def _trie():
@@ -126,231 +128,244 @@ def _trie():
     root = {}
     for label, unit in LABELS:
         node = root
-        bs = label.encode()
-        for i, b in enumerate(bs):
-            if b not in node:
-                node[b] = [None, {}]
-            if i == len(bs) - 1:
-                node[b][0] = unit
-            node = node[b][1]
+        label_bytes = label.encode()
+        for i, byte in enumerate(label_bytes):
+            if byte not in node:
+                node[byte] = [None, {}]
+            if i == len(label_bytes) - 1:
+                node[byte][0] = unit
+            node = node[byte][1]
     return root
 
 
 def _trie_code(node, depth):
-    """zicc_lang statements matching the trie `node` at the byte `pos + depth` (a label's end sets `n`, `found`:
-    a longer label, deeper, overrides)."""
+    """zicc_lang statements matching the trie `node` at the byte `start + depth` (a label's end sets `label_length`,
+    `found`: a longer label, deeper, overrides)."""
     arms = []
-    for b, (unit, children) in node.items():
+    for byte, (unit, children) in node.items():
         body = ""
         if unit is not None:
-            body += f"n = {depth + 1}; found = unit::{unit}; "
+            body += f"label_length = {depth + 1}; found = unit::{unit}; "
         if children:
             body += _trie_code(children, depth + 1)
-        arms.append(f"if (b{depth} == {_byte(b)}) {{ {body}}}")
-    return f"if (pos + {depth} < len) {{ let b{depth} = text_byte(input, pos + {depth}); {' else '.join(arms)} }} "
+        arms.append(f"if (byte_{depth} == {_byte(byte)}) {{ {body}}}")
+    return (
+        f"if (start + {depth} < length) {{ let byte_{depth} = text_byte(input, start + {depth}); "
+        f"{' else '.join(arms)} }} "
+    )
 
 
-zfn(
-    "friendly_label_find(input: text, pos: i64) -> option_friendly_parsed_unit",
+zicc_function(
+    "friendly_label_find(input: text, start: i64) -> option_friendly_parsed_unit",
     f"""
-    // jiff's `parser_label::find`: the longest label at `pos`, its unit and the position after it
-    let len = text_len(input);
-    let n = 0;
+    // jiff's `parser_label::find`: the longest label at `start`, its unit and the position after it
+    let length = text_length(input);
+    let label_length = 0;
     let found = unit::nanosecond;
     {_trie_code(_trie(), 0)}
-    if (n == 0) {{ return none(option_friendly_parsed_unit); }}
-    return some(option_friendly_parsed_unit, friendly_parsed_unit{{unit: found, pos: pos + n}});
+    if (label_length == 0) {{ return none(option_friendly_parsed_unit); }}
+    return some(option_friendly_parsed_unit, friendly_parsed_unit{{unit: found, position: start + label_length}});
     """,
 )
 
-zfn(
+zicc_function(
     "fmt_duration_units_set_hms(units: fmt_duration_units, hours: i64, minutes: i64, seconds: i64, "
     "fraction: option_i32) -> fmt_duration_units !",
     f"""
     // `DurationUnits::set_hms`: after nothing smaller than days, the hours, minutes and seconds, then the fraction
-    match units.min as m {{
-        some => {{ if (unit_rank(m) <= {RANK["hour"]}i8) {{ fail fmt_out_of_order_hms(m); }} }},
+    match units.min as smallest {{
+        some => {{ if (unit_rank(smallest) <= {RANK["hour"]}i8) {{ fail fmt_out_of_order_hms(smallest); }} }},
         none => {{ }},
     }}
-    let u = fmt_duration_units_set_unit_value(units, unit::hour, hours);
-    u = fmt_duration_units_set_unit_value(u, unit::minute, minutes);
-    u = fmt_duration_units_set_unit_value(u, unit::second, seconds);
-    match fraction as f {{
-        some => {{ return fmt_duration_units_set_fraction(u, f); }},
-        none => {{ return u; }},
+    let updated = fmt_duration_units_set_unit_value(units, unit::hour, hours);
+    updated = fmt_duration_units_set_unit_value(updated, unit::minute, minutes);
+    updated = fmt_duration_units_set_unit_value(updated, unit::second, seconds);
+    match fraction as nanoseconds {{
+        some => {{ return fmt_duration_units_set_fraction(updated, nanoseconds); }},
+        none => {{ return updated; }},
     }}
     """,
 )
 
-zfn(
-    "friendly_parse_hms(input: text, pos: i64) -> friendly_parsed_hms !",
+zicc_function(
+    "friendly_parse_hms(input: text, start: i64) -> friendly_parsed_hms !",
     """
     // `parse_hms` (after the hour and its `:`): the minute, `:`, the second and an optional fraction
-    let len = text_len(input);
-    let m = fmt_u64_prefix(input, pos);
+    let length = text_length(input);
+    let minute_prefix = fmt_u64_prefix(input, start);
     let minute = 0;
-    match m.value as mv {
+    match minute_prefix.value as minute_value {
         none => { fail friendly_expected_minute_after_hour; },
-        some => { minute = mv; },
+        some => { minute = minute_value; },
     }
-    if (m.pos >= len || text_byte(input, m.pos) != ':') { fail friendly_expected_colon_after_minute; }
-    let s = fmt_u64_prefix(input, m.pos + 1);
+    if (minute_prefix.position >= length || text_byte(input, minute_prefix.position) != ':') {
+        fail friendly_expected_colon_after_minute;
+    }
+    let second_prefix = fmt_u64_prefix(input, minute_prefix.position + 1);
     let second = 0;
-    match s.value as sv {
+    match second_prefix.value as second_value {
         none => { fail friendly_expected_second_after_minute; },
-        some => { second = sv; },
+        some => { second = second_value; },
     }
-    let f = fmt_fraction_parse(input, s.pos);
-    return friendly_parsed_hms{minute: minute, second: second, fraction: f.nanos, pos: f.pos};
+    let parsed_fraction = fmt_fraction_parse(input, second_prefix.position);
+    return friendly_parsed_hms{
+        minute: minute, second: second, fraction: parsed_fraction.nanos, position: parsed_fraction.position
+    };
     """,
 )
 
-zfn(
-    "friendly_parse_duration_units(input: text, pos: i64, first: i64) -> temporal_parsed_duration_units !",
+zicc_function(
+    "friendly_parse_duration_units(input: text, start: i64, first: i64) -> temporal_parsed_duration_units !",
     f"""
-    // `parse_duration_units` from the first unit's value (`first`, ending at `pos`)
-    let len = text_len(input);
-    let p = pos;
-    let u = fmt_duration_units_new();
+    // `parse_duration_units` from the first unit's value (`first`, ending at `start`)
+    let length = text_length(input);
+    let position = start;
+    let duration_units = fmt_duration_units_new();
     let value = first;
     let after_comma = true;
     loop units {{
-        if (p < len && text_byte(input, p) == ':') {{
-            let h = friendly_parse_hms(input, p + 1);
-            p = h.pos;
-            u = fmt_duration_units_set_hms(u, value, h.minute, h.second, h.fraction);
+        if (position < length && text_byte(input, position) == ':') {{
+            let parsed_hms = friendly_parse_hms(input, position + 1);
+            position = parsed_hms.position;
+            duration_units = fmt_duration_units_set_hms(
+                duration_units, value, parsed_hms.minute, parsed_hms.second, parsed_hms.fraction
+            );
             break units;
         }}
         let fraction = none(option_i32);
-        if (p < len && (text_byte(input, p) == '.' || text_byte(input, p) == ',')) {{
-            let f = fmt_fraction_parse(input, p);
-            p = f.pos;
-            fraction = f.nanos;
+        if (position < length && (text_byte(input, position) == '.' || text_byte(input, position) == ',')) {{
+            let parsed_fraction = fmt_fraction_parse(input, position);
+            position = parsed_fraction.position;
+            fraction = parsed_fraction.nanos;
         }}
-        while label_space (p < len && {_ws("text_byte(input, p)")}) {{ p = p + 1; }}
-        let unit_ = unit::nanosecond;
-        match friendly_label_find(input, p) as found {{
+        while label_space (position < length && {_whitespace("text_byte(input, position)")})
+            {{ position = position + 1; }}
+        let label_unit = unit::nanosecond;
+        match friendly_label_find(input, position) as found {{
             none => {{ fail friendly_expected_unit_suffix; }},
             some => {{
-                unit_ = found.unit;
-                p = found.pos;
+                label_unit = found.unit;
+                position = found.position;
             }},
         }}
-        if (p < len && text_byte(input, p) == ',') {{
+        if (position < length && text_byte(input, position) == ',') {{
             // `parse_optional_comma`: the comma and one whitespace byte
-            if (p + 1 >= len) {{ fail friendly_expected_whitespace_after_comma_end_of_input; }}
-            let after = text_byte(input, p + 1);
-            if (!{_ws("after")}) {{ fail friendly_expected_whitespace_after_comma(after); }}
-            p = p + 2;
+            if (position + 1 >= length) {{ fail friendly_expected_whitespace_after_comma_end_of_input; }}
+            let after = text_byte(input, position + 1);
+            if (!{_whitespace("after")}) {{ fail friendly_expected_whitespace_after_comma(after); }}
+            position = position + 2;
             after_comma = false;
         }}
-        u = fmt_duration_units_set_unit_value(u, unit_, value);
-        match fraction as fr {{
+        duration_units = fmt_duration_units_set_unit_value(duration_units, label_unit, value);
+        match fraction as nanoseconds {{
             some => {{
-                u = fmt_duration_units_set_fraction(u, fr);
+                duration_units = fmt_duration_units_set_fraction(duration_units, nanoseconds);
                 break units;
             }},
             none => {{ }},
         }}
         // the whitespace before another value (kept when none follows)
-        let q = p;
-        while value_space (q < len && {_ws("text_byte(input, q)")}) {{ q = q + 1; }}
-        let next = fmt_u64_prefix(input, q);
-        match next.value as nv {{
+        let value_start = position;
+        while value_space (value_start < length && {_whitespace("text_byte(input, value_start)")}) {{
+            value_start = value_start + 1;
+        }}
+        let next = fmt_u64_prefix(input, value_start);
+        match next.value as next_value {{
             none => {{ break units; }},
             some => {{
-                value = nv;
-                p = next.pos;
+                value = next_value;
+                position = next.position;
                 after_comma = true;
             }},
         }}
     }}
     if (!after_comma) {{ fail friendly_expected_one_more_unit_after_comma; }}
-    return temporal_parsed_duration_units{{units: u, pos: p}};
+    return temporal_parsed_duration_units{{units: duration_units, position: position}};
     """,
 )
 
-zfn(
+zicc_function(
     "friendly_parse(input: text) -> temporal_parsed_duration_units !",
     f"""
     // `SpanParser::parse`: a prefix sign, the units, then a suffix sign (whitespace and an optional `ago`); the units
     // with their sign and the position after them
-    let len = text_len(input);
-    if (len == 0) {{ fail friendly_empty; }}
-    let p = 0;
+    let length = text_length(input);
+    if (length == 0) {{ fail friendly_empty; }}
+    let position = 0;
     let prefix = 0i8;
     if (text_byte(input, 0) == '+') {{
         prefix = 1i8;
-        p = 1;
+        position = 1;
     }} else if (text_byte(input, 0) == '-') {{
         prefix = -1i8;
-        p = 1;
+        position = 1;
     }}
-    let first = fmt_u64_prefix(input, p);
-    let v = 0;
-    match first.value as fv {{
+    let first = fmt_u64_prefix(input, position);
+    let value = 0;
+    match first.value as first_value {{
         none => {{ fail friendly_expected_integer_after_sign; }},
-        some => {{ v = fv; }},
+        some => {{ value = first_value; }},
     }}
-    let du = friendly_parse_duration_units(input, first.pos, v);
-    p = du.pos;
+    let parsed = friendly_parse_duration_units(input, first.position, value);
+    position = parsed.position;
     let sign = prefix == 0i8 ? 1i8 : prefix;
-    if (p < len && {_ws("text_byte(input, p)")}) {{
+    if (position < length && {_whitespace("text_byte(input, position)")}) {{
         // `parse_suffix_sign`
-        p = p + 1;
-        while suffix_space (p < len && {_ws("text_byte(input, p)")}) {{ p = p + 1; }}
-        if (p + 3 <= len && text_byte(input, p) == 'a' && text_byte(input, p + 1) == 'g'
-            && text_byte(input, p + 2) == 'o') {{
+        position = position + 1;
+        while suffix_space (position < length && {_whitespace("text_byte(input, position)")})
+            {{ position = position + 1; }}
+        if (position + 3 <= length && text_byte(input, position) == 'a' && text_byte(input, position + 1) == 'g'
+            && text_byte(input, position + 2) == 'o') {{
             if (prefix != 0i8) {{ fail friendly_expected_one_sign; }}
             sign = -1i8;
-            p = p + 3;
+            position = position + 3;
         }}
     }}
-    return temporal_parsed_duration_units{{units: fmt_duration_units_set_sign(du.units, sign), pos: p}};
+    return temporal_parsed_duration_units{{units: fmt_duration_units_set_sign(parsed.units, sign), position: position}};
     """,
 )
 
-zfn(
+zicc_function(
     "friendly_span_parser_parse_span(input: text) -> span !",
     """
     // `SpanParser::parse_span`: the parse, the span, then the unparsed input
-    let r = friendly_parse(input);
-    let sp = fmt_duration_units_to_span(r.units);
-    if (r.pos != text_len(input)) { fail fmt_into_full(text_len(input) - r.pos); }
-    return sp;
+    let parsed = friendly_parse(input);
+    let converted = fmt_duration_units_to_span(parsed.units);
+    if (parsed.position != text_length(input)) { fail fmt_into_full(text_length(input) - parsed.position); }
+    return converted;
     """,
 )
 
-zfn(
+zicc_function(
     "friendly_span_parser_parse_duration(input: text) -> signed_duration !",
     """
     // `SpanParser::parse_duration`: the parse, the signed duration, then the unparsed input
-    let r = friendly_parse(input);
-    let d = fmt_duration_units_to_signed_duration(r.units);
-    if (r.pos != text_len(input)) { fail fmt_into_full(text_len(input) - r.pos); }
-    return d;
+    let parsed = friendly_parse(input);
+    let converted = fmt_duration_units_to_signed_duration(parsed.units);
+    if (parsed.position != text_length(input)) { fail fmt_into_full(text_length(input) - parsed.position); }
+    return converted;
     """,
 )
 
 _HYBRID = """
     // `parse_iso_or_friendly`: ISO 8601 when `P`/`p` comes first (after an optional sign), else friendly
-    let len = text_len(input);
-    if (len == 0) { fail fmt_hybrid_duration_empty; }
+    let length = text_length(input);
+    if (length == 0) { fail fmt_hybrid_duration_empty; }
     let first = text_byte(input, 0);
     if (first == '+' || first == '-') {
-        if (len == 1) { fail fmt_hybrid_duration_prefix(first); }
+        if (length == 1) { fail fmt_hybrid_duration_prefix(first); }
         first = text_byte(input, 1);
     }
     if (first == 'P' || first == 'p') { return @ISO@(input); }
     return @FRIENDLY@(input);
 """
 
-zfn(
+zicc_function(
     "span_from_str(input: text) -> span !",
     _HYBRID.replace("@ISO@", "span_parser_parse_span").replace("@FRIENDLY@", "friendly_span_parser_parse_span"),
 )
 
-zfn(
+zicc_function(
     "signed_duration_from_str(input: text) -> signed_duration !",
     _HYBRID.replace("@ISO@", "span_parser_parse_duration").replace("@FRIENDLY@", "friendly_span_parser_parse_duration"),
 )
@@ -621,8 +636,8 @@ ISO_DURATIONS = [
 CASES = []
 
 
-def case(fn_, *args):
-    CASES.append(Case(fn_, list(args)))
+def case(function, *arguments):
+    CASES.append(Case(function, list(arguments)))
 
 
 # every label, attached and spaced, as a span and a signed duration (calendar units fail there), then followed by
@@ -833,9 +848,9 @@ INPUTS = [
     "-19998y 239976mo 1043497w 7304484d 175307616h 10518456960m 631107417600s",
     "1 day " + _I64_MAX_TEXT + " nanoseconds",
 ]
-for _i in INPUTS:
-    case("friendly_span_parser_parse_span", _i)
-    case("friendly_span_parser_parse_duration", _i)
+for _input in INPUTS:
+    case("friendly_span_parser_parse_span", _input)
+    case("friendly_span_parser_parse_duration", _input)
 
 # the hybrid `FromStr`: its own errors, the choice of parser and each parser's errors through it
 HYBRID_INPUTS = [
@@ -880,28 +895,28 @@ HYBRID_INPUTS = [
     _I64_MIN_TEXT + " seconds",
     str(2**64) + " ns",
 ]
-for _i in HYBRID_INPUTS:
-    case("span_from_str", _i)
-    case("signed_duration_from_str", _i)
+for _input in HYBRID_INPUTS:
+    case("span_from_str", _input)
+    case("signed_duration_from_str", _input)
 
-for _t in PRINTED_SPANS:
-    case("friendly_span_parser_parse_span", _t)
-    case("span_from_str", _t)
-for _t in PRINTED_DURATIONS:
-    case("friendly_span_parser_parse_duration", _t)
-    case("signed_duration_from_str", _t)
-for _t in ISO_SPANS:
-    case("span_from_str", _t)
-for _t in ISO_DURATIONS:
-    case("signed_duration_from_str", _t)
+for _text in PRINTED_SPANS:
+    case("friendly_span_parser_parse_span", _text)
+    case("span_from_str", _text)
+for _text in PRINTED_DURATIONS:
+    case("friendly_span_parser_parse_duration", _text)
+    case("signed_duration_from_str", _text)
+for _text in ISO_SPANS:
+    case("span_from_str", _text)
+for _text in ISO_DURATIONS:
+    case("signed_duration_from_str", _text)
 
 # --- the oracle (oracle.py) ---
 
-FF = "jiff::fmt::friendly::"
+RUST_FRIENDLY = "jiff::fmt::friendly::"
 
 ORACLE = {
-    "friendly_span_parser_parse_span": FF + "SpanParser::new().parse_span({a0})",
-    "friendly_span_parser_parse_duration": FF + "SpanParser::new().parse_duration({a0})",
+    "friendly_span_parser_parse_span": RUST_FRIENDLY + "SpanParser::new().parse_span({a0})",
+    "friendly_span_parser_parse_duration": RUST_FRIENDLY + "SpanParser::new().parse_duration({a0})",
     "span_from_str": "{a0}.parse::<jiff::Span>()",
     "signed_duration_from_str": "{a0}.parse::<jiff::SignedDuration>()",
 }
@@ -909,20 +924,20 @@ ORACLE = {
 # --- the oracle's error texts (oracle.error_of) ---
 
 _FAILED = 'failed to parse input in the "friendly" duration format: '
-_HMS = "when parsing the `HH:MM:SS` format, "
+_HOURS_MINUTES_SECONDS = "when parsing the `HH:MM:SS` format, "
 _FIXED = {
     "an empty string is not valid": "friendly_empty",
-    _HMS + "expected to parse `:` following minute": "friendly_expected_colon_after_minute",
+    _HOURS_MINUTES_SECONDS + "expected to parse `:` following minute": "friendly_expected_colon_after_minute",
     "expected duration to start with a unit value (a decimal integer) after an optional sign, but no integer was "
     "found": "friendly_expected_integer_after_sign",
-    _HMS + "expected to parse minute following hour": "friendly_expected_minute_after_hour",
+    _HOURS_MINUTES_SECONDS + "expected to parse minute following hour": "friendly_expected_minute_after_hour",
     "found comma at the end of duration, but a comma indicates at least one more unit follows": (
         "friendly_expected_one_more_unit_after_comma"
     ),
     "expected to find either a prefix sign (+/-) or a suffix sign (`ago`), but found both": (
         "friendly_expected_one_sign"
     ),
-    _HMS + "expected to parse second following minute": "friendly_expected_second_after_minute",
+    _HOURS_MINUTES_SECONDS + "expected to parse second following minute": "friendly_expected_second_after_minute",
     "expected to find unit designator suffix (e.g., `years` or `secs`) after parsing integer": (
         "friendly_expected_unit_suffix"
     ),
@@ -936,7 +951,9 @@ _HYBRID_PREFIX = (
     "found nothing after sign `",
     '`, which is not a valid duration in either the ISO 8601 format or Jiff\'s "friendly" format',
 )
-_OUT_OF_ORDER_HMS = "found `HH:MM:SS` after unit {}, but `HH:MM:SS` can only appear after years, months, weeks or days"
+_OUT_OF_ORDER_HOURS_MINUTES_SECONDS = (
+    "found `HH:MM:SS` after unit {}, but `HH:MM:SS` can only appear after years, months, weeks or days"
+)
 
 
 def oracle_error(text):
@@ -955,7 +972,7 @@ def oracle_error(text):
     ]:
         if text.startswith(prefix) and text.endswith(suffix):
             return [variant, byte_of(text[len(prefix) : -len(suffix)])]
-    for u in UNITS:
-        if text == _OUT_OF_ORDER_HMS.format(u):
-            return ["fmt_out_of_order_hms", u]
+    for unit in UNITS:
+        if text == _OUT_OF_ORDER_HOURS_MINUTES_SECONDS.format(unit):
+            return ["fmt_out_of_order_hms", unit]
     return None

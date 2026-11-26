@@ -1,4 +1,0 @@
-{
-  "module": "../../code/llvm/llvm-coro-test-err-rebind.atz",
-  "mode": "build_fail"
-}

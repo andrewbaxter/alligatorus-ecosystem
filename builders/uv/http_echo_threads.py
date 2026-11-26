@@ -1,15 +1,15 @@
-"""http-echo-threads-uv.atz: a TCP echo server on executor-uv.atz's threaded form, checked by
-tests/uv/http-echo-threads-uv.py. `main` reads `$PORT`, makes a group of four loops and spawns a `listener` task on
-each (`ex.task` onto each loop's handle): every listener binds its own TCP socket to 0.0.0.0 at the port with `SO_REUSEPORT`
-(`tcp_listen_flags` with `uv.tcp_reuseport`: the kernel spreads connections over the four sockets), accepts
-connections and spawns a `handler` task per connection on its own loop, which reads up to 64 KiB at a time and
+"""http_echo_threads_uv.atz: a TCP echo server on executor_uv.atz's threaded form, checked by
+tests/uv/http_echo_threads_uv.py. `main` reads `$PORT`, makes a group of four loops and spawns a `listener` task on each
+(`executor.task` onto each loop's handle): every listener binds its own TCP socket to 0.0.0.0 at the port with
+`SO_REUSEPORT` (`tcp_listen_flags` with `uv.tcp_reuseport`: the kernel spreads connections over the four sockets),
+accepts connections and spawns a `handler` task per connection on its own loop, which reads up to 64 KiB at a time and
 writes it back until the peer closes (the connection closes with the handler's bindings). A `stopper` task stops the
 executor on SIGTERM (every task destroyed, every socket closed) and the process exits with what `run` returns (0). A
 listener that fails to bind prints the error and stops the executor (`run` then returns 0 as well: the check expects
 echo traffic, so a server that does not listen fails it)."""
 
 from ..llvm.kit import Kit
-from ..eco_mb import p
+from ..source_builder import entry
 from ..root_mode import APP, platform_let, root_mode_finish
 from . import tasks
 
@@ -19,105 +19,144 @@ CHUNK = 65536
 ACCEPT_RETRY_MS = 100
 
 
-def module(e, mode=APP):
-    k = Kit(e)
+def module(builder, mode=APP):
+    kit = Kit(builder)
     top = []
-    k.bind(top)
-    top.append(e.let("ll", e.call(k.llvm("new"), e.tup())))
-    tasks.bind_libs(e, k, top)
-    v = e.v
-    let = e.let
-    io = tasks.Io(e, k)
-    top.append(e.let("t_stream", e.fld(e.v("ex"), "stream")))
-    top.append(e.let("t_loop", e.fld(e.v("ex"), "loop")))
-    top.append(e.let("listener_fn_t", k.fn_t(["t_loop", "t_u16"], "t_void")))
-    top.append(e.let("handler_fn_t", k.fn_t(["t_loop", "t_stream"], "t_void")))
-    top.append(e.let("stopper_fn_t", k.fn_t(["t_loop", "t_i32"], "t_void")))
-    top.append(e.let("main_fn_t", k.fn_t([], "t_i32")))
-    for name, text in [("s_any", "0.0.0.0"), ("s_port_env", "PORT"), ("s_listen_failed", "listen failed: %s\n")]:
-        k.text(top, name, text)
+    kit.bind(top)
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
+    tasks.bind_libraries(builder, kit, top)
+    use = builder.use
+    let = builder.let
+    io = tasks.Io(builder, kit)
+    top.append(builder.let("type_stream", builder.field(builder.use("executor"), "stream")))
+    top.append(builder.let("type_loop", builder.field(builder.use("executor"), "loop")))
+    top.append(builder.let("listener_function_type", kit.function_type(["type_loop", "type_u16"], "type_void")))
+    top.append(builder.let("handler_function_type", kit.function_type(["type_loop", "type_stream"], "type_void")))
+    top.append(builder.let("stopper_function_type", kit.function_type(["type_loop", "type_i32"], "type_void")))
+    top.append(builder.let("main_function_type", kit.function_type([], "type_i32")))
+    for name, text in [
+        ("string_any", "0.0.0.0"),
+        ("string_port_environment", "PORT"),
+        ("string_listen_failed", "listen failed: %s\n"),
+    ]:
+        kit.text(top, name, text)
 
-    def i32(n):
-        return k.num(n, "t_i32")
+    def i32(value):
+        return kit.number(value, "type_i32")
 
-    def usize(n):
-        return k.num(n, "t_usize")
+    def usize(value):
+        return kit.number(value, "type_usize")
 
-    def u64(n):
-        return k.num(n, "t_u64")
+    def u64(value):
+        return kit.number(value, "type_u64")
 
     # handler(c): what the peer sends, sent back, until it closes or a transfer fails
-    handler = e.seq(
-        let("buf", io.ex("buf_new", usize(CHUNK))),
-        k.loop(
+    handler = builder.sequence(
+        let("buffer", io.executor_call("buffer_new", usize(CHUNK))),
+        kit.loop(
             "echo",
-            let("n", io.read(v("c"), v("buf"), usize(0), usize(CHUNK))),
-            k.if_(k.lt(v("n"), e.n(0)), k.brk("echo")),
-            let("w", io.await_op(io.ex("write", v("c"), v("buf"), usize(0), io.count(v("n"))))),
-            k.if_(k.lt(v("w"), e.n(0)), k.brk("echo")),
+            let("count", io.read(use("connection"), use("buffer"), usize(0), usize(CHUNK))),
+            kit.if_(kit.less(use("count"), builder.number(0)), kit.break_("echo")),
+            let(
+                "written",
+                io.await_operation(
+                    io.executor_call("write", use("connection"), use("buffer"), usize(0), io.count(use("count")))
+                ),
+            ),
+            kit.if_(kit.less(use("written"), builder.number(0)), kit.break_("echo")),
         ),
     )
-    tasks.coro(e, k, top, "handler", ["l", "c"], "handler_fn_t", handler, local=True)
+    tasks.coroutine(builder, kit, top, "handler", ["loop", "connection"], "handler_function_type", handler, local=True)
     # listener(port): its own socket at the port (shared with the other loops' by SO_REUSEPORT), a handler per
     # connection; a failed accept is retried after a pause
-    listener = e.seq(
-        let("s", io.ex("tcp_new", v("l"))),
-        let("any", io.text_buf("s_any")),
+    listener = builder.sequence(
+        let("server", io.executor_call("tcp_new", use("loop"))),
+        let("any", io.text_buffer("string_any")),
         let(
-            "st",
-            io.ex(
+            "status",
+            io.executor_call(
                 "tcp_listen_flags",
-                v("s"),
-                v("any"),
-                v("port"),
+                use("server"),
+                use("any"),
+                use("port"),
                 i32(BACKLOG),
-                k.num(k.lof("uv", "tcp_reuseport"), "t_u32"),
+                kit.number(kit.lower_field("uv", "tcp_reuseport"), "type_u32"),
             ),
         ),
-        k.if_else(
-            k.lt(v("st"), e.n(0)),
-            e.seq(
-                e.call(k.lof("c", "printf"), e.tup(k.cstr("s_listen_failed"), k.lib("uv", "uv_strerror", v("st")))),
-                io.ex("stop", v("l")),
-            ),
-            k.loop(
-                "conns",
-                let("c", io.ex("tcp_new", v("l"))),
-                let("ast", io.accept(v("s"), v("c"))),
-                k.if_(
-                    k.lt(v("ast"), e.n(0)), io.await_op(io.ex("sleep", v("l"), u64(ACCEPT_RETRY_MS))), k.cont("conns")
+        kit.if_else(
+            kit.less(use("status"), builder.number(0)),
+            builder.sequence(
+                builder.call(
+                    kit.lower_field("libc", "printf"),
+                    builder.tuple(
+                        kit.c_string("string_listen_failed"), kit.library_call("uv", "uv_strerror", use("status"))
+                    ),
                 ),
-                tasks.spawn(e, k, "handler", v("l"), io.ex("loop_clone", v("l")), e.call_m0(v("c"), "move")),
+                io.executor_call("stop", use("loop")),
+            ),
+            kit.loop(
+                "connections",
+                let("connection", io.executor_call("tcp_new", use("loop"))),
+                let("accepted", io.accept(use("server"), use("connection"))),
+                kit.if_(
+                    kit.less(use("accepted"), builder.number(0)),
+                    io.await_operation(io.executor_call("sleep", use("loop"), u64(ACCEPT_RETRY_MS))),
+                    kit.continue_("connections"),
+                ),
+                tasks.spawn(
+                    builder,
+                    kit,
+                    "handler",
+                    use("loop"),
+                    io.executor_call("loop_clone", use("loop")),
+                    builder.call_method_no_argument(use("connection"), "move"),
+                ),
             ),
         ),
     )
-    tasks.coro(e, k, top, "listener", ["l", "port"], "listener_fn_t", listener)
-    stopper = e.seq(io.await_op(io.ex("signal", v("l"), v("signum"))), io.ex("stop", v("l")))
-    tasks.coro(e, k, top, "stopper", ["l", "signum"], "stopper_fn_t", stopper)
+    tasks.coroutine(builder, kit, top, "listener", ["loop", "port"], "listener_function_type", listener)
+    stopper = builder.sequence(
+        io.await_operation(io.executor_call("signal", use("loop"), use("signum"))),
+        io.executor_call("stop", use("loop")),
+    )
+    tasks.coroutine(builder, kit, top, "stopper", ["loop", "signum"], "stopper_function_type", stopper)
 
-    def li(i):
-        return io.ex("loop_at", v("g"), i32(i))
+    def loop_at(index):
+        return io.executor_call("loop_at", use("group"), i32(index))
 
     body = tasks.main_body(
-        e,
-        k,
-        let("port", k.wrap(k.lib("c", "atoi", k.lib("c", "getenv", k.cstr("s_port_env"))), "t_u16")),
-        let("g", io.ex("group", i32(LOOPS))),
-        *[let("l%d" % i, li(i)) for i in range(LOOPS)],
-        *[tasks.spawn(e, k, "listener", v("l%d" % i), li(i), v("port")) for i in range(LOOPS)],
-        tasks.spawn(e, k, "stopper", v("l0"), li(0), k.lof("uv", "sig_term")),
-        let("ran", io.ex("run", v("g"))),
-        e.mb.return_to("main", v("ran")),
+        builder,
+        kit,
+        let(
+            "port",
+            kit.wrap(
+                kit.library_call(
+                    "libc", "atoi", kit.library_call("libc", "getenv", kit.c_string("string_port_environment"))
+                ),
+                "type_u16",
+            ),
+        ),
+        let("group", io.executor_call("group", i32(LOOPS))),
+        *[let("loop_%d" % i, loop_at(i)) for i in range(LOOPS)],
+        *[tasks.spawn(builder, kit, "listener", use("loop_%d" % i), loop_at(i), use("port")) for i in range(LOOPS)],
+        tasks.spawn(builder, kit, "stopper", use("loop_0"), loop_at(0), kit.lower_field("uv", "sig_term")),
+        let("ran", io.executor_call("run", use("group"))),
+        builder.module_builder.return_to("main", use("ran")),
     )
-    top.append(platform_let(e))
+    top.append(platform_let(builder))
     top.append(
-        e.let(
+        builder.let(
             "main",
-            e.call(
-                e.fld(e.v("platform"), "main_fn"),
-                e.rec(p("mod", v("ll")), p("params", e.tup()), p("ty", v("main_fn_t")), p("body", e.stage(body))),
+            builder.call(
+                builder.field(builder.use("platform"), "main_function"),
+                builder.record(
+                    entry("module", use("llvm_module")),
+                    entry("parameters", builder.tuple()),
+                    entry("type", use("main_function_type")),
+                    entry("body", builder.stage(body)),
+                ),
             ),
         )
     )
-    top.append(root_mode_finish(mode, e, e.v("platform"), v("ll")))
+    top.append(root_mode_finish(mode, builder, builder.use("platform"), use("llvm_module")))
     return top

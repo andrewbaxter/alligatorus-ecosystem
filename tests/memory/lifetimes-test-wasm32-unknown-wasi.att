@@ -1,5 +1,0 @@
-{
-  "module": "../../code/memory/lifetimes-test-wasm32-unknown-wasi.atz",
-  "mode": "run",
-  "stdout": "ok\n"
-}
