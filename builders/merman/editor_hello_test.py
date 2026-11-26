@@ -13,7 +13,7 @@ from ..collections import record as record_lib
 from ..editor import editor_mem
 from ..llvm.kit import Kit
 from ..root_mode import platform_let
-from .merman_editor import FILE as EDITOR_FILE
+from .merman_editor import FILE as EDITOR_FILE, build_arg
 
 EDITED = "edited"
 HOST = ["doc_open", "doc_edit", "fs_write", "log"]
@@ -213,5 +213,6 @@ def module(e):
     for name, params, ty_, body_ in exports:
         fields = tm.fn_def_fields(e, v("m"), name, params, v(ty_), e.seq(body_))
         top.append(e.call(e.fld(v("wasm32"), "export_host_fn"), e.rec(*fields)))
-    top.append(e.ret(e.call(e.fld(v("editor"), "build"), tm.module_must(e, e.call_m0(v("m"), "render")))))
+    top.append(e.let("render", tm.module_must(e, e.call_m0(v("m"), "render"))))
+    top.append(e.ret(e.call(e.fld(v("editor"), "build"), build_arg(e, v("render"), "Hello", input=("txt",)))))
     return top

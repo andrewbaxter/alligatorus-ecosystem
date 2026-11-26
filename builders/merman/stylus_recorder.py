@@ -23,6 +23,7 @@ def module(e):
         "2",
         [("canvas", editor_canvas.FILE), ("rec", editor_record.FILE)],
         [("cv", "canvas.cvc_t"), ("rec", "rec.rc_t"), ("b_clear", "button_t")],
+        "Stylus recorder",
     )
     k = app.k
     v = e.v

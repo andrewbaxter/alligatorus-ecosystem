@@ -40,7 +40,7 @@ taking its child), then the exports.
 from ..collections import closure as closure_lib, iface as iface_lib, record as record_lib
 from ..eco_mb import p
 from ..memory import destructor
-from ..merman.merman_editor import FILE as EDITOR_FILE
+from ..merman.merman_editor import FILE as EDITOR_FILE, build_arg
 from . import component, editor_json, editor_mem, editor_state, editor_types, editor_ui
 from ..numeric import math_llvm
 from ..llvm.kit import Kit
@@ -81,11 +81,15 @@ STORE_FIELD = ("st", "state.st_t")
 
 
 class App:
-    def __init__(self, e, doc_name, doc_key, libs, fields):
+    def __init__(self, e, doc_name, doc_key, libs, fields, name, input=(), output=()):
         """`libs`: further (binding, file) imports; `fields`: the editor's record fields, a list of (name, type)
         where the type is a binding name at the record's level (`t_i32`, `t_f64`, an editor-ui type, or a type an
-        imported library exports as `<lib>.<name>`, written `"lib.name"`)."""
+        imported library exports as `<lib>.<name>`, written `"lib.name"`); `name`, `input` and `output`: the
+        editor's declaration (merman_editor.build_arg)."""
         self.e = e
+        self.name = name
+        self.input = input
+        self.output = output
         self.k = Kit(e)
         self.doc_name = doc_name
         self.doc_key = doc_key
@@ -485,7 +489,15 @@ class App:
         )
         for export in self.exports:
             self._export(*export)
-        self.fin.append(e.ret(e.call(e.fld(e.v("editor"), "build"), tm.module_must(e, e.call_m0(e.v("m"), "render")))))
+        self.fin.append(e.let("app_render", tm.module_must(e, e.call_m0(e.v("m"), "render"))))
+        self.fin.append(
+            e.ret(
+                e.call(
+                    e.fld(e.v("editor"), "build"),
+                    build_arg(e, e.v("app_render"), self.name, self.input, self.output),
+                )
+            )
+        )
         return self.fin
 
     # --- staged ---

@@ -24,6 +24,7 @@ def module(e):
             ("b_churn", "button_t"),
             ("ll", "layers.llc_t"),
         ],
+        "Layers test",
     )
     k = app.k
     v = e.v

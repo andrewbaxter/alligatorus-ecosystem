@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
-# Builds editor-hello-test.atz (the llvm target, wasm32-browser), extracts its files as merman reads them (tests/tools/editor-files.py) and runs it in the
+# Builds editor-hello-test.atz (the llvm target, wasm32-browser), checks the declaration merman registers the editor by
+# (name, input extension), extracts its files as merman reads them (tests/tools/editor-files.py) and runs it in the
 # editor host page (tests/tools/editor-host.html, a stand-in for merman's pane) in headless chromium: the empty document
 # must become "edited" (one undo level, written to out.txt), undo and redo must swap it, and stop must run and leave no
 # heap block live (`heap_live()`, the test platform layer's, platform-browser-heapcheck.atz). The module
@@ -7,6 +8,10 @@
 # Usage: the check of editor-hello-test.att (`at test`): $OUT holds the files the test reads from the build.
 set -eu
 W="$OUT"
+# the editor's declaration, read from the export as merman registers it
+if [ "$(cat "$W/editor-name")" != "Hello" ] || [ "$(cat "$W/editor-input-0")" != "txt" ]; then
+    echo "FAIL editor-hello-test declaration: '$(cat "$W/editor-name")' '$(cat "$W/editor-input-0")'"; exit 1
+fi
 if ! node "../tools/wasm-imports.mjs" "$W/main.wasm" webidl merman; then
     echo "FAIL editor-hello-test imports beyond its hosts"; exit 1
 fi

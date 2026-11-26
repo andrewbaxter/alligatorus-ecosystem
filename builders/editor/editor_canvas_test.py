@@ -25,6 +25,7 @@ def module(e):
         "1",
         [("canvas", "editor-canvas.atz"), ("webidl", "webidl-llvm.atz")],
         [("cv", "canvas.cvc_t"), ("tex", "canvas.tex_t")],
+        "Canvas test",
     )
     k = app.k
     v = e.v

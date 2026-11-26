@@ -23,6 +23,7 @@ def module(e):
             ("chk", "inputw_t"),
             ("txt", "inputw_t"),
         ],
+        "UI test",
     )
     k = app.k
     v = e.v

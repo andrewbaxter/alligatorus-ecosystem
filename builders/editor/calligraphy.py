@@ -94,6 +94,7 @@ def module(e):
             ("cv", "canvas.cvc_t"),
             ("app_el", "el_t"),
         ],
+        "Calligraphy",
     )
     k = app.k
     v = e.v
