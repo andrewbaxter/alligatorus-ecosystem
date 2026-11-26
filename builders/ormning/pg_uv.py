@@ -1719,7 +1719,7 @@ def _migration_body(builder):
         builder.let("inits", builder.list_new(expression_type)),
         builder.let("init_index", builder.record(entry("value", builder.int_of(0)))),
         builder.foreach(
-            migration_field("init"),
+            migration_field("initialize"),
             "init_statement",
             builder.sequence(
                 _c_string(
