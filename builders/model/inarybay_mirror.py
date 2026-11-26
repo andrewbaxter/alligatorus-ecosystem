@@ -122,13 +122,13 @@ def _accepts(constraint, type_):
 class Mirror:
     """One schema (`name` its label, the prefix of its emitted bindings)."""
 
-    def __init__(self, builder, name, functions=None, big=None):
+    def __init__(self, builder, name, functions=None, big_endian=None):
         self.builder = builder
         self.name = name
         self.functions = functions or {}
         # the byte order of the ints `uint`/`sint`/`int_fields` make (a format has one): None for a schema that
         # names it per node
-        self.big = big
+        self.big_endian = big_endian
         self.emitting = False
         self.ids = itertools.count()
         self.records = {}
@@ -352,21 +352,21 @@ class Mirror:
     # --- fixed-width ints in the schema's byte order ---
 
     def _integer_port(self, scope, id_, byte_count, signed):
-        if self.big is None:
+        if self.big_endian is None:
             raise ValueError(f"{self.name}: no byte order")
-        integer_node = scope.int(id_, "big" if self.big else "little", signed)
+        integer_node = scope.int(id_, "big" if self.big_endian else "little", signed)
         self.connect(scope.serial().fixed_range(f"{id_}_bytes", byte_count).port(), integer_node.input())
         return integer_node.output()
 
-    def uint(self, scope, id_, byte_count):
+    def unsigned_integer(self, scope, id_, byte_count):
         """An unsigned int of the next `byte_count` bytes (the range node `<id_>_bytes`): its output port."""
         return self._integer_port(scope, id_, byte_count, False)
 
-    def sint(self, scope, id_, byte_count):
+    def signed_integer(self, scope, id_, byte_count):
         """A signed int of the next `byte_count` bytes: its output port."""
         return self._integer_port(scope, id_, byte_count, True)
 
-    def int_fields(self, scope, object_node, specs, prefix):
+    def integer_fields(self, scope, object_node, specs, prefix):
         """Int fields of `object_node` read in order: (name, bytes) unsigned or (name, bytes, True) signed; node ids are
         `<prefix>_<name>` (unique among the scopes sharing values: an enum's variants)."""
         for spec in specs:

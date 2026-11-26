@@ -4,7 +4,7 @@ captured error (`error_type`) caught and reported; `unmarked`: a jump to a label
 `dead`: an instruction after a `return` that nothing reaches (a panic)."""
 
 from ..source_builder import entry
-from . import asm
+from . import assembler
 
 MAJOR = 65
 LIMIT = "limit"
@@ -15,7 +15,7 @@ NOPS = 70000
 
 def module(builder, kind):
     string_type = builder.module_builder.types_string()
-    assembler = lambda *path: builder.field(builder.use("assembler"), *path)  # noqa: E731
+    assembler_field = lambda *path: builder.field(builder.use("assembler"), *path)  # noqa: E731
     opcode = lambda name: builder.field(builder.use("opcodes"), name)  # noqa: E731
 
     def method_call(name, argument):
@@ -61,7 +61,7 @@ def module(builder, kind):
         builder.let(
             "class_builder",
             builder.call(
-                assembler("class_new"),
+                assembler_field("class_new"),
                 builder.record(
                     entry("name", builder.string("Main")),
                     entry("super_name", builder.string("java/lang/Object")),
@@ -102,7 +102,7 @@ def module(builder, kind):
         ),
     ]
     block = [
-        builder.let("assembler", builder.import_local("assembler", asm.FILE)),
+        builder.let("assembler", builder.import_local("assembler", assembler.FILE)),
         builder.let("opcodes", builder.field(builder.use("assembler"), "opcodes")),
         builder.let("access", builder.field(builder.use("assembler"), "access")),
         builder.return_(
@@ -110,7 +110,7 @@ def module(builder, kind):
                 builder.sequence(*body),
                 (
                     "error",
-                    assembler("error_type"),
+                    assembler_field("error_type"),
                     builder.module_builder.panic(
                         builder.concatenate(
                             builder.string("assembler error: "), builder.field(builder.use("error"), "message")

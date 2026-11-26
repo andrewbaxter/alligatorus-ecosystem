@@ -25,18 +25,18 @@ with destructor_sys.atz's `forget` (the block pointer, one count with it) and ta
 (`function_dependency`): a module gets each when its code first uses it, once. Memory comes from libc.
 
 `shared_atomic.type(element)` (shared_atomic_llvm.atz) is `shared.type` with the count changed by llvm's atomic
-instructions (`llvm.atomic_fn`), so owners on several threads clone and drop it freely: `element` must pass values.atz's
-`send` and `sync` walks (an element of one thread's own refuses), and the owner then answers `send` and `sync` itself
-(destructor_sys's `type_thread`); `get()` is the element's shared in-place use, as a shared owner's.
+instructions (`llvm.atomic_function`), so owners on several threads clone and drop it freely: `element` must pass
+values.atz's `send` and `sync` walks (an element of one thread's own refuses), and the owner then answers `send` and
+`sync` itself (destructor_sys's `type_thread`); `get()` is the element's shared in-place use, as a shared owner's.
 `mutex.type(element)` (mutex_uv.atz, over libuv's `uv_mutex_t`) yields `{type, ref, mut, new, lock, guard, guard_ref,
 guard_mut}`: the block holds the mutex before the element; `lock(c)`, a lifetime function over a shared borrow of the
 mutex, blocks until the mutex is free and yields the owned `guard` holding it (a loan on the mutex): `guard.get()` is
 the element's in-place use through the guard (mutable through a mutable borrow of the guard or the guard itself), and
 dropping the guard unlocks. A mutex answers `send` and `sync` when its element passes the `send` walk (one thread at a
 time reaches the element), so a `shared_atomic` of a mutex of a sendable element is what threads share. A guard live
-across a coroutine suspension is refused at compile time (values.atz's `suspend_i`: it would block the thread's other
-tasks on the lock). A box moves to another thread (is shared between threads) when its element does; the shared and cell
-blocks, with their single-threaded counts, never do.
+across a coroutine suspension is refused at compile time (values.atz's `suspend_interface`: it would block the thread's
+other tasks on the lock). A box moves to another thread (is shared between threads) when its element does; the shared
+and cell blocks, with their single-threaded counts, never do.
 
 A type held through its own box (themodel_llvm's recursive types) is boxed before it is complete: the failing host
 functions `host_declare({xx, loc, element})` and `host_define({xx, loc, declaration, element})` split `type(element)` in
@@ -421,9 +421,9 @@ def _release_body(builder, kind):
 def _handle(builder, out, object_name, description, kinds, suspend_refused=None, threads=False):
     """The unowned handle type `object_name` (a box, shared or cell block's, a cell guard's, a static's): a pointer to
     the block carrying the element type and the element dependency; `get` when `kinds` has it. `suspend_refused` (a
-    text): the handle refuses to stay live across a coroutine suspension (values.atz's `suspend_i`), with that reason.
-    `threads`: the handle answers values.atz's thread aspects yes (a static's: its element was checked `sync`, the
-    handle itself is an address)."""
+    text): the handle refuses to stay live across a coroutine suspension (values.atz's `suspend_interface`), with that
+    reason. `threads`: the handle answers values.atz's thread aspects yes (a static's: its element was checked `sync`,
+    the handle itself is an address)."""
     fields = [
         entry(
             field,
@@ -473,7 +473,7 @@ def _handle(builder, out, object_name, description, kinds, suspend_refused=None,
         out.append(
             builder.implement_interface(
                 builder.use(object_name),
-                builder.field(builder.use("values"), "suspend_i"),
+                builder.field(builder.use("values"), "suspend_interface"),
                 entry("suspend", target_builder.thread_no(builder, outer(builder), builder.string(suspend_refused))),
             )
         )
@@ -1023,7 +1023,7 @@ def module(builder, variant=BOX, mutex_size=0):
         out.append(builder.let(name + "_check", builder.field(builder.use("values"), name + "_check")))
         target_builder.fails_imported(builder, name + "_check", builder.tuple())
     if variant == ARC:
-        # the count's atomic operations (`llvm.atomic_fn`): add and sub yield the old count
+        # the count's atomic operations (`llvm.atomic_function`): add and sub yield the old count
         for name, kind, operation, parameters, ordering in [
             ("atomic_add", "rmw", "add", ["pointer_i32", "i32"], "seq_cst"),
             ("atomic_subtract", "rmw", "sub", ["pointer_i32", "i32"], "seq_cst"),
@@ -1033,7 +1033,7 @@ def module(builder, variant=BOX, mutex_size=0):
                 builder.let(
                     name,
                     builder.call(
-                        builder.field(builder.use("lib"), "atomic_fn"),
+                        builder.field(builder.use("lib"), "atomic_function"),
                         builder.record(
                             entry("kind", builder.string(kind)),
                             entry("op", builder.string(operation)),

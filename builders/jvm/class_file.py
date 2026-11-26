@@ -107,7 +107,7 @@ VERIFICATION_TYPES = ["Top", "Integer", "Float", "Double", "Long", "Null", "Unin
 
 def counted(mirror, scope, identifier, count_bytes):
     """A `dynamic_array` whose count is a big endian int of `count_bytes` bytes read first: (node, element scope)."""
-    count = mirror.uint(scope, f"{identifier}_count", count_bytes)
+    count = mirror.unsigned_integer(scope, f"{identifier}_count", count_bytes)
     array, element = scope.serial().dynamic_array(identifier)
     mirror.connect(count, array.len())
     return array, element
@@ -116,7 +116,7 @@ def counted(mirror, scope, identifier, count_bytes):
 def u16_list(mirror, scope, identifier):
     """A u16 count then that many u16 values: the port of the list."""
     array, element = counted(mirror, scope, identifier, 2)
-    element.rust_root(mirror.uint(element, f"{identifier}_item", 2))
+    element.rust_root(mirror.unsigned_integer(element, f"{identifier}_item", 2))
     return array.output()
 
 
@@ -125,8 +125,8 @@ def attributes(mirror, scope, identifier):
     array, element = counted(mirror, scope, identifier, 2)
     object_node = element.object(f"{identifier}_object", "Attribute")
     element.rust_root(object_node.output())
-    mirror.connect(mirror.uint(element, f"{identifier}_name", 2), object_node.field("name_index"))
-    length = mirror.uint(element, f"{identifier}_length", 4)
+    mirror.connect(mirror.unsigned_integer(element, f"{identifier}_name", 2), object_node.field("name_index"))
+    length = mirror.unsigned_integer(element, f"{identifier}_length", 4)
     info = element.serial().dynamic_bytes(f"{identifier}_info")
     mirror.connect(length, info.len())
     mirror.connect(info.output(), object_node.field("info"))
@@ -138,7 +138,7 @@ def struct_list(mirror, scope, identifier, type_name, specs, count_bytes=2):
     array, element = counted(mirror, scope, identifier, count_bytes)
     object_node = element.object(f"{identifier}_object", type_name)
     element.rust_root(object_node.output())
-    mirror.int_fields(element, object_node, specs, identifier)
+    mirror.integer_fields(element, object_node, specs, identifier)
     return array.output()
 
 
@@ -147,43 +147,45 @@ def struct_list(mirror, scope, identifier, type_name, specs, count_bytes=2):
 
 def constant_pool_entry(mirror):
     scope = mirror.scope("constant_pool_entry", prefix="constant_pool_entry")
-    tag = mirror.uint(scope, "tag", 1)
+    tag = mirror.unsigned_integer(scope, "tag", 1)
     enum_node = scope.serial().enum_("entry", "ConstantPoolEntry")
     mirror.connect(tag, enum_node.tag())
     scope.rust_root(enum_node.output())
     for name, value in CONSTANT_POOL_TAGS:
         variant = enum_node.variant("variant_" + name, name, value)
         if name == "Utf8":
-            length = mirror.uint(variant, "utf8_length", 2)
+            length = mirror.unsigned_integer(variant, "utf8_length", 2)
             bytes_node = variant.serial().dynamic_bytes("utf8_bytes")
             mirror.connect(length, bytes_node.len())
             variant.rust_root(bytes_node.output())
         elif name == "Integer":
-            variant.rust_root(mirror.sint(variant, "int_value", 4))
+            variant.rust_root(mirror.signed_integer(variant, "int_value", 4))
         elif name == "Float":
-            variant.rust_root(mirror.uint(variant, "float_bits", 4))
+            variant.rust_root(mirror.unsigned_integer(variant, "float_bits", 4))
         elif name == "Long":
-            variant.rust_root(mirror.sint(variant, "long_value", 8))
+            variant.rust_root(mirror.signed_integer(variant, "long_value", 8))
         elif name == "Double":
-            variant.rust_root(mirror.uint(variant, "double_bits", 8))
+            variant.rust_root(mirror.unsigned_integer(variant, "double_bits", 8))
         elif name in INDEX_TAGS:
-            variant.rust_root(mirror.uint(variant, name.lower() + "_index", 2))
+            variant.rust_root(mirror.unsigned_integer(variant, name.lower() + "_index", 2))
         elif name in REFERENCE_TAGS:
             object_node = variant.object(name.lower() + "_object", "MemberReference")
             variant.rust_root(object_node.output())
-            mirror.int_fields(variant, object_node, [("class_index", 2), ("name_and_type_index", 2)], name.lower())
+            mirror.integer_fields(variant, object_node, [("class_index", 2), ("name_and_type_index", 2)], name.lower())
         elif name == "NameAndType":
             object_node = variant.object("name_and_type_object", "NameAndType")
             variant.rust_root(object_node.output())
-            mirror.int_fields(variant, object_node, [("name_index", 2), ("descriptor_index", 2)], "name_and_type")
+            mirror.integer_fields(variant, object_node, [("name_index", 2), ("descriptor_index", 2)], "name_and_type")
         elif name == "MethodHandle":
             object_node = variant.object("method_handle_object", "MethodHandle")
             variant.rust_root(object_node.output())
-            mirror.int_fields(variant, object_node, [("reference_kind", 1), ("reference_index", 2)], "method_handle")
+            mirror.integer_fields(
+                variant, object_node, [("reference_kind", 1), ("reference_index", 2)], "method_handle"
+            )
         else:
             object_node = variant.object(name.lower() + "_object", "DynamicReference")
             variant.rust_root(object_node.output())
-            mirror.int_fields(
+            mirror.integer_fields(
                 variant, object_node, [("bootstrap_method_attr_index", 2), ("name_and_type_index", 2)], name.lower()
             )
 
@@ -195,20 +197,22 @@ def class_file(mirror):
     scope = mirror.scope("class", prefix="class")
     object_node_root = scope.object("object", "ClassFile")
     scope.rust_root(object_node_root.output())
-    magic = mirror.uint(scope, "magic", 4)
+    magic = mirror.unsigned_integer(scope, "magic", 4)
     scope.const_("magic_check", magic, 0xCAFEBABE)
-    mirror.int_fields(scope, object_node_root, [("minor", 2), ("major", 2)], "version")
-    count = mirror.uint(scope, "constant_pool_count", 2)
+    mirror.integer_fields(scope, object_node_root, [("minor", 2), ("major", 2)], "version")
+    count = mirror.unsigned_integer(scope, "constant_pool_count", 2)
     pool = scope.serial().custom("constant_pool", "Vec<ConstantPoolEntry>", "constant_pool_read", "constant_pool_write")
     mirror.connect(count, pool.input("count"))
     mirror.connect(pool.output(), object_node_root.field("constant_pool"))
-    mirror.int_fields(scope, object_node_root, [("access_flags", 2), ("this_class", 2), ("super_class", 2)], "class")
+    mirror.integer_fields(
+        scope, object_node_root, [("access_flags", 2), ("this_class", 2), ("super_class", 2)], "class"
+    )
     mirror.connect(u16_list(mirror, scope, "interfaces"), object_node_root.field("interfaces"))
     for identifier in ["fields", "methods"]:
         array, element = counted(mirror, scope, identifier, 2)
         object_node = element.object(f"{identifier}_object", "Member")
         element.rust_root(object_node.output())
-        mirror.int_fields(
+        mirror.integer_fields(
             element, object_node, [("access_flags", 2), ("name_index", 2), ("descriptor_index", 2)], identifier
         )
         mirror.connect(attributes(mirror, element, f"{identifier}_attributes"), object_node.field("attributes"))
@@ -218,15 +222,15 @@ def class_file(mirror):
 
 def _verification_type(mirror, scope, identifier):
     """A `VerificationType`: the port of the union."""
-    tag = mirror.uint(scope, f"{identifier}_tag", 1)
+    tag = mirror.unsigned_integer(scope, f"{identifier}_tag", 1)
     enum_node = scope.serial().enum_(identifier, "VerificationType")
     mirror.connect(tag, enum_node.tag())
     for tag_value, name in enumerate(VERIFICATION_TYPES):
         enum_node.variant_unit(name, tag_value)
     variant = enum_node.variant(f"{identifier}_object", "Object", 7)
-    variant.rust_root(mirror.uint(variant, f"{identifier}_cpool_index", 2))
+    variant.rust_root(mirror.unsigned_integer(variant, f"{identifier}_cpool_index", 2))
     variant = enum_node.variant(f"{identifier}_uninitialized", "Uninitialized", 8)
-    variant.rust_root(mirror.uint(variant, f"{identifier}_offset", 2))
+    variant.rust_root(mirror.unsigned_integer(variant, f"{identifier}_offset", 2))
     return enum_node.output()
 
 
@@ -241,32 +245,32 @@ def stack_map_table(mirror):
     object_node_root = scope.object("stack_map_table_object", "StackMapTable")
     scope.rust_root(object_node_root.output())
     array, element = counted(mirror, scope, "entries", 2)
-    tag = mirror.uint(element, "frame_type", 1)
+    tag = mirror.unsigned_integer(element, "frame_type", 1)
     enum_node = element.serial().enum_("frame", "Frame")
     mirror.connect(tag, enum_node.tag())
     element.rust_root(enum_node.output())
     variant = enum_node.variant("frame_same_one_stack_extended", "same_locals_1_stack_item_frame_extended", 247)
     object_node = variant.object("same_one_stack_extended_object", "FrameOneStack")
     variant.rust_root(object_node.output())
-    mirror.int_fields(variant, object_node, [("offset_delta", 2)], "same_one_stack_extended")
+    mirror.integer_fields(variant, object_node, [("offset_delta", 2)], "same_one_stack_extended")
     mirror.connect(_verification_type(mirror, variant, "same_one_stack_extended_stack"), object_node.field("stack"))
     for count in [3, 2, 1]:
         variant = enum_node.variant(f"frame_chop_{count}", f"chop_frame_{count}", 251 - count)
-        variant.rust_root(mirror.uint(variant, f"chop_{count}_offset_delta", 2))
+        variant.rust_root(mirror.unsigned_integer(variant, f"chop_{count}_offset_delta", 2))
     variant = enum_node.variant("frame_same_extended", "same_frame_extended", 251)
-    variant.rust_root(mirror.uint(variant, "same_extended_offset_delta", 2))
+    variant.rust_root(mirror.unsigned_integer(variant, "same_extended_offset_delta", 2))
     for count in [1, 2, 3]:
         variant = enum_node.variant(f"frame_append_{count}", f"append_frame_{count}", 251 + count)
         object_node = variant.object(f"append_{count}_object", "FrameAppend")
         variant.rust_root(object_node.output())
-        mirror.int_fields(variant, object_node, [("offset_delta", 2)], f"append_{count}")
+        mirror.integer_fields(variant, object_node, [("offset_delta", 2)], f"append_{count}")
         locals_array, local_element = variant.serial().fixed_array(f"append_{count}_locals", count)
         local_element.rust_root(_verification_type(mirror, local_element, f"append_{count}_local"))
         mirror.connect(locals_array.output(), object_node.field("locals"))
     variant = enum_node.variant("frame_full", "full_frame", 255)
     object_node = variant.object("full_object", "FrameFull")
     variant.rust_root(object_node.output())
-    mirror.int_fields(variant, object_node, [("offset_delta", 2)], "full")
+    mirror.integer_fields(variant, object_node, [("offset_delta", 2)], "full")
     mirror.connect(_verification_type_list(mirror, variant, "full_locals"), object_node.field("locals"))
     mirror.connect(_verification_type_list(mirror, variant, "full_stack"), object_node.field("stack"))
     # 0 to 63: same_frame; 64 to 127: same_locals_1_stack_item_frame, one verification type follows; 128 to 246 are
@@ -290,8 +294,8 @@ def code_attribute(mirror):
     scope = mirror.scope("Code", prefix="Code")
     object_node_root = scope.object("code_object", "AttributeCode")
     scope.rust_root(object_node_root.output())
-    mirror.int_fields(scope, object_node_root, [("max_stack", 2), ("max_locals", 2)], "code")
-    length = mirror.uint(scope, "code_length", 4)
+    mirror.integer_fields(scope, object_node_root, [("max_stack", 2), ("max_locals", 2)], "code")
+    length = mirror.unsigned_integer(scope, "code_length", 4)
     code = scope.serial().dynamic_bytes("code")
     mirror.connect(length, code.len())
     mirror.connect(code.output(), object_node_root.field("code"))
@@ -320,24 +324,24 @@ def simple_attributes(mirror):
     one(
         "SourceFile",
         "SourceFile",
-        lambda scope, object_node: mirror.int_fields(scope, object_node, [("sourcefile_index", 2)], "source_file"),
+        lambda scope, object_node: mirror.integer_fields(scope, object_node, [("sourcefile_index", 2)], "source_file"),
     )
     one(
         "ConstantValue",
         "ConstantValue",
-        lambda scope, object_node: mirror.int_fields(
+        lambda scope, object_node: mirror.integer_fields(
             scope, object_node, [("constantvalue_index", 2)], "constant_value"
         ),
     )
     one(
         "Signature",
         "Signature",
-        lambda scope, object_node: mirror.int_fields(scope, object_node, [("signature_index", 2)], "signature"),
+        lambda scope, object_node: mirror.integer_fields(scope, object_node, [("signature_index", 2)], "signature"),
     )
     one(
         "NestHost",
         "NestHost",
-        lambda scope, object_node: mirror.int_fields(scope, object_node, [("host_class_index", 2)], "nest_host"),
+        lambda scope, object_node: mirror.integer_fields(scope, object_node, [("host_class_index", 2)], "nest_host"),
     )
     one(
         "NestMembers",
@@ -363,7 +367,7 @@ def simple_attributes(mirror):
     one(
         "EnclosingMethod",
         "EnclosingMethod",
-        lambda scope, object_node: mirror.int_fields(
+        lambda scope, object_node: mirror.integer_fields(
             scope, object_node, [("class_index", 2), ("method_index", 2)], "enclosing_method"
         ),
     )
@@ -425,7 +429,9 @@ def simple_attributes(mirror):
         array, element = counted(mirror, scope, "bootstrap_methods", 2)
         bootstrap_object = element.object("bootstrap_object", "BootstrapMethod")
         element.rust_root(bootstrap_object.output())
-        mirror.connect(mirror.uint(element, "bootstrap_method_ref", 2), bootstrap_object.field("method_reference"))
+        mirror.connect(
+            mirror.unsigned_integer(element, "bootstrap_method_ref", 2), bootstrap_object.field("method_reference")
+        )
         mirror.connect(u16_list(mirror, element, "bootstrap_arguments"), bootstrap_object.field("arguments"))
         mirror.connect(array.output(), object_node.field("methods"))
 
@@ -435,7 +441,7 @@ def simple_attributes(mirror):
         array, element = counted(mirror, scope, "components", 2)
         component_object = element.object("component_object", "RecordComponent")
         element.rust_root(component_object.output())
-        mirror.int_fields(element, component_object, [("name_index", 2), ("descriptor_index", 2)], "component")
+        mirror.integer_fields(element, component_object, [("name_index", 2), ("descriptor_index", 2)], "component")
         mirror.connect(attributes(mirror, element, "component_attributes"), component_object.field("attributes"))
         mirror.connect(array.output(), object_node.field("components"))
 
@@ -445,7 +451,7 @@ def simple_attributes(mirror):
 def instructions(mirror):
     scope = mirror.scope("instructions", prefix="instructions")
     array, element = scope.serial().remaining_array("instruction_list")
-    opcode = mirror.uint(element, "opcode", 1)
+    opcode = mirror.unsigned_integer(element, "opcode", 1)
     enum_node = element.serial().enum_("instruction", "Instruction")
     mirror.connect(opcode, enum_node.tag())
     element.rust_root(enum_node.output())
@@ -455,43 +461,43 @@ def instructions(mirror):
             continue
         variant = enum_node.variant("variant_" + name, name, opcode_value)
         if shape == opcodes.I8:
-            variant.rust_root(mirror.sint(variant, name + "_value", 1))
+            variant.rust_root(mirror.signed_integer(variant, name + "_value", 1))
         elif shape == opcodes.I16:
-            variant.rust_root(mirror.sint(variant, name + "_value", 2))
+            variant.rust_root(mirror.signed_integer(variant, name + "_value", 2))
         elif shape in (opcodes.U8_POOL_INDEX, opcodes.U8_LOCAL):
-            variant.rust_root(mirror.uint(variant, name + "_index", 1))
+            variant.rust_root(mirror.unsigned_integer(variant, name + "_index", 1))
         elif shape == opcodes.NEWARRAY:
-            variant.rust_root(mirror.uint(variant, name + "_type", 1))
+            variant.rust_root(mirror.unsigned_integer(variant, name + "_type", 1))
         elif shape == opcodes.U16_POOL_INDEX:
-            variant.rust_root(mirror.uint(variant, name + "_index", 2))
+            variant.rust_root(mirror.unsigned_integer(variant, name + "_index", 2))
         elif shape == opcodes.BRANCH16:
-            variant.rust_root(mirror.sint(variant, name + "_offset", 2))
+            variant.rust_root(mirror.signed_integer(variant, name + "_offset", 2))
         elif shape == opcodes.BRANCH32:
-            variant.rust_root(mirror.sint(variant, name + "_offset", 4))
+            variant.rust_root(mirror.signed_integer(variant, name + "_offset", 4))
         elif shape == opcodes.IINC:
             object_node = variant.object("iinc_object", "InstructionIinc")
             variant.rust_root(object_node.output())
-            mirror.int_fields(variant, object_node, [("index", 1), ("const", 1, True)], "iinc")
+            mirror.integer_fields(variant, object_node, [("index", 1), ("const", 1, True)], "iinc")
         elif shape == opcodes.INVOKEINTERFACE:
             object_node = variant.object("invokeinterface_object", "InstructionInvokeInterface")
             variant.rust_root(object_node.output())
-            mirror.int_fields(variant, object_node, [("index", 2), ("count", 1)], "invokeinterface")
-            variant.const_("invokeinterface_zero_check", mirror.uint(variant, "invokeinterface_zero", 1), 0)
+            mirror.integer_fields(variant, object_node, [("index", 2), ("count", 1)], "invokeinterface")
+            variant.const_("invokeinterface_zero_check", mirror.unsigned_integer(variant, "invokeinterface_zero", 1), 0)
         elif shape == opcodes.INVOKEDYNAMIC:
-            variant.rust_root(mirror.uint(variant, name + "_index", 2))
-            variant.const_("invokedynamic_zero_check", mirror.uint(variant, "invokedynamic_zero", 2), 0)
+            variant.rust_root(mirror.unsigned_integer(variant, name + "_index", 2))
+            variant.const_("invokedynamic_zero_check", mirror.unsigned_integer(variant, "invokedynamic_zero", 2), 0)
         elif shape == opcodes.MULTIANEWARRAY:
             object_node = variant.object("multianewarray_object", "InstructionMultiANewArray")
             variant.rust_root(object_node.output())
-            mirror.int_fields(variant, object_node, [("index", 2), ("dimensions", 1)], "multianewarray")
+            mirror.integer_fields(variant, object_node, [("index", 2), ("dimensions", 1)], "multianewarray")
         elif shape == opcodes.TABLESWITCH:
             object_node = variant.object("tableswitch_object", "InstructionTableSwitch")
             variant.rust_root(object_node.output())
             padding = variant.serial().custom("tableswitch_padding", "u8", "padding_read", "padding_write")
             mirror.connect(padding.output(), object_node.field("padding"))
-            mirror.connect(mirror.sint(variant, "tableswitch_default", 4), object_node.field("default"))
-            low = mirror.sint(variant, "tableswitch_low", 4)
-            high = mirror.sint(variant, "tableswitch_high", 4)
+            mirror.connect(mirror.signed_integer(variant, "tableswitch_default", 4), object_node.field("default"))
+            low = mirror.signed_integer(variant, "tableswitch_low", 4)
+            high = mirror.signed_integer(variant, "tableswitch_high", 4)
             mirror.connect(low, object_node.field("low"))
             mirror.connect(high, object_node.field("high"))
             length_node = variant.derive("tableswitch_length", "i32", "tableswitch_offset_count")
@@ -499,23 +505,25 @@ def instructions(mirror):
             mirror.connect(high, length_node.context("high"))
             offsets, offset_element = variant.serial().dynamic_array("tableswitch_offsets")
             mirror.connect(length_node.output(), offsets.len())
-            offset_element.rust_root(mirror.sint(offset_element, "tableswitch_offset", 4))
+            offset_element.rust_root(mirror.signed_integer(offset_element, "tableswitch_offset", 4))
             mirror.connect(offsets.output(), object_node.field("offsets"))
         elif shape == opcodes.LOOKUPSWITCH:
             object_node = variant.object("lookupswitch_object", "InstructionLookupSwitch")
             variant.rust_root(object_node.output())
             padding = variant.serial().custom("lookupswitch_padding", "u8", "padding_read", "padding_write")
             mirror.connect(padding.output(), object_node.field("padding"))
-            mirror.connect(mirror.sint(variant, "lookupswitch_default", 4), object_node.field("default"))
-            npairs = mirror.sint(variant, "lookupswitch_npairs", 4)
+            mirror.connect(mirror.signed_integer(variant, "lookupswitch_default", 4), object_node.field("default"))
+            npairs = mirror.signed_integer(variant, "lookupswitch_npairs", 4)
             pairs, pair_element = variant.serial().dynamic_array("lookupswitch_pairs")
             mirror.connect(npairs, pairs.len())
             pair_object = pair_element.object("lookupswitch_pair_object", "LookupPair")
             pair_element.rust_root(pair_object.output())
-            mirror.int_fields(pair_element, pair_object, [("match", 4, True), ("offset", 4, True)], "lookupswitch_pair")
+            mirror.integer_fields(
+                pair_element, pair_object, [("match", 4, True), ("offset", 4, True)], "lookupswitch_pair"
+            )
             mirror.connect(pairs.output(), object_node.field("pairs"))
         elif shape == opcodes.WIDE:
-            wide_opcode = mirror.uint(variant, "wide_opcode", 1)
+            wide_opcode = mirror.unsigned_integer(variant, "wide_opcode", 1)
             wide_enum = variant.serial().enum_("wide_instruction", "InstructionWide")
             mirror.connect(wide_opcode, wide_enum.tag())
             variant.rust_root(wide_enum.output())
@@ -524,9 +532,9 @@ def instructions(mirror):
                 if wide_name == "iinc":
                     wide_object = wide_variant.object("wide_iinc_object", "InstructionWideIinc")
                     wide_variant.rust_root(wide_object.output())
-                    mirror.int_fields(wide_variant, wide_object, [("index", 2), ("const", 2, True)], "wide_iinc")
+                    mirror.integer_fields(wide_variant, wide_object, [("index", 2), ("const", 2, True)], "wide_iinc")
                 else:
-                    wide_variant.rust_root(mirror.uint(wide_variant, "wide_" + wide_name + "_index", 2))
+                    wide_variant.rust_root(mirror.unsigned_integer(wide_variant, "wide_" + wide_name + "_index", 2))
         else:
             raise AssertionError(shape)
     scope.rust_root(array.output())
@@ -1404,7 +1412,9 @@ def module(builder):
         "frame_has_stack",
         "frame_tag_check",
     ]
-    mirror = Mirror(builder, "class_file", {name: builder.use("function_" + name) for name in function_names}, big=True)
+    mirror = Mirror(
+        builder, "class_file", {name: builder.use("function_" + name) for name in function_names}, big_endian=True
+    )
     head, schemas = inarybay_mirror.run_multi(mirror, [("constant_pool", constant_pool_entry), ("file", file_schema)])
     top += head
     top.append(
@@ -1420,7 +1430,8 @@ def module(builder):
             builder.call(
                 builder.field(builder.use("inarybay_dynamic"), "build"),
                 builder.record(
-                    entry("schema", builder.use("class_file_constant_pool_s")), entry("graph", builder.use("graph"))
+                    entry("schema", builder.use("class_file_constant_pool_schema")),
+                    entry("graph", builder.use("graph")),
                 ),
             ),
         )
@@ -1436,7 +1447,9 @@ def module(builder):
             "codec",
             builder.call(
                 builder.field(builder.use("inarybay_dynamic"), "build"),
-                builder.record(entry("schema", builder.use("class_file_file_s")), entry("graph", builder.use("graph"))),
+                builder.record(
+                    entry("schema", builder.use("class_file_file_schema")), entry("graph", builder.use("graph"))
+                ),
             ),
         )
     )

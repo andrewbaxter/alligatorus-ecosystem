@@ -80,7 +80,7 @@ LIB_NAMES = tasks.Http.LIB_NAMES + [
     *[name for name in http.COROUTINES if name not in tasks.Http.LIB_NAMES],
     "connection_new",
     "connection_keep_alive",
-    "text_eq",
+    "text_equal",
     "header_find",
     "header_value_is",
     "header_value_u64",
@@ -371,7 +371,7 @@ def module(builder, mode=APP, instrumented=False):
         ]
 
     def target_is(name):
-        return library_call("text_eq", builder.field(use("request"), "target"), text_bytes(name))
+        return library_call("text_equal", builder.field(use("request"), "target"), text_bytes(name))
 
     def status_is(resp, status):
         return kit.equal(builder.field(use(resp), "status"), builder.number(status))
@@ -448,7 +448,7 @@ def module(builder, mode=APP, instrumented=False):
         *read_body("connection", "body", "total"),
         # what the buffer does not hold is dropped
         awaited("body_discard", use("connection"), use("deadline")),
-        let("head_only", library_call("text_eq", builder.field(use("request"), "method"), text_bytes("head"))),
+        let("head_only", library_call("text_equal", builder.field(use("request"), "method"), text_bytes("head"))),
         kit.if_else(
             target_is("hello_path"),
             builder.sequence(

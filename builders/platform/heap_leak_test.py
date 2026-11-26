@@ -119,7 +119,7 @@ def module(builder, route):
             kit,
             top,
             "lose",
-            ["l", "argument"],
+            ["loop", "argument"],
             "lose_function_type",
             builder.sequence(
                 builder.let("buffer", io.executor_call("buffer_new", kit.number(16, "type_usize"))), forget("buffer")
@@ -151,7 +151,7 @@ def module(builder, route):
             kit,
             top,
             "look",
-            ["l", "argument"],
+            ["loop", "argument"],
             "look_function_type",
             builder.sequence(
                 builder.let("host_buffer", io.text_buffer("host_text")),

@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Checks the IR llvm_atomic_test_ir.atz logs ($OUT/app.ll): llvm-as accepts it, and each atomic form `llvm.atomic_fn`
+# Checks the IR llvm_atomic_test_ir.atz logs ($OUT/app.ll): llvm-as accepts it, and each atomic form `llvm.atomic_function`
 # renders is in it with its ordering and alignment.
 set -eu
 W="$OUT"

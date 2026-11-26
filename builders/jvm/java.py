@@ -24,7 +24,7 @@ uses), packs the function methods into holder classes, assembles every class and
 (docs/java-target.md)."""
 
 from .. import target_builder
-from ..compress import zip_read
+from ..compress import zip_reader
 from ..core import errs, values
 from ..source_builder import entry
 from ..model.inarybay_shorthands import Library
@@ -61,10 +61,10 @@ from ..target_builder import (
     type_description,
     xx,
 )
-from . import asm as assembler
-from . import classfile as class_file
+from . import assembler
+from . import class_file
 from . import jar as jar_module
-from .asm_tables import ACCESS
+from .assembler_tables import ACCESS
 from .java_core import (
     EXCEPTION,
     JavaShorthands,
@@ -1295,7 +1295,7 @@ def _implementation_definition(builder, statements, shorthands, define, specific
                     target_builder.unwrap_code_value_method(
                         builder,
                         builder.call_method(
-                            builder.use("m"),
+                            builder.use("new_module"),
                             "lower",
                             builder.record(
                                 entry("parameters", builder.use("__parameters")),
@@ -1337,7 +1337,7 @@ def _implementation_definition(builder, statements, shorthands, define, specific
                     ),
                     lambda errors: return_method(builder, builder.eresult_errors(code_value_type(builder), errors)),
                 ),
-                builder.let("__needs", builder.call_method(builder.use("m"), "needs", builder.tuple())),
+                builder.let("__needs", builder.call_method(builder.use("new_module"), "needs", builder.tuple())),
                 builder.foreach(
                     builder.call_method(builder.use("__needs"), "funcs", builder.tuple()),
                     "__needed_function",
@@ -1361,7 +1361,7 @@ def _implementation_definition(builder, statements, shorthands, define, specific
                         builder.field(signature_method, "name"),
                         method_descriptor_of(builder, xx(builder), signature),
                         builder.int_of(PUBLIC),
-                        builder.call_method(builder.use("m"), "resolve_guards", builder.use("__instructions")),
+                        builder.call_method(builder.use("new_module"), "resolve_guards", builder.use("__instructions")),
                         exception_classes(
                             builder,
                             xx(builder),
@@ -1654,7 +1654,7 @@ def module_methods(builder, statements, shorthands):
         statements,
         "java_module",
         "land_cls",
-        builder.record(entry("key", builder.types_jump_key()), entry("class", shorthands.str)),
+        builder.record(entry("key", builder.types_jump_key()), entry("class", shorthands.string_type)),
         builder.tuple(),
         builder.sequence(
             target_builder.push(
@@ -1700,7 +1700,7 @@ def module_methods(builder, statements, shorthands):
         "java_module",
         "catch_of",
         builder.types_jump_key(),
-        shorthands.str,
+        shorthands.string_type,
         body(
             builder,
             builder.let("current", builder.record(entry("value", builder.use("arg")))),
@@ -1809,7 +1809,7 @@ def module_methods(builder, statements, shorthands):
                                     end=builder.field(builder.use("__group"), "end"),
                                     handler=builder.field(builder.use("__group"), "handler"),
                                     catch=builder.option_some(
-                                        shorthands.str,
+                                        shorthands.string_type,
                                         builder.call_method(
                                             outer(builder), "catch_of", builder.field(builder.use("__group"), "dest")
                                         ),
@@ -2364,7 +2364,7 @@ def module_methods(builder, statements, shorthands):
         body(
             builder,
             *target_builder.render_gather(builder, "java_needs", "java_unit", app_type),
-            builder.let("function_symbols", builder.list_new(shorthands.str)),
+            builder.let("function_symbols", builder.list_new(shorthands.string_type)),
             builder.let("function_methods", builder.list_new(builder.lower(builder.use("java_method_record_type")))),
             builder.let("function_locations", builder.list_new(loc_type(builder))),
             builder.let("class_units", builder.list_new(lowered_object_type(builder, "java_unit"))),
@@ -2424,7 +2424,7 @@ def module_methods(builder, statements, shorthands):
                 ),
             ),
             # pack: holder index per function method
-            builder.let("holders", builder.map_new(shorthands.str, shorthands.str)),
+            builder.let("holders", builder.map_new(shorthands.string_type, shorthands.string_type)),
             builder.let("holder_indices", builder.list_new(shorthands.int)),
             builder.let(
                 "holder_state",
@@ -2449,8 +2449,8 @@ def module_methods(builder, statements, shorthands):
                 builder.if_only(
                     target_builder.and_bool(
                         builder,
-                        shorthands.gt(builder.field(builder.use("holder_state"), "count"), builder.int_of(0)),
-                        shorthands.gt(
+                        shorthands.greater(builder.field(builder.use("holder_state"), "count"), builder.int_of(0)),
+                        shorthands.greater(
                             builder.module_builder.operator_add(
                                 builder.field(builder.use("holder_state"), "sum"), builder.use("__pool_bound")
                             ),
@@ -2497,7 +2497,7 @@ def module_methods(builder, statements, shorthands):
                 ),
             ),
             # the hierarchy: every class unit's superclass, every holder's (Object)
-            builder.let("supers", builder.map_new(shorthands.str, shorthands.str)),
+            builder.let("supers", builder.map_new(shorthands.string_type, shorthands.string_type)),
             builder.foreach(
                 builder.use("class_units"),
                 "type_unit_entry",
@@ -2673,7 +2673,7 @@ def module(builder):
     statements.append(builder.let("class_file", builder.import_local("class_file", class_file.FILE)))
     statements.append(builder.let("assembler", builder.import_local("assembler", assembler.FILE)))
     statements.append(builder.let("jar", builder.import_local("jar", jar_module.FILE)))
-    statements.append(builder.let("zip_read", builder.import_local("zip_read", zip_read.FILE)))
+    statements.append(builder.let("zip_read", builder.import_local("zip_read", zip_reader.FILE)))
     statements.append(builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", "inarybay_dynamic.atz")))
     statements.append(builder.let("definer", builder.define()))
     statements.append(builder.option_type_let())
@@ -2697,8 +2697,8 @@ def module(builder):
     objects(builder, library, shorthands, statements)
     jar_objects(builder, statements, shorthands)
     statements.append(
-        builder.let("target_obj_t", object_type(builder, "java_target"))
-    )  # the target's type, named for target_mb's shared helpers
+        builder.let("target_object_type", object_type(builder, "java_target"))
+    )  # the target's type, named for target_builder's shared helpers
     host_functions(builder, library, shorthands, statements)
     define_types(builder, statements, shorthands)
     define_declarations(builder, statements, shorthands)
@@ -2717,7 +2717,7 @@ def module(builder):
             builder.stage(
                 builder.sequence(
                     *module_new_statements(builder, target_builder.fresh_unique(builder)),
-                    builder.return_(builder.use("m")),
+                    builder.return_(builder.use("new_module")),
                 )
             ),
         )

@@ -26,14 +26,14 @@ def _coroutine_fields(builder, function_type):
     ]
 
 
-def co_record_t(builder):
+def coroutine_record_type(builder):
     """The host record type of a coroutine (`llvm.coroutine_function`/`coroutine_dependency` results, coroutine.py's
     `coroutine_result_type` field for field; its functions `eval_value`s): what host functions taking a coroutine
     declare (executor_uv's `task`, good_ormning_pg_uv's `migration`)."""
     return builder.record(*_coroutine_fields(builder, builder.module_builder.eval_value))
 
 
-def co_record_const_t(builder):
+def coroutine_record_constant_type(builder):
     """The host type of a coroutine record a constant function yielded (lowered into its result: the functions are
     `types.lower_empty`), as a host function's parameter."""
     return builder.record(*_coroutine_fields(builder, builder.module_builder.types_lower_empty))
@@ -99,7 +99,8 @@ class Kit:
 
     def dependency(self, out, name, parameters, parameter_types, result, *statements):
         """A function dependency `name` (bound under that name in `out`), defined in the module that uses it: its
-        parameters (names and type bindings), its result type binding and its body, labeled `fn` (`result` leaves it).
+        parameters (names and type bindings), its result type binding and its body, labeled `function` (`result`
+        leaves it).
         """
         builder = self.builder
         library_function_dependency(
@@ -113,14 +114,14 @@ class Kit:
         )
 
     def function_body(self, statements):
-        """A function body labeled `fn`: the statements' sequence, or the one statement when it is a sequence itself
-        (a `return` leaves the innermost block, so its `return` is the function's)."""
+        """A function body labeled `function`: the statements' sequence, or the one statement when it is a sequence
+        itself (a `return` leaves the innermost block, so its `return` is the function's)."""
         builder = self.builder
         if len(statements) == 1:
             ((kind, _),) = statements[0]["variant"].items()
             if kind == "seq":
-                return builder.module_builder.labeled("fn", statements[0])
-        return builder.module_builder.labeled("fn", builder.sequence(*statements))
+                return builder.module_builder.labeled("function", statements[0])
+        return builder.module_builder.labeled("function", builder.sequence(*statements))
 
     def lifetime_dependency(self, out, name, parameters, parameter_types, result, *statements):
         """A dependency `name` whose borrows have lifetimes (lifetimes.atz, imported as `lifetimes`): each borrow
@@ -156,15 +157,15 @@ class Kit:
         )
 
     def atomic(self, out, name, kind, parameters, result, operation="", ordering="seq_cst", failure=""):
-        """An atomic callable `name` (`llvm.atomic_fn`) of `kind` (`load`, `store`, `rmw`, `cmpxchg`, `fence`) over the
-        parameter type bindings `parameters` and the result type binding `result`; `operation` the rmw operation,
-        `ordering` the memory ordering (`failure` a cmpxchg's on failure)."""
+        """An atomic callable `name` (`llvm.atomic_function`) of `kind` (`load`, `store`, `rmw`, `cmpxchg`, `fence`)
+        over the parameter type bindings `parameters` and the result type binding `result`; `operation` the rmw
+        operation, `ordering` the memory ordering (`failure` a cmpxchg's on failure)."""
         builder = self.builder
         out.append(
             builder.let(
                 name,
                 builder.call(
-                    self.llvm("atomic_fn"),
+                    self.llvm("atomic_function"),
                     builder.record(
                         entry("kind", builder.string(kind)),
                         entry("op", builder.string(operation)),
@@ -490,11 +491,11 @@ class Kit:
         return self.builder.call(self.lower_field(option, "none"), self.builder.tuple())
 
     def return_(self, value=None):
-        """Leaves the dependency body (labeled `fn`), yielding `value` when given."""
+        """Leaves the dependency body (labeled `function`), yielding `value` when given."""
         builder = self.builder
         if value is None:
-            return builder.module_builder.return_label("fn")
-        return builder.module_builder.return_to("fn", value)
+            return builder.module_builder.return_label("function")
+        return builder.module_builder.return_to("function", value)
 
     def call_method(self, value, method, *arguments):
         """A method call on a value: `value.method(arguments)`; no arguments pass `()`."""
@@ -563,7 +564,7 @@ def library(builder, statements, type_exports, exports):
     ]
 
 
-def eq_any(builder, value, candidates, or_):
+def equal_any(builder, value, candidates, or_):
     """Whether `value` equals one of the expressions `candidates` (at least one), the comparisons joined
     by `or_(a, b)`."""
     condition = builder.equal(value, candidates[0])

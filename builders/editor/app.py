@@ -310,7 +310,7 @@ class App:
 
     def export(self, name, parameters, function_type, body_):
         """An export `name` of the editor's own (parameter names, the binding name of its function type); its body is
-        labeled `fn` (kit.return_). Defined by `finish`, after the protocol's."""
+        labeled `function` (kit.return_). Defined by `finish`, after the protocol's."""
         self.exports.append((name, parameters, function_type, body_))
 
     def _export(self, name, parameters, function_type, body_):
@@ -350,7 +350,7 @@ class App:
 
     def closure(self, name, callable_type, param, body_, owned):
         """A closure `name` without captures of the signature `callable_type`, its body seeing the argument as
-        `param` (moved into it when `owned`; labeled `fn`: kit.return_); `closure(name)` is its callable.
+        `param` (moved into it when `owned`; labeled `function`: kit.return_); `closure(name)` is its callable.
         """
         builder = self.builder
         argument = self.kit.call_method(builder.use("arg"), "move", builder.tuple()) if owned else builder.use("arg")

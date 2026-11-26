@@ -20,7 +20,7 @@ error: only public members are imported (tests/jvm/java_jar_fail_protected.att).
 import pathlib
 
 from .. import target_builder
-from ..compress.test_util import hex_bytes
+from ..compress.test_utilities import hex_bytes
 from ..source_builder import entry
 from . import java
 

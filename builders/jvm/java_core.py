@@ -43,10 +43,10 @@ from ..target_builder import (
     xx,
     xx_type,
 )
-from . import asm as assembler
+from . import assembler
 from . import jar as jar_module
-from .asm import A
-from .asm_tables import ARRAY_TYPES, HANDLE_KINDS, OP
+from .assembler import AssemblerShorthands
+from .assembler_tables import ARRAY_TYPES, HANDLE_KINDS, OP
 
 TARGET = "java"
 MAJOR = 65  # Java 21
@@ -104,9 +104,9 @@ POOL_PACK = 60000
 
 # pool constants of an invokedynamic site
 POOL_CONSTANT_KINDS = {
-    "class": [("name", "str")],
-    "str": [("value", "str")],
-    "handle": [("kind", "int"), ("owner", "str"), ("name", "str"), ("desc", "str"), ("itf", "bool")],
+    "class": [("name", "string")],
+    "str": [("value", "string")],
+    "handle": [("kind", "int"), ("owner", "string"), ("name", "string"), ("desc", "string"), ("itf", "bool")],
 }
 # the symbolic instructions
 INSTRUCTION_KINDS = {
@@ -117,16 +117,21 @@ INSTRUCTION_KINDS = {
     "push_long": [("value", "long")],
     "push_float": [("bits", "uint")],
     "push_double": [("bits", "ulong")],
-    "push_str": [("value", "str")],
-    "field": [("opcode", "int"), ("owner", "str"), ("name", "str"), ("desc", "str")],
-    "invoke": [("opcode", "int"), ("owner", "str"), ("name", "str"), ("desc", "str"), ("itf", "bool")],
+    "push_str": [("value", "string")],
+    "field": [("opcode", "int"), ("owner", "string"), ("name", "string"), ("desc", "string")],
+    "invoke": [("opcode", "int"), ("owner", "string"), ("name", "string"), ("desc", "string"), ("itf", "bool")],
     # a function symbol's static method (relocated into its holder class at assembly): the call, the handle
-    "call_fn": [("sym", "str"), ("desc", "str")],
-    "push_fn": [("sym", "str"), ("desc", "str")],
+    "call_fn": [("sym", "string"), ("desc", "string")],
+    "push_fn": [("sym", "string"), ("desc", "string")],
     # a method handle constant of a JDK member
-    "push_handle": [("kind", "int"), ("owner", "str"), ("name", "str"), ("desc", "str"), ("itf", "bool")],
-    "indy": [("name", "str"), ("desc", "str"), ("handle", "java_pool_constant"), ("args", "list_java_pool_constant")],
-    "type_op": [("opcode", "int"), ("name", "str")],
+    "push_handle": [("kind", "int"), ("owner", "string"), ("name", "string"), ("desc", "string"), ("itf", "bool")],
+    "indy": [
+        ("name", "string"),
+        ("desc", "string"),
+        ("handle", "java_pool_constant"),
+        ("args", "list_java_pool_constant"),
+    ],
+    "type_op": [("opcode", "int"), ("name", "string")],
     "newarray": [("atype", "int")],
     "jump": [("opcode", "int"), ("label", "int")],
     "mark": [("label", "int")],
@@ -142,19 +147,19 @@ OPERAND_KINDS = {
     "constant_long": [("value", "long")],
     "constant_float": [("bits", "uint")],
     "constant_double": [("bits", "ulong")],
-    "constant_string": [("value", "str")],
+    "constant_string": [("value", "string")],
     "constant_null": [],
-    "static_field": [("owner", "str"), ("name", "str"), ("desc", "str")],
-    "field": [("obj", "int"), ("owner", "str"), ("name", "str"), ("desc", "str")],
+    "static_field": [("owner", "string"), ("name", "string"), ("desc", "string")],
+    "field": [("obj", "int"), ("owner", "string"), ("name", "string"), ("desc", "string")],
     # an element of the array in local `array_local` at the index in local `index` (`desc`: the element's)
-    "element": [("array_local", "int"), ("index", "int"), ("desc", "str")],
+    "element": [("array_local", "int"), ("index", "int"), ("desc", "string")],
     # a function value: a function's symbol, or a JDK static method (`itf`: declared on an interface)
-    "sym": [("name", "str")],
-    "static_method": [("owner", "str"), ("name", "str"), ("itf", "bool")],
+    "sym": [("name", "string")],
+    "static_method": [("owner", "string"), ("name", "string"), ("itf", "bool")],
 }
 
 
-class JavaShorthands(A):
+class JavaShorthands(AssemblerShorthands):
     """Shorthands for the java target's builders: the assembler builder's (`A`: types, lists, arithmetic) plus the
     symbolic instructions and value sources."""
 
@@ -163,21 +168,21 @@ class JavaShorthands(A):
         # map values are boxed
         self.int_box = builder.module_builder.types_int_box()
 
-    def ty(self, name):
+    def field_type(self, name):
         builder = self.builder
         if name == "option_string":
-            return self.L.option_type(self.str)
+            return self.library.option_type(self.string_type)
         if name == "jump_key":
             return builder.types_jump_key()
         if name == "java_pool_constant":
-            return self.L.union_type("java_pool_constant")
+            return self.library.union_type("java_pool_constant")
         if name == "list_java_pool_constant":
-            return builder.list_type(self.L.union_type("java_pool_constant"))
-        return super().ty(name)
+            return builder.list_type(self.library.union_type("java_pool_constant"))
+        return super().field_type(name)
 
     def symbolic_instruction(self, tag, **fields):
         """A symbolic instruction value (in a body)."""
-        library = self.L
+        library = self.library
         return library.union_value(
             "java_instruction",
             tag,
@@ -185,36 +190,36 @@ class JavaShorthands(A):
         )
 
     def operand(self, tag, **fields):
-        library = self.L
+        library = self.library
         return library.union_value(
             "java_operand", tag, library.make("operand_" + tag, *[entry(key, value) for key, value in fields.items()])
         )
 
     def opcode(self, name):
-        return self.symbolic_instruction("op", opcode=self.n(OP[name]))
+        return self.symbolic_instruction("op", opcode=self.int_of(OP[name]))
 
     def local(self, name, index):
-        return self.symbolic_instruction("local", opcode=self.n(OP[name]), index=index)
+        return self.symbolic_instruction("local", opcode=self.int_of(OP[name]), index=index)
 
     def jump(self, name, label):
-        return self.symbolic_instruction("jump", opcode=self.n(OP[name]), label=label)
+        return self.symbolic_instruction("jump", opcode=self.int_of(OP[name]), label=label)
 
     def mark(self, label):
         return self.symbolic_instruction("mark", label=label)
 
     def field(self, name, owner, field_name, descriptor):
         return self.symbolic_instruction(
-            "field", opcode=self.n(OP[name]), owner=owner, name=field_name, desc=descriptor
+            "field", opcode=self.int_of(OP[name]), owner=owner, name=field_name, desc=descriptor
         )
 
     def invoke(self, name, owner, method_name, descriptor, is_interface=None):
-        interface_flag = self.L.false() if is_interface is None else is_interface
+        interface_flag = self.library.false() if is_interface is None else is_interface
         return self.symbolic_instruction(
-            "invoke", opcode=self.n(OP[name]), owner=owner, name=method_name, desc=descriptor, itf=interface_flag
+            "invoke", opcode=self.int_of(OP[name]), owner=owner, name=method_name, desc=descriptor, itf=interface_flag
         )
 
     def type_instruction(self, name, class_name):
-        return self.symbolic_instruction("type_op", opcode=self.n(OP[name]), name=class_name)
+        return self.symbolic_instruction("type_op", opcode=self.int_of(OP[name]), name=class_name)
 
     def string(self, text):
         return self.builder.string(text)
@@ -227,7 +232,7 @@ def instructions_new(builder):
 def java_value(builder, type_, operand, temporary=False, place=False):
     """A java value: its type and where it is (`src`). `temp`: a fresh local of its own (a binding reuses it);
     `place`: it can be assigned to (a local binding, a field, an array element)."""
-    return target_builder.temp_place_value(builder, "java_value", type_, "src", operand, temporary, place)
+    return target_builder.temporary_place_value(builder, "java_value", type_, "src", operand, temporary, place)
 
 
 def java_value_of(builder, code_value):
@@ -450,7 +455,9 @@ def records(builder, library, shorthands, statements):
     for kind, fields in POOL_CONSTANT_KINDS.items():
         library.record(statements, "pool_constant_" + kind)
         library.implement(
-            statements, "pool_constant_" + kind, *[entry(name, shorthands.ty(type_name)) for name, type_name in fields]
+            statements,
+            "pool_constant_" + kind,
+            *[entry(name, shorthands.field_type(type_name)) for name, type_name in fields],
         )
     library.union(statements, "java_pool_constant")
     for kind in POOL_CONSTANT_KINDS:
@@ -459,7 +466,9 @@ def records(builder, library, shorthands, statements):
     for kind, fields in INSTRUCTION_KINDS.items():
         library.record(statements, "instruction_" + kind)
         library.implement(
-            statements, "instruction_" + kind, *[entry(name, shorthands.ty(type_name)) for name, type_name in fields]
+            statements,
+            "instruction_" + kind,
+            *[entry(name, shorthands.field_type(type_name)) for name, type_name in fields],
         )
     library.union(statements, "java_instruction")
     for kind in INSTRUCTION_KINDS:
@@ -468,7 +477,9 @@ def records(builder, library, shorthands, statements):
     for kind, fields in OPERAND_KINDS.items():
         library.record(statements, "operand_" + kind)
         library.implement(
-            statements, "operand_" + kind, *[entry(name, shorthands.ty(type_name)) for name, type_name in fields]
+            statements,
+            "operand_" + kind,
+            *[entry(name, shorthands.field_type(type_name)) for name, type_name in fields],
         )
     library.union(statements, "java_operand")
     for kind in OPERAND_KINDS:
@@ -478,31 +489,31 @@ def records(builder, library, shorthands, statements):
     library.implement(
         statements,
         "java_field",
-        entry("name", shorthands.str),
-        entry("desc", shorthands.str),
+        entry("name", shorthands.string_type),
+        entry("desc", shorthands.string_type),
         entry("flags", shorthands.int),
     )
     library.record(statements, "java_method")
     library.implement(
         statements,
         "java_method",
-        entry("name", shorthands.str),
-        entry("desc", shorthands.str),
+        entry("name", shorthands.string_type),
+        entry("desc", shorthands.string_type),
         entry("flags", shorthands.int),
         entry("instructions", builder.list_type(library.union_type("java_instruction"))),
-        entry("throws", builder.list_type(shorthands.str)),
+        entry("throws", builder.list_type(shorthands.string_type)),
     )
     library.record(statements, "java_class")
     library.implement(
         statements,
         "java_class",
-        entry("name", shorthands.str),
-        entry("super_name", shorthands.str),
-        entry("interfaces", builder.list_type(shorthands.str)),
+        entry("name", shorthands.string_type),
+        entry("super_name", shorthands.string_type),
+        entry("interfaces", builder.list_type(shorthands.string_type)),
         entry("flags", shorthands.int),
         entry("fields", builder.list_type(library.record_type("java_field"))),
         entry("methods", builder.list_type(library.record_type("java_method"))),
-        entry("permitted", builder.list_type(shorthands.str)),
+        entry("permitted", builder.list_type(shorthands.string_type)),
     )
     # a unit's spec: a class, or a function's static method (packed into a holder class by the application)
     library.record(statements, "unit_spec_class")
@@ -522,11 +533,13 @@ def records(builder, library, shorthands, statements):
     library.record(statements, "java_label")
     library.implement(statements, "java_label", entry("key", builder.types_jump_key()), entry("label", shorthands.int))
     library.record(statements, "java_parameter")
-    library.implement(statements, "java_parameter", entry("name", shorthands.str), entry("ty", eval_type(builder)))
+    library.implement(
+        statements, "java_parameter", entry("name", shorthands.string_type), entry("ty", eval_type(builder))
+    )
     # the landings' classes: a landing catching a class, a landing passing on to its parent (or out of the function)
     library.record(statements, "java_landing_class")
     library.implement(
-        statements, "java_landing_class", entry("key", builder.types_jump_key()), entry("class", shorthands.str)
+        statements, "java_landing_class", entry("key", builder.types_jump_key()), entry("class", shorthands.string_type)
     )
     library.record(statements, "java_landing_parent")
     library.implement(
@@ -1019,10 +1032,10 @@ def objects(builder, library, shorthands, statements):
 
 
 def module_new_statements(builder, id_expr):
-    """Statements binding `m` to a fresh builder of identity `id_expr` with its own context."""
+    """Statements binding `new_module` to a fresh builder of identity `id_expr` with its own context."""
     return [
         builder.let(
-            "m",
+            "new_module",
             construct(
                 builder,
                 "java_module",
@@ -1042,7 +1055,7 @@ def module_new_statements(builder, id_expr):
                 entry("exception_class", builder.option_none(string_type(builder))),
             ),
         ),
-        builder.let("java_target_value", construct(builder, "java_target", entry("module", builder.use("m")))),
+        builder.let("java_target_value", construct(builder, "java_target", entry("module", builder.use("new_module")))),
         builder.let("vx", builder.call(builder.eval_builtin("eval_context"), builder.tuple())),
         builder.let(
             "scope",
@@ -1074,7 +1087,7 @@ def module_new_statements(builder, id_expr):
                 ),
             ),
         ),
-        builder.call_method(builder.use("m"), "set_xx", builder.use("expression_context")),
+        builder.call_method(builder.use("new_module"), "set_xx", builder.use("expression_context")),
     ]
 
 
@@ -1155,15 +1168,15 @@ def host_functions(builder, library, shorthands, statements):
         builder.use("java_instruction_type"),
     )
     for name in ["host_array_load_opcode", "host_array_store_opcode"]:
-        target_builder.function_definition(builder, statements, TARGET, name, shorthands.str, shorthands.int)
+        target_builder.function_definition(builder, statements, TARGET, name, shorthands.string_type, shorthands.int)
     target_builder.function_definition(
-        builder, statements, TARGET, "host_array_new", shorthands.str, builder.use("java_instruction_type")
+        builder, statements, TARGET, "host_array_new", shorthands.string_type, builder.use("java_instruction_type")
     )
     target_builder.function_definition(
-        builder, statements, TARGET, "host_class_of_descriptor", shorthands.str, shorthands.str
+        builder, statements, TARGET, "host_class_of_descriptor", shorthands.string_type, shorthands.string_type
     )
     target_builder.function_definition(
-        builder, statements, TARGET, "host_field_name", builder.module_builder.types_constkey(), shorthands.str
+        builder, statements, TARGET, "host_field_name", builder.module_builder.types_constkey(), shorthands.string_type
     )
     target_builder.function_definition(
         builder, statements, TARGET, "host_local_index", builder.use("java_operand_type"), shorthands.int
@@ -1186,7 +1199,7 @@ def host_functions(builder, library, shorthands, statements):
         TARGET,
         "host_constant_string",
         builder.record(entry("xx", xx_type(builder)), entry("cv", code_value_type(builder))),
-        shorthands.str,
+        shorthands.string_type,
     )
     target_builder.function_definition(
         builder, statements, TARGET, "host_pool_bound", library.record_type("java_method"), shorthands.int
@@ -1198,8 +1211,8 @@ def host_functions(builder, library, shorthands, statements):
         "host_class_bytes",
         builder.record(
             entry("spec", library.record_type("java_class")),
-            entry("holders", builder.map_type(shorthands.str, shorthands.str)),
-            entry("supers", builder.map_type(shorthands.str, shorthands.str)),
+            entry("holders", builder.map_type(shorthands.string_type, shorthands.string_type)),
+            entry("supers", builder.map_type(shorthands.string_type, shorthands.string_type)),
             entry("loc", loc_type(builder)),
         ),
         builder.call(builder.module_builder.types_eresult(), shorthands.bytes),
@@ -1215,7 +1228,7 @@ def host_functions(builder, library, shorthands, statements):
             entry("parameters", builder.list_type(eval_type(builder))),
             entry("ret", eval_type(builder)),
         ),
-        shorthands.str,
+        shorthands.string_type,
     )
     target_builder.function_implementation(
         builder,
@@ -1223,7 +1236,7 @@ def host_functions(builder, library, shorthands, statements):
         "host_function_descriptor",
         body(
             builder,
-            builder.let("__descriptors", builder.list_new(shorthands.str)),
+            builder.let("__descriptors", builder.list_new(shorthands.string_type)),
             builder.foreach(
                 argument(builder, "parameters"),
                 "__parameter",
@@ -1328,12 +1341,12 @@ def host_functions(builder, library, shorthands, statements):
             builder.return_(
                 builder.if_else(
                     builder.if_else(
-                        builder.equal(builder.use("arg"), shorthands.n(SORT_LONG)),
+                        builder.equal(builder.use("arg"), shorthands.int_of(SORT_LONG)),
                         library.true(),
-                        builder.equal(builder.use("arg"), shorthands.n(SORT_DOUBLE)),
+                        builder.equal(builder.use("arg"), shorthands.int_of(SORT_DOUBLE)),
                     ),
-                    shorthands.n(2),
-                    shorthands.n(1),
+                    shorthands.int_of(2),
+                    shorthands.int_of(1),
                 )
             ),
         ),
@@ -1342,7 +1355,9 @@ def host_functions(builder, library, shorthands, statements):
     def op_by_sort(sort_expression, table):
         out = library.panic(builder.string("java: a void value is loaded"))
         for sort, opcode in reversed(sorted(table.items())):
-            out = builder.if_else(builder.equal(sort_expression, shorthands.n(sort)), shorthands.n(opcode), out)
+            out = builder.if_else(
+                builder.equal(sort_expression, shorthands.int_of(sort)), shorthands.int_of(opcode), out
+            )
         return out
 
     def by_desc(descriptor_expression, pick, fallback):
@@ -1358,7 +1373,11 @@ def host_functions(builder, library, shorthands, statements):
         body(
             builder,
             builder.return_(
-                by_desc(builder.use("arg"), lambda opcodes: shorthands.n(OP[opcodes[0]]), shorthands.n(OP["aaload"]))
+                by_desc(
+                    builder.use("arg"),
+                    lambda opcodes: shorthands.int_of(OP[opcodes[0]]),
+                    shorthands.int_of(OP["aaload"]),
+                )
             ),
         ),
     )
@@ -1369,7 +1388,11 @@ def host_functions(builder, library, shorthands, statements):
         body(
             builder,
             builder.return_(
-                by_desc(builder.use("arg"), lambda opcodes: shorthands.n(OP[opcodes[1]]), shorthands.n(OP["aastore"]))
+                by_desc(
+                    builder.use("arg"),
+                    lambda opcodes: shorthands.int_of(OP[opcodes[1]]),
+                    shorthands.int_of(OP["aastore"]),
+                )
             ),
         ),
     )
@@ -1384,7 +1407,7 @@ def host_functions(builder, library, shorthands, statements):
             builder.return_(
                 by_desc(
                     builder.use("arg"),
-                    lambda opcodes: shorthands.symbolic_instruction("newarray", atype=shorthands.n(opcodes[2])),
+                    lambda opcodes: shorthands.symbolic_instruction("newarray", atype=shorthands.int_of(opcodes[2])),
                     shorthands.type_instruction(
                         "anewarray", host_call(builder, "host_class_of_descriptor", builder.use("arg"))
                     ),
@@ -1535,7 +1558,7 @@ def host_functions(builder, library, shorthands, statements):
                                 out_push(
                                     shorthands.symbolic_instruction(
                                         "push_handle",
-                                        kind=shorthands.n(HANDLE_KINDS["invoke_static"]),
+                                        kind=shorthands.int_of(HANDLE_KINDS["invoke_static"]),
                                         owner=builder.field(operand, "owner"),
                                         name=builder.field(operand, "name"),
                                         desc=method_descriptor_of(
@@ -1601,22 +1624,22 @@ def host_functions(builder, library, shorthands, statements):
                 builder.not_(
                     builder.equal(
                         builder.call_method(
-                            builder.call_method(builder.use("__encoded"), "get", shorthands.n(0)),
+                            builder.call_method(builder.use("__encoded"), "get", shorthands.int_of(0)),
                             "wrap",
                             shorthands.int,
                         ),
-                        shorthands.n(76),
+                        shorthands.int_of(76),
                     )
                 ),
                 return_method(builder, builder.use("arg")),
             ),
-            builder.let("__substring", builder.list_new(shorthands.ub)),
-            builder.let("__byte_index", shorthands.n(1)),
+            builder.let("__substring", builder.list_new(shorthands.ubyte)),
+            builder.let("__byte_index", shorthands.int_of(1)),
             library.while_(
                 "__encode_loop",
-                shorthands.lt(
+                shorthands.less(
                     builder.use("__byte_index"),
-                    shorthands.sub(shorthands.length(builder.use("__encoded")), shorthands.n(1)),
+                    shorthands.subtract(shorthands.length(builder.use("__encoded")), shorthands.int_of(1)),
                 ),
                 target_builder.push(
                     builder,
@@ -1655,7 +1678,10 @@ def host_functions(builder, library, shorthands, statements):
             builder.let(
                 "__is_quoted",
                 builder.record(
-                    entry("value", shorthands.gt(shorthands.length(builder.use("__canonical_string")), shorthands.n(2)))
+                    entry(
+                        "value",
+                        shorthands.greater(shorthands.length(builder.use("__canonical_string")), shorthands.int_of(2)),
+                    )
                 ),
             ),
             builder.if_only(
@@ -1664,7 +1690,7 @@ def host_functions(builder, library, shorthands, statements):
                     builder.not_(
                         builder.equal(
                             builder.module_builder.as_(
-                                builder.call_method(builder.use("__canonical_string"), "get", shorthands.n(0)),
+                                builder.call_method(builder.use("__canonical_string"), "get", shorthands.int_of(0)),
                                 int_type(builder),
                             ),
                             target_builder.number(builder, ord('"')),
@@ -1679,12 +1705,14 @@ def host_functions(builder, library, shorthands, statements):
             builder.if_only(
                 builder.field(builder.use("__is_quoted"), "value"),
                 builder.sequence(
-                    builder.let("__byte_index", shorthands.n(1)),
+                    builder.let("__byte_index", shorthands.int_of(1)),
                     library.while_(
                         "__canonical_loop",
-                        shorthands.lt(
+                        shorthands.less(
                             builder.use("__byte_index"),
-                            shorthands.sub(shorthands.length(builder.use("__canonical_string")), shorthands.n(1)),
+                            shorthands.subtract(
+                                shorthands.length(builder.use("__canonical_string")), shorthands.int_of(1)
+                            ),
                         ),
                         builder.let(
                             "__character_byte",
@@ -1886,7 +1914,7 @@ def _pool_bound(builder, library, shorthands, statements):
         "host_pool_bound",
         body(
             builder,
-            builder.let("__pool_count", builder.record(entry("value", shorthands.n(2)))),
+            builder.let("__pool_count", builder.record(entry("value", shorthands.int_of(2)))),
             builder.foreach(
                 builder.field(builder.use("arg"), "instructions"),
                 "__instruction",
@@ -1898,7 +1926,9 @@ def _pool_bound(builder, library, shorthands, statements):
                             kind,
                             builder.module_builder.set(
                                 builder.field(builder.use("__pool_count"), "value"),
-                                shorthands.add(builder.field(builder.use("__pool_count"), "value"), shorthands.n(6)),
+                                shorthands.add(
+                                    builder.field(builder.use("__pool_count"), "value"), shorthands.int_of(6)
+                                ),
                             ),
                         )
                         for kind in pool_kinds
@@ -1911,9 +1941,10 @@ def _pool_bound(builder, library, shorthands, statements):
                                 shorthands.add(
                                     builder.field(builder.use("__pool_count"), "value"),
                                     shorthands.add(
-                                        shorthands.n(6),
-                                        shorthands.mul(
-                                            shorthands.n(6), shorthands.length(builder.field(instruction_index, "args"))
+                                        shorthands.int_of(6),
+                                        shorthands.multiply(
+                                            shorthands.int_of(6),
+                                            shorthands.length(builder.field(instruction_index, "args")),
                                         ),
                                     ),
                                 ),
@@ -1923,28 +1954,36 @@ def _pool_bound(builder, library, shorthands, statements):
                             "push_long",
                             builder.module_builder.set(
                                 builder.field(builder.use("__pool_count"), "value"),
-                                shorthands.add(builder.field(builder.use("__pool_count"), "value"), shorthands.n(2)),
+                                shorthands.add(
+                                    builder.field(builder.use("__pool_count"), "value"), shorthands.int_of(2)
+                                ),
                             ),
                         ),
                         (
                             "push_double",
                             builder.module_builder.set(
                                 builder.field(builder.use("__pool_count"), "value"),
-                                shorthands.add(builder.field(builder.use("__pool_count"), "value"), shorthands.n(2)),
+                                shorthands.add(
+                                    builder.field(builder.use("__pool_count"), "value"), shorthands.int_of(2)
+                                ),
                             ),
                         ),
                         (
                             "push_int",
                             builder.if_only(
                                 builder.if_else(
-                                    shorthands.lt(builder.field(instruction_index, "value"), shorthands.n(-32768)),
+                                    shorthands.less(
+                                        builder.field(instruction_index, "value"), shorthands.int_of(-32768)
+                                    ),
                                     library.true(),
-                                    shorthands.gt(builder.field(instruction_index, "value"), shorthands.n(32767)),
+                                    shorthands.greater(
+                                        builder.field(instruction_index, "value"), shorthands.int_of(32767)
+                                    ),
                                 ),
                                 builder.module_builder.set(
                                     builder.field(builder.use("__pool_count"), "value"),
                                     shorthands.add(
-                                        builder.field(builder.use("__pool_count"), "value"), shorthands.n(1)
+                                        builder.field(builder.use("__pool_count"), "value"), shorthands.int_of(1)
                                     ),
                                 ),
                             ),
@@ -1980,11 +2019,11 @@ def _class_bytes(builder, library, shorthands, statements):
             "__label_block",
             library.while_(
                 "__label_grow",
-                shorthands.le(shorthands.length(builder.use("__labels")), label),
-                target_builder.push(builder, builder.use("__labels"), shorthands.n(-1)),
+                shorthands.less_equal(shorthands.length(builder.use("__labels")), label),
+                target_builder.push(builder, builder.use("__labels"), shorthands.int_of(-1)),
             ),
             builder.if_only(
-                shorthands.lt(shorthands.get(builder.use("__labels"), label), shorthands.n(0)),
+                shorthands.less(shorthands.get(builder.use("__labels"), label), shorthands.int_of(0)),
                 shorthands.set_at(
                     builder.use("__labels"), label, builder.call_method(method_instructions, "label", builder.tuple())
                 ),
@@ -2047,7 +2086,7 @@ def _class_bytes(builder, library, shorthands, statements):
                         entry("super_name", builder.field(builder.use("__spec"), "super_name")),
                         entry("interfaces", builder.field(builder.use("__spec"), "interfaces")),
                         entry("flags", builder.field(builder.use("__spec"), "flags")),
-                        entry("major", shorthands.n(MAJOR)),
+                        entry("major", shorthands.int_of(MAJOR)),
                         entry("supers", builder.field(builder.use("arg"), "supers")),
                     ),
                 ),
@@ -2169,7 +2208,7 @@ def _class_bytes(builder, library, shorthands, statements):
                                         method_instructions,
                                         "invoke",
                                         builder.tuple(
-                                            shorthands.n(OP["invokestatic"]),
+                                            shorthands.int_of(OP["invokestatic"]),
                                             holder,
                                             instruction_field("sym"),
                                             instruction_field("desc"),
@@ -2183,7 +2222,7 @@ def _class_bytes(builder, library, shorthands, statements):
                                         method_instructions,
                                         "ldc",
                                         handle(
-                                            shorthands.n(HANDLE_KINDS["invoke_static"]),
+                                            shorthands.int_of(HANDLE_KINDS["invoke_static"]),
                                             holder,
                                             instruction_field("sym"),
                                             instruction_field("desc"),
@@ -2315,7 +2354,7 @@ def default_constructor(builder, shorthands, super_name):
     """The instructions of a class's `<init>()V` calling its superclass's."""
     return builder.list_new(
         builder.lower(builder.use("java_instruction_type")),
-        shorthands.local("aload", shorthands.n(0)),
+        shorthands.local("aload", shorthands.int_of(0)),
         shorthands.invoke("invokespecial", super_name, builder.string("<init>"), builder.string("()V")),
         shorthands.opcode("return"),
     )
@@ -2331,11 +2370,11 @@ def constructor_instructions(builder, shorthands, xx_, symbol, super_name, names
                 "__instructions",
                 builder.list_new(
                     builder.lower(builder.use("java_instruction_type")),
-                    shorthands.local("aload", shorthands.n(0)),
+                    shorthands.local("aload", shorthands.int_of(0)),
                     shorthands.invoke("invokespecial", super_name, builder.string("<init>"), builder.string("()V")),
                 ),
             ),
-            builder.let("__slot", builder.record(entry("value", shorthands.n(1)))),
+            builder.let("__slot", builder.record(entry("value", shorthands.int_of(1)))),
             target_builder.zip_lists(
                 builder,
                 names,
@@ -2345,7 +2384,7 @@ def constructor_instructions(builder, shorthands, xx_, symbol, super_name, names
                 eval_type(builder),
                 builder.sequence(
                     target_builder.push(
-                        builder, builder.use("__instructions"), shorthands.local("aload", shorthands.n(0))
+                        builder, builder.use("__instructions"), shorthands.local("aload", shorthands.int_of(0))
                     ),
                     target_builder.push(
                         builder,
@@ -2415,10 +2454,10 @@ def constructor_descriptor(builder, descriptors):
 
 def pool_constant(shorthands, tag, **fields):
     """A `java_pool_constant` value (in a body): a pool constant of an `indy` site."""
-    return shorthands.L.union_value(
+    return shorthands.library.union_value(
         "java_pool_constant",
         tag,
-        shorthands.L.make("pool_constant_" + tag, *[entry(key, value) for key, value in fields.items()]),
+        shorthands.library.make("pool_constant_" + tag, *[entry(key, value) for key, value in fields.items()]),
     )
 
 
@@ -2448,8 +2487,8 @@ def unit_of(builder, shorthands, symbol, kind, specification, needs, loc_):
         entry("sym", symbol),
         entry(
             "spec",
-            shorthands.L.union_value(
-                "java_unit_spec", kind, shorthands.L.make("unit_spec_" + kind, entry(field, specification))
+            shorthands.library.union_value(
+                "java_unit_spec", kind, shorthands.library.make("unit_spec_" + kind, entry(field, specification))
             ),
         ),
         entry("needs", target_builder.object_value(builder, "java_needs", needs)),

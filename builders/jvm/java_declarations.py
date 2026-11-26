@@ -56,7 +56,7 @@ from ..target_builder import (
     type_can_cast_from,
     xx,
 )
-from .asm_tables import ACCESS, HANDLE_KINDS
+from .assembler_tables import ACCESS, HANDLE_KINDS
 from .java_core import (
     DEPENDENCY,
     ERROR,
@@ -222,7 +222,7 @@ def function_dependency_fields(builder):
 
 def function_dependency_type(builder, statements, shorthands):
     """`vfdep{id, name, params, ty, cell}`: a function dependency (`tm.fdep_type`); its value is its class's symbol."""
-    target_builder.fdep_type(
+    target_builder.function_dependency_type(
         builder,
         statements,
         "java_function_dependency",
@@ -805,11 +805,11 @@ def record_unit(builder, shorthands, symbol, super_name, names, elements, descri
     bootstrap_method = pool_constant(
         shorthands,
         "handle",
-        kind=shorthands.n(HANDLE_KINDS["invoke_static"]),
+        kind=shorthands.int_of(HANDLE_KINDS["invoke_static"]),
         owner=builder.string(OBJECT_METHODS),
         name=builder.string("bootstrap"),
         desc=builder.string(OBJECT_METHODS_DESCRIPTOR),
-        itf=shorthands.L.false(),
+        itf=shorthands.library.false(),
     )
 
     def indy_method(name, arguments_descriptor, return_descriptor, loads, return_opcode):
@@ -820,7 +820,7 @@ def record_unit(builder, shorthands, symbol, super_name, names, elements, descri
             builder.int_of(PUBLIC),
             builder.list_new(
                 builder.lower(builder.use("java_instruction_type")),
-                *[shorthands.local("aload", shorthands.n(i)) for i in range(loads)],
+                *[shorthands.local("aload", shorthands.int_of(i)) for i in range(loads)],
                 shorthands.symbolic_instruction(
                     "indy",
                     name=builder.string(name),
@@ -893,11 +893,11 @@ def record_unit(builder, shorthands, symbol, super_name, names, elements, descri
                             pool_constant(
                                 shorthands,
                                 "handle",
-                                kind=shorthands.n(HANDLE_KINDS["get_field"]),
+                                kind=shorthands.int_of(HANDLE_KINDS["get_field"]),
                                 owner=symbol,
                                 name=builder.use("__name"),
                                 desc=builder.use("__descriptor"),
-                                itf=shorthands.L.false(),
+                                itf=shorthands.library.false(),
                             ),
                         ),
                         builder.increment(builder.field(builder.use("__field_index"), "value")),
@@ -1702,7 +1702,7 @@ def _method_call(
                 builder.use("out"),
                 shorthands.symbolic_instruction(
                     "invoke",
-                    opcode=builder.if_else(is_interface, shorthands.n(185), shorthands.n(182)),
+                    opcode=builder.if_else(is_interface, shorthands.int_of(185), shorthands.int_of(182)),
                     owner=owner,
                     name=name,
                     desc=method_descriptor_of(builder, xx(builder), builder.use("__signature")),

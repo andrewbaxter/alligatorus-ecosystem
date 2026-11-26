@@ -1,7 +1,7 @@
 """llvm_atomic_test.atz (an llvm app) and llvm_atomic_test_ir.atz (the rendered IR logged, checked by
-tests/llvm/llvm_atomic_test_ir.sh): `llvm.atomic_fn`'s five kinds over an i32 global counter: 1000 `rmw add` steps,
-an `rmw add` of 0 reading the count (the old value), a `cmpxchg` that exchanges (the compared value is the count) and
-one that does not (the old value differs), a `store` of 11, a `fence` and a `load` of it; it prints the four values
+tests/llvm/llvm_atomic_test_ir.sh): `llvm.atomic_function`'s five kinds over an i32 global counter: 1000 `rmw add`
+steps, an `rmw add` of 0 reading the count (the old value), a `cmpxchg` that exchanges (the compared value is the count)
+and one that does not (the old value differs), a `store` of 11, a `fence` and a `load` of it; it prints the four values
 read (`1000 1000 7 11`)."""
 
 from .kit import Kit

@@ -119,7 +119,7 @@ Dependencies (indices are usize, texts byte vec borrows, comparisons ASCII case-
 value as a decimal number: an option of a u64, `none` for a value that is not decimal digits fitting a u64; `i` an index
 `header_find` yielded: one past the headers is a bug, it traps as the vec's `at` does), `header_has_token(lines, name,
 token)` (whether a header `name`'s
-value, read as a comma list, holds the token), `text_eq(a, b)` (-> i1), `text_u64(a)` (the decimal number, an option
+value, read as a comma list, holds the token), `text_equal(a, b)` (-> i1), `text_u64(a)` (the decimal number, an option
 of a u64 as `header_value_u64`'s), `header(name, value)` (two owned `bytes`, taken -> a new `type_Header`); in the
 instrumented build `connection_stats(connection)` (connection_ref -> `type_stats` `{parses, scanned}`, u64s: the codec's
 runs on the connection and the buffer positions searched for a terminator).
@@ -703,7 +703,7 @@ def lib_body(builder, instrumented):
             name,
             parameters,
             use(name + "_function_type"),
-            builder.module_builder.labeled("fn", builder.sequence(*statements)),
+            builder.module_builder.labeled("function", builder.sequence(*statements)),
         )
 
     def loop_over(label, variable, start, limit, *statements):
@@ -746,7 +746,7 @@ def lib_body(builder, instrumented):
         kit.return_(true()),
     )
     dependency(
-        "text_eq",
+        "text_equal",
         ["left", "right"],
         ["bytes_ref", "bytes_ref"],
         "type_i1",
@@ -1448,7 +1448,7 @@ def lib_body(builder, instrumented):
 
     # --- coroutines ---
     def coroutine(name, parameters, types, return_type, *statements):
-        """A coroutine dependency throwing `error`, labeled `fn` (`kit.return_` leaves it)."""
+        """A coroutine dependency throwing `error`, labeled `function` (`kit.return_` leaves it)."""
         library_statements.append(
             let(
                 name + "_function_type",
@@ -1469,7 +1469,7 @@ def lib_body(builder, instrumented):
             name,
             parameters,
             use(name + "_function_type"),
-            builder.module_builder.labeled("fn", builder.sequence(*statements)),
+            builder.module_builder.labeled("function", builder.sequence(*statements)),
         )
 
     # fill(connection, what, deadline) -> i64: more bytes from the peer into the buffer (what is unread moved to its
@@ -2119,7 +2119,7 @@ def lib_body(builder, instrumented):
     members += [f"{name}_{part}" for name in ["bytes", "headers"] for part in ["ref", "mut", "new"]]
     members += ["bytes", "headers"]
     members += ["type_" + name for name in PUBLIC_MODEL_TYPES]
-    members += ["text_eq", "text_u64", "header", "header_find", "header_value_is", "header_value_u64"]
+    members += ["text_equal", "text_u64", "header", "header_find", "header_value_is", "header_value_u64"]
     members += ["header_has_token", "connection_new", "connection_keep_alive", "body_done"]
     if instrumented:
         members += ["connection_stats", "type_stats"]

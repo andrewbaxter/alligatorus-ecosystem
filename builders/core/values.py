@@ -67,16 +67,16 @@ Aspects on types (looked up through the type's aspect dispatch):
   delegating to a representation, so a wrapper (a handle, a read-only view) is told apart from the type it reads as:
   two types are equal only when their identities agree and the type accepts the other's parameters.
 - the thread aspects, each `({xx, loc}) -> eresult(())`, an `ok` answering yes and an error (naming the type and the
-  reason) answering no: `send_i`: `send`, a value of the type may move to another thread; `sync_i`: `sync`, a value
-  may be read through shared references from several threads at once; `detach_i`: `detach`, a value may outlive
-  every binding of the function it is in (nothing in it refers to a binding: no borrow, no lifetime level, no loan).
-  A target's leaf types answer them (an integer: yes to all; a raw pointer: it may alias anything, so no `send`, no
-  `sync`, but `detach`); a composite answers through `parts_aspect` (the walks below); a safety library's types answer
-  for what they track (lifetimes.atz's borrows and levels refuse `detach`; destructor.atz's owned types say what
-  their constructor declared). A type with no answer and no parts is refused: the walks fail closed.
-- `suspend_i`: `suspend({xx, loc}) -> eresult(())`, answered by a type whose bindings may not stay live across a
+  reason) answering no: `send_interface`: `send`, a value of the type may move to another thread; `sync_interface`:
+  `sync`, a value may be read through shared references from several threads at once; `detach_interface`: `detach`, a
+  value may outlive every binding of the function it is in (nothing in it refers to a binding: no borrow, no lifetime
+  level, no loan). A target's leaf types answer them (an integer: yes to all; a raw pointer: it may alias anything, so
+  no `send`, no `sync`, but `detach`); a composite answers through `parts_aspect` (the walks below); a safety library's
+  types answer for what they track (lifetimes.atz's borrows and levels refuse `detach`; destructor.atz's owned types say
+  what their constructor declared). A type with no answer and no parts is refused: the walks fail closed.
+- `suspend_interface`: `suspend({xx, loc}) -> eresult(())`, answered by a type whose bindings may not stay live across a
   coroutine suspension (a mutex guard: the thread's other tasks would wait on the lock); an error refuses. A target's
-  coroutine lowering asks `suspend_check` at every suspension. `held_i`: `held_type(()) -> type`, answered by a
+  coroutine lowering asks `suspend_check` at every suspension. `held_interface`: `held_type(()) -> type`, answered by a
   binding (not a type) for the type of the value it holds (destructor.atz's owned bindings), what the walk over the
   live scope reads.
 
@@ -91,8 +91,8 @@ for a type without it). `send_check`, `sync_check` and `detach_check` (each `({x
 type for a thread aspect: the type's own answer when it has one, else every part (`parts_aspect`) checked, their errors
 gathered under one naming the whole; a type with neither is an error (never assumed safe). `suspend_check({xx, loc}) ->
 eresult(())` walks the live scope's bindings (`eval.scope_bindings`, a composite's parts too) and the scope's live
-temporaries (`eval.scope_temp_types`) and refuses when one holds a value whose type refuses `suspend_i`, itself or
-through its parts (`suspend_type_check({xx, loc, type})`). The type of a block landing over its arrivals' types (the
+temporaries (`eval.scope_temp_types`) and refuses when one holds a value whose type refuses `suspend_interface`, itself
+or through its parts (`suspend_type_check({xx, loc, type})`). The type of a block landing over its arrivals' types (the
 valued arms of an `if`/`match`, the value of a try and its catch, a labeled block's return sites and its fall-through)
 is no aspect of this module: it is every type's `merge` (the `eval.type` method, asked of the first valued arrival's
 type with the other arrivals' types in order; every arrival is then cast to the answer by the ordinary cast), which
@@ -448,7 +448,7 @@ def _thread_check(builder, top, name):
     the walk accepts the type."""
     check = name + "_check"
     label = "values." + check
-    thread_interface = builder.lower(builder.field(builder.use(name + "_i"), "type"))
+    thread_interface = builder.lower(builder.field(builder.use(name + "_interface"), "type"))
     parts_aspect = builder.lower(builder.field(builder.use("parts_aspect"), "type"))
     unit = builder.tuple()
     function_definition(
@@ -585,14 +585,14 @@ def _thread_check(builder, top, name):
 
 
 def _suspend_check(builder, top):
-    """`suspend_type_check({xx, loc, type}) -> eresult(())`: the type's own `suspend_i` answer when it has one, else
-    every part (`parts_aspect`) checked, else accepted (a type that answers nothing may stay live).
+    """`suspend_type_check({xx, loc, type}) -> eresult(())`: the type's own `suspend_interface` answer when it has one,
+    else every part (`parts_aspect`) checked, else accepted (a type that answers nothing may stay live).
     `suspend_check({xx, loc}) -> eresult(())`: every binding live in the scope (`eval.scope_bindings`, the parts of
-    a composite binding too) whose held type (`held_i`) refuses that walk is an error, as is every temporary the scope
-    keeps alive (`eval.scope_temp_types`: a statement's unnamed intermediates) whose type refuses it."""
+    a composite binding too) whose held type (`held_interface`) refuses that walk is an error, as is every temporary the
+    scope keeps alive (`eval.scope_temp_types`: a statement's unnamed intermediates) whose type refuses it."""
     unit = builder.tuple()
-    suspend_interface = builder.lower(builder.field(builder.use("suspend_i"), "type"))
-    held_interface = builder.lower(builder.field(builder.use("held_i"), "type"))
+    suspend_interface = builder.lower(builder.field(builder.use("suspend_interface"), "type"))
+    held_interface = builder.lower(builder.field(builder.use("held_interface"), "type"))
     parts_aspect = builder.lower(builder.field(builder.use("binding_parts"), "type"))
     type_parts_aspect = builder.lower(builder.field(builder.use("parts_aspect"), "type"))
     function_definition(
@@ -1060,7 +1060,7 @@ def module(builder):
         define_interface(
             builder,
             top,
-            aspect_name + "_i",
+            aspect_name + "_interface",
             (
                 aspect_name,
                 builder.record(entry("xx", xx_type(builder)), entry("loc", loc_type(builder))),
@@ -1069,7 +1069,11 @@ def module(builder):
             id_name=aspect_name + "_id",
         )
     define_interface(
-        builder, top, "held_i", ("held_type", builder.tuple(), builder.module_builder.eval_type()), id_name="held_id"
+        builder,
+        top,
+        "held_interface",
+        ("held_type", builder.tuple(), builder.module_builder.eval_type()),
+        id_name="held_id",
     )
     define_interface(
         builder,
@@ -1618,7 +1622,7 @@ def module(builder):
         entry("parts_aspect", builder.field(builder.use("parts_aspect"), "type")),
         entry("loans_aspect", builder.field(builder.use("loans_aspect"), "type")),
         *[
-            entry(name + "_i", builder.field(builder.use(name + "_i"), "type"))
+            entry(name + "_interface", builder.field(builder.use(name + "_interface"), "type"))
             for name in THREAD_ASPECTS + ["suspend", "held"]
         ],
         *[entry(name + "_id", builder.use(name + "_id")) for name in THREAD_ASPECTS + ["suspend", "held"]],

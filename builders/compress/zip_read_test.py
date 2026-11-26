@@ -13,8 +13,8 @@ import pathlib
 import struct
 import zipfile
 
-from . import zip_read
-from .test_util import hex_bytes, log, same_bytes
+from . import zip_reader
+from .test_utilities import hex_bytes, log, same_bytes
 
 JAR = pathlib.Path(__file__).resolve().parents[2] / "tests" / "compress" / "zip_read_fixture.jar"
 
@@ -100,12 +100,12 @@ def damaged():
 
 
 def module(builder):
-    zip_reader = lambda *fields: builder.field(builder.use("zip_reader"), *fields)  # noqa: E731
+    zip_reader_field = lambda *fields: builder.field(builder.use("zip_reader"), *fields)  # noqa: E731
     checks = []
     for name, data in archives():
         statements = [
             builder.let("__archive", hex_bytes(builder, data)),
-            builder.let("__entries", builder.call(zip_reader("entries"), builder.use("__archive"))),
+            builder.let("__entries", builder.call(zip_reader_field("entries"), builder.use("__archive"))),
             builder.let("__names", builder.list_new(builder.module_builder.types_string())),
             builder.foreach(
                 builder.use("__entries"),
@@ -132,7 +132,8 @@ def module(builder):
                         same_bytes(
                             builder,
                             builder.call(
-                                zip_reader("entry_raw"), builder.tuple(builder.use("__archive"), builder.use("__entry"))
+                                zip_reader_field("entry_raw"),
+                                builder.tuple(builder.use("__archive"), builder.use("__entry")),
                             ),
                             hex_bytes(builder, raw),
                         ),
@@ -140,7 +141,7 @@ def module(builder):
                         same_bytes(
                             builder,
                             builder.call(
-                                zip_reader("entry_bytes"),
+                                zip_reader_field("entry_bytes"),
                                 builder.tuple(builder.use("__archive"), builder.use("__entry")),
                             ),
                             hex_bytes(builder, decoded),
@@ -152,7 +153,7 @@ def module(builder):
     for name, data, entry, kind in damaged():
         read = [
             builder.let("__archive", hex_bytes(builder, data)),
-            builder.let("__entries", builder.call(zip_reader("entries"), builder.use("__archive"))),
+            builder.let("__entries", builder.call(zip_reader_field("entries"), builder.use("__archive"))),
         ]
         if entry is None:
             read.append(log(builder, builder.string(name + ": read")))
@@ -161,7 +162,7 @@ def module(builder):
                 builder.let(
                     "__data",
                     builder.call(
-                        zip_reader("entry_bytes"),
+                        zip_reader_field("entry_bytes"),
                         builder.tuple(
                             builder.use("__archive"),
                             builder.call_method(builder.use("__entries"), "get", builder.string(entry)),
@@ -182,7 +183,7 @@ def module(builder):
                 builder.sequence(*read),
                 (
                     "__error",
-                    zip_reader("error", "type"),
+                    zip_reader_field("error", "type"),
                     log(
                         builder,
                         builder.string(name + ": "),
@@ -199,15 +200,16 @@ def module(builder):
         )
     # a well-formed archive's failure leaves the block, which panics with its text
     body = [
-        builder.let("zip_reader", builder.import_local("zip_reader", zip_read.FILE)),
+        builder.let("zip_reader", builder.import_local("zip_reader", zip_reader.FILE)),
         builder.module_builder.try_catch_finally(
             builder.sequence(*checks),
             (
                 "__error",
-                zip_reader("error", "type"),
+                zip_reader_field("error", "type"),
                 builder.module_builder.panic(
                     builder.concatenate(
-                        builder.string("zip error: "), builder.call(zip_reader("error", "text"), builder.use("__error"))
+                        builder.string("zip error: "),
+                        builder.call(zip_reader_field("error", "text"), builder.use("__error")),
                     )
                 ),
             ),

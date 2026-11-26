@@ -106,8 +106,8 @@ statements on it).
 
 from ..core import values
 from ..source_builder import entry
-from ..llvm.kit import Kit, eq_any
-from ..llvm.kit import co_record_const_t, co_record_t
+from ..llvm.kit import Kit, equal_any
+from ..llvm.kit import coroutine_record_constant_type, coroutine_record_type
 from ..target_builder import (
     TargetLlvm,
     argument,
@@ -125,10 +125,10 @@ from ..target_builder import (
     module_fail,
     module_must,
     ok_code_value,
-    opt_types_same,
+    option_types_same,
     pointer_at,
     return_method,
-    runtime_xx,
+    dynamic_xx,
     set_function,
     spec_type,
     type_description,
@@ -354,7 +354,7 @@ class _Generator:
 
     def equals_any(self, value, values_):
         kit = self.kit
-        return eq_any(self.builder, value, [kit.number(accepted, "type_i32") for accepted in values_], kit.or_)
+        return equal_any(self.builder, value, [kit.number(accepted, "type_i32") for accepted in values_], kit.or_)
 
     def decode_i64(self, result, sql):
         """Column 0 of row 0 of the result binding `result` (the statement `sql`) as an i64."""
@@ -377,8 +377,8 @@ def _function_type(builder, parameters, return_type):
 
 
 def _dependency(builder, statements, name, parameters, return_type, body_, coroutine=False):
-    """A dependency of the dynamic record (a function, labeled `fn`; or a coroutine): `parameters` (name, type binding)
-    pairs."""
+    """A dependency of the dynamic record (a function, labeled `function`; or a coroutine): `parameters` (name, type
+    binding) pairs."""
     statements.append(
         builder.let(
             name,
@@ -398,7 +398,9 @@ def _dependency(builder, statements, name, parameters, return_type, body_, corou
                             builder, [type_binding for _type_binding, type_binding in parameters], return_type
                         ),
                     ),
-                    entry("body", builder.stage(body_ if coroutine else builder.module_builder.labeled("fn", body_))),
+                    entry(
+                        "body", builder.stage(body_ if coroutine else builder.module_builder.labeled("function", body_))
+                    ),
                 ),
             ),
         )
@@ -1560,7 +1562,7 @@ def _host_lets(builder):
     return [
         builder.let("host_location", builder.call(builder.eval_builtin("expr_loc"), builder.stage(builder.sequence()))),
         builder.let(
-            "arg", builder.record(entry("xx", runtime_xx(builder)), entry("loc", builder.use("host_location")))
+            "arg", builder.record(entry("xx", dynamic_xx(builder)), entry("loc", builder.use("host_location")))
         ),
     ]
 
@@ -1589,7 +1591,7 @@ def _callback_check(builder, fail):
                 and_bool(
                     builder,
                     is_equal(builder, host_xx, builder.field(callback_parts, "return_type"), use("type_void")),
-                    opt_types_same(
+                    option_types_same(
                         builder,
                         host_xx,
                         builder.field(callback_parts, "throws"),
@@ -1617,7 +1619,7 @@ def _callback_check(builder, fail):
                 builder.let(
                     "callback_parts_option",
                     builder.call(
-                        builder.field(use("lib"), "h_fn_parts"),
+                        builder.field(use("lib"), "host_function_parts"),
                         builder.record(entry("xx", host_xx), entry("type", builder.field(use("callback"), "type"))),
                     ),
                 ),
@@ -1974,7 +1976,7 @@ def module(builder):
         builder.sequence(*_versions_body(builder)),
         exception_type=errors_type(builder),
     )
-    coroutine_type = co_record_t(builder)
+    coroutine_type = coroutine_record_type(builder)
     top.append(
         builder.let("callback_type", builder.module_builder.call(builder.module_builder.types_option(), coroutine_type))
     )
@@ -1982,7 +1984,7 @@ def module(builder):
     # spec reads a part of)
     dynamic_type = builder.record(
         *[
-            entry(name, co_record_const_t(builder) if name == "run" else spec_type(builder, member_spec))
+            entry(name, coroutine_record_constant_type(builder) if name == "run" else spec_type(builder, member_spec))
             for name, member_spec in DYNAMIC_SPEC
         ]
     )

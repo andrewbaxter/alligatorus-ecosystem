@@ -595,7 +595,7 @@ def module(builder, error_variant=None):
             builder.let(
                 "leak_canvas", kit.call("hook_create", use("leak_document"), *text("canvas"), kit.none("option_bytes"))
             ),
-            builder.module_builder.return_to("fn", kit.call("hook_reference_canvas", use("leak_canvas"))),
+            builder.module_builder.return_to("function", kit.call("hook_reference_canvas", use("leak_canvas"))),
         )
     start = builder.sequence(
         builder.let("window", builder.call(kit.lower_field("webidl", "global"), builder.tuple())),

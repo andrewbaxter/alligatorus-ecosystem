@@ -10,7 +10,7 @@ import random
 import zlib
 
 from . import crc32, inflate
-from .test_util import Bits, hex_bytes, log, same_bytes
+from .test_utilities import Bits, hex_bytes, log, same_bytes
 
 WORDS = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet", "kilo", "lima"]
 

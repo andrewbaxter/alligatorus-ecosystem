@@ -57,7 +57,7 @@ from ..target_builder import (
     type_can_cast_from,
     xx,
 )
-from .asm_tables import OP
+from .assembler_tables import OP
 from .java_core import (
     HANDLE_DESCRIPTOR,
     METHOD_HANDLE,
@@ -198,7 +198,7 @@ def _java_type(
         object_name,
         descriptor,
         "aspect_java_type",
-        [entry("desc", descriptor_character), entry("sort", shorthands.n(sort)), entry("base", outer(builder))],
+        [entry("desc", descriptor_character), entry("sort", shorthands.int_of(sort)), entry("base", outer(builder))],
         marker,
         aspect_ids,
         can_cast_from,
@@ -213,7 +213,7 @@ def _java_type(
             lambda builder, statements, object_name: _set_implementation(builder, statements, shorthands, object_name),
             # the reference aspect (the value model): a place is a `java_value` that can be stored to; a kept reference
             # is the same value no longer marked a place; a mutable reference to a `SLOT_TYPES` place cannot be kept
-            lambda builder, statements, object_name: target_builder.reference_impl_kept(
+            lambda builder, statements, object_name: target_builder.reference_implementation_kept(
                 builder,
                 statements,
                 object_name,
@@ -681,7 +681,7 @@ def _number_literal(builder, shorthands, object_name, sort):
                                     builder.call_method(double_value, "to_float", builder.types_float()),
                                 ),
                                 "wrap",
-                                shorthands.ui,
+                                shorthands.uint,
                             ),
                         ),
                     ),
@@ -701,7 +701,7 @@ def _number_literal(builder, shorthands, object_name, sort):
                     shorthands.operand(
                         "constant_double",
                         bits=builder.call_method(
-                            builder.call(builder.eval_builtin("double_to_bits"), double_value), "wrap", shorthands.ul
+                            builder.call(builder.eval_builtin("double_to_bits"), double_value), "wrap", shorthands.ulong
                         ),
                     ),
                 ),
@@ -1476,7 +1476,7 @@ def scalar_types(builder, statements, shorthands):
             builder.use("type_void"),
             object_type(builder, "aspect_java_type"),
             entry("desc", builder.string("V")),
-            entry("sort", shorthands.n(SORT_VOID)),
+            entry("sort", shorthands.int_of(SORT_VOID)),
             entry("base", outer(builder)),
         )
     )
@@ -1704,8 +1704,8 @@ def _call_instructions(builder, shorthands, return_type):
             shorthands.match(
                 builder.use("__function_operand"),
                 "__callee_variant",
-                [("sym", shorthands.L.true()), ("static_method", shorthands.L.true())],
-                shorthands.L.false(),
+                [("sym", shorthands.library.true()), ("static_method", shorthands.library.true())],
+                shorthands.library.false(),
             ),
         ),
         builder.if_only(
@@ -2030,7 +2030,7 @@ def array_type(builder, statements, shorthands):
                 builder,
                 target_builder.fail_return(builder),
                 "array_fail",
-                lambda part: shorthands.L.for_range(
+                lambda part: shorthands.library.for_range(
                     "__element_loop",
                     "__element_index",
                     builder.field(builder.use("tuple_counter"), "value"),

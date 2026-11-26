@@ -8,7 +8,7 @@ thread of its own (thread-per-core: a task runs on its loop's thread from its sp
 migrates; libuv handles belong to their loop's thread), and nothing is found implicitly: no global, no thread-local.
 `loop_at(ref group, index)` is a `loop` handle (owned, counted on its group: dropping the group while one lives is a
 bug, a trap; `loop_clone(ref loop)` another of the same loop):
-what every spawn names and what a task is given as a parameter (by convention its first, `l`) to make resources and
+what every spawn names and what a task is given as a parameter (by convention its first, `loop`) to make resources and
 operations on. A loop used from a thread that is not its own traps (the core compares thread ids). `run(ref group)`
 (on the thread that made the group) starts the other loops' threads, runs loop 0 on the caller's until the group ends
 and joins them; `stop(ref loop)` stops the loop's group. Dropping the group tears the executor down (`uv_loop_close`
@@ -46,9 +46,9 @@ thread's: senders and receivers move to other threads and are never shared), `se
 `receive_ready`/`receive_take` yielding `received`, option_llvm.atz's option of `T`: `some(value)` the first element
 waiting, `none` once every sender is gone and nothing waits; dropping the receiver drops what still waits. Shared state
 between threads is a mutex (mutex_uv.atz) behind an atomic shared pointer (shared_atomic_llvm.atz); a mutex guard live
-across a suspension is refused at compile time (values.atz's `suspend_i`, asked by the coroutine lowering at every
-suspension). Before a group's first use, a standard descriptor (0, 1, 2) the process was started without is held by
-/dev/null opened the other way (fd 0 write-only, 1 and 2 read-only): its use fails with EBADF as a closed one's does,
+across a suspension is refused at compile time (values.atz's `suspend_interface`, asked by the coroutine lowering at
+every suspension). Before a group's first use, a standard descriptor (0, 1, 2) the process was started without is held
+by /dev/null opened the other way (fd 0 write-only, 1 and 2 read-only): its use fails with EBADF as a closed one's does,
 and no descriptor libuv opens takes its number (libuv refuses to close a standard descriptor: a loop's own would trap
 the group's drop). Mutable plain globals (`llvm.global_definition`) are checked by nothing here: they are the unsafe
 boundary, like the sys layer. The executor's own owned values (`stream`, `file`, `operation`, the pending values,
@@ -140,7 +140,7 @@ pending `event_wait` or, with none, the next one. One read per stream and one ac
 the loop's time in milliseconds (for deadlines).
 """
 
-from ..llvm.kit import Kit, co_record_t
+from ..llvm.kit import Kit, coroutine_record_type
 from ..source_builder import entry
 from ..core import values
 from ..memory import box, destructor
@@ -2554,7 +2554,7 @@ def module(builder):
     # --- task(co), task_local(co): the checked spawn of a coroutine ---
     top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
-    coroutine_type = co_record_t(builder)
+    coroutine_type = coroutine_record_type(builder)
     # The spawn's body, staged in the host function: module-level names two stages up, the host's locals one. The
     # frame's bytes move from the caller's place into the task's block (never a frame value: the module's doc).
     host_kit = Kit(builder, depth=2)
@@ -2636,7 +2636,7 @@ def module(builder):
                             builder.call(
                                 builder.lower(builder.field(builder.use("values"), name + "_check")),
                                 builder.record(
-                                    entry("xx", target_builder.runtime_xx(builder)),
+                                    entry("xx", target_builder.dynamic_xx(builder)),
                                     entry("loc", argument_field("loc")),
                                     entry("type", builder.use("__parameter_type")),
                                 ),
@@ -3453,7 +3453,7 @@ def module(builder):
                             target_builder.host_call_record(
                                 builder,
                                 "host_channel",
-                                entry("xx", target_builder.runtime_xx(builder)),
+                                entry("xx", target_builder.dynamic_xx(builder)),
                                 entry("loc", argument_field("loc")),
                                 entry("element", builder.use("return_type")),
                             ),

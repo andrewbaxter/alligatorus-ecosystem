@@ -68,9 +68,9 @@ def _exit_local(builder, key, type_, module=None):
 
 
 def _arm_statements(builder, shorthands, code_value_name, fail):
-    """Appends an arm's code to `bo` and, for a valued arm, the store of its value into the result local
-    (allocated by the first valued arm, typed by it): `tm.arm_stmts`."""
-    return target_builder.arm_stmts(
+    """Appends an arm's code to `arm_out` and, for a valued arm, the store of its value into the result local
+    (allocated by the first valued arm, typed by it): `target_builder.arm_statements`."""
+    return target_builder.arm_statements(
         builder,
         code_value_name,
         fail,
@@ -86,10 +86,10 @@ def _arm_statements(builder, shorthands, code_value_name, fail):
                     ),
                 ),
             ),
-            load(builder, builder.use("bo"), binding_value),
+            load(builder, builder.use("arm_out"), binding_value),
             store_into(
                 builder,
-                builder.use("bo"),
+                builder.use("arm_out"),
                 builder.field(builder.use("arms_state"), "res"),
                 builder.field(builder.use("arms_state"), "type", "value"),
             ),
@@ -98,7 +98,7 @@ def _arm_statements(builder, shorthands, code_value_name, fail):
 
 
 def _arms_layout(builder, shorthands, *prefix, cast_conditions):
-    """A structured `if`/`match` over `arms` (`{condition, body}`) and `els`: each condition's code, its load and a
+    """A structured `if`/`match` over `arms` (`{condition, body}`) and `else_arm`: each condition's code, its load and a
     jump over the arm when false; a valued arm stores into the result local and jumps to the end."""
     return body(
         builder,
@@ -146,7 +146,7 @@ def _arms_layout(builder, shorthands, *prefix, cast_conditions):
                 builder.module_builder.labeled(
                     "__arm_body",
                     builder.sequence(
-                        builder.let("bo", builder.use("out")),
+                        builder.let("arm_out", builder.use("out")),
                         builder.let("arm_body", builder.field(builder.use("branch"), "body")),
                         _arm_statements(
                             builder,
@@ -168,12 +168,12 @@ def _arms_layout(builder, shorthands, *prefix, cast_conditions):
             ),
         ),
         builder.if_only(
-            builder.field(builder.use("els"), "is_some"),
+            builder.field(builder.use("else_arm"), "is_some"),
             builder.module_builder.labeled(
                 "__arm_else",
                 builder.sequence(
-                    builder.let("bo", builder.use("out")),
-                    builder.let("arm_body", builder.field(builder.use("els"), "value")),
+                    builder.let("arm_out", builder.use("out")),
+                    builder.let("arm_body", builder.field(builder.use("else_arm"), "value")),
                     _arm_statements(
                         builder,
                         shorthands,
@@ -187,7 +187,7 @@ def _arms_layout(builder, shorthands, *prefix, cast_conditions):
         ),
         target_builder.fail_gathered(builder, "__arm_errors", target_builder.fail_return(builder)),
         builder.if_only(
-            builder.not_(builder.field(builder.use("els"), "is_some")), target_builder.arms_no_else(builder)
+            builder.not_(builder.field(builder.use("else_arm"), "is_some")), target_builder.arms_no_else(builder)
         ),
         builder.if_only(
             builder.not_(builder.field(builder.use("arms_state"), "ended")),
@@ -453,7 +453,7 @@ def try_hook(builder, shorthands):
         builder.let("module", inner_field(builder, "module")),
         builder.let("join", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
         target_builder.arms_state(builder, entry("res", builder.int_of(-1))),
-        builder.let("bo", instructions_new(builder)),
+        builder.let("arm_out", instructions_new(builder)),
         builder.let("try_body", argument(builder, "body")),
         target_builder.gather_let(builder, "__try_errors"),
         builder.module_builder.labeled(
@@ -467,7 +467,7 @@ def try_hook(builder, shorthands):
         ),
         builder.if_only(
             builder.not_(code_value_ended(builder, argument(builder, "body"))),
-            target_builder.push(builder, builder.use("bo"), shorthands.jump("goto", builder.use("join"))),
+            target_builder.push(builder, builder.use("arm_out"), shorthands.jump("goto", builder.use("join"))),
         ),
         # the catch landing: only when some guard transfers to it (an unreached handler is dead code); the exception
         # (its class the catch slot's) is stored straight into the slot
@@ -503,10 +503,10 @@ def try_hook(builder, shorthands):
                             ),
                         ),
                     ),
-                    target_builder.push(builder, builder.use("bo"), shorthands.mark(builder.use("handler_label"))),
+                    target_builder.push(builder, builder.use("arm_out"), shorthands.mark(builder.use("handler_label"))),
                     store_into(
                         builder,
-                        builder.use("bo"),
+                        builder.use("arm_out"),
                         builder.call_method(builder.use("slot"), "index", builder.tuple()),
                         builder.call_method(builder.use("slot"), "ty", builder.tuple()),
                     ),
@@ -521,7 +521,9 @@ def try_hook(builder, shorthands):
                     ),
                     builder.if_only(
                         builder.not_(code_value_ended(builder, builder.use("catch_body"))),
-                        target_builder.push(builder, builder.use("bo"), shorthands.jump("goto", builder.use("join"))),
+                        target_builder.push(
+                            builder, builder.use("arm_out"), shorthands.jump("goto", builder.use("join"))
+                        ),
                     ),
                 ),
             ),
@@ -529,19 +531,19 @@ def try_hook(builder, shorthands):
         target_builder.fail_gathered(builder, "__try_errors", target_builder.fail_return(builder)),
         builder.if_only(
             builder.not_(builder.field(builder.use("arms_state"), "ended")),
-            target_builder.push(builder, builder.use("bo"), shorthands.mark(builder.use("join"))),
+            target_builder.push(builder, builder.use("arm_out"), shorthands.mark(builder.use("join"))),
         ),
         builder.if_only(
             builder.field(argument(builder, "finally_normal"), "is_some"),
-            append_code(builder, builder.use("bo"), builder.field(argument(builder, "finally_normal"), "value")),
+            append_code(builder, builder.use("arm_out"), builder.field(argument(builder, "finally_normal"), "value")),
         ),
-        *target_builder.arms_finish(builder, code_of(builder, builder.use("bo")), "try"),
+        *target_builder.arms_finish(builder, code_of(builder, builder.use("arm_out")), "try"),
         builder.return_(
             ok_code_value(
                 builder,
                 java_code_value(
                     builder,
-                    code_of(builder, builder.use("bo")),
+                    code_of(builder, builder.use("arm_out")),
                     builder.field(builder.use("arms_state"), "type", "value"),
                     shorthands.operand("local", index=builder.field(builder.use("arms_state"), "res")),
                 ),

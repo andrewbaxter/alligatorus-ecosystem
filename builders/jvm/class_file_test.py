@@ -7,7 +7,7 @@ log (the expected text is JDK 21's javac output, which is what the test environm
 from ..source_builder import entry
 from ..model import inarybay_dynamic
 from ..model.inarybay_dynamic_test import hex_, hex_function
-from . import classfile, opcodes
+from . import class_file, opcodes
 from .test_utilities import check, class_bytes, exec_
 
 # Every constant pool kind javac emits for plain code (Long and Double take two slots), both switch forms, a
@@ -169,7 +169,7 @@ def module(builder):
     for name in CLASSES:
         checks.append(builder.sequence(*_class_checks(builder, name, class_file_field, log, read, write, utf8, same)))
     body = [
-        builder.let("class_file", builder.import_local("class_file", classfile.FILE)),
+        builder.let("class_file", builder.import_local("class_file", class_file.FILE)),
         builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
     ]
     hex_function(builder, body)
@@ -221,7 +221,7 @@ def _class_checks(builder, name, class_file_field, log, read, write, utf8, same)
         )
     )
     # the kinds of pool entries, counted
-    kinds = [name for name, _ in classfile.CONSTANT_POOL_TAGS]
+    kinds = [name for name, _ in class_file.CONSTANT_POOL_TAGS]
     for name in kinds:
         top.append(builder.let("count_" + name, builder.record(entry("value", builder.int_of(0)))))
     top.append(

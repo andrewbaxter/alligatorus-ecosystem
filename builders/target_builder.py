@@ -1036,7 +1036,7 @@ def is_equal(builder, xx_, self_, other):
     )
 
 
-def opt_types_same(builder, xx_, left, right):
+def option_types_same(builder, xx_, left, right):
     """Whether the type options `left` and `right` are both none or both the same type."""
     return builder.if_else(
         builder.field(left, "is_some"),
@@ -1827,7 +1827,7 @@ def spec_type(builder, spec):
     raise ValueError("spec_type: unknown spec " + repr(spec))
 
 
-def runtime_xx(builder):
+def dynamic_xx(builder):
     """Host expression: an expression context for host code running dynamically (module-level code and the
     definition functions it calls, which are given none): the current evaluation context, an empty scope, the
     dynamic target. What such code asks of types (aspect lookups) needs one."""
@@ -1895,7 +1895,7 @@ def const_function(builder, out, bind, name, body_expression, definer_name="defi
                 # context is evaluation-local, never lifted), under the dynamic target, and the call's location lowered
                 # in.
                 builder.let(
-                    "arg", builder.record(entry("xx", runtime_xx(builder)), entry("loc", builder.lower(loc(builder))))
+                    "arg", builder.record(entry("xx", dynamic_xx(builder)), entry("loc", builder.lower(loc(builder))))
                 ),
                 builder.let("__argument", graft(builder, argument(builder, "argument"))),
                 # The dynamic argument as a constant: lifted by a stage of its own.
@@ -6944,7 +6944,7 @@ def thread_aspects(builder, out, object_name, send=None, sync=None, detach=None)
         out.append(
             builder.implement_interface(
                 builder.use(object_name),
-                builder.field(builder.use("values"), name + "_i"),
+                builder.field(builder.use("values"), name + "_interface"),
                 builder.entry(name, answer),
             )
         )
@@ -7340,7 +7340,7 @@ def render_gather(builder, needs_object, function_object, result_type):
 
 def builder_child(builder, out, module_object, new_statements):
     """`child(id)` on the builder `module_object`: a fresh builder of identity `id` (a function's body compiles into one
-    of its own); `new_statements(id)` the target's statements binding `m` to it."""
+    of its own); `new_statements(id)` the target's statements binding `new_module` to it."""
     method(
         builder,
         out,
@@ -7348,7 +7348,7 @@ def builder_child(builder, out, module_object, new_statements):
         "child",
         unique_type(builder),
         object_type(builder, module_object),
-        builder.sequence(*new_statements(builder.use("arg")), builder.return_(builder.use("m"))),
+        builder.sequence(*new_statements(builder.use("arg")), builder.return_(builder.use("new_module"))),
     )
 
 
@@ -7356,8 +7356,8 @@ def builder_child(builder, out, module_object, new_statements):
 class DependencyCompile:
     """How a target compiles a function dependency into a unit (`dependency_compile`): `unit_object` the unit object's
     name (`lfunc`, `wfunc`, `jfunc`), `separator` the symbol separator (`symbol_of`), `module_new(builder, field)` the
-    statements binding `m`, a builder of the dependency's identity, `extra(builder, field)` the target's further
-    `func_at` fields."""
+    statements binding `new_module`, a builder of the dependency's identity, `extra(builder, field)` the target's
+    further `func_at` fields."""
 
     unit_object: str
     separator: str
@@ -7373,7 +7373,7 @@ def dependency_compile(builder, kind, field, fail):
         *kind.module_new(builder, field),
         builder.match_eresult(
             builder.call_method(
-                builder.use("m"),
+                builder.use("new_module"),
                 "func_at",
                 builder.record(
                     entry("sym", symbol_of(builder, field("name"), field("id"), kind.separator)),
@@ -7386,7 +7386,7 @@ def dependency_compile(builder, kind, field, fail):
             ),
             "__result",
             builder.sequence(
-                builder.let("__functions", builder.call_method(builder.use("m"), "funcs", builder.tuple())),
+                builder.let("__functions", builder.call_method(builder.use("new_module"), "funcs", builder.tuple())),
                 builder.if_only(
                     builder.not_(builder.equal(builder.field(builder.use("__functions"), "len"), builder.int_of(1))),
                     builder.module_builder.panic(
@@ -9462,7 +9462,7 @@ def stand_in_dispatch(builder, own_marker, held, identity_markers):
     )
 
 
-def temp_place_value(builder, object_name, type_, key, main, temporary, place):
+def temporary_place_value(builder, object_name, type_, key, main, temporary, place):
     """A target value object `object_name {type, <key>, temp, place}`: `main` under `key` (the expression reading
     the value, where it is); `temporary`: a fresh variable of its own (a binding reuses it); `place`: assignable."""
     temporary_expression = builder.boolean(temporary) if isinstance(temporary, bool) else temporary
@@ -9477,7 +9477,7 @@ def temp_place_value(builder, object_name, type_, key, main, temporary, place):
     )
 
 
-def reference_impl_kept(builder, out, object_name, slot, label, where, value_of, unplaced):
+def reference_implementation_kept(builder, out, object_name, slot, label, where, value_of, unplaced):
     """The value model's reference aspect for `object_name` (`reference_value_implementation`): a place is a value
     whose object (`value_of(cv)`) says so; a kept reference is the same value no longer a place
     (`unplaced(value_object)`)."""
@@ -9502,7 +9502,7 @@ def reference_impl_kept(builder, out, object_name, slot, label, where, value_of,
     )
 
 
-def arm_stmts(builder, code_value_name, fail, is_target, value_type_of, store):
+def arm_statements(builder, code_value_name, fail, is_target, value_type_of, store):
     """Appends an arm's code to `arm_out` and, for a valued arm, its value converted to the arms' type (the first
     valued arm's, `arms_first_valued`; `value_type_of(type_)` the type a declaration's value has) stored into the
     result by `store(arm_value)` (statements); tracks the arms' state (`arms_state`)."""
@@ -9554,7 +9554,7 @@ def arm_stmts(builder, code_value_name, fail, is_target, value_type_of, store):
     )
 
 
-def fdep_type(
+def function_dependency_type(
     builder, out, object_name, target, marker, cell_object, fields, dispatch, dependency_kind, value_of, separator
 ):
     """A function dependency type `object_name` (`fields`: its `id`, `name`, `parameters`, `type`, `cell`),
@@ -9722,7 +9722,7 @@ def target_module_of(builder):
     return builder.call_method(
         builder.call(
             builder.module_builder.must_reinterpret(),
-            builder.tuple(builder.field(xx(builder), "target"), builder.lower(builder.use("target_obj_t"))),
+            builder.tuple(builder.field(xx(builder), "target"), builder.lower(builder.use("target_object_type"))),
         ),
         "module",
         builder.tuple(),

@@ -125,7 +125,7 @@ def module(builder, mode=APP):
         kit.loop(
             "ticks",
             kit.if_(kit.equal(use("i"), use("count")), kit.break_("ticks")),
-            io.await_operation(io.executor_call("sleep", use("l"), u64(100))),
+            io.await_operation(io.executor_call("sleep", use("loop"), u64(100))),
             kit.set(
                 kit.call_method(use("line"), "at", usize(5)), kit.wrap(kit.add(use("i"), builder.number(48)), "type_u8")
             ),
@@ -134,12 +134,12 @@ def module(builder, mode=APP):
             kit.set(use("i"), kit.add(use("i"), builder.number(1))),
         ),
     )
-    tasks.coroutine(builder, kit, top, "ticker", ["l", "event", "count"], "ticker_function_type", ticker, local=True)
+    tasks.coroutine(builder, kit, top, "ticker", ["loop", "event", "count"], "ticker_function_type", ticker, local=True)
 
     waiter = builder.sequence(
         check(kit.equal(io.event_wait(use("event")), builder.number(0))),
         io.print_("string_woken"),
-        let("signal", io.executor_call("signal", use("l"), kit.lower_field("uv", "sig_usr1"))),
+        let("signal", io.executor_call("signal", use("loop"), kit.lower_field("uv", "sig_usr1"))),
         kit.library_call("libc_linux", "raise", kit.lower_field("uv", "sig_usr1")),
         check(
             kit.equal(
@@ -149,11 +149,11 @@ def module(builder, mode=APP):
         ),
         io.print_("string_signal"),
     )
-    tasks.coroutine(builder, kit, top, "waiter", ["l", "event"], "waiter_function_type", waiter, local=True)
+    tasks.coroutine(builder, kit, top, "waiter", ["loop", "event"], "waiter_function_type", waiter, local=True)
 
     content_length = len("file content\n")
     files = builder.sequence(
-        io.await_operation(io.executor_call("sleep", use("l"), u64(150))),
+        io.await_operation(io.executor_call("sleep", use("loop"), u64(150))),
         io.print_("string_mid"),
         builder.sequence(
             must_open(
@@ -210,14 +210,14 @@ def module(builder, mode=APP):
             )
         ),
         # A Unix domain socket that is not there does not connect; an empty path is refused.
-        let("pipe", io.executor_call("pipe_new", use("l"))),
+        let("pipe", io.executor_call("pipe_new", use("loop"))),
         let("pipe_path", io.text_buffer("string_missing")),
         check(kit.equal(io.pipe_connect(use("pipe"), use("pipe_path")), kit.lower_field("uv", "e_noent"))),
-        let("pipe_empty", io.executor_call("pipe_new", use("l"))),
+        let("pipe_empty", io.executor_call("pipe_new", use("loop"))),
         let("no_path", io.executor_call("buffer_new", usize(0))),
         check(kit.equal(io.pipe_connect(use("pipe_empty"), use("no_path")), kit.lower_field("uv", "e_inval"))),
     )
-    tasks.coroutine(builder, kit, top, "files", ["l", "count"], "files_function_type", files, local=True)
+    tasks.coroutine(builder, kit, top, "files", ["loop", "count"], "files_function_type", files, local=True)
 
     def loop_zero_clone():
         """A fresh handle of loop 0 (for a spawned frame)."""
@@ -245,7 +245,7 @@ def module(builder, mode=APP):
             kit,
             top,
             "bad",
-            ["l", "count"],
+            ["loop", "count"],
             "return_function_type",
             builder.sequence(builder.return_(use("count"))),
             local=True,
@@ -270,7 +270,7 @@ def module(builder, mode=APP):
             kit,
             top,
             "bad",
-            ["l", "count"],
+            ["loop", "count"],
             "throw_function_type",
             builder.sequence(builder.call(kit.lower_field("llvm", "throw"), use("count"))),
             local=True,
@@ -285,7 +285,7 @@ def module(builder, mode=APP):
             kit,
             top,
             "bad",
-            ["l", "borrowed"],
+            ["loop", "borrowed"],
             "borrow_function_type",
             builder.sequence(kit.set(use("borrowed"), kit.add(use("borrowed"), builder.number(1)))),
             local=True,
@@ -389,7 +389,7 @@ def module(builder, mode=APP):
             kit,
             top,
             "bad",
-            ["l", "record"],
+            ["loop", "record"],
             "leveled_function_type",
             builder.sequence(kit.call("noop", builder.field(use("record"), "value"))),
             local=True,
@@ -487,7 +487,7 @@ def module(builder, mode=APP):
             kit,
             top,
             "bad",
-            ["l", "record"],
+            ["loop", "record"],
             "loaned_function_type",
             builder.sequence(kit.call("noop", builder.field(use("record"), "value"))),
             local=True,

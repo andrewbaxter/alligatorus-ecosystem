@@ -45,7 +45,7 @@ MANIFEST_LINE = 72
 
 def sized_bytes(mirror, scope, identifier, length_bytes):
     """Bytes directly preceded by their length (derived from the bytes when writing): the bytes port."""
-    length = mirror.uint(scope, f"{identifier}_length", length_bytes)
+    length = mirror.unsigned_integer(scope, f"{identifier}_length", length_bytes)
     bytes_node = scope.serial().dynamic_bytes(identifier)
     mirror.connect(length, bytes_node.len())
     return bytes_node.output()
@@ -63,16 +63,16 @@ def zip_schema(mirror):
     local_element.const_(
         "local_signature", local_element.serial().fixed_range("local_signature_bytes", 4).port(), b"PK\x03\x04"
     )
-    mirror.int_fields(
+    mirror.integer_fields(
         local_element,
         local_object,
         [("version", 2), ("flags", 2), ("method", 2), ("time", 2), ("date", 2), ("crc", 4)],
         "local",
     )
-    compressed_size = mirror.uint(local_element, "local_compressed_size", 4)
-    mirror.int_fields(local_element, local_object, [("uncompressed_size", 4)], "local")
-    name_length = mirror.uint(local_element, "local_name_length", 2)
-    extra_length = mirror.uint(local_element, "local_extra_length", 2)
+    compressed_size = mirror.unsigned_integer(local_element, "local_compressed_size", 4)
+    mirror.integer_fields(local_element, local_object, [("uncompressed_size", 4)], "local")
+    name_length = mirror.unsigned_integer(local_element, "local_name_length", 2)
+    extra_length = mirror.unsigned_integer(local_element, "local_extra_length", 2)
     name = local_element.serial().dynamic_bytes("local_name")
     mirror.connect(name_length, name.len())
     mirror.connect(name.output(), local_object.field("name"))
@@ -91,7 +91,7 @@ def zip_schema(mirror):
     central_element.const_(
         "central_signature", central_element.serial().fixed_range("central_signature_bytes", 4).port(), b"PK\x01\x02"
     )
-    mirror.int_fields(
+    mirror.integer_fields(
         central_element,
         central_object,
         [
@@ -107,10 +107,10 @@ def zip_schema(mirror):
         ],
         "central",
     )
-    central_name_length = mirror.uint(central_element, "central_name_length", 2)
-    central_extra_length = mirror.uint(central_element, "central_extra_length", 2)
-    central_comment_length = mirror.uint(central_element, "central_comment_length", 2)
-    mirror.int_fields(
+    central_name_length = mirror.unsigned_integer(central_element, "central_name_length", 2)
+    central_extra_length = mirror.unsigned_integer(central_element, "central_extra_length", 2)
+    central_comment_length = mirror.unsigned_integer(central_element, "central_comment_length", 2)
+    mirror.integer_fields(
         central_element,
         central_object,
         [("disk", 2), ("internal_attributes", 2), ("external_attributes", 4), ("local_offset", 4)],
@@ -130,13 +130,13 @@ def zip_schema(mirror):
     scope.const_(
         "end_record_signature", scope.serial().fixed_range("end_record_signature_bytes", 4).port(), b"PK\x05\x06"
     )
-    mirror.int_fields(scope, end_object, [("disk", 2), ("central_directory_disk", 2)], "end_record")
+    mirror.integer_fields(scope, end_object, [("disk", 2), ("central_directory_disk", 2)], "end_record")
     # the entry count on this disk: the central directory's length, and the record's field (both derived from the
     # list when writing)
-    entries = mirror.uint(scope, "end_record_entries", 2)
+    entries = mirror.unsigned_integer(scope, "end_record_entries", 2)
     mirror.connect(entries, centrals.len())
     mirror.connect(entries, end_object.field("entries"))
-    mirror.int_fields(
+    mirror.integer_fields(
         scope,
         end_object,
         [("total_entries", 2), ("central_directory_size", 4), ("central_directory_offset", 4)],
@@ -498,7 +498,7 @@ def module(builder):
         builder.option_type_let(),
     ]
     library = Library(builder, QUALIFIER, "jvm_jar")
-    mirror = Mirror(builder, "zip", big=False)
+    mirror = Mirror(builder, "zip", big_endian=False)
     head, schemas = inarybay_mirror.run_multi(mirror, [("jar", zip_schema)])
     top += head
     top.append(
@@ -512,7 +512,7 @@ def module(builder):
             "codec",
             builder.call(
                 builder.field(builder.use("inarybay_dynamic"), "build"),
-                builder.record(entry("schema", builder.use("zip_jar_s")), entry("graph", builder.use("graph"))),
+                builder.record(entry("schema", builder.use("zip_jar_schema")), entry("graph", builder.use("graph"))),
             ),
         )
     )

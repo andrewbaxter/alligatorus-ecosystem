@@ -2604,7 +2604,7 @@ def _level_type_object(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("level_type"),
-            values_interface_module("detach_i"),
+            values_interface_module("detach_interface"),
             entry(
                 "detach",
                 target_builder.thread_no(
@@ -2623,7 +2623,7 @@ def _level_type_object(builder, out):
         out.append(
             builder.implement_interface(
                 builder.use("level_type"),
-                values_interface_module(name + "_i"),
+                values_interface_module(name + "_interface"),
                 entry(
                     name,
                     builder.call(

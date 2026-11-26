@@ -91,7 +91,7 @@ def module(builder, mode=APP):
         return builder.call(kit.lower_field("libc", "printf"), builder.tuple(*arguments))
 
     def receive(channel, receiver):
-        """Awaits a receive on the receiver binding `receiver` of the channel record `channel` (the body's loop `l`):
+        """Awaits a receive on the receiver binding `receiver` of the channel record `channel` (the body's loop `loop`):
         the received option."""
         return builder.call(
             builder.call(
@@ -101,7 +101,7 @@ def module(builder, mode=APP):
                     entry("result", kit.lower_field(channel, "receive_take")),
                 ),
             ),
-            builder.call(kit.lower_field(channel, "receive"), builder.tuple(use("l"), use(receiver))),
+            builder.call(kit.lower_field(channel, "receive"), builder.tuple(use("loop"), use(receiver))),
         )
 
     def received(option, none):
@@ -136,7 +136,7 @@ def module(builder, mode=APP):
         )
     )
     top.append(builder.let("type_loop", builder.field(builder.use("executor"), "loop")))
-    main_parameters = ["l", "receiver", "done_receiver", "counter"] + ["join_%d" % i for i in range(LOOPS)]
+    main_parameters = ["loop", "receiver", "done_receiver", "counter"] + ["join_%d" % i for i in range(LOOPS)]
     top.append(
         builder.let(
             "worker_function_type", kit.function_type(["type_loop", "index_channel_sender", "type_i32"], "type_void")
@@ -164,7 +164,7 @@ def module(builder, mode=APP):
         kit,
         top,
         "worker",
-        ["l", "sender", "index"],
+        ["loop", "sender", "index"],
         "worker_function_type",
         builder.sequence(let("__send_status", kit.call("index_channel_send", use("sender"), use("index")))),
     )
@@ -174,7 +174,7 @@ def module(builder, mode=APP):
         kit,
         top,
         "square",
-        ["l", "index"],
+        ["loop", "index"],
         "square_function_type",
         builder.sequence(builder.return_(kit.multiply(use("index"), use("index")))),
         spawned=False,
@@ -209,7 +209,7 @@ def module(builder, mode=APP):
         ),
         let("__send_status", kit.call("done_send", use("sender"), i32(1))),
     )
-    tasks.coroutine(builder, kit, top, "bumper", ["l", "counter", "sender"], "bumper_function_type", bumper)
+    tasks.coroutine(builder, kit, top, "bumper", ["loop", "counter", "sender"], "bumper_function_type", bumper)
     # main_task: the four indices summed, the four squares summed, the four done signals, then the count
     top.append(
         builder.let(
@@ -343,7 +343,7 @@ def module(builder, mode=APP):
                 builder.tuple(kit.null("type_pointer_u8"), kit.number(0, "type_usize")), kit.lower_use("byte_slice_of")
             )
         top.append(builder.let("bad_function_type", kit.function_type(["type_loop", "bad_type"], "type_void")))
-        tasks.coroutine(builder, kit, top, "bad", ["l", "argument"], "bad_function_type", builder.sequence())
+        tasks.coroutine(builder, kit, top, "bad", ["loop", "argument"], "bad_function_type", builder.sequence())
         spawns.append(tasks.spawn(builder, kit, "bad", use("loop_1"), loop_handle(1), bad_argument))
     if error == "borrow":
         top.append(builder.let("lifetimes", builder.import_local("lifetimes", "lifetimes.atz")))
@@ -354,7 +354,7 @@ def module(builder, mode=APP):
             kit,
             top,
             "bad",
-            ["l", "borrowed"],
+            ["loop", "borrowed"],
             "bad_function_type",
             builder.sequence(kit.set(use("borrowed"), kit.add(use("borrowed"), builder.number(1)))),
         )
@@ -408,7 +408,7 @@ def module(builder, mode=APP):
             kit,
             top,
             "bad",
-            ["l", "number"],
+            ["loop", "number"],
             "throw_function_type",
             builder.sequence(builder.call(kit.lower_field("llvm", "throw"), use("number"))),
             spawned=False,
@@ -422,7 +422,7 @@ def module(builder, mode=APP):
             kit,
             top,
             "bad",
-            ["l", "counter"],
+            ["loop", "counter"],
             "bad_function_type",
             builder.sequence(
                 let("guard", builder.call(kit.lower_field("mutex", "lock"), get(use("counter")))),
@@ -434,7 +434,7 @@ def module(builder, mode=APP):
                             entry("result", kit.lower_field("executor", "operation_take")),
                         ),
                     ),
-                    kit.library_call("executor", "sleep", use("l"), kit.number(10, "type_u64")),
+                    kit.library_call("executor", "sleep", use("loop"), kit.number(10, "type_u64")),
                 ),
                 kit.set(get(use("guard")), kit.add(get(use("guard")), builder.number(1))),
             ),
@@ -467,7 +467,7 @@ def module(builder, mode=APP):
             kit,
             top,
             "bad",
-            ["l", "counter"],
+            ["loop", "counter"],
             "bad_function_type",
             builder.sequence(
                 kit.call(
@@ -482,7 +482,7 @@ def module(builder, mode=APP):
                                     entry("result", kit.lower_field("executor", "operation_take")),
                                 ),
                             ),
-                            kit.library_call("executor", "sleep", use("l"), kit.number(10, "type_u64")),
+                            kit.library_call("executor", "sleep", use("loop"), kit.number(10, "type_u64")),
                         ),
                         "type_i32",
                     ),
@@ -515,7 +515,7 @@ def module(builder, mode=APP):
             kit,
             top,
             "bad",
-            ["l", "number"],
+            ["loop", "number"],
             "raw_function_type",
             builder.sequence(
                 builder.return_(
@@ -531,7 +531,7 @@ def module(builder, mode=APP):
     if error == "task_stream":
         top.append(builder.let("stream_type", builder.field(builder.use("executor"), "stream")))
         top.append(builder.let("bad_function_type", kit.function_type(["type_loop", "stream_type"], "type_void")))
-        tasks.coroutine(builder, kit, top, "bad", ["l", "stream"], "bad_function_type", builder.sequence())
+        tasks.coroutine(builder, kit, top, "bad", ["loop", "stream"], "bad_function_type", builder.sequence())
         spawns.append(
             tasks.spawn(
                 builder,
@@ -545,7 +545,7 @@ def module(builder, mode=APP):
     if error == "join_void":
         top.append(builder.let("void_function_type", kit.function_type(["type_loop", "type_i32"], "type_void")))
         tasks.coroutine(
-            builder, kit, top, "bad", ["l", "number"], "void_function_type", builder.sequence(), spawned=False
+            builder, kit, top, "bad", ["loop", "number"], "void_function_type", builder.sequence(), spawned=False
         )
         top.append(builder.let("bad_spawn_join", builder.call(executor_field("spawn_join"), builder.use("bad"))))
     body = tasks.main_body(

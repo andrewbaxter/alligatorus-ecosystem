@@ -1,5 +1,5 @@
 """What an llvm app on executor_uv.atz builds the same way: the imports, coroutines with their checked spawns (onto an
-explicit loop handle, which every coroutine takes as its first parameter `l` by convention), the awaits, buffers of
+explicit loop handle, which every coroutine takes as its first parameter `loop` by convention), the awaits, buffers of
 constant text and stdout writes (`Io`); and what a server over http.atz builds the same way
 (`Http`): texts as byte vecs built by vec operations (no formatting into scratch memory), the responses, the
 refusals of a head the library refuses and their statuses, the environment's numbers and the SIGPIPE disposition."""
@@ -108,7 +108,7 @@ class Io:
     """Executor calls and awaits in coroutine bodies, whose loop handle is the binding `loop` (a coroutine's first
     parameter by convention: the operations that take the loop get it)."""
 
-    def __init__(self, builder, kit, loop="l"):
+    def __init__(self, builder, kit, loop="loop"):
         self.builder = builder
         self.kit = kit
         self.loop = loop

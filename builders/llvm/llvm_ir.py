@@ -38,11 +38,11 @@ bound, strictness and hex literal layout; `host_float(fmt)`), so an architecture
 `function_dependency_strict`) is `strictfp`: its float operations and conversions are constrained intrinsics (dynamic
 rounding, strict exceptions; `fneg` stays) and its calls `strictfp`, and a strict format's arithmetic and conversions
 compile only there. `asm_function({text, constraints, type, indirect})` is inline asm callable as the function type
-`type`, `indirect` the parameter indices bound to `*m` constraints (their pointee as `elementtype`). `atomic_fn({kind,
-op, ordering, failure, type})` is an atomic instruction as a callable of the function type `type`: `kind` `load` (`(ptr)
--> T`), `store` (`(ptr, T) -> void`), `rmw` (`(ptr, T) -> T`, the old value, `op` one of add, sub, xchg, and, or, xor),
-`cmpxchg` (`(ptr, T, T) -> T`, the old value: the store happened when it equals the compared one; `failure` the failed
-exchange's ordering) or `fence` (`() -> void`), `T` an integer of 8 bits or more,
+`type`, `indirect` the parameter indices bound to `*m` constraints (their pointee as `elementtype`).
+`atomic_function({kind, op, ordering, failure, type})` is an atomic instruction as a callable of the function type
+`type`: `kind` `load` (`(ptr) -> T`), `store` (`(ptr, T) -> void`), `rmw` (`(ptr, T) -> T`, the old value, `op` one of
+add, sub, xchg, and, or, xor), `cmpxchg` (`(ptr, T, T) -> T`, the old value: the store happened when it equals the
+compared one; `failure` the failed exchange's ordering) or `fence` (`() -> void`), `T` an integer of 8 bits or more,
 `ordering` one of monotonic, acquire, release, acq_rel, seq_cst."""
 
 import functools
@@ -4621,7 +4621,7 @@ def _reference_implementation(builder, out, object_name):
 
 
 def _struct_shape_implementations(builder, out, object_name, tail):
-    """The implementations a struct-shaped type object `object_name` (`type_struct`, `lt_frame`) has over its `name`
+    """The implementations a struct-shaped type object `object_name` (`type_struct`, `type_frame`) has over its `name`
     and `fields`: the llvm type (`aspect_llvm_type`: the IR name `%<name>`, its definition registered with the module
     rendering it; its own ssa type), `aspect_struct` (name, fields and the tail expression `tail`), its binding (a slot
     holding it, `bind_implementation`) and its references (pointers to its places, `_reference_implementation`)."""
@@ -4667,7 +4667,7 @@ def _struct_shape_implementations(builder, out, object_name, tail):
 
 
 def _frame_type(builder, out):
-    """`lt_frame{name, fields}`: a coroutine's frame type (coroutine.py `split_tail`), the struct `%<name>` (sized,
+    """`type_frame{name, fields}`: a coroutine's frame type (coroutine.py `split_tail`), the struct `%<name>` (sized,
     addressed and defined like any struct: `_struct_shape_implementations`, no tail) under an identity of its own,
     marked `aspect_frame`, with the aspects of a place alone: a binding (`host_store_new`'s `slot` arm adopts the slot
     `coroutine.new(arguments)` made; any other value reaches `host_ssa`, which refuses a frame: `_frame_refuse`), a
@@ -4679,7 +4679,7 @@ def _frame_type(builder, out):
     self_type(
         builder,
         out,
-        "lt_frame",
+        "type_frame",
         builder.concatenate(builder.string("coroutine frame "), inner_field(builder, "name")),
         builder.aspect_dispatch(
             lower_use(builder, "aspect_llvm_type_id"),
@@ -4707,11 +4707,11 @@ def _frame_type(builder, out):
             ),
         ),
     )
-    out.append(builder.implement_interface(builder.use("lt_frame"), object_type(builder, "aspect_frame")))
+    out.append(builder.implement_interface(builder.use("type_frame"), object_type(builder, "aspect_frame")))
     _struct_shape_implementations(
-        builder, out, "lt_frame", builder.option_none(lowered_object_type(builder, "struct_tail"))
+        builder, out, "type_frame", builder.option_none(lowered_object_type(builder, "struct_tail"))
     )
-    set_implementation(builder, out, "lt_frame", _current_module(builder))
+    set_implementation(builder, out, "type_frame", _current_module(builder))
 
 
 def _struct_parts(builder, out):
@@ -4771,13 +4771,17 @@ CONVERSION_NAMES = [
     "integer_to_pointer",
     "numeric_cast",
 ]
-# Host functions for libraries building over coroutines (coroutine_dyn_llvm.atz), exported under the `h_` names: the
-# parts of a function type (`h_fn_parts({xx, type})`), the constructor of the callable type `await` (`type_await.new`:
-# over the two function types `resume` and `result`) and the boxing constructor `h_coro_box({xx, init, dep})` (an
-# `lbox_t` over a checked `init`'s function and the dependency taking the frame's pointer), each a type the library
-# lowers into bodies as a function. An entry naming itself is a host function of this level; another names the callable
-# type whose `new` it is.
-COROUTINE_HOST = [("h_fn_parts", "h_fn_parts"), ("h_await", "type_await"), ("h_coro_box", "h_coro_box")]
+# Host functions for libraries building over coroutines (coroutine_dynamic_llvm.atz), exported under the `host_` names:
+# the parts of a function type (`host_function_parts({xx, type})`), the constructor of the callable type `await`
+# (`type_await.new`: over the two function types `resume` and `result`) and the boxing constructor
+# `host_coroutine_box({xx, init, dependency})` (a `type_coroutine_box` over a checked `init`'s function and the
+# dependency taking the frame's pointer), each a type the library lowers into bodies as a function. An entry naming
+# itself is a host function of this level; another names the callable type whose `new` it is.
+COROUTINE_HOST = [
+    ("host_function_parts", "host_function_parts"),
+    ("host_await", "type_await"),
+    ("host_coroutine_box", "host_coroutine_box"),
+]
 
 
 def _define_extern_type(builder, statements):
@@ -5535,7 +5539,7 @@ def _define_asm_type(builder, statements):
     )
 
 
-# The atomic callables (`atomic_fn`): their kinds, the read-modify-write operations and the memory orderings.
+# The atomic callables (`atomic_function`): their kinds, the read-modify-write operations and the memory orderings.
 ATOMIC_KINDS = ["load", "store", "rmw", "cmpxchg", "fence"]
 ATOMIC_RMW_OPERATIONS = ["add", "sub", "xchg", "and", "or", "xor"]
 ATOMIC_ORDERINGS = ["monotonic", "acquire", "release", "acq_rel", "seq_cst"]
@@ -5554,12 +5558,12 @@ ATOMIC_BITS = [8, 16, 32, 64]
 
 
 def _define_atomic_type(builder, statements):
-    """The type of an atomic callable (`atomic_fn`): its call is one atomic instruction over `base`'s parameters, by
-    `kind`: `load` `(ptr) -> T`, `store` `(ptr, T) -> void`, `rmw` `(ptr, T) -> T` (the old value; `op` one of
+    """The type of an atomic callable (`atomic_function`): its call is one atomic instruction over `base`'s parameters,
+    by `kind`: `load` `(ptr) -> T`, `store` `(ptr, T) -> void`, `rmw` `(ptr, T) -> T` (the old value; `op` one of
     `ATOMIC_RMW_OPERATIONS`), `cmpxchg` `(ptr, T, T) -> T` (the old value: the exchange happened when it equals the
     compared one; `failure` the ordering of a failed exchange) and `fence` `() -> void`. `T` is an integer of 8 bits or
-    more (what the hardware accesses atomically), `ordering` one of `ATOMIC_ORDERINGS`. Each `atomic_fn` mints its own
-    type (identified by `id`); the kind, the operation, the orderings and `base` are checked at the call, where the
+    more (what the hardware accesses atomically), `ordering` one of `ATOMIC_ORDERINGS`. Each `atomic_function` mints its
+    own type (identified by `id`); the kind, the operation, the orderings and `base` are checked at the call, where the
     declaration has a context. Like an extern's, the call is a host boundary for borrowed arguments."""
     base = inner_field(builder, "base")
 
@@ -5603,21 +5607,21 @@ def _define_atomic_type(builder, statements):
                 builder.not_(
                     builder.equal(builder.field(builder.use("atomic_parameters"), "len"), builder.int_of(count))
                 ),
-                fail("llvm atomic_fn " + kind + " takes " + str(count) + " parameter(s)"),
+                fail("llvm atomic_function " + kind + " takes " + str(count) + " parameter(s)"),
             )
         ]
         if count > 0:
             out.append(
                 builder.if_only(
                     builder.not_(has_aspect(builder, xx(builder), parameter_at(0), "aspect_pointer")),
-                    fail("llvm atomic_fn " + kind + ": parameter 0 is a pointer"),
+                    fail("llvm atomic_function " + kind + ": parameter 0 is a pointer"),
                 )
             )
         if value_at is None and returns_void:
             out.append(
                 builder.if_only(
                     builder.not_(has_aspect(builder, xx(builder), return_type, "aspect_void")),
-                    fail("llvm atomic_fn " + kind + " yields void"),
+                    fail("llvm atomic_function " + kind + " yields void"),
                 )
             )
             return out
@@ -5631,7 +5635,7 @@ def _define_atomic_type(builder, statements):
         out.append(
             builder.if_only(
                 builder.not_(has_aspect(builder, xx(builder), value_type, "aspect_integer")),
-                fail("llvm atomic_fn " + kind + ": the value type must be an integer"),
+                fail("llvm atomic_function " + kind + ": the value type must be an integer"),
             )
         )
         out.append(
@@ -5641,7 +5645,7 @@ def _define_atomic_type(builder, statements):
                         aspect_call(builder, xx(builder), value_type, "aspect_integer", "bits"), ATOMIC_BITS
                     )
                 ),
-                fail("llvm atomic_fn " + kind + ": the value type must be an integer of 8, 16, 32 or 64 bits"),
+                fail("llvm atomic_function " + kind + ": the value type must be an integer of 8, 16, 32 or 64 bits"),
             )
         )
         if value_at is not None:
@@ -5649,21 +5653,21 @@ def _define_atomic_type(builder, statements):
                 out.append(
                     builder.if_only(
                         builder.not_(is_equal(builder, xx(builder), value_type, parameter_at(i))),
-                        fail("llvm atomic_fn " + kind + ": the value parameters are one type"),
+                        fail("llvm atomic_function " + kind + ": the value parameters are one type"),
                     )
                 )
             if returns_void:
                 out.append(
                     builder.if_only(
                         builder.not_(has_aspect(builder, xx(builder), return_type, "aspect_void")),
-                        fail("llvm atomic_fn " + kind + " yields void"),
+                        fail("llvm atomic_function " + kind + " yields void"),
                     )
                 )
             else:
                 out.append(
                     builder.if_only(
                         builder.not_(is_equal(builder, xx(builder), value_type, return_type)),
-                        fail("llvm atomic_fn " + kind + " yields the value type"),
+                        fail("llvm atomic_function " + kind + " yields the value type"),
                     )
                 )
         return out
@@ -5677,7 +5681,7 @@ def _define_atomic_type(builder, statements):
                     builder,
                     loc(builder),
                     builder.concatenate(
-                        builder.string("llvm atomic_fn type must be a function type, not "),
+                        builder.string("llvm atomic_function type must be a function type, not "),
                         type_description(builder, base),
                     ),
                 ),
@@ -5685,15 +5689,15 @@ def _define_atomic_type(builder, statements):
         ),
         builder.if_only(
             aspect_call(builder, xx(builder), base, "aspect_function", "variadic"),
-            fail("llvm atomic_fn type must not be varargs"),
+            fail("llvm atomic_function type must not be varargs"),
         ),
         builder.if_only(
             builder.field(aspect_call(builder, xx(builder), base, "aspect_function", "throws"), "is_some"),
-            fail("llvm atomic_fn type must not throw"),
+            fail("llvm atomic_function type must not throw"),
         ),
         builder.if_only(
             builder.not_(is_one_of(inner_field(builder, "kind"), ATOMIC_KINDS)),
-            fail("llvm atomic_fn kind must be one of " + ", ".join(ATOMIC_KINDS)),
+            fail("llvm atomic_function kind must be one of " + ", ".join(ATOMIC_KINDS)),
         ),
         # the orderings each kind admits (a load never releases, a store never acquires, a fence orders both ways)
         builder.module_builder.if_of(
@@ -5702,7 +5706,7 @@ def _define_atomic_type(builder, statements):
                     kind_is(kind),
                     builder.if_only(
                         builder.not_(is_one_of(inner_field(builder, "ordering"), orderings)),
-                        fail("llvm atomic_fn " + kind + " ordering must be one of " + ", ".join(orderings)),
+                        fail("llvm atomic_function " + kind + " ordering must be one of " + ", ".join(orderings)),
                     ),
                 )
                 for kind, orderings in ATOMIC_KIND_ORDERINGS.items()
@@ -5717,7 +5721,9 @@ def _define_atomic_type(builder, statements):
                     builder.equal(inner_field(builder, "op"), builder.string("")),
                 )
             ),
-            fail("llvm atomic_fn op is one of " + ", ".join(ATOMIC_RMW_OPERATIONS) + " for rmw and empty otherwise"),
+            fail(
+                "llvm atomic_function op is one of " + ", ".join(ATOMIC_RMW_OPERATIONS) + " for rmw and empty otherwise"
+            ),
         ),
         builder.if_only(
             builder.not_(
@@ -5728,7 +5734,7 @@ def _define_atomic_type(builder, statements):
                 )
             ),
             fail(
-                "llvm atomic_fn failure is one of "
+                "llvm atomic_function failure is one of "
                 + ", ".join(ATOMIC_FAILURE_ORDERINGS)
                 + " for cmpxchg (no release: a failed exchange writes nothing) and empty otherwise"
             ),
@@ -6324,12 +6330,12 @@ def _llvm_module_render(builder, statements):
 
 
 def _llvm_module_new_statements(builder, id_expr, sip):
-    """Statements binding `m` to a fresh builder of identity `id_expr`: empty tables, its own context (a scope and
-    an eval context of its own; module code and function bodies compile against it), the module's SipHash cell
+    """Statements binding `new_module` to a fresh builder of identity `id_expr`: empty tables, its own context (a scope
+    and an eval context of its own; module code and function bodies compile against it), the module's SipHash cell
     `siphash_cell`."""
     return [
         builder.let(
-            "m",
+            "new_module",
             construct(
                 builder,
                 "llvm_module",
@@ -6369,7 +6375,7 @@ def _llvm_module_new_statements(builder, id_expr, sip):
             construct(
                 builder,
                 "llvm_target",
-                builder.entry("module", builder.use("m")),
+                builder.entry("module", builder.use("new_module")),
                 builder.entry("function_result", builder.option_none(builder.module_builder.eval_type())),
             ),
         ),
@@ -6402,7 +6408,7 @@ def _llvm_module_new_statements(builder, id_expr, sip):
                 ),
             ),
         ),
-        builder.call_method(builder.use("m"), "set_xx", builder.use("module_context")),
+        builder.call_method(builder.use("new_module"), "set_xx", builder.use("module_context")),
     ]
 
 
@@ -6847,7 +6853,7 @@ def _declaration_functions(builder, middle_statements):
         builder,
         middle_statements,
         "llvm",
-        "atomic_fn",
+        "atomic_function",
         builder.record(
             builder.entry("kind", string_type(builder)),
             builder.entry("op", string_type(builder)),
@@ -6860,7 +6866,7 @@ def _declaration_functions(builder, middle_statements):
     target_builder.function_implementation(
         builder,
         middle_statements,
-        "atomic_fn",
+        "atomic_function",
         body(
             builder,
             builder.return_(
@@ -8072,7 +8078,7 @@ def module(builder):
         builder.entry("fields", builder.list_type(object_type(builder, "llvm_field"))),
         builder.entry("tail", _struct_tail_option_type(builder)),
     )
-    # the mark of a coroutine frame type (`lt_frame`, `_frame_type`): a struct-shaped type whose values are places
+    # the mark of a coroutine frame type (`type_frame`, `_frame_type`): a struct-shaped type whose values are places
     # only, kept out of registers by `_frame_refuse`
     define_interface(builder, inner_statements, "aspect_frame")
     define_interface(
@@ -8188,7 +8194,7 @@ def module(builder):
             builder.entry("to", eval_type(builder)),
         ),
     )
-    # The atomic forms (`atomic_fn`): an ordering is one of `ATOMIC_ORDERINGS` (checked where the callable is
+    # The atomic forms (`atomic_function`): an ordering is one of `ATOMIC_ORDERINGS` (checked where the callable is
     # called), `align` the operand type's byte size (an atomic access names its alignment).
     _define_instruction_variant(
         builder,
@@ -8777,7 +8783,7 @@ def module(builder):
     define_object(
         builder,
         inner_statements,
-        "lt_frame",
+        "type_frame",
         "llvm coroutine frame type",
         builder.record(
             builder.entry("name", string_type(builder)),
@@ -16888,7 +16894,7 @@ def module(builder):
             builder.stage(
                 builder.sequence(
                     *_llvm_module_new_statements(builder, target_builder.fresh_unique(builder), builder.use("arg")),
-                    builder.return_(builder.use("m")),
+                    builder.return_(builder.use("new_module")),
                 )
             ),
         )
@@ -17378,9 +17384,9 @@ def module(builder):
         builder, inner_statements, "range_definition", "llvm.range", builder.use("c_range"), "type", result="wrapper"
     )
     target_builder.record_implementation_const_function(builder, inner_statements, "llvm")
-    # `h_fn_parts({xx, type})`: the parts of a function type for libraries' host code (a coroutine's declared type taken
-    # apart: coroutine_dyn_llvm.atz): its parameter types, result type and exception type; none when `type` is not a
-    # function type.
+    # `host_function_parts({xx, type})`: the parts of a function type for libraries' host code (a coroutine's declared
+    # type taken apart: coroutine_dynamic_llvm.atz): its parameter types, result type and exception type; none when
+    # `type` is not a function type.
     function_parts_type = builder.record(
         builder.entry("parameters", builder.list_type(eval_type(builder))),
         builder.entry("return_type", eval_type(builder)),
@@ -17389,14 +17395,14 @@ def module(builder):
     _function_definition(
         builder,
         inner_statements,
-        "h_fn_parts",
+        "host_function_parts",
         builder.record(builder.entry("xx", xx_type(builder)), builder.entry("type", eval_type(builder))),
         builder.call(builder.module_builder.types_option(), function_parts_type),
     )
     function_implementation(
         builder,
         inner_statements,
-        "h_fn_parts",
+        "host_function_parts",
         body(
             builder,
             builder.if_only(
@@ -17433,24 +17439,24 @@ def module(builder):
             ),
         ),
     )
-    # `h_coro_box({xx, init, dep})`: the boxing constructor of a coroutine (coroutine_dyn_llvm.atz): an `lbox_t` over
-    # the function the checked `init` (`type_coroutine_in`) holds and the dependency `dep` taking the frame's pointer;
-    # none when `init` is not a coroutine's checked init.
+    # `host_coroutine_box({xx, init, dependency})`: the boxing constructor of a coroutine (coroutine_dynamic_llvm.atz):
+    # a `type_coroutine_box` over the function the checked `init` (`type_coroutine_in`) holds and the dependency
+    # `dependency` taking the frame's pointer; none when `init` is not a coroutine's checked init.
     _function_definition(
         builder,
         inner_statements,
-        "h_coro_box",
+        "host_coroutine_box",
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("init", eval_type(builder)),
-            builder.entry("dep", eval_type(builder)),
+            builder.entry("dependency", eval_type(builder)),
         ),
         builder.call(builder.module_builder.types_option(), eval_type(builder)),
     )
     function_implementation(
         builder,
         inner_statements,
-        "h_coro_box",
+        "host_coroutine_box",
         body(
             builder,
             builder.if_only(
@@ -17464,14 +17470,18 @@ def module(builder):
                     eval_type(builder),
                     construct(
                         builder,
-                        "lbox_t",
+                        "type_coroutine_box",
                         builder.entry(
-                            "fn",
+                            "function",
                             aspect_call(
-                                builder, xx(builder), argument(builder, "init"), "type_coroutine_in_interface", "fn"
+                                builder,
+                                xx(builder),
+                                argument(builder, "init"),
+                                "type_coroutine_in_interface",
+                                "function",
                             ),
                         ),
-                        builder.entry("dep", argument(builder, "dep")),
+                        builder.entry("dependency", argument(builder, "dependency")),
                     ),
                 )
             ),
@@ -17569,8 +17579,8 @@ def module(builder):
         "type_await",
         "type_call",
         "type_coroutine_in",
-        "lco_new_t",
-        "lbox_t",
+        "type_coroutine_new",
+        "type_coroutine_box",
         "type_throw",
     ]:
         definitions.append(builder.entry(object_name + "_new", builder.field(builder.use(object_name), "new")))
@@ -17681,7 +17691,7 @@ def module(builder):
             "internal_strict_function",
             "export_strict_function",
             "asm_function",
-            "atomic_fn",
+            "atomic_function",
         ]
     )
     middle_statements.append(builder.option_type_let())

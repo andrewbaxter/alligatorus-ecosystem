@@ -12,7 +12,7 @@ common superclass through `supers`."""
 
 from ..source_builder import entry
 from ..model import inarybay_dynamic
-from . import asm, jar
+from . import assembler, jar
 from .test_utilities import exec_
 
 MAJOR = 65  # Java 21
@@ -25,7 +25,7 @@ CLASSES = ["Base", "Times2", "Times3", "Main"]
 def module(builder):
     int_type = builder.module_builder.types_int()
     string_type = builder.module_builder.types_string()
-    assembler = lambda *path: builder.field(builder.use("assembler"), *path)  # noqa: E731
+    assembler_field = lambda *path: builder.field(builder.use("assembler"), *path)  # noqa: E731
     opcode = lambda name: builder.field(builder.use("opcodes"), name)  # noqa: E731
 
     def access(*names):
@@ -136,7 +136,7 @@ def module(builder):
 
     def handle(kind, owner, name, descriptor):
         return builder.call(
-            assembler("c_handle"),
+            assembler_field("c_handle"),
             builder.record(
                 entry("kind", builder.field(builder.use("handle_kinds"), kind)),
                 entry("owner", builder.string(owner)),
@@ -496,7 +496,8 @@ def module(builder):
                     entry(
                         "args",
                         builder.list_new(
-                            assembler("const_type"), builder.call(assembler("c_string"), builder.string("x=\u0001!"))
+                            assembler_field("const_type"),
+                            builder.call(assembler_field("c_string"), builder.string("x=\u0001!")),
                         ),
                     ),
                 ),
@@ -701,7 +702,7 @@ def module(builder):
             builder.let(
                 "class_builder",
                 builder.call(
-                    assembler("class_new"),
+                    assembler_field("class_new"),
                     builder.record(
                         entry("name", builder.string(name)),
                         entry("super_name", builder.string(super_name)),
@@ -838,7 +839,7 @@ def module(builder):
         ),
     )
     block = [
-        builder.let("assembler", builder.import_local("assembler", asm.FILE)),
+        builder.let("assembler", builder.import_local("assembler", assembler.FILE)),
         builder.let("jar", builder.import_local("jar", jar.FILE)),
         builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
         builder.let("opcodes", builder.field(builder.use("assembler"), "opcodes")),
@@ -851,7 +852,7 @@ def module(builder):
                 builder.sequence(*body),
                 (
                     "error",
-                    assembler("error_type"),
+                    assembler_field("error_type"),
                     builder.module_builder.panic(
                         builder.concatenate(
                             builder.string("assembler error: "), builder.field(builder.use("error"), "message")

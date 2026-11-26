@@ -66,11 +66,11 @@ def module(builder, mode=APP):
             kit.if_(kit.less(use("written"), builder.number(0)), kit.break_("echo")),
         ),
     )
-    tasks.coroutine(builder, kit, top, "handler", ["l", "connection"], "handler_function_type", handler, local=True)
+    tasks.coroutine(builder, kit, top, "handler", ["loop", "connection"], "handler_function_type", handler, local=True)
     # listener(port): its own socket at the port (shared with the other loops' by SO_REUSEPORT), a handler per
     # connection; a failed accept is retried after a pause
     listener = builder.sequence(
-        let("server", io.executor_call("tcp_new", use("l"))),
+        let("server", io.executor_call("tcp_new", use("loop"))),
         let("any", io.text_buffer("string_any")),
         let(
             "status",
@@ -92,33 +92,34 @@ def module(builder, mode=APP):
                         kit.c_string("string_listen_failed"), kit.library_call("uv", "uv_strerror", use("status"))
                     ),
                 ),
-                io.executor_call("stop", use("l")),
+                io.executor_call("stop", use("loop")),
             ),
             kit.loop(
                 "connections",
-                let("connection", io.executor_call("tcp_new", use("l"))),
+                let("connection", io.executor_call("tcp_new", use("loop"))),
                 let("accepted", io.accept(use("server"), use("connection"))),
                 kit.if_(
                     kit.less(use("accepted"), builder.number(0)),
-                    io.await_operation(io.executor_call("sleep", use("l"), u64(ACCEPT_RETRY_MS))),
+                    io.await_operation(io.executor_call("sleep", use("loop"), u64(ACCEPT_RETRY_MS))),
                     kit.continue_("connections"),
                 ),
                 tasks.spawn(
                     builder,
                     kit,
                     "handler",
-                    use("l"),
-                    io.executor_call("loop_clone", use("l")),
+                    use("loop"),
+                    io.executor_call("loop_clone", use("loop")),
                     builder.call_method_no_argument(use("connection"), "move"),
                 ),
             ),
         ),
     )
-    tasks.coroutine(builder, kit, top, "listener", ["l", "port"], "listener_function_type", listener)
+    tasks.coroutine(builder, kit, top, "listener", ["loop", "port"], "listener_function_type", listener)
     stopper = builder.sequence(
-        io.await_operation(io.executor_call("signal", use("l"), use("signum"))), io.executor_call("stop", use("l"))
+        io.await_operation(io.executor_call("signal", use("loop"), use("signum"))),
+        io.executor_call("stop", use("loop")),
     )
-    tasks.coroutine(builder, kit, top, "stopper", ["l", "signum"], "stopper_function_type", stopper)
+    tasks.coroutine(builder, kit, top, "stopper", ["loop", "signum"], "stopper_function_type", stopper)
 
     def loop_at(index):
         return io.executor_call("loop_at", use("group"), i32(index))

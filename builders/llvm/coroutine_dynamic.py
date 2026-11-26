@@ -102,12 +102,14 @@ def _llvm(builder, name):
 
 
 def _function_parts(builder, bind, type_):
-    """Host statements binding `bind` to the parts of the function type `type_` (`llvm.h_fn_parts`; `bind + "_option"`
-    the option)."""
+    """Host statements binding `bind` to the parts of the function type `type_` (`llvm.host_function_parts`; `bind +
+    "_option"` the option)."""
     return [
         builder.let(
             bind + "_option",
-            builder.call(_llvm(builder, "h_fn_parts"), builder.record(entry("xx", xx(builder)), entry("type", type_))),
+            builder.call(
+                _llvm(builder, "host_function_parts"), builder.record(entry("xx", xx(builder)), entry("type", type_))
+            ),
         ),
         builder.let("__" + bind + "_some", builder.field(builder.use(bind + "_option"), "is_some")),
     ]
@@ -257,7 +259,7 @@ def _type_body(builder):
             lower_wrapper(
                 builder,
                 builder.call(
-                    _llvm(builder, "h_await"),
+                    _llvm(builder, "host_await"),
                     builder.record(
                         entry("resume", wrapper_type(builder, builder.use("resume_dependency"))),
                         entry("result", wrapper_type(builder, builder.use("result_dependency"))),
@@ -399,7 +401,7 @@ def _box_body(builder):
                         builder.field(use("dynamic_parts"), "return_type"),
                         builder.field(use("coroutine_parts"), "return_type"),
                     ),
-                    target_builder.opt_types_same(
+                    target_builder.option_types_same(
                         builder,
                         xx(builder),
                         builder.field(use("dynamic_parts"), "throws"),
@@ -465,11 +467,11 @@ def _box_body(builder):
         builder.let(
             "boxer_option",
             builder.call(
-                _llvm(builder, "h_coro_box"),
+                _llvm(builder, "host_coroutine_box"),
                 builder.record(
                     entry("xx", xx(builder)),
                     entry("init", use("init_type")),
-                    entry("dep", wrapper_type(builder, use("box_dependency"))),
+                    entry("dependency", wrapper_type(builder, use("box_dependency"))),
                 ),
             ),
         ),

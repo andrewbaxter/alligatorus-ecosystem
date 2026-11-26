@@ -303,7 +303,7 @@ def _handle_types(builder, name):
                 ),
             ),
             # a host object handle: of the browser's one thread
-            entry("elems", builder.list_new(eval_type(builder))),
+            entry("elements", builder.list_new(eval_type(builder))),
         ),
     )
 

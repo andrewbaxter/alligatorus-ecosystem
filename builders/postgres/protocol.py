@@ -125,10 +125,10 @@ def _string_struct_object(protocol_mirror, name, type_name, fields):
 
 def _columns(protocol_mirror, scope, identifier):
     """An i16 count, then that many `Column`s, each its i32 length (-1: null) then its bytes: the array's output."""
-    count = protocol_mirror.sint(scope, identifier + "_count", 2)
+    count = protocol_mirror.signed_integer(scope, identifier + "_count", 2)
     array, element = scope.serial().dynamic_array(identifier + "_columns")
     protocol_mirror.connect(count, array.len())
-    length = protocol_mirror.sint(element, identifier + "_length", 4)
+    length = protocol_mirror.signed_integer(element, identifier + "_length", 4)
     enumeration = element.serial().enum_(identifier + "_column", "Column")
     protocol_mirror.connect(length, enumeration.tag())
     element.rust_root(enumeration.output())
@@ -146,10 +146,10 @@ def _extended(protocol_mirror):
     head's bytes then the list's."""
     _string_struct_object(protocol_mirror, "parse", "Parse", ["name", "query"])
     scope = protocol_mirror.scope("parse_types", "parse_types")
-    count = protocol_mirror.sint(scope, "parse_types_count", 2)
+    count = protocol_mirror.signed_integer(scope, "parse_types_count", 2)
     array, element = scope.serial().dynamic_array("parse_types_oids")
     protocol_mirror.connect(count, array.len())
-    element.rust_root(protocol_mirror.sint(element, "parse_types_oid", 4))
+    element.rust_root(protocol_mirror.signed_integer(element, "parse_types_oid", 4))
     scope.rust_root(array.output())
     scope = protocol_mirror.scope("bind", "bind")
     portal = _string(scope, "bind_portal")
@@ -165,7 +165,10 @@ def _extended(protocol_mirror):
         scope,
         "describe_object",
         "Describe",
-        [("kind", protocol_mirror.uint(scope, "describe_kind", 1)), ("name", _string(scope, "describe_name"))],
+        [
+            ("kind", protocol_mirror.unsigned_integer(scope, "describe_kind", 1)),
+            ("name", _string(scope, "describe_name")),
+        ],
     )
     scope = protocol_mirror.scope("execute", "execute")
     _struct_object(
@@ -175,7 +178,7 @@ def _extended(protocol_mirror):
         "Execute",
         [
             ("portal", _string(scope, "execute_portal")),
-            ("max_rows", protocol_mirror.sint(scope, "execute_max_rows", 4)),
+            ("max_rows", protocol_mirror.signed_integer(scope, "execute_max_rows", 4)),
         ],
     )
 
@@ -188,8 +191,8 @@ def schema(protocol_mirror):
         "header_object",
         "Header",
         [
-            ("type", protocol_mirror.uint(scope, "header_type", 1)),
-            ("length", protocol_mirror.sint(scope, "header_length", 4)),
+            ("type", protocol_mirror.unsigned_integer(scope, "header_type", 1)),
+            ("length", protocol_mirror.signed_integer(scope, "header_length", 4)),
         ],
     )
     # the startup message's length prefix: no type byte
@@ -199,11 +202,13 @@ def schema(protocol_mirror):
         scope,
         "startup_length_object",
         "StartupLength",
-        [("length", protocol_mirror.sint(scope, "startup_length_length", 4))],
+        [("length", protocol_mirror.signed_integer(scope, "startup_length_length", 4))],
     )
     # startup: version, the parameter pairs (user, database, client_encoding fixed to UTF8), the terminator
     scope = protocol_mirror.scope("startup", "startup")
-    scope.const_("startup_version_constant", protocol_mirror.sint(scope, "startup_version", 4), PROTOCOL_VERSION)
+    scope.const_(
+        "startup_version_constant", protocol_mirror.signed_integer(scope, "startup_version", 4), PROTOCOL_VERSION
+    )
     _constant(scope, "startup_user_key", b"user" + NUL)
     user = _string(scope, "startup_user")
     _constant(scope, "startup_database_key", b"database" + NUL)
@@ -221,8 +226,8 @@ def schema(protocol_mirror):
         "backend_key_data_object",
         "BackendKeyData",
         [
-            ("process_id", protocol_mirror.sint(scope, "backend_key_data_process_id", 4)),
-            ("key", protocol_mirror.sint(scope, "backend_key_data_key", 4)),
+            ("process_id", protocol_mirror.signed_integer(scope, "backend_key_data_process_id", 4)),
+            ("key", protocol_mirror.signed_integer(scope, "backend_key_data_key", 4)),
         ],
     )
     scope = protocol_mirror.scope("ready_for_query", "ready_for_query")
@@ -231,11 +236,11 @@ def schema(protocol_mirror):
         scope,
         "ready_for_query_object",
         "ReadyForQuery",
-        [("status", protocol_mirror.uint(scope, "ready_for_query_status", 1))],
+        [("status", protocol_mirror.unsigned_integer(scope, "ready_for_query_status", 1))],
     )
     # authentication: a union on the code
     scope = protocol_mirror.scope("authentication", "authentication")
-    code = protocol_mirror.sint(scope, "authentication_code", 4)
+    code = protocol_mirror.signed_integer(scope, "authentication_code", 4)
     enumeration = scope.serial().enum_("authentication_union", "Authentication")
     protocol_mirror.connect(code, enumeration.tag())
     scope.rust_root(enumeration.output())
@@ -254,7 +259,7 @@ def schema(protocol_mirror):
     )
     # row description: a counted array of fields
     scope = protocol_mirror.scope("row_description", "row_description")
-    count = protocol_mirror.sint(scope, "row_description_count", 2)
+    count = protocol_mirror.signed_integer(scope, "row_description_count", 2)
     array, element = scope.serial().dynamic_array("row_description_fields")
     protocol_mirror.connect(count, array.len())
     _struct_object(
@@ -264,12 +269,12 @@ def schema(protocol_mirror):
         "Field",
         [
             ("name", _string(element, "row_description_name")),
-            ("table_oid", protocol_mirror.sint(element, "row_description_table_oid", 4)),
-            ("column", protocol_mirror.sint(element, "row_description_column", 2)),
-            ("type_oid", protocol_mirror.sint(element, "row_description_type_oid", 4)),
-            ("type_size", protocol_mirror.sint(element, "row_description_type_size", 2)),
-            ("type_modifier", protocol_mirror.sint(element, "row_description_type_modifier", 4)),
-            ("format", protocol_mirror.sint(element, "row_description_format", 2)),
+            ("table_oid", protocol_mirror.signed_integer(element, "row_description_table_oid", 4)),
+            ("column", protocol_mirror.signed_integer(element, "row_description_column", 2)),
+            ("type_oid", protocol_mirror.signed_integer(element, "row_description_type_oid", 4)),
+            ("type_size", protocol_mirror.signed_integer(element, "row_description_type_size", 2)),
+            ("type_modifier", protocol_mirror.signed_integer(element, "row_description_type_modifier", 4)),
+            ("format", protocol_mirror.signed_integer(element, "row_description_format", 2)),
         ],
     )
     _struct_object(protocol_mirror, scope, "row_description_object", "RowDescription", [("fields", array.output())])
@@ -285,7 +290,7 @@ def schema(protocol_mirror):
     # error and notice fields: coded strings to the end, the last one the code 0
     scope = protocol_mirror.scope("fields", "fields")
     array, element = scope.serial().remaining_array("error_fields")
-    code = protocol_mirror.uint(element, "error_field_code", 1)
+    code = protocol_mirror.unsigned_integer(element, "error_field_code", 1)
     enumeration = element.serial().enum_("error_field", "ErrorField")
     protocol_mirror.connect(code, enumeration.tag())
     element.rust_root(enumeration.output())
@@ -304,7 +309,7 @@ def schema(protocol_mirror):
 
 def mirror(builder):
     """The schema's mirror, run (its statements made)."""
-    protocol_mirror = Mirror(builder, "protocol", None, big=True)
+    protocol_mirror = Mirror(builder, "protocol", None, big_endian=True)
     statements = protocol_mirror.run(schema)
     return protocol_mirror, statements
 

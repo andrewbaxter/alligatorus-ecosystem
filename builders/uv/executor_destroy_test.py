@@ -52,26 +52,26 @@ def module(builder):
         kit,
         top,
         "inner",
-        ["l", "event"],
+        ["loop", "event"],
         "event_function_type",
         holding("inner_buffer", io.event_wait(use("event"))),
         spawned=False,
     )
     # (the awaited frames take the loop handle and the event: moved in, the awaiter's own are gone)
     middle = holding(
-        "middle_buffer", builder.call(kit.lower_field("inner", "call"), builder.tuple(move("l"), move("event")))
+        "middle_buffer", builder.call(kit.lower_field("inner", "call"), builder.tuple(move("loop"), move("event")))
     )
-    tasks.coroutine(builder, kit, top, "middle", ["l", "event"], "event_function_type", middle, spawned=False)
+    tasks.coroutine(builder, kit, top, "middle", ["loop", "event"], "event_function_type", middle, spawned=False)
     outer = holding(
-        "outer_buffer", builder.call(kit.lower_field("middle", "call"), builder.tuple(move("l"), move("event")))
+        "outer_buffer", builder.call(kit.lower_field("middle", "call"), builder.tuple(move("loop"), move("event")))
     )
-    tasks.coroutine(builder, kit, top, "outer", ["l", "event"], "event_function_type", outer, local=True)
+    tasks.coroutine(builder, kit, top, "outer", ["loop", "event"], "event_function_type", outer, local=True)
     tasks.coroutine(
         builder,
         kit,
         top,
         "setter",
-        ["l", "event"],
+        ["loop", "event"],
         "event_function_type",
         builder.sequence(io.executor_call("event_set", use("event"))),
         local=True,

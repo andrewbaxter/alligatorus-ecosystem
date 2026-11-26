@@ -65,7 +65,7 @@ from ..target_builder import (
     eval_type,
     xx,
 )
-from .asm_tables import ACCESS
+from .assembler_tables import ACCESS
 from .java_core import (
     TARGET,
     THROWABLE,
@@ -551,7 +551,7 @@ def define_jar(builder, statements, shorthands):
             ),
             builder.let("__name_bytes", builder.list_new(byte_type)),
             builder.let("__name_position", builder.module_builder.operator_add(position, builder.int_of(1))),
-            shorthands.L.while_(
+            shorthands.library.while_(
                 "__name_loop",
                 target_builder.and_bool(
                     builder,
@@ -637,7 +637,7 @@ def define_jar(builder, statements, shorthands):
             ),
             builder.let("__parameters", builder.list_new(eval_type(builder))),
             builder.let("__position", builder.int_of(1)),
-            shorthands.L.while_(
+            shorthands.library.while_(
                 "__parameter_loop",
                 target_builder.and_bool(
                     builder,
@@ -1280,7 +1280,9 @@ def define_jar(builder, statements, shorthands):
         ),
     )
     # host_jar_skip(name): whether a jar entry is left out of the application: directories, the manifest, signatures
-    target_builder.function_definition(builder, statements, TARGET, "host_jar_skip", shorthands.str, shorthands.bool)
+    target_builder.function_definition(
+        builder, statements, TARGET, "host_jar_skip", shorthands.string_type, shorthands.bool
+    )
     name_bytes = builder.use("__name_bytes")
     target_builder.function_implementation(
         builder,
@@ -1782,7 +1784,7 @@ def fat_jar_statements(builder, shorthands, jar_records, entries, application_er
         )
 
     return [
-        builder.let("__names", builder.map_new(shorthands.str, shorthands.str)),
+        builder.let("__names", builder.map_new(shorthands.string_type, shorthands.string_type)),
         builder.foreach(
             entries,
             "__application_entry",

@@ -3853,7 +3853,7 @@ def _borrow_type_implementation(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("borrow_type"),
-            builder.field(builder.use("values"), "detach_i"),
+            builder.field(builder.use("values"), "detach_interface"),
             entry(
                 "detach",
                 target_builder.thread_no(
@@ -3867,7 +3867,7 @@ def _borrow_type_implementation(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("borrow_type"),
-            builder.field(builder.use("values"), "send_i"),
+            builder.field(builder.use("values"), "send_interface"),
             entry(
                 "send",
                 builder.if_else(
@@ -3879,7 +3879,7 @@ def _borrow_type_implementation(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("borrow_type"),
-            builder.field(builder.use("values"), "sync_i"),
+            builder.field(builder.use("values"), "sync_interface"),
             entry("sync", thread_check("sync")),
         )
     )

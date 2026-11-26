@@ -1298,11 +1298,11 @@ def _owned_binding_implementation(builder, out):
             builder.use("owned_binding"), object_type(builder, "root_interface"), entry("tracked", state())
         )
     )
-    # the held type (values.atz's `held_i`): what a walk over the live scope asks of a binding
+    # the held type (values.atz's `held_interface`): what a walk over the live scope asks of a binding
     out.append(
         builder.implement_interface(
             builder.use("owned_binding"),
-            builder.field(builder.use("values"), "held_i"),
+            builder.field(builder.use("values"), "held_interface"),
             entry("held_type", inner_field(builder, "owned")),
         )
     )
@@ -1773,7 +1773,7 @@ def _owned(builder, out):
         out.append(
             builder.implement_interface(
                 builder.use("owned"),
-                builder.field(builder.use("values"), name + "_i"),
+                builder.field(builder.use("values"), name + "_interface"),
                 entry(
                     name,
                     body(
@@ -1833,7 +1833,7 @@ def _owned(builder, out):
     out.append(
         builder.implement_interface(
             builder.use("owned"),
-            builder.field(builder.use("values"), "detach_i"),
+            builder.field(builder.use("values"), "detach_interface"),
             entry(
                 "detach",
                 body(
@@ -2232,11 +2232,11 @@ def _owned_leveled(builder, out):
         ),
     )
     # A leveled value lives at a level of a function's lifetime set: it never detaches from the function (values.atz's
-    # `detach_i`); `send` and `sync` are the inner owned type's (delegated above).
+    # `detach_interface`); `send` and `sync` are the inner owned type's (delegated above).
     out.append(
         builder.implement_interface(
             builder.use("owned_leveled"),
-            builder.field(builder.use("values"), "detach_i"),
+            builder.field(builder.use("values"), "detach_interface"),
             entry(
                 "detach",
                 target_builder.thread_no(
@@ -3911,15 +3911,15 @@ def _derive_functions(builder, out):
 def _constructor_functions(builder, out):
     """`destructor.type({under, destroy})`: `{type, own, ref, mut}` for the plain type `under` and the staged body
     `destroy`, run where a value is destroyed with `self` bound to the under value. `destructor.type_thread({under,
-    destroy, send, sync})` is the same owned type declaring its thread answers (values.atz's `send_i`/`sync_i`: whether
-    a value may move to another thread, whether it may be shared between threads): the declaration is the library
-    author's assertion about what the under holds and the destroy does (as an unsafe impl is), checked by nothing here.
-    `host_type_elements`/`host_owning_elements` (`{under, destroy[, new], elements}`) derive the answers from the
-    element types `elements` the value holds (a container's): the value moves (is shared) when every element may,
-    never when `elements` is empty. The other constructors declare nothing: false. `destructor.owning({under,
-    destroy, new})` yields `new` too: the owning constructor over the constructor type `new` (whose call yields a raw
-    `under` value), adopting what it yields, so a collection's `new` yields an owned value. `host_local(T)` is
-    `destructor.local`'s: the owned local over the plain type `T` (one that does not drop, checked by
+    destroy, send, sync})` is the same owned type declaring its thread answers (values.atz's
+    `send_interface`/`sync_interface`: whether a value may move to another thread, whether it may be shared between
+    threads): the declaration is the library author's assertion about what the under holds and the destroy does (as an
+    unsafe impl is), checked by nothing here. `host_type_elements`/`host_owning_elements` (`{under, destroy[, new],
+    elements}`) derive the answers from the element types `elements` the value holds (a container's): the value moves
+    (is shared) when every element may, never when `elements` is empty. The other constructors declare nothing: false.
+    `destructor.owning({under, destroy, new})` yields `new` too: the owning constructor over the constructor type `new`
+    (whose call yields a raw `under` value), adopting what it yields, so a collection's `new` yields an owned value.
+    `host_local(T)` is `destructor.local`'s: the owned local over the plain type `T` (one that does not drop, checked by
     `destructor.local`), whose destroy does nothing and whose references read as a copy of the value; its `ref` and
     `mut` are the plain borrow types over `T`.
     """

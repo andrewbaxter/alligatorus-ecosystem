@@ -115,7 +115,7 @@ ERRORS = [400, 403, 404, 405, 431, 501, 503, 505]
 LIB_NAMES = tasks.Http.LIB_NAMES + [
     "connection_new",
     "connection_keep_alive",
-    "text_eq",
+    "text_equal",
     "request_read",
     "body_discard",
     "shutdown",
@@ -232,7 +232,7 @@ def module(builder, mode=APP):
         return kit.number(value, "type_u8")
 
     def now():
-        return io.executor_call("now", use("l"))
+        return io.executor_call("now", use("loop"))
 
     library_call = http_glue.library_call
     awaited = http_glue.awaited
@@ -663,7 +663,7 @@ def module(builder, mode=APP):
     ticker = builder.sequence(
         kit.loop(
             "ticks",
-            io.await_operation(io.executor_call("sleep", use("l"), use("milliseconds"))),
+            io.await_operation(io.executor_call("sleep", use("loop"), use("milliseconds"))),
             let("time_of_day", kit.remainder(kit.call("time_now", builder.tuple()), builder.number(SECONDS_PER_DAY))),
             let("line", library_call("bytes_new", builder.tuple())),
             kit.call("push_two_digits", use("line"), kit.divide(use("time_of_day"), builder.number(3600))),
@@ -679,7 +679,7 @@ def module(builder, mode=APP):
             http_glue.print_("line"),
         ),
     )
-    tasks.coroutine(builder, kit, top, "ticker", ["l", "milliseconds"], "ticker_function_type", ticker, local=True)
+    tasks.coroutine(builder, kit, top, "ticker", ["loop", "milliseconds"], "ticker_function_type", ticker, local=True)
 
     # handler(connection, root, timeout): the requests of one connection, each answered; then the connection (owned)
     # closes as the task ends.
@@ -858,12 +858,12 @@ def module(builder, mode=APP):
         let("request", awaited("request_read", use("connection"), use("deadline"))),
         # this server takes no body: what the request carries is read away (its `Expect` answered by the library)
         awaited("body_discard", use("connection"), use("deadline")),
-        let("head_only", library_call("text_eq", builder.field(use("request"), "method"), text_bytes("head"))),
+        let("head_only", library_call("text_equal", builder.field(use("request"), "method"), text_bytes("head"))),
         let("close", builder.not_(library_call("connection_keep_alive", use("connection")))),
         let("code", i32(0)),
         kit.if_else(
             kit.or_(
-                use("head_only"), library_call("text_eq", builder.field(use("request"), "method"), text_bytes("get"))
+                use("head_only"), library_call("text_equal", builder.field(use("request"), "method"), text_bytes("get"))
             ),
             builder.sequence(let("path", library_call("bytes_new", builder.tuple())), serve),
             kit.set(use("code"), i32(405)),
@@ -907,7 +907,7 @@ def module(builder, mode=APP):
         kit,
         top,
         "handler",
-        ["l", "connection", "root", "timeout"],
+        ["loop", "connection", "root", "timeout"],
         "handler_function_type",
         handler,
         local=True,
@@ -935,7 +935,7 @@ def module(builder, mode=APP):
         http_glue.print_("line"),
         kit.loop(
             "connections",
-            let("tcp_stream", io.executor_call("tcp_new", use("l"))),
+            let("tcp_stream", io.executor_call("tcp_new", use("loop"))),
             let("accept_status", io.accept(use("listener"), use("tcp_stream"))),
             kit.if_(
                 kit.less(use("accept_status"), builder.number(0)),
@@ -944,7 +944,7 @@ def module(builder, mode=APP):
                 io.append(use("message"), use("error_text"), libc_call("strlen", use("error_text"))),
                 push_byte(use("message"), "\n"),
                 http_glue.print_("message"),
-                io.await_operation(io.executor_call("sleep", use("l"), u64(ACCEPT_RETRY_MS))),
+                io.await_operation(io.executor_call("sleep", use("loop"), u64(ACCEPT_RETRY_MS))),
                 kit.continue_("connections"),
             ),
             # (a connection over a capacity of zero is refused: this server's would be its own bug)
@@ -953,8 +953,8 @@ def module(builder, mode=APP):
                     builder,
                     kit,
                     "handler",
-                    use("l"),
-                    io.executor_call("loop_clone", use("l")),
+                    use("loop"),
+                    io.executor_call("loop_clone", use("loop")),
                     library_call(
                         "connection_new", builder.call_method_no_argument(use("tcp_stream"), "move"), usize(CAPACITY)
                     ),
@@ -976,7 +976,7 @@ def module(builder, mode=APP):
                 let("message", text("string_root_failed")),
                 http_glue.print_("message"),
                 kit.set(kit.at(kit.global_pointer("exit_status")), i32(1)),
-                io.executor_call("stop", use("l")),
+                io.executor_call("stop", use("loop")),
             ),
             accepting,
         ),
@@ -986,7 +986,7 @@ def module(builder, mode=APP):
         kit,
         top,
         "acceptor",
-        ["l", "listener", "port", "timeout"],
+        ["loop", "listener", "port", "timeout"],
         "acceptor_function_type",
         acceptor,
         local=True,
@@ -994,10 +994,12 @@ def module(builder, mode=APP):
 
     # stopper(signum): once the signal comes, the executor stops.
     stopper = builder.sequence(
-        io.await_operation(io.executor_call("signal", use("l"), use("signal_number"))),
-        io.executor_call("stop", use("l")),
+        io.await_operation(io.executor_call("signal", use("loop"), use("signal_number"))),
+        io.executor_call("stop", use("loop")),
     )
-    tasks.coroutine(builder, kit, top, "stopper", ["l", "signal_number"], "stopper_function_type", stopper, local=True)
+    tasks.coroutine(
+        builder, kit, top, "stopper", ["loop", "signal_number"], "stopper_function_type", stopper, local=True
+    )
 
     def first_loop_clone():
         return io.executor_call("loop_clone", use("first_loop"))

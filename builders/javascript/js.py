@@ -51,7 +51,7 @@ resolves the locations' frames, joins the lines and writes the source map (one s
 from .. import target_builder
 from ..core import errs, source_map, values
 from ..target_builder import (
-    opt_types_same,
+    option_types_same,
     bind_value_aspects,
     eresult_code_value_type,
     eresult_string_type,
@@ -287,7 +287,7 @@ def _js_value(builder, type_, expr, temporary=False, place=False):
     """A js value: its type and the expression reading it. `temporary`: the expression is a fresh `var` of its own (a
     binding reuses it); `place`: the expression can be assigned to (a variable, field or element).
     """
-    return target_builder.temp_place_value(builder, "js_value", type_, "expr", expr, temporary, place)
+    return target_builder.temporary_place_value(builder, "js_value", type_, "expr", expr, temporary, place)
 
 
 def _bind_implementation(builder, out, object_name):
@@ -429,7 +429,7 @@ def _value_type(builder, xx_, type_):
 def _arm_statements(builder, code_value_variable, fail):
     """Appends an arm's statements to `arm_out`, assigning its value (if any) to the result variable
     (`target_builder.arm_stmts`)."""
-    return target_builder.arm_stmts(
+    return target_builder.arm_statements(
         builder,
         code_value_variable,
         fail,
@@ -860,11 +860,11 @@ def _symbol_of(builder, hint, identity):
 
 
 def _module_new_statements(builder, identity_expression):
-    """Statements binding `m` to a fresh builder of identity `identity_expression` with its own context (a scope and an
-    eval context of its own; module code and function bodies compile against it)."""
+    """Statements binding `new_module` to a fresh builder of identity `identity_expression` with its own context (a
+    scope and an eval context of its own; module code and function bodies compile against it)."""
     return [
         builder.let(
-            "m",
+            "new_module",
             construct(
                 builder,
                 "js_module",
@@ -881,7 +881,7 @@ def _module_new_statements(builder, identity_expression):
                 builder.entry("uses", builder.list_new(lowered_object_type(builder, "js_dependency_use"))),
             ),
         ),
-        builder.let("target", construct(builder, "js_target", builder.entry("module", builder.use("m")))),
+        builder.let("target", construct(builder, "js_target", builder.entry("module", builder.use("new_module")))),
         builder.let("vx", builder.call(builder.eval_builtin("eval_context"), builder.tuple())),
         builder.let(
             "scope",
@@ -911,7 +911,7 @@ def _module_new_statements(builder, identity_expression):
                 ),
             ),
         ),
-        builder.call_method(builder.use("m"), "set_xx", builder.use("context")),
+        builder.call_method(builder.use("new_module"), "set_xx", builder.use("context")),
     ]
 
 
@@ -1237,7 +1237,7 @@ def _js_type(
             # the reference aspect (js's value model): a place is a `js_value` that can be assigned to; a kept
             # reference is the same expression no longer marked a place; a mutable reference to a `_SLOT_TYPES`
             # place cannot be kept
-            lambda builder, out, object_name: target_builder.reference_impl_kept(
+            lambda builder, out, object_name: target_builder.reference_implementation_kept(
                 builder,
                 out,
                 object_name,
@@ -2328,7 +2328,7 @@ def _callable_type(builder, out, object_name, description, marker, is_new):
             ),
             builder.if_only(
                 builder.not_(
-                    opt_types_same(
+                    option_types_same(
                         builder,
                         xx(builder),
                         inner_field(builder, "throws"),
@@ -2463,7 +2463,7 @@ def _function_dependency_type(builder, out):
     parameters, type}`, given its body once by `function_implementation{dep, body}`, compiled then into its cell's
     unit): `target_builder.fdep_type`, the value its symbol.
     """
-    target_builder.fdep_type(
+    target_builder.function_dependency_type(
         builder,
         out,
         "function_dependency",
@@ -8163,7 +8163,7 @@ def module(builder):
         builder, type_stage, "js_target", "js target", builder.record(builder.entry("module", _js_module_type(builder)))
     )
     type_stage.append(
-        builder.let("target_obj_t", object_type(builder, "js_target"))
+        builder.let("target_object_type", object_type(builder, "js_target"))
     )  # the target's type, named for target_builder's shared helpers
     define_object(
         builder,
@@ -9933,7 +9933,7 @@ def module(builder):
             builder.stage(
                 builder.sequence(
                     *_module_new_statements(builder, target_builder.fresh_unique(builder)),
-                    builder.return_(builder.use("m")),
+                    builder.return_(builder.use("new_module")),
                 )
             ),
         )

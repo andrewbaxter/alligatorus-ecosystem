@@ -100,18 +100,18 @@ def module(builder, mode=APP):
     top.append(let("incremented_function_type", throwing(["type_loop", "local_mut"])))
 
     def sleep():
-        return io.await_operation(io.executor_call("sleep", use("l"), kit.number(1, "type_u64")))
+        return io.await_operation(io.executor_call("sleep", use("loop"), kit.number(1, "type_u64")))
 
     def loop_clone():
         """A clone of the body's loop handle: what a boxed coroutine takes as its own."""
-        return io.executor_call("loop_clone", use("l"))
+        return io.executor_call("loop_clone", use("loop"))
 
     tasks.coroutine(
         builder,
         kit,
         top,
         "doubled",
-        ["l", "number"],
+        ["loop", "number"],
         "doubled_function_type",
         builder.sequence(
             let("token", builder.module_builder.as_(use("number"), kit.lower_use("own_token"))),
@@ -125,7 +125,7 @@ def module(builder, mode=APP):
         kit,
         top,
         "summed",
-        ["l", "first", "second"],
+        ["loop", "first", "second"],
         "summed_function_type",
         builder.sequence(
             let("token", builder.module_builder.as_(use("first"), kit.lower_use("own_token"))),
@@ -140,7 +140,7 @@ def module(builder, mode=APP):
         kit,
         top,
         "incremented",
-        ["l", "borrowed"],
+        ["loop", "borrowed"],
         "incremented_function_type",
         builder.sequence(
             kit.set(use("borrowed"), kit.add(use("borrowed"), i64(1))),
@@ -163,10 +163,10 @@ def module(builder, mode=APP):
     kit.dependency(
         top,
         "callback",
-        ["l", "number"],
+        ["loop", "number"],
         ["type_loop", "type_i64"],
         "dynamic_type",
-        kit.return_(kit.call("box_doubled", use("l"), use("number"))),
+        kit.return_(kit.call("box_doubled", use("loop"), use("number"))),
     )
     top.append(let("callback_type", kit.function_type(["type_loop", "type_i64"], "dynamic_type")))
     top.append(let("callback_pointer_type", kit.pointer_type("callback_type")))
@@ -246,7 +246,7 @@ def module(builder, mode=APP):
     drive = builder.module_builder.try_catch_finally(
         checks, ("unexpected", kit.lower_use("type_i64"), count(kit.boolean(False))), None
     )
-    tasks.coroutine(builder, kit, top, "drive", ["l", "callback_option"], "drive_function_type", drive)
+    tasks.coroutine(builder, kit, top, "drive", ["loop", "callback_option"], "drive_function_type", drive)
     body = tasks.main_body(
         builder,
         kit,
