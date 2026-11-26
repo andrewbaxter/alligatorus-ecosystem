@@ -1,5 +1,5 @@
 """The JVM instruction set (JVMS chapter 6) as data: `OPCODES` lists (mnemonic, opcode, shape), the shape naming
-the operands that follow the opcode byte (jvm_classfile.atz's `Insn` union has a variant per mnemonic, its payload
+the operands that follow the opcode byte (jvm_class_file.atz's `Insn` union has a variant per mnemonic, its payload
 the shape's value or record); `WIDE` the opcodes `wide` modifies, each then taking a 16-bit index (`iinc` a 16-bit
 constant too). Reserved opcodes (`breakpoint`, `impdep1`, `impdep2`) are not instructions of a class file."""
 

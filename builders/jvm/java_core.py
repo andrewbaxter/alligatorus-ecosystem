@@ -2,7 +2,7 @@
 declarations (java_declarations.py), its hooks (java_hooks.py) and its module (java.py). See java.py.
 
 Code is a list of symbolic JVM instructions (`java_instruction`: opcodes with their operands, labels as ints, members by
-name and descriptor, function symbols by name), replayed into a jvm_asm.atz method builder when the application
+name and descriptor, function symbols by name), replayed into a jvm_assembler.atz method builder when the application
 assembles its classes (`host_class_bytes`). Every value lives in a local: an operation loads its operands, runs, and
 stores its result into a fresh local, so the operand stack is empty between statements and control flow never crosses a
 non-empty stack; a `java_value` names a value's type and where it is (`java_operand`: a local, a constant, a static
@@ -1998,8 +1998,8 @@ def _pool_bound(builder, library, shorthands, statements):
 
 
 def _class_bytes(builder, library, shorthands, statements):
-    """`host_class_bytes({spec, holders, supers, loc})`: the class assembled by jvm_asm with the hierarchy `supers`:
-    each method's instructions replayed into a method builder, labels mapped as they are met, function symbols
+    """`host_class_bytes({spec, holders, supers, loc})`: the class assembled by jvm_assembler with the hierarchy
+    `supers`: each method's instructions replayed into a method builder, labels mapped as they are met, function symbols
     relocated into their holder classes (`holders`: symbol to class); a class file limit exceeded is a compile error
     at `loc`."""
 

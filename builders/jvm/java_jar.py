@@ -2,7 +2,7 @@
 lowered block so its result is a constant: an `eval.value` lifts as itself) yields the jar as a constant of its own type
 (`type_jar` is an object that is its own type, `self_type`, answering `field` and `bind` at compile time).
 `deps."pkg/Cls"` (a string key: the JVM internal name) finds `pkg/Cls.class` in the archive, decodes it
-(jvm_classfile.atz over zip_read.atz) and yields the class view, a constant of its own type `type_jar_class` whose
+(jvm_class_file.atz over zip_reader.atz) and yields the class view, a constant of its own type `type_jar_class` whose
 fields are `type` (the host type: a `host_class`, or a `host_interface` when the class file is an interface), `new`
 (`type_jar_constructors`: the constructor of a descriptor key, `deps."pkg/Cls".new."(I)V"`, a `host_new`) and `static`
 (`type_jar_statics`: a static method or field by its key, `static_fn`/`static_iface_fn`/`static_field`). A missing class
@@ -173,7 +173,8 @@ def jar_objects(builder, statements, shorthands):
             entry("id", target_builder.unique_type(builder)),
             entry("bytes", shorthands.bytes),
             entry(
-                "entries", builder.map_type(string_type(builder), builder.field(builder.use("zip_read"), "entry_type"))
+                "entries",
+                builder.map_type(string_type(builder), builder.field(builder.use("zip_reader"), "entry_type")),
             ),
             entry("classes", builder.map_type(string_type(builder), eval_type(builder))),
             entry("views", builder.map_type(string_type(builder), view_type(builder))),
@@ -313,8 +314,8 @@ def _key_in(builder, members, key):
 def define_jar(builder, statements, shorthands):
     """The jar object's methods (`load`: a class decoded at its first use, memoized) and `host_jar_skip`."""
 
-    def zip_read_field(*fields):
-        return builder.lower(builder.field(builder.use("zip_read"), *fields))
+    def zip_reader_field(*fields):
+        return builder.lower(builder.field(builder.use("zip_reader"), *fields))
 
     def class_file_field(*fields):
         return builder.lower(builder.field(builder.use("class_file"), *fields))
@@ -383,7 +384,7 @@ def define_jar(builder, statements, shorthands):
         statements,
         "type_jar",
         "entries",
-        builder.map_type(string_type(builder), builder.field(builder.use("zip_read"), "entry_type")),
+        builder.map_type(string_type(builder), builder.field(builder.use("zip_reader"), "entry_type")),
     )
     accessor(builder, statements, "type_jar", "supers", builder.map_type(string_type(builder), string_type(builder)))
     # unit(loc): the jar's unit, made at the first class access
@@ -771,7 +772,7 @@ def define_jar(builder, statements, shorthands):
                 "__class_bytes",
                 builder.module_builder.try_catch_finally(
                     builder.call(
-                        zip_read_field("entry_bytes"),
+                        zip_reader_field("entry_bytes"),
                         builder.tuple(
                             inner_field(builder, "bytes"),
                             builder.call_method(entries, "get", class_file_name(decoded_name)),
@@ -779,8 +780,8 @@ def define_jar(builder, statements, shorthands):
                     ),
                     (
                         "__zip_error",
-                        zip_read_field("error", "type"),
-                        jar_error(builder.call(zip_read_field("error", "text"), builder.use("__zip_error"))),
+                        zip_reader_field("error", "type"),
+                        jar_error(builder.call(zip_reader_field("error", "text"), builder.use("__zip_error"))),
                     ),
                     None,
                 ),
@@ -911,7 +912,7 @@ def define_jar(builder, statements, shorthands):
                                                     builder.let(
                                                         "__exceptions",
                                                         builder.field(
-                                                            builder.use("__exceptions_attribute"), "v", "exceptions"
+                                                            builder.use("__exceptions_attribute"), "value", "exceptions"
                                                         ),
                                                     ),
                                                     builder.if_only(
@@ -1765,8 +1766,8 @@ def fat_jar_statements(builder, shorthands, jar_records, entries, application_er
     are left out; an entry whose path another jar or a class of the application holds is a compile error (gathered
     in `apc`) at the jar's location, as is a jar whose entry cannot be read."""
 
-    def zip_read_field(*fields):
-        return builder.lower(builder.field(builder.use("zip_read"), *fields))
+    def zip_reader_field(*fields):
+        return builder.lower(builder.field(builder.use("zip_reader"), *fields))
 
     names = builder.use("__names")
     jar_record = builder.use("__jar_record")
@@ -1829,7 +1830,7 @@ def fat_jar_statements(builder, shorthands, jar_records, entries, application_er
                                             builder.let(
                                                 "__raw",
                                                 builder.call(
-                                                    zip_read_field("entry_raw"),
+                                                    zip_reader_field("entry_raw"),
                                                     builder.tuple(builder.use("__jar_bytes"), jar_entry),
                                                 ),
                                             ),
@@ -1841,8 +1842,14 @@ def fat_jar_statements(builder, shorthands, jar_records, entries, application_er
                                                         entry("name", zip_entry),
                                                         entry("method", builder.field(jar_entry, "method")),
                                                         entry("crc", builder.field(jar_entry, "crc")),
-                                                        entry("csize", builder.field(jar_entry, "csize")),
-                                                        entry("usize", builder.field(jar_entry, "usize")),
+                                                        entry(
+                                                            "compressed_size",
+                                                            builder.field(jar_entry, "compressed_size"),
+                                                        ),
+                                                        entry(
+                                                            "uncompressed_size",
+                                                            builder.field(jar_entry, "uncompressed_size"),
+                                                        ),
                                                         entry("data", builder.use("__raw")),
                                                     ),
                                                     builder.lower(builder.field(builder.use("jar"), "entry_type")),
@@ -1851,7 +1858,7 @@ def fat_jar_statements(builder, shorthands, jar_records, entries, application_er
                                         ),
                                         (
                                             "__zip_error",
-                                            zip_read_field("error", "type"),
+                                            zip_reader_field("error", "type"),
                                             out(
                                                 builder.field(jar_record, "loc"),
                                                 builder.concatenate(
@@ -1859,7 +1866,7 @@ def fat_jar_statements(builder, shorthands, jar_records, entries, application_er
                                                     zip_entry,
                                                     builder.string(": "),
                                                     builder.call(
-                                                        zip_read_field("error", "text"), builder.use("__zip_error")
+                                                        zip_reader_field("error", "text"), builder.use("__zip_error")
                                                     ),
                                                 ),
                                             ),
@@ -2081,7 +2088,7 @@ def maven_functions(builder, statements):
 
 
 def jar_functions(builder, statements, shorthands):
-    """`java.jar{bytes}`: the jar over the archive's bytes (its directory read; a malformed archive throws zip_read's
+    """`java.jar{bytes}`: the jar over the archive's bytes (its directory read; a malformed archive throws zip_reader's
     error) as the constant of its own type (`_self_value`; the call's block lowered, the constant is the block's
     value: an `eval.value` lifts as itself), whose fields are its class views (`jar_views`); and `maven_fns` (together
     JAR_KINDS)."""
@@ -2103,7 +2110,8 @@ def jar_functions(builder, statements, shorthands):
                     entry(
                         "entries",
                         builder.call(
-                            builder.lower(builder.field(builder.use("zip_read"), "entries")), argument(builder, "bytes")
+                            builder.lower(builder.field(builder.use("zip_reader"), "entries")),
+                            argument(builder, "bytes"),
                         ),
                     ),
                     entry("classes", builder.map_new(string_type(builder), eval_type(builder))),
@@ -2117,6 +2125,6 @@ def jar_functions(builder, statements, shorthands):
             ),
             builder.return_(_self_value(builder, builder.use("__jar"))),
         ),
-        exception_type=builder.field(builder.use("zip_read"), "error", "type"),
+        exception_type=builder.field(builder.use("zip_reader"), "error", "type"),
     )
     maven_functions(builder, statements)

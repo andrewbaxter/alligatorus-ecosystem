@@ -1,4 +1,4 @@
-"""jvm_assembler_test.atz: classes assembled with jvm_asm.atz, run with `java` as the module compiles (the output
+"""jvm_assembler_test.atz: classes assembled with jvm_assembler.atz, run with `java` as the module compiles (the output
 logged) and exported as an executable jar app, which tests/jvm/jvm_assembler_test.att runs. The JVM verifies the classes
 as it loads them: the frames, the stack depths and the locals the assembler computed must hold. `Main`'s methods cover a
 counted loop (conditional jumps, `iinc`), a `tableswitch` and a `lookupswitch`, an exception handler and nested

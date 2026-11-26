@@ -2,16 +2,17 @@
 
 `jar_bytes({main_class, entries})` -> list(ubyte): a jar holding `META-INF/MANIFEST.MF` (naming `main_class`, a
 binary class name: dots between packages; `manifest_line(text)` is one header line as bytes, continued over
-`\r\n` and a space every 72 bytes as the JAR specification requires) and each entry `{name, method, crc, csize,
-usize, data}`: `name` the path in the archive, `data` the bytes written as they are (the entry's data as stored in an
-archive: stored (`method` 0) or deflated (`method` 8), `crc` the CRC-32 of the decoded data, `csize` the stored
-length (`data`'s, a caller passing another panics) and `usize` the decoded length). Entries are written verbatim, so
-an entry read from another archive (zip_read.atz's `entry_raw` with its entry's method, crc and sizes) is re-emitted
-without inflating; `stored_entry((name, data))` is the entry storing `data` uncompressed (method 0, both sizes its
-length, its CRC computed). The archive is an inarybay schema with one write-only scope: every local header and its
-data in order, then the central directory, then the end record; the offsets and sizes it holds are computed here
-from the entries' lengths (an archive is read from its end, which a sequential writer knows only once everything is
-measured). CRC-32 is crc32.atz's `crc32(bytes)` (the compress project), re-exported as `crc32`.
+`\r\n` and a space every 72 bytes as the JAR specification requires) and each entry `{name, method, crc,
+compressed_size, uncompressed_size, data}`: `name` the path in the archive, `data` the bytes written as they are (the
+entry's data as stored in an archive: stored (`method` 0) or deflated (`method` 8), `crc` the CRC-32 of the decoded
+data, `compressed_size` the stored length (`data`'s, a caller passing another panics) and `uncompressed_size` the
+decoded length). Entries are written verbatim, so an entry read from another archive (zip_reader.atz's `entry_raw` with
+its entry's method, crc and sizes) is re-emitted without inflating; `stored_entry((name, data))` is the entry storing
+`data` uncompressed (method 0, both sizes its length, its CRC computed). The archive is an inarybay schema with one
+write-only scope: every local header and its data in order, then the central directory, then the end record; the offsets
+and sizes it holds are computed here from the entries' lengths (an archive is read from its end, which a sequential
+writer knows only once everything is measured). CRC-32 is crc32.atz's `crc32(bytes)` (the compress project), re-exported
+as `crc32`.
 
 `class_path(internal_name)` is the archive path of a class (`a/b/C` -> `a/b/C.class`); `class_entry((internal_name,
 bytes))` its stored entry. `app_bytes({main_class, entries})` -> list(ubyte) is the jar behind a shell line, `#!/bin/sh`
@@ -254,8 +255,8 @@ def _functions(builder, top, library, mirror):
                             builder.lower(builder.field(builder.use("crc32"), "crc32")), library.argument_element(1)
                         ),
                     ),
-                    entry("csize", builder.field(library.argument_element(1), "len")),
-                    entry("usize", builder.field(library.argument_element(1), "len")),
+                    entry("compressed_size", builder.field(library.argument_element(1), "len")),
+                    entry("uncompressed_size", builder.field(library.argument_element(1), "len")),
                     entry("data", library.argument_element(1)),
                 )
             )
@@ -325,19 +326,21 @@ def _functions(builder, top, library, mirror):
                     builder.if_only(
                         builder.not_(
                             builder.equal(
-                                builder.field(builder.use("__entry"), "csize"),
+                                builder.field(builder.use("__entry"), "compressed_size"),
                                 builder.field(builder.use("__data"), "len"),
                             )
                         ),
                         library.panic(
                             builder.string("the entry "),
                             builder.field(builder.use("__entry"), "name"),
-                            builder.string(" has csize unlike its data"),
+                            builder.string(" has a compressed size unlike its data"),
                         ),
                     ),
                     builder.let("__method", wrap_ushort(builder.field(builder.use("__entry"), "method"))),
                     builder.let("__crc", builder.field(builder.use("__entry"), "crc")),
-                    builder.let("__uncompressed_size", wrap_uint(builder.field(builder.use("__entry"), "usize"))),
+                    builder.let(
+                        "__uncompressed_size", wrap_uint(builder.field(builder.use("__entry"), "uncompressed_size"))
+                    ),
                     builder.push(
                         builder.use("__locals"),
                         builder.module_builder.as_(
@@ -524,8 +527,8 @@ def module(builder):
         entry("name", library.string_type()),
         entry("method", library.int_type()),
         entry("crc", uint),
-        entry("csize", library.int_type()),
-        entry("usize", library.int_type()),
+        entry("compressed_size", library.int_type()),
+        entry("uncompressed_size", library.int_type()),
         entry("data", library.ubytes_type()),
     )
     library.record(top, "jar_arguments")

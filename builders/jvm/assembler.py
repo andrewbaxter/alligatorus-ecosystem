@@ -1,4 +1,4 @@
-"""jvm_asm.atz: an assembler over jvm_classfile.atz on the dynamic target: what ASM's ClassWriter does for the
+"""jvm_assembler.atz: an assembler over jvm_class_file.atz on the dynamic target: what ASM's ClassWriter does for the
 compiler today (docs/java-target.md). A class is built from fields and methods whose instructions name labels,
 constants and members; `bytes` interns the constant pool, resolves the labels (widening jumps that leave the 16-bit
 range), computes `max_stack`, `max_locals` and the `StackMapTable` frames by a worklist fixpoint over the
@@ -57,8 +57,8 @@ from ..target_builder import body, return_method
 from . import assembler_tables, class_file, opcodes
 from .assembler_tables import OP, int_switch
 
-FILE = "jvm_asm.atz"
-QUALIFIER = "jvm_asm"
+FILE = "jvm_assembler.atz"
+QUALIFIER = "jvm_assembler"
 
 VERIFICATION_TYPE_UNITS = ["top", "int", "float", "long", "double", "null", "uninitialized_this"]
 INSTRUCTION_KINDS = {
@@ -3439,7 +3439,7 @@ def _attribute(builder, library, shorthands, name, body_value):
         builder.call(
             shorthands.class_file("attr", "bodies", name, "variant"),
             builder.module_builder.as_(
-                builder.record(entry("v", body_value)), shorthands.class_file("attr", "bodies", name, "type")
+                builder.record(entry("value", body_value)), shorthands.class_file("attr", "bodies", name, "type")
             ),
         ),
         shorthands.class_file("attr", "body_type"),
@@ -4774,7 +4774,7 @@ def module(builder):
         builder.let("definer", builder.define()),
         builder.option_type_let(),
     ]
-    library = Library(builder, QUALIFIER, "jvm_asm")
+    library = Library(builder, QUALIFIER, "jvm_assembler")
     shorthands = AssemblerShorthands(builder, library)
     records(builder, library, shorthands, top)
     for name in FUNCTIONS:

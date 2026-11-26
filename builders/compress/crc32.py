@@ -1,7 +1,7 @@
 """crc32.atz: CRC-32 (the zip and PNG polynomial, 0xEDB88320 reflected) on the dynamic target.
 
 `crc32(bytes)` -> uint over a `list(ubyte)`: a 256-entry table made once at the module level, the register
-starting and ending inverted. Zip archives (jvm_jar.atz, zip_read.atz) check and write it."""
+starting and ending inverted. Zip archives (jvm_jar.atz, zip_reader.atz) check and write it."""
 
 from ..model.inarybay_shorthands import Library
 from ..target_builder import integer_constant, set_function

@@ -1,4 +1,4 @@
-"""jvm_classfile.atz: the JVM class file format (JVMS chapter 4) as a themodel.atz model and inarybay.atz schemas on
+"""jvm_class_file.atz: the JVM class file format (JVMS chapter 4) as a themodel.atz model and inarybay.atz schemas on
 the dynamic target, read and written byte for byte (docs/java-target.md).
 
 The model (`model`, its dynamic graph `graph`, `types` the target type of each declared type by name, `variants` the
@@ -54,8 +54,8 @@ from ..model.inarybay_mirror import Mirror
 from ..target_builder import body, integer_constant, return_method, set_function, unsigned_bytes
 from . import opcodes
 
-FILE = "jvm_classfile.atz"
-QUALIFIER = "jvm_classfile"
+FILE = "jvm_class_file.atz"
+QUALIFIER = "jvm_class_file"
 
 ATTRIBUTES = [
     "Code",
@@ -555,7 +555,7 @@ def functions(builder, mirror):
     """The custom nodes' functions (`Functions`): the pool loop (over `constant_pool_codec`, built before these
     bodies), the switch padding, the table switch length, the frame's stack presence and its reserved tags."""
     functions_ = Functions(builder, QUALIFIER)
-    library = Library(builder, QUALIFIER, "jvm_classfile")
+    library = Library(builder, QUALIFIER, "jvm_class_file")
     ubyte, ushort = library.ubyte_type(), builder.module_builder.builtin("types", "ushort")
     ubyte_constant = lambda value: integer_constant(builder, value, library.ubyte_type)  # noqa: E731
     int_type = library.int_type()
@@ -1282,7 +1282,7 @@ def _attribute_functions(builder, out, library, mirror):
                 "attribute_body",
                 name,
                 builder.module_builder.as_(
-                    builder.record(entry("v", read(name, info))), library.body_record_type("body_" + name)
+                    builder.record(entry("value", read(name, info))), library.body_record_type("body_" + name)
                 ),
             ),
             decoded,
@@ -1314,7 +1314,7 @@ def _attribute_functions(builder, out, library, mirror):
                         "name_index",
                         library.call("attribute_name_index", library.argument_element(0), builder.string(name)),
                     ),
-                    entry("info", write(name, builder.field(builder.use("__body"), "v"))),
+                    entry("info", write(name, builder.field(builder.use("__body"), "value"))),
                 ),
                 builder.lower(attribute_type),
             ),
@@ -1402,7 +1402,7 @@ def module(builder):
         builder.let("definer", builder.define()),
         builder.option_type_let(),
     ]
-    library = Library(builder, QUALIFIER, "jvm_classfile")
+    library = Library(builder, QUALIFIER, "jvm_class_file")
     function_names = [
         "constant_pool_read",
         "constant_pool_write",
@@ -1463,7 +1463,7 @@ def module(builder):
         library.implement(
             block,
             "body_" + name,
-            entry("v", builder.call_method(builder.use("graph"), "type", mirror.handle(ATTRIBUTE_TYPES[name]))),
+            entry("value", builder.call_method(builder.use("graph"), "type", mirror.handle(ATTRIBUTE_TYPES[name]))),
         )
         library.variant(block, "attribute_body", name, "body_" + name)
     library.record(block, "body_Other")

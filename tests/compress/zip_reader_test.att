@@ -1,11 +1,11 @@
 {
-  "module": "../../code/compress/zip_read_test.atz",
+  "module": "../../code/compress/zip_reader_test.atz",
   "mode": "build",
   "log": "log.txt",
   "check": [
     "sh",
     "../tools/log_diff.sh",
     "log.txt",
-    "zip_read_test.expected"
+    "zip_reader_test.expected"
   ]
 }

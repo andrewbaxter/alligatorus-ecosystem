@@ -1,20 +1,21 @@
-"""zip_read.atz: zip archives (jars) read on the dynamic target from their central directory.
+"""zip_reader.atz: zip archives (jars) read on the dynamic target from their central directory.
 
 `entries(bytes)` -> map(str, entry) (`list(ubyte)` in; the map in central directory order) finds the end of central
 directory record from the end of the archive (scanning back over a comment of any length the record admits), reads
-the central directory and yields each entry by its name: `entry {name, method, flags, crc: uint, csize, usize,
-local_offset, extra_length, comment_length}` (the sizes and the offset of its local header as the directory states
-them). `entry_raw((bytes, entry))` -> bytes is an entry's data as stored in the archive (its local header's own
-name and extra lengths locate the data; a writer re-emits it with the entry's `method`, `crc`, `csize` and `usize`
-without inflating). `entry_bytes((bytes, entry))` -> bytes is its data decoded: method 0 as it is, method 8 through
-inflate.atz, checked against `usize` and the CRC-32 (crc32.atz).
+the central directory and yields each entry by its name: `entry {name, method, flags, crc: uint, compressed_size,
+uncompressed_size, local_offset, extra_length, comment_length}` (the sizes and the offset of its local header as the
+directory states them). `entry_raw((bytes, entry))` -> bytes is an entry's data as stored in the archive (its local
+header's own name and extra lengths locate the data; a writer re-emits it with the entry's `method`, `crc`,
+`compressed_size` and `uncompressed_size` without inflating). `entry_bytes((bytes, entry))` -> bytes is its data
+decoded: method 0 as it is, method 8 through inflate.atz, checked against `uncompressed_size` and the CRC-32
+(crc32.atz).
 
 All throw `error.type` (`{kind, offset}`, `error.text`, `error.kind_name`, `error.kind_type` as inflate.atz has
 them): `truncated` (the archive ends before a structure or an offset points past it), `no_end_record`, `zip64`
 (a ZIP64 marker, locator or sentinel size: not supported), `split` (a multi-disk archive), `signature` (a header
 without its signature), `encrypted` (general purpose flag bit 0), `method {method}` (not 0 or 8), `size` (the
-decoded data is not `usize` long, or a size beyond 2^31 - 1), `crc {expected, found}`, `name` (an entry name that
-is not UTF-8, or one the directory holds twice) and `inflate {error}` (inflate.atz's error for a deflated entry).
+decoded data is not `uncompressed_size` long, or a size beyond 2^31 - 1), `crc {expected, found}`, `name` (an entry name
+that is not UTF-8, or one the directory holds twice) and `inflate {error}` (inflate.atz's error for a deflated entry).
 No data descriptors are read: the central directory holds every size and CRC."""
 
 from . import crc32, errors, inflate
@@ -22,8 +23,8 @@ from ..source_builder import entry
 from ..model.inarybay_shorthands import Library
 from ..target_builder import body, integer_constant, return_method
 
-FILE = "zip_read.atz"
-QUALIFIER = "zip_read"
+FILE = "zip_reader.atz"
+QUALIFIER = "zip_reader"
 
 END_RECORD_SIGNATURE = 0x06054B50
 ZIP64_LOCATOR_SIGNATURE = 0x07064B50
@@ -36,7 +37,15 @@ MAXIMUM_COMMENT = 0xFFFF
 METHOD_STORED = 0
 METHOD_DEFLATE = 8
 FUNCTIONS = ["kind_name", "error_text", "u16", "u32", "size", "name_at", "entries", "entry_raw", "entry_bytes"]
-ENTRY_FIELDS = ["method", "flags", "csize", "usize", "local_offset", "extra_length", "comment_length"]
+ENTRY_FIELDS = [
+    "method",
+    "flags",
+    "compressed_size",
+    "uncompressed_size",
+    "local_offset",
+    "extra_length",
+    "comment_length",
+]
 
 
 def module(builder):
@@ -46,7 +55,7 @@ def module(builder):
         builder.let("definer", builder.define()),
         builder.option_type_let(),
     ]
-    library = Library(builder, QUALIFIER, "zip_read")
+    library = Library(builder, QUALIFIER, "zip_reader")
     uint_type = lambda: builder.module_builder.builtin("types", "uint")  # noqa: E731
     kinds = {
         "truncated": [],
@@ -395,14 +404,14 @@ def _functions(builder, library, top, uint_type):
                                 ),
                             ),
                             entry(
-                                "csize",
+                                "compressed_size",
                                 size(
                                     u32(archive, module_builder.operator_add(builder.use("__header"), integer(20))),
                                     builder.use("__header"),
                                 ),
                             ),
                             entry(
-                                "usize",
+                                "uncompressed_size",
                                 size(
                                     u32(archive, module_builder.operator_add(builder.use("__header"), integer(24))),
                                     builder.use("__header"),
@@ -475,7 +484,7 @@ def _functions(builder, library, top, uint_type):
             ),
             builder.if_only(
                 module_builder.operator_gt(
-                    module_builder.operator_add(builder.use("__data"), builder.field(entry_record, "csize")),
+                    module_builder.operator_add(builder.use("__data"), builder.field(entry_record, "compressed_size")),
                     library.length(archive),
                 ),
                 fail("truncated", builder.use("__data")),
@@ -484,7 +493,7 @@ def _functions(builder, library, top, uint_type):
             library.for_range(
                 "__raw",
                 "__i",
-                builder.field(entry_record, "csize"),
+                builder.field(entry_record, "compressed_size"),
                 builder.push(
                     builder.use("__out"),
                     library.get(archive, module_builder.operator_add(builder.use("__data"), builder.use("__i"))),
@@ -535,7 +544,9 @@ def _functions(builder, library, top, uint_type):
             ),
             builder.if_only(
                 builder.not_(
-                    builder.equal(library.length(builder.use("__data")), builder.field(entry_record, "usize"))
+                    builder.equal(
+                        library.length(builder.use("__data")), builder.field(entry_record, "uncompressed_size")
+                    )
                 ),
                 fail("size", builder.field(entry_record, "local_offset")),
             ),

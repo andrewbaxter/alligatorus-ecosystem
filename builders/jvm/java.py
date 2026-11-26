@@ -1,7 +1,7 @@
-"""java.atz: the java target: an output target compiling to JVM class files through jvm_asm.atz, packed as an executable
-jar (jvm_jar.atz). Structured as js_es2020.atz: every value has one JVM type, declarations are the target's own classes,
-function dependencies are static methods in classes of their own, and the application gathers the classes it reaches
-(docs/java-target.md).
+"""java.atz: the java target: an output target compiling to JVM class files through jvm_assembler.atz, packed as an
+executable jar (jvm_jar.atz). Structured as js_es2020.atz: every value has one JVM type, declarations are the target's
+own classes, function dependencies are static methods in classes of their own, and the application gathers the classes
+it reaches (docs/java-target.md).
 
 Types: `byte`, `short`, `char`, `int`, `long`, `float`, `double`, `bool`, `string`, `unit`, `void` (java_types.py),
 `fn{parameters, ret}` / `fn_throws{parameters, ret, throws}` (method handles), `array{element}`. Declarations
@@ -138,7 +138,7 @@ DEFINITION_KINDS = [
 ]
 DEPENDENCY_FUNCTIONS = [("func_declare", "c_function_declare"), ("func_impl", "c_function_implementation")]
 HOST_FUNCTIONS = ["jar"]
-# zip_read's error type and text, exported for the callers of `jar` (a malformed archive throws it)
+# zip_reader's error type and text, exported for the callers of `jar` (a malformed archive throws it)
 JAR_ERROR = [("jar_error", ("error", "type")), ("jar_error_text", ("error", "text"))]
 TYPE_EXPORTS = [(d, obj) for obj, d, *_ in NUMERIC] + [
     ("bool", "type_bool"),
@@ -2673,7 +2673,7 @@ def module(builder):
     statements.append(builder.let("class_file", builder.import_local("class_file", class_file.FILE)))
     statements.append(builder.let("assembler", builder.import_local("assembler", assembler.FILE)))
     statements.append(builder.let("jar", builder.import_local("jar", jar_module.FILE)))
-    statements.append(builder.let("zip_read", builder.import_local("zip_read", zip_reader.FILE)))
+    statements.append(builder.let("zip_reader", builder.import_local("zip_reader", zip_reader.FILE)))
     statements.append(builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", "inarybay_dynamic.atz")))
     statements.append(builder.let("definer", builder.define()))
     statements.append(builder.option_type_let())
@@ -2738,7 +2738,7 @@ def module(builder):
     for name in HOST_FUNCTIONS:
         inner_exports.append(entry(name, builder.use(name)))
     for name, path in JAR_ERROR:
-        inner_exports.append(entry(name, builder.field(builder.use("zip_read"), *path)))
+        inner_exports.append(entry(name, builder.field(builder.use("zip_reader"), *path)))
     statements.append(builder.return_(builder.record(*inner_exports)))
 
     # the host-facing level: the types instantiated, the module object

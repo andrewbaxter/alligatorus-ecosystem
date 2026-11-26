@@ -54,5 +54,5 @@ locator), encryption (general purpose flag bit 0), multi-disk archives, any meth
 | `tests/compress/inflate-test.att` | streams made by Python's zlib as the module is built (stored, fixed, dynamic, several blocks with a sync flush, the empty input) decoded and compared (bytes and CRC-32); malformed streams (reserved block type, truncated, bad stored length, over-subscribed and incomplete code sets, a copy from before the output) each failing with the expected kind |
 | `tests/compress/zip-read-test.att` | the committed jar `tests/compress/zip-read-fixture.jar` (`javac` + `jar`: deflated class, manifest, resource, stored directories) and a zipfile-made archive with a comment, every entry's stored and decoded data compared with Python's reading; the jar damaged twelve ways, each failing with the expected kind |
 
-The builders embed the fixtures as hex string constants decoded as the module compiles (`builders/compress/test_util.py`);
+The builders embed the fixtures as hex string constants decoded as the module compiles (`builders/compress/test_utilities.py`);
 the zlib-made streams depend on the building Python's zlib output (a different zlib would regenerate the modules).

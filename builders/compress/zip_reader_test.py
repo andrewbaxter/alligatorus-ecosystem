@@ -1,12 +1,12 @@
-"""zip_read_test.atz: zip_read.atz over two archives embedded by the builder: the jar
-tests/compress/zip_read_fixture.jar (`javac` + `jar`: a deflated class, manifest and resource, stored directory entries,
-data descriptor flags) and a zip Python's zipfile writes as the module is built (an archive comment the end record scan
-passes over, a stored and a deflated entry). Every entry is listed in directory order with its method and sizes, its
-stored data and its decoded data compared with what Python reads from the same archive; then the jar damaged in each way
-the reader refuses (a CRC, method, flag, size or local offset patched in the directory, a local signature or the
-deflated data overwritten, ZIP64 and multi-disk markers, a truncated end, a repeated and a non-UTF-8 name), each failing
-with the
-kind of error the test expects, matched structurally. tests/compress/zip_read_test.att compares the log."""
+"""zip_reader_test.atz: zip_reader.atz over two archives embedded by the builder: the jar
+tests/compress/zip_reader_fixture.jar (`javac` + `jar`: a deflated class, manifest and resource, stored directory
+entries, data descriptor flags) and a zip Python's zipfile writes as the module is built (an archive comment the end
+record scan passes over, a stored and a deflated entry). Every entry is listed in directory order with its method and
+sizes, its stored data and its decoded data compared with what Python reads from the same archive; then the jar damaged
+in each way the reader refuses (a CRC, method, flag, size or local offset patched in the directory, a local signature or
+the deflated data overwritten, ZIP64 and multi-disk markers, a truncated end, a repeated and a non-UTF-8 name), each
+failing with the
+kind of error the test expects, matched structurally. tests/compress/zip_reader_test.att compares the log."""
 
 import io
 import pathlib
@@ -16,7 +16,7 @@ import zipfile
 from . import zip_reader
 from .test_utilities import hex_bytes, log, same_bytes
 
-JAR = pathlib.Path(__file__).resolve().parents[2] / "tests" / "compress" / "zip_read_fixture.jar"
+JAR = pathlib.Path(__file__).resolve().parents[2] / "tests" / "compress" / "zip_reader_fixture.jar"
 
 
 def _zip():
@@ -125,9 +125,9 @@ def module(builder):
                         builder.string("  " + entry_name + ": method "),
                         builder.to_string(builder.field(builder.use("__entry"), "method")),
                         builder.string(" "),
-                        builder.to_string(builder.field(builder.use("__entry"), "csize")),
+                        builder.to_string(builder.field(builder.use("__entry"), "compressed_size")),
                         builder.string(" -> "),
-                        builder.to_string(builder.field(builder.use("__entry"), "usize")),
+                        builder.to_string(builder.field(builder.use("__entry"), "uncompressed_size")),
                         builder.string(" bytes, stored "),
                         same_bytes(
                             builder,

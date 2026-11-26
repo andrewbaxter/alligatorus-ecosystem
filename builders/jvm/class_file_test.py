@@ -1,5 +1,5 @@
 """jvm_class_file_test.atz: compiles a Java source with `javac` (builtins.exec) as the module compiles, reads each of
-its class files with jvm_classfile.atz, logs what it holds (the pool, each member with its attributes, each method's
+its class files with jvm_class_file.atz, logs what it holds (the pool, each member with its attributes, each method's
 instruction count and frames, decoded attribute by attribute, each re-encoded and compared) and writes it back: the
 bytes must be identical, as must each method's re-encoded bytecode. tests/jvm/jvm_class_file_test.att compares the
 log (the expected text is JDK 21's javac output, which is what the test environment has)."""
@@ -313,7 +313,7 @@ def _attribute(builder, class_file_field, log, read, write, utf8, same, indent, 
         class_file_field("attr", "attr_decode"), builder.tuple(builder.use("pool"), builder.use("attribute"))
     )
     key = "__decoded_" + str(len(indent))
-    body_value = lambda: builder.field(builder.use(key), "v")  # noqa: E731
+    body_value = lambda: builder.field(builder.use(key), "value")  # noqa: E731
     count = lambda field: builder.to_string(builder.field(body_value(), field, "len"))  # noqa: E731
 
     def code():

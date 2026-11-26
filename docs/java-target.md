@@ -301,7 +301,7 @@ Shared with the js target (dupcheck at zero): `builders/matrix/kit_objects.py` i
 per-target `Spec` (kit_js.py and kit_java.py are specs); `target_mb.py` gained `target_value_type`,
 `stand_in_dispatch`, `temp_place_value`, `reference_impl_kept`, `arm_stmts`, `fdep_type`, `raise_types` (explicit
 type-name prefix), `target_mod_of` (over the module's `target_obj_t` binding, bound after the target object's
-definition), `if_arms`, `match_arms`; `builders/jvm/test_util.py` holds the tests' `exec_`/`check`. The java
+definition), `if_arms`, `match_arms`; `builders/jvm/test_utilities.py` holds the tests' `exec_`/`check`. The java
 builder's `J` subclasses jvm-asm's `A`.
 
 Compiler change: `eval.bytes_from_list` / `eval.bytes_to_list` (list(byte) <-> array(byte)), SCHEMA_VERSION 126. The
