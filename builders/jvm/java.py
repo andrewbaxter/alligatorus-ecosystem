@@ -2147,15 +2147,15 @@ def module_methods(builder, statements, shorthands):
             builder.return_(builder.use("parameter_records")),
         ),
     )
-    # `func_at({sym, name, parameters, type, body})`: the function compiled from its staged body into the class `sym`
-    # (a static `call`), a unit of this builder
+    # `function_at({symbol, name, parameters, type, body})`: the function compiled from its staged body into the class
+    # `symbol` (a static `call`), a unit of this builder
     method(
         builder,
         statements,
         "java_module",
-        "func_at",
+        "function_at",
         builder.record(
-            entry("sym", string_type(builder)),
+            entry("symbol", string_type(builder)),
             entry("name", string_type(builder)),
             entry("parameters", builder.list_type(string_type(builder))),
             entry("type", eval_type(builder)),
@@ -2229,11 +2229,11 @@ def module_methods(builder, statements, shorthands):
                 unit_of(
                     builder,
                     shorthands,
-                    argument(builder, "sym"),
+                    argument(builder, "symbol"),
                     "function",
                     java_method_record(
                         builder,
-                        argument(builder, "sym"),
+                        argument(builder, "symbol"),
                         method_descriptor_of(builder, builder.use("method_xx"), argument(builder, "type")),
                         builder.int_of(PUBLIC | STATIC),
                         builder.call_method(outer(builder), "resolve_guards", builder.use("out")),
@@ -2253,7 +2253,7 @@ def module_methods(builder, statements, shorthands):
                     builder.use("function_location"),
                 ),
             ),
-            builder.return_(builder.eresult_ok(string_type(builder), argument(builder, "sym"))),
+            builder.return_(builder.eresult_ok(string_type(builder), argument(builder, "symbol"))),
         ),
     )
     # `run(body)`: the application's `main`: the body compiled (its `args` in local 0) into the class `Main`

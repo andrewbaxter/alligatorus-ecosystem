@@ -7359,7 +7359,7 @@ class DependencyCompile:
     """How a target compiles a function dependency into a unit (`dependency_compile`): `unit_object` the unit object's
     name (`lfunc`, `wfunc`, `jfunc`), `separator` the symbol separator (`symbol_of`), `module_new(builder, field)` the
     statements binding `new_module`, a builder of the dependency's identity, `extra(builder, field)` the target's
-    further `func_at` fields."""
+    further `function_at` fields."""
 
     unit_object: str
     separator: str
@@ -7376,9 +7376,9 @@ def dependency_compile(builder, kind, field, fail):
         builder.match_eresult(
             builder.call_method(
                 builder.use("new_module"),
-                "func_at",
+                "function_at",
                 builder.record(
-                    entry("sym", symbol_of(builder, field("name"), field("id"), kind.separator)),
+                    entry("symbol", symbol_of(builder, field("name"), field("id"), kind.separator)),
                     entry("name", field("name")),
                     entry("parameters", field("parameters")),
                     entry("type", field("type")),
@@ -7434,7 +7434,7 @@ def siphash_dependency(builder, strict, *args, symbolic=False, **keywords):
     `siphash_function_id`) and the builder's SipHash cell (`siphash_module.siphash_cell()`: the module's one, handed to
     every builder: see the design doc, the definitions level can construct no object and lowers no shared state);
     `strict` is the dependency's strict flag for a target that has one (None otherwise); `symbolic` for a target whose
-    dependencies carry their symbol (`sym`, llvm)."""
+    dependencies carry their symbol (`symbol`, llvm)."""
     cell = builder.call_method(builder.use("siphash_module"), "siphash_cell", builder.tuple())
     return siphash_value(
         builder,
@@ -7446,7 +7446,7 @@ def siphash_dependency(builder, strict, *args, symbolic=False, **keywords):
             *(
                 [
                     entry(
-                        "sym",
+                        "symbol",
                         symbol_of(builder, builder.string(SIPHASH_NAME), lower_use(builder, "siphash_function_id")),
                     )
                 ]

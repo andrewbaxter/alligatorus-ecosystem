@@ -4,13 +4,13 @@ once, like any function, then splits its instruction list at every `suspend` int
 - `suspend` (`llvm.suspend`, a callable) is one instruction in the body's list, numbered (its state); `await` (an
   `type_await` value a `coroutine_function` result carries) is a loop at the call site resuming the awaited frame until
   it completes, suspending in between;
-- the frame struct (`<sym>.frame`) holds `state` (i32), the parameters' slots, every other slot of the function live
+- the frame struct (`<symbol>.frame`) holds `state` (i32), the parameters' slots, every other slot of the function live
   across a suspension (accessed in two blocks, the second reachable from the first through a suspension, or mentioned
   other than as a load/store address: its address escapes, so its liveness is not the name's), every register defined in
   one block and used in another reachable from it through a suspension (stored at its definition, reloaded at each use
   outside its block) or read by the drop glue below, and the result; the other slots are the `resume` function's own
   allocas;
-- `<sym>.init(ptr frame, parameters...)` stores the parameters into their frame slots and the state 0;
+- `<symbol>.init(ptr frame, parameters...)` stores the parameters into their frame slots and the state 0;
 - a frame is never a register value: `new(parameters...)` (the `type_coroutine_new` value a coroutine's result carries,
   no function of its own) makes a fresh slot of the frame type in the calling function and `init`s it there, and what it
   yields is that place (an unbound slot: a binding adopts it, `addr_of` is its address), so a frame moves only as memory
@@ -23,18 +23,18 @@ once, like any function, then splits its instruction list at every `suspend` int
   argument, a return, an assignment, a composite part or an aggregate holding a frame) is a compile error
   (`_frame_refuse`), as is a function parameter of the frame type (no parameter binding) and a `new(...)` temporary used
   as a value (bound or addressed, or refused the same way);
-- `<sym>.resume(ptr frame) -> i1` addresses every frame field, dispatches on the state to the label after the matching
-  suspension (0: the start; -1 or -2: finished, true at once; anything else: a trap), and runs the body with each
-  suspension storing its number and returning false, each return storing the result, the state -1 and returning true,
-  and each throw (the body's exception, see exception.py) storing the state -2 and raising. `resume` throws what the
-  coroutine's type declares;
-- `<sym>.destroy(ptr frame)` drops what a frame suspended at state `n` holds: the live bindings at that suspension (the
-  parameters at state 0), whose drop code (the glue, the compiler's `eval.drop_scope`) was compiled where the suspension
-  was, from the scope there: every entry and pending operand, each binding forked first so the body's own tracking
-  stands; it then sets the state -2. A finished frame needs nothing. The glue runs no `finally` block: a destroy is a
-  drop, not an exit of the body;
-- `<sym>.result(ptr frame) -> ret` moves the result out of a frame at state -1 (a trap otherwise): the frame is then at
-  -2, so a result is read once.
+- `<symbol>.resume(ptr frame) -> i1` addresses every frame field, dispatches on the state to the label after the
+  matching suspension (0: the start; -1 or -2: finished, true at once; anything else: a trap), and runs the body with
+  each suspension storing its number and returning false, each return storing the result, the state -1 and returning
+  true, and each throw (the body's exception, see exception.py) storing the state -2 and raising. `resume` throws what
+  the coroutine's type declares;
+- `<symbol>.destroy(ptr frame)` drops what a frame suspended at state `n` holds: the live bindings at that suspension
+  (the parameters at state 0), whose drop code (the glue, the compiler's `eval.drop_scope`) was compiled where the
+  suspension was, from the scope there: every entry and pending operand, each binding forked first so the body's own
+  tracking stands; it then sets the state -2. A finished frame needs nothing. The glue runs no `finally` block: a
+  destroy is a drop, not an exit of the body;
+- `<symbol>.result(ptr frame) -> ret` moves the result out of a frame at state -1 (a trap otherwise): the frame is then
+  at -2, so a result is read once.
 
 `llvm.coroutine_dependency{name, parameters, type, body}` is the same coroutine as dependencies, for a library: the body
 compiles at the definition into a builder of its own, and each of the four functions is a function dependency over the
@@ -1589,7 +1589,7 @@ def await_function_definition(builder, statements):
 
 
 def result_type(builder):
-    """`coro_at`'s result: the frame type, the four functions' symbols and their types."""
+    """`coroutine_at`'s result: the frame type, the four functions' symbols and their types."""
     return builder.record(
         entry("frame_type", eval_type(builder)),
         entry("init", string_type(builder)),
@@ -1619,8 +1619,9 @@ def function_type(builder, parameters, result, throws):
 
 
 def split_tail(builder, ok_type):
-    """`coro_at`'s end (after the body compile: `out` its instructions, `prelude_instructions` the parameter stores,
-    `signature` the parameter signature, `slot_start` the first slot index, `glue0` the start's drop glue, `throws` the
+    """`coroutine_at`'s end (after the body compile: `out` its instructions, `prelude_instructions` the parameter
+    stores, `signature` the parameter signature, `slot_start` the first slot index, `glue0` the start's drop glue,
+    `throws` the
     coroutine's exception type, `suspends` the drop glue by suspension): the frame type, the functions defined."""
     loc_ = builder.use("loc")
     i32 = builder.use("i32")
@@ -2949,7 +2950,7 @@ def split_tail(builder, ok_type):
     ]
 
 
-# The functions a coroutine splits into, each a dependency of its own under `<sym>.<part>`.
+# The functions a coroutine splits into, each a dependency of its own under `<symbol>.<part>`.
 DEPENDENCY_PARTS = ["init", "resume", "destroy", "result"]
 
 
@@ -2980,10 +2981,10 @@ def dependency_definitions(builder, statements):
     """`c_coroutine_dependency{name, parameters, type, body, siphash_cell, fails}` (exported as
     `llvm.coroutine_dependency`): a coroutine as dependencies, what a library module defines where an application's
     module defines a `coroutine_function`. The body compiles at the definition into a builder of the dependency's
-    identity (`siphash_cell` the module's SipHash cell, as `function_dependency`), split as `coro_at` splits it; each
-    of its four functions is a function dependency over its own cell holding that unit, named `<symbol>.<part>` (the
-    symbol the identity's), so a module using any of them (a spawn, an await, a frame allocation) links that unit and,
-    through its needs, the frame type. The result is `coroutine_function`'s record (`coroutine_result_type`); the
+    identity (`siphash_cell` the module's SipHash cell, as `function_dependency`), split as `coroutine_at` splits it;
+    each of its four functions is a function dependency over its own cell holding that unit, named `<symbol>.<part>`
+    (the symbol the identity's), so a module using any of them (a spawn, an await, a frame allocation) links that unit
+    and, through its needs, the frame type. The result is `coroutine_function`'s record (`coroutine_result_type`); the
     body's compile errors are the module's (`function_module_throws`)."""
     llvm_ir._function_definition(
         builder,
@@ -3002,14 +3003,14 @@ def dependency_definitions(builder, statements):
     target_builder.function_module_throws(builder, "c_coroutine_dependency")
 
     def part_symbol(part):
-        return builder.concatenate(builder.use("sym"), builder.string("." + part))
+        return builder.concatenate(builder.use("symbol"), builder.string("." + part))
 
     def part_name(part):
         return builder.concatenate(argument(builder, "name"), builder.string("." + part))
 
     def dependency_of(part, parameters):
-        """Statements binding `dependency_<part>` to the dependency type over the unit `<sym>.<part>` and `value_<part>`
-        to its value."""
+        """Statements binding `dependency_<part>` to the dependency type over the unit `<symbol>.<part>` and
+        `value_<part>` to its value."""
         identity_name = "identity_" + part
         cell_name = "cell_" + part
         return [
@@ -3023,7 +3024,7 @@ def dependency_definitions(builder, statements):
                 "unit_" + part,
                 builder.if_else(
                     builder.equal(
-                        builder.call_method(builder.use("unit_" + part), "sym", builder.tuple()), part_symbol(part)
+                        builder.call_method(builder.use("unit_" + part), "symbol", builder.tuple()), part_symbol(part)
                     ),
                     builder.sequence(
                         builder.call_method(
@@ -3043,7 +3044,7 @@ def dependency_definitions(builder, statements):
                     "type_function_dependency",
                     entry("id", builder.use(identity_name)),
                     entry("name", part_name(part)),
-                    entry("sym", part_symbol(part)),
+                    entry("symbol", part_symbol(part)),
                     entry("parameters", parameters),
                     entry("type", builder.field(builder.use("split"), part + "_type")),
                     entry("strict", builder.boolean(False)),
@@ -3066,7 +3067,7 @@ def dependency_definitions(builder, statements):
                 builder, builder.use("function_identity"), argument(builder, "siphash_cell")
             ),
             builder.let(
-                "sym", target_builder.symbol_of(builder, argument(builder, "name"), builder.use("function_identity"))
+                "symbol", target_builder.symbol_of(builder, argument(builder, "name"), builder.use("function_identity"))
             ),
             builder.let(
                 "split",
@@ -3074,9 +3075,9 @@ def dependency_definitions(builder, statements):
                     builder,
                     builder.call_method(
                         builder.use("new_module"),
-                        "coro_at",
+                        "coroutine_at",
                         builder.record(
-                            entry("sym", builder.use("sym")),
+                            entry("symbol", builder.use("symbol")),
                             *[
                                 entry(field_name, argument(builder, field_name))
                                 for field_name in ["name", "parameters", "type", "body"]
@@ -3225,10 +3226,10 @@ def outer_stage_definitions(builder, statements, exported, module_type):
                     builder,
                     builder.call_method(
                         builder.use("child_builder"),
-                        "coro_at",
+                        "coroutine_at",
                         builder.record(
                             entry(
-                                "sym",
+                                "symbol",
                                 builder.call_method(builder.use("child_builder"), "mint", argument(builder, "name")),
                             ),
                             *[

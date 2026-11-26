@@ -6766,7 +6766,7 @@ def _declaration_functions(builder, middle_statements):
             body(
                 builder,
                 builder.let(
-                    "sym",
+                    "symbol",
                     target_builder.module_must(
                         builder,
                         builder.call_method(
@@ -6792,7 +6792,7 @@ def _declaration_functions(builder, middle_statements):
                     ),
                 ),
                 builder.return_(
-                    _lowered_global_declaration(builder, builder.use("sym"), argument(builder, "type"), False)
+                    _lowered_global_declaration(builder, builder.use("symbol"), argument(builder, "type"), False)
                 ),
             ),
         )
@@ -6913,8 +6913,9 @@ _DEPENDENCY_COMPILE = target_builder.DependencyCompile(
 
 
 def _plain_tail(builder):
-    """`func_at`'s end: the function's slots as allocas, its exits lowered to the ABI (`exc.host_function_exits`), the
-    function defined; the symbol is the result. A suspension in the body is an error: only a coroutine (`coro_at`)
+    """`function_at`'s end: the function's slots as allocas, its exits lowered to the ABI (`exc.host_function_exits`),
+    the function defined; the symbol is the result. A suspension in the body is an error: only a coroutine
+    (`coroutine_at`)
     suspends."""
     return [
         builder.foreach(
@@ -7048,7 +7049,7 @@ def _define_function_method(builder, statements):
                 construct(
                     builder,
                     "compiled_function",
-                    builder.entry("sym", argument(builder, "name")),
+                    builder.entry("symbol", argument(builder, "name")),
                     builder.entry("name", argument(builder, "name")),
                     builder.entry("public", argument(builder, "public")),
                     builder.entry(
@@ -7088,8 +7089,9 @@ def _define_function_method(builder, statements):
 
 
 def _function_method(builder, statements, is_coroutine):
-    """The function compile as an `llvm_module` method: `func_at` (a plain function: its symbol) or, with
-    `is_coroutine`, `coro_at` (a coroutine: the body compiled the same way, its parameter stores kept apart, then split
+    """The function compile as an `llvm_module` method: `function_at` (a plain function: its symbol) or, with
+    `is_coroutine`, `coroutine_at` (a coroutine: the body compiled the same way, its parameter stores kept apart, then
+    split
     into the frame type and the `init`/`resume`/`result` functions, see `coro.split_tail`)."""
     result_type = coroutine.result_type(builder) if is_coroutine else string_type(builder)
 
@@ -7107,9 +7109,9 @@ def _function_method(builder, statements, is_coroutine):
         builder,
         statements,
         "llvm_module",
-        "coro_at" if is_coroutine else "func_at",
+        "coroutine_at" if is_coroutine else "function_at",
         builder.record(
-            builder.entry("sym", string_type(builder)),
+            builder.entry("symbol", string_type(builder)),
             builder.entry("name", string_type(builder)),
             builder.entry("parameters", builder.list_type(string_type(builder))),
             builder.entry("type", eval_type(builder)),
@@ -7129,7 +7131,7 @@ def _function_method(builder, statements, is_coroutine):
             builder,
             # A public function keeps its name, the symbol other objects link against; any other function's name
             # is a hint, minted into a module-unique symbol.
-            builder.let("function_name", argument(builder, "sym")),
+            builder.let("function_name", argument(builder, "symbol")),
             # A strict function (`strictfp`: the floating point environment is the program's, e.g. an x87 control
             # word loaded by inline asm) has every float operation and conversion constrained (round.dynamic,
             # fpexcept.strict) and every call strictfp; a coroutine is never strict (the builder compiles this one
@@ -7803,7 +7805,11 @@ def _function_pointer_dependency_functions(builder, statements):
                                 builder.use("element_ir"),
                                 builder.string(" @"),
                                 aspect_call(
-                                    builder, xx(builder), listed_key_type, "type_function_dependency_interface", "sym"
+                                    builder,
+                                    xx(builder),
+                                    listed_key_type,
+                                    "type_function_dependency_interface",
+                                    "symbol",
                                 ),
                             ),
                         ),
@@ -8329,8 +8335,8 @@ def module(builder):
         ),
     )
     _define_instruction_variant(builder, inner_statements, "trap", builder.tuple())
-    # A coroutine body's suspension point `state` (its state number): `coro_at` splits the body there; a plain function
-    # refuses it.
+    # A coroutine body's suspension point `state` (its state number): `coroutine_at` splits the body there; a plain
+    # function refuses it.
     _define_instruction_variant(
         builder, inner_statements, "suspend", builder.record(builder.entry("state", int_type(builder)))
     )
@@ -8553,7 +8559,7 @@ def module(builder):
         "compiled_function",
         "llvm function",
         [
-            ("sym", string_type(builder)),
+            ("symbol", string_type(builder)),
             ("name", string_type(builder)),
             ("public", bool_type(builder)),
             ("head", string_type(builder)),
@@ -8629,7 +8635,7 @@ def module(builder):
             builder.entry("debug_nodes", builder.list_type(string_type(builder))),
             builder.entry("debug_keys", builder.map_type(string_type(builder), builder.module_builder.types_int_box())),
             builder.entry("subprogram", int_type(builder)),
-            # While a strict function's body compiles (`llvm_module.func_at`; `define_function` renders it strict).
+            # While a strict function's body compiles (`llvm_module.function_at`; `define_function` renders it strict).
             builder.entry("strict", bool_type(builder)),
         ),
     )
@@ -11765,7 +11771,7 @@ def module(builder):
             builder.entry("loc", loc_type(builder)),
             builder.entry("id", target_builder.unique_type(builder)),
             builder.entry("name", string_type(builder)),
-            builder.entry("sym", string_type(builder)),
+            builder.entry("symbol", string_type(builder)),
             builder.entry("parameters", builder.list_type(string_type(builder))),
             builder.entry("type", eval_type(builder)),
             builder.entry("strict", bool_type(builder)),
@@ -11800,7 +11806,7 @@ def module(builder):
                 "use_cell",
                 builder.record(builder.entry("cell", argument(builder, "cell")), builder.entry("loc", loc(builder))),
             ),
-            builder.let("function_reference", builder.concatenate(builder.string("@"), argument(builder, "sym"))),
+            builder.let("function_reference", builder.concatenate(builder.string("@"), argument(builder, "symbol"))),
             builder.let(
                 "ref",
                 code_value_of(
@@ -12123,7 +12129,7 @@ def module(builder):
         "llvm function dependency",
         [
             ("name", string_type(builder)),
-            ("sym", string_type(builder)),
+            ("symbol", string_type(builder)),
             ("parameters", builder.list_type(string_type(builder))),
             ("type", eval_type(builder)),
             ("strict", bool_type(builder)),
@@ -12285,7 +12291,8 @@ def module(builder):
             ),
         ),
     )
-    # `function_dependency` and `function_dependency_strict` (the function defined strict, see `llvm_module.func_at`).
+    # `function_dependency` and `function_dependency_strict` (the function defined strict, see
+    # `llvm_module.function_at`).
     for name, strict in [("c_function_dependency", False), ("c_function_dependency_strict", True)]:
         _function_definition(
             builder,
@@ -12342,7 +12349,7 @@ def module(builder):
                             builder.entry("id", builder.use("function_id")),
                             builder.entry("name", argument(builder, "name")),
                             builder.entry(
-                                "sym",
+                                "symbol",
                                 target_builder.symbol_of(
                                     builder, argument(builder, "name"), builder.use("function_id")
                                 ),
@@ -12368,7 +12375,7 @@ def module(builder):
         "llvm",
         declare_fields=(
             builder.entry(
-                "sym", target_builder.symbol_of(builder, argument(builder, "name"), builder.use("__function_id"))
+                "symbol", target_builder.symbol_of(builder, argument(builder, "name"), builder.use("__function_id"))
             ),
             builder.entry("strict", builder.boolean(False)),
             builder.entry(
@@ -13844,7 +13851,7 @@ def module(builder):
                             builder,
                             builder.call_method(builder.use("compiled_unit"), "public", builder.tuple()),
                             builder.equal(
-                                builder.call_method(builder.use("compiled_unit"), "sym", builder.tuple()),
+                                builder.call_method(builder.use("compiled_unit"), "symbol", builder.tuple()),
                                 builder.use("function_symbol"),
                             ),
                         ),
@@ -13870,9 +13877,9 @@ def module(builder):
                 "result",
                 builder.call_method(
                     builder.use("child_builder"),
-                    "func_at",
+                    "function_at",
                     builder.record(
-                        builder.entry("sym", builder.use("function_symbol")),
+                        builder.entry("symbol", builder.use("function_symbol")),
                         *[
                             builder.entry(field_name, argument(builder, field_name))
                             for field_name in ["name", "parameters", "type", "body", "public", "strict", "attributes"]
@@ -13888,8 +13895,8 @@ def module(builder):
             builder.return_(builder.use("result")),
         ),
     )
-    # `func_at`: the function defined under the symbol `sym` (minted by `func`, or recorded before the body compiles
-    # by a dependency whose body calls it).
+    # `function_at`: the function defined under the symbol `symbol` (minted by `func`, or recorded before the body
+    # compiles by a dependency whose body calls it).
     coroutine.host_definitions(builder, inner_statements)
     exception.type_definitions(builder, inner_statements)
     coroutine.type_definitions(builder, inner_statements)
@@ -17011,7 +17018,9 @@ def module(builder):
                                     builder,
                                     code_value_code(builder, code_value),
                                     _llvm_value_new(
-                                        builder, to, builder.concatenate(builder.string("@"), dependency_field("sym"))
+                                        builder,
+                                        to,
+                                        builder.concatenate(builder.string("@"), dependency_field("symbol")),
                                     ),
                                 ),
                             ),

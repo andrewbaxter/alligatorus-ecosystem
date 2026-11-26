@@ -104,7 +104,7 @@ are declared with their types. The value model applies (borrows are not material
 
 ### Representation
 
-- `vunit {sym, spec, needs, loc}`: a class specification, not bytes: `spec` is `cls{cls: vclass}` for a declared type's
+- `vunit {symbol, spec, needs, loc}`: a class specification, not bytes: `spec` is `cls{cls: vclass}` for a declared type's
   class or `fn{method: vmethod}` for a function's static method. Every class is assembled at `app`, once the whole
   program is known: the hierarchy map (`supers`) for frames comes from the class units' `super_name`s, function methods
   are packed into holder classes `Fn$0`, `Fn$1`, ... while each holder's pool upper bound (6 slots per

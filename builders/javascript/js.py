@@ -8979,7 +8979,7 @@ def module(builder):
         ),
     )
     # `function({name, parameters, type, body})`: a function minted from `name`, compiled from its staged body
-    # (`func_at`) in a builder of its own (its needs are the unit's), its unit taken into this builder's.
+    # (`function_at`) in a builder of its own (its needs are the unit's), its unit taken into this builder's.
     method(
         builder,
         type_stage,
@@ -8999,9 +8999,9 @@ def module(builder):
                 "result",
                 builder.call_method(
                     builder.use("child"),
-                    "func_at",
+                    "function_at",
                     builder.record(
-                        builder.entry("sym", builder.call_method(outer(builder), "mint", argument(builder, "name"))),
+                        builder.entry("symbol", builder.call_method(outer(builder), "mint", argument(builder, "name"))),
                         builder.entry("name", argument(builder, "name")),
                         builder.entry("parameters", argument(builder, "parameters")),
                         builder.entry("type", argument(builder, "type")),
@@ -9017,15 +9017,15 @@ def module(builder):
             builder.return_(builder.use("result")),
         ),
     )
-    # `func_at({sym, name, parameters, type, body})`: the function `sym` (minted from `name`) compiled from its staged
-    # body.
+    # `function_at({symbol, name, parameters, type, body})`: the function `symbol` (minted from `name`) compiled from
+    # its staged body.
     method(
         builder,
         type_stage,
         "js_module",
-        "func_at",
+        "function_at",
         builder.record(
-            builder.entry("sym", string_type(builder)),
+            builder.entry("symbol", string_type(builder)),
             builder.entry("name", string_type(builder)),
             builder.entry("parameters", builder.list_type(string_type(builder))),
             builder.entry("type", eval_type(builder)),
@@ -9077,7 +9077,7 @@ def module(builder):
                     outer(builder),
                     "function_of",
                     builder.record(
-                        builder.entry("symbol", argument(builder, "sym")),
+                        builder.entry("symbol", argument(builder, "symbol")),
                         builder.entry("name", argument(builder, "name")),
                         builder.entry("parameters", argument(builder, "parameters")),
                         builder.entry("type", argument(builder, "type")),
