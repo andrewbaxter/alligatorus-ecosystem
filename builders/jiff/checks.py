@@ -25,10 +25,81 @@ counted struct by its handle's view (whose JSON value the expected one is).
 A root's body gives `primitive(primitive)`, `struct(name)`, `union(name)`, `function(name)` (op values, as kit.py),
 `fail(index)` (a statement ending the run), `borrow(ty, x)` and the text forms above."""
 
+import collections
 import itertools
+import json
 
 from .. import target_builder
-from . import spec
+from . import kit, spec
+
+# The size (expression nodes) from which a constant value a root's cases build more than once is made once (`Values`).
+VALUE_NODES = 15
+
+
+class Repeats:
+    """The expressions a root makes more than once (of `VALUE_NODES` nodes or more), each made once by the root and read
+    by name (`<prefix>_<i>`): the constant values its cases build (`const`) and its comparisons of results with their
+    expected values (`_differs`). First every expression is made once to count them (`count_values`), each `made`
+    inside another recorded as its part, then `plan` names those counted more than once (a part of an expression
+    made once counts once there); from then on `made` defines a named one where it is first made and reads it."""
+
+    def __init__(self, prefix):
+        self._prefix = prefix
+        # key -> the keys made directly inside it (in its first making)
+        self._parts = {}
+        self._sizes = {}
+        self._roots = collections.Counter()
+        self._stack = []
+        # key -> name, once counted (`plan`)
+        self._names = None
+        self._defined = set()
+
+    def plan(self):
+        wholes = collections.defaultdict(list)
+        for key, parts in self._parts.items():
+            for part in parts:
+                wholes[part].append(key)
+        counted = {}
+
+        def named(key):
+            return times(key) >= 2 and self._sizes[key] >= VALUE_NODES
+
+        def times(key):
+            if key not in counted:
+                counted[key] = self._roots[key] + sum(1 if named(whole) else times(whole) for whole in wholes[key])
+            return counted[key]
+
+        names = [key for key in self._parts if named(key)]
+        self._names = {key: self._prefix + "_" + str(i) for i, key in enumerate(names)}
+
+    def restart(self):
+        """Makes the named expressions anew: each is defined again where it is first made (a root emitting its cases
+        twice: roots.DynamicBody)."""
+        self._defined = set()
+
+    def made(self, key, make, define, use):
+        """The expression `make()` of the key `key`, or (named) `use(name)`, `define(name)` making it first."""
+        if self._names is None:
+            if self._stack and self._stack[-1] is not None:
+                self._parts[self._stack[-1]].append(key)
+            elif not self._stack:
+                self._roots[key] += 1
+            first = key not in self._parts
+            if first:
+                self._parts[key] = []
+            self._stack.append(key if first else None)
+            out = make()
+            self._stack.pop()
+            if first:
+                self._sizes[key] = kit.nodes(out)
+            return out
+        if key not in self._names:
+            return make()
+        name = self._names[key]
+        if key not in self._defined:
+            self._defined.add(key)
+            define(name)
+        return use(name)
 
 
 def _i128(builder, body, value):
@@ -45,22 +116,32 @@ def _i128(builder, body, value):
 
 
 def const(builder, body, type_, value):
-    """The constant `value` (a JSON value) of the type reference `ty`."""
+    """The constant `value` (a JSON value) of the type reference `ty` (made once when the root's cases build it more
+    than once, `Values`)."""
+    if spec.is_ref(type_):
+        # a borrow argument: the value (case_statement binds it first)
+        return const(builder, body, spec.ref_inner(type_), value)
+    return body.values.made(
+        (type_, json.dumps(value, sort_keys=True)),
+        lambda: _made(builder, body, type_, value),
+        lambda name: body.value_define(name, type_, lambda made_in: _made(builder, made_in, type_, value)),
+        lambda name: body.value_use(name, type_),
+    )
+
+
+def _made(builder, body, type_, value):
     if type_ == "i128":
         return _i128(builder, body, value)
     if type_ == "text":
         return body.text(value)
     if type_ == "bytes":
         # a fixture's name (spec.FIXTURES): the root binds each fixture it uses once
-        return body.fixture(value)
+        return body.fixture(spec.fixture_bound(value))
     if type_ in spec.BUFFER_TYPES:
         # an owned buffer (spec.BUFFER_TYPES): a copy of the text or fixture
         if type_ == "text_buffer":
             return builder.call(body.function("text_buffer_of"), body.string(value))
-        return builder.call(body.function("bytes_buffer_of"), body.fixture(value))
-    if spec.is_ref(type_):
-        # a borrow argument: the value (case_statement binds it first)
-        return const(builder, body, spec.ref_inner(type_), value)
+        return builder.call(body.function("bytes_buffer_of"), body.fixture(spec.fixture_bound(value)))
     if spec.is_shared(type_):
         # a counted struct: its handle's `new` of the owned struct, whose JSON value the handle makes of the view's
         handle = spec.handle_of(type_)
@@ -107,7 +188,23 @@ def const(builder, body, type_, value):
 def _differs(builder, body, numbers, type_, got, value, public=False):
     """A bool: the value `got()` (a thunk making an expression without effects) differs from the expected `value`
     (`public`: a text is the target's string, a printer's result, else the kit's `text`). `numbers`
-    numbers the payload bindings made (the case's: a root's names depend on its cases alone)."""
+    numbers the payload bindings made (the case's or the check function's: a root's names depend on its cases
+    alone). A comparison the root makes more than once (`Repeats`) is its check function `check_define(name, ty,
+    public, make)` (`make(body, got)`: the comparison in the function's body `body` of its parameter `got()`), called
+    through `check_use(name, got)`."""
+
+    def make(function_body, parameter):
+        return _compared(builder, function_body, itertools.count(1), type_, parameter, value, public)
+
+    return body.checks.made(
+        (type_, public, json.dumps(value, sort_keys=True)),
+        lambda: _compared(builder, body, numbers, type_, got, value, public),
+        lambda name: body.check_define(name, type_, public, make),
+        lambda name: body.check_use(name, got()),
+    )
+
+
+def _compared(builder, body, numbers, type_, got, value, public):
     if type_ == "text":
         if public:
             return builder.not_(builder.call(body.function("text_equal"), builder.tuple(got(), body.string(value))))
@@ -137,7 +234,9 @@ def _differs(builder, body, numbers, type_, got, value, public=False):
         )
     if type_ == "bytes":
         # a fixture's name (`const`): the same bytes (tz.py's `bytes_equal`)
-        return builder.not_(builder.call(body.function("bytes_equal"), builder.tuple(got(), body.fixture(value))))
+        return builder.not_(
+            builder.call(body.function("bytes_equal"), builder.tuple(got(), body.fixture(spec.fixture_bound(value))))
+        )
     if spec.is_list(type_):
         # the length first: an element is read only from a list long enough
         inner = spec.list_inner(type_)
@@ -220,14 +319,11 @@ def _check_error(builder, body, numbers, index, name, want):
     )
 
 
-def case_statement(builder, body, index, case, expected):
-    """The statement of the case `case` (index `index`), expecting the JSON value `expected`."""
-    # the payload bindings are numbered per case: a root's names depend on its cases alone
-    numbers = itertools.count(1)
+def _arguments(builder, body, name, case):
+    """The lets and the arguments of the call of the case `case` named `name`: a borrow argument is a binding
+    (spec.ref_), the case's arguments of the borrowed types bound first."""
     function = spec.function_named(case.function)
     values = iter(case.arguments)
-    name = "case_" + str(index)
-    # a borrow argument is a binding (spec.ref_): the case's arguments of the borrowed types are bound first
     lets = []
     arguments = []
     for _, type_ in function.parameters:
@@ -238,12 +334,47 @@ def case_statement(builder, body, index, case, expected):
         elif type_ == "text":
             arguments.append(body.string(next(values)))
         elif spec.is_ref(type_):
-            arg = name + "_argument_" + str(len(lets) + 1)
-            lets.append(builder.let(arg, const(builder, body, type_, next(values))))
-            arguments.append(builder.use(arg))
+            argument = name + "_argument_" + str(len(lets) + 1)
+            lets.append(builder.let(argument, const(builder, body, type_, next(values))))
+            arguments.append(builder.use(argument))
         else:
             arguments.append(const(builder, body, type_, next(values)))
     assert next(values, None) is None, case
+    return lets, arguments
+
+
+def _checked(case, expected):
+    """The checked type reference, whether it is public (a printer's text) and the expected value of the result of
+    the case `case` expecting `expected`, or None (a fallible function's error)."""
+    function = spec.function_named(case.function)
+    return_type = "text" if spec.is_printer(function) else function.return_type
+    if function.fallible:
+        if "ok" not in expected:
+            return None
+        expected = expected["ok"]
+    return return_type, spec.is_printer(function) and not spec.owns(return_type), expected
+
+
+def count_values(builder, body, cases):
+    """Counts the constant values the cases `cases` ((case, expected)) build (`Values`) and the comparisons they make
+    (`Checks`), before their statements are made."""
+    for case, expected in cases:
+        _arguments(builder, body, "", case)
+        checked = _checked(case, expected)
+        if checked is not None:
+            type_, public, want = checked
+            _differs(builder, body, itertools.count(1), type_, lambda: builder.use("got"), want, public)
+    body.values.plan()
+    body.checks.plan()
+
+
+def case_statement(builder, body, index, case, expected):
+    """The statement of the case `case` (index `index`), expecting the JSON value `expected`."""
+    # the payload bindings are numbered per case: a root's names depend on its cases alone
+    numbers = itertools.count(1)
+    function = spec.function_named(case.function)
+    name = "case_" + str(index)
+    lets, arguments = _arguments(builder, body, name, case)
     call = builder.call(
         body.function(function.name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
     )
@@ -254,10 +385,8 @@ def case_statement(builder, body, index, case, expected):
         """The statement failing the case unless the binding `got` is `want`: a value owning something is compared
         through a borrow of it (`body.borrow`), so reading it never moves a part of it out."""
         if not spec.owns(return_type):
-            return builder.if_only(
-                _differs(builder, body, numbers, return_type, lambda: builder.use(got), want, public=public),
-                body.fail(index),
-            )
+            differs = _differs(builder, body, numbers, return_type, lambda: builder.use(got), want, public=public)
+            return builder.if_only(differs, body.fail(index))
         differs = _differs(builder, body, numbers, return_type, lambda: builder.use(got + "_borrow"), want)
         return builder.sequence(
             builder.let(got + "_borrow", body.borrow(return_type, builder.use(got))),
@@ -305,7 +434,8 @@ def utf8_statement(builder, body, index, fixture):
     data = spec.FIXTURES[fixture]
     integer = lambda value: target_builder.integer_constant(builder, value, lambda: body.primitive("i64"))  # noqa: E731
     text = builder.call(
-        body.function("bytes_text"), builder.tuple(body.fixture(fixture), integer(0), integer(len(data)))
+        body.function("bytes_text"),
+        builder.tuple(body.fixture(spec.fixture_bound(fixture)), integer(0), integer(len(data))),
     )
     name = "utf8_" + str(index) + "_value"
     try:

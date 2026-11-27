@@ -437,6 +437,8 @@ def _add(context, addend, overflow, out_of_range):
 
     def done():
         return context.sequence(
+            context.let("__sum_seconds", context.get(duration.signed_duration_sum(context), "secs")),
+            context.let("__sum_nanoseconds", context.get(duration.signed_duration_sum(context), "nanos")),
             ts_parts(context, "__sum_seconds", "__sum_nanoseconds", out_of_range),
             context.return_(ts_value(context, context.use("__sum_seconds"), context.use("__sum_nanoseconds"))),
         )
@@ -455,6 +457,7 @@ def _min_secs(context):
     [("timestamp", TIMESTAMP), ("duration", duration.SIGNED_DURATION)],
     TIMESTAMP,
     fallible=True,
+    calls=["signed_duration_checked_add"],
 )
 def timestamp_checked_add(context):
     return _add(
@@ -470,16 +473,19 @@ def timestamp_checked_add(context):
     [("timestamp", TIMESTAMP), ("duration", duration.SIGNED_DURATION)],
     TIMESTAMP,
     fallible=True,
+    calls=["timestamp_checked_add"],
 )
 def timestamp_checked_sub(context):
     """jiff negates `SignedDuration::MIN` into an unsigned duration, which it can't add."""
-
-    def neg():
-        return duration.signed_duration_negate(context, _duration_parameter(context))
-
     return context.sequence(
         context.if_(_min_secs(context), context.fail("duration_range_unsigned")),
-        _add(context, neg, lambda: context.fail("timestamp_overflow_add_duration"), lambda: _fail_seconds(context)),
+        context.return_(
+            context.call(
+                "timestamp_checked_add",
+                context.parameter("timestamp"),
+                duration.signed_duration_negate(context, _duration_parameter(context)),
+            )
+        ),
     )
 
 
@@ -488,21 +494,36 @@ def _saturated(context, negative):
     return lambda: context.return_(context.if_(negative(), ts_min(context), ts_max(context)))
 
 
-@function("timestamp_saturating_add", [("timestamp", TIMESTAMP), ("duration", duration.SIGNED_DURATION)], TIMESTAMP)
+def _saturating(context, addend, saturate):
+    """Returns the parameter `timestamp` plus the signed duration `addend` (`timestamp_checked_add`), `saturate()` when
+    that fails."""
+    added = context.call_result("timestamp_checked_add", context.parameter("timestamp"), addend)
+    return context.match(added, [("ok", context.return_(context.use("sum"))), ("err", saturate())], bind="sum")
+
+
+@function(
+    "timestamp_saturating_add",
+    [("timestamp", TIMESTAMP), ("duration", duration.SIGNED_DURATION)],
+    TIMESTAMP,
+    calls=["timestamp_checked_add"],
+)
 def timestamp_saturating_add(context):
     saturate = _saturated(context, lambda: duration.is_negative(context, _duration_parameter(context)))
-    return _add(context, _duration_parameter(context), saturate, saturate)
+    return _saturating(context, context.parameter("duration"), saturate)
 
 
-@function("timestamp_saturating_sub", [("timestamp", TIMESTAMP), ("duration", duration.SIGNED_DURATION)], TIMESTAMP)
+@function(
+    "timestamp_saturating_sub",
+    [("timestamp", TIMESTAMP), ("duration", duration.SIGNED_DURATION)],
+    TIMESTAMP,
+    calls=["timestamp_checked_add"],
+)
 def timestamp_saturating_sub(context):
     """jiff negates `SignedDuration::MIN` into an unsigned duration, whose addition fails and saturates to `MAX`."""
     saturate = _saturated(context, lambda: duration.is_positive(context, _duration_parameter(context)))
     return context.sequence(
         context.if_(_min_secs(context), saturate()),
-        _add(
-            context, lambda: duration.signed_duration_negate(context, _duration_parameter(context)), saturate, saturate
-        ),
+        _saturating(context, duration.signed_duration_negate(context, _duration_parameter(context)), saturate),
     )
 
 
@@ -527,12 +548,22 @@ def _between(context, start, end):
     )
 
 
-@function("timestamp_duration_until", [("timestamp", TIMESTAMP), ("other", TIMESTAMP)], duration.SIGNED_DURATION)
+@function(
+    "timestamp_duration_until",
+    [("timestamp", TIMESTAMP), ("other", TIMESTAMP)],
+    duration.SIGNED_DURATION,
+    calls=["signed_duration_add_unchecked"],
+)
 def timestamp_duration_until(context):
     return _between(context, "timestamp", "other")
 
 
-@function("timestamp_duration_since", [("timestamp", TIMESTAMP), ("other", TIMESTAMP)], duration.SIGNED_DURATION)
+@function(
+    "timestamp_duration_since",
+    [("timestamp", TIMESTAMP), ("other", TIMESTAMP)],
+    duration.SIGNED_DURATION,
+    calls=["signed_duration_add_unchecked"],
+)
 def timestamp_duration_since(context):
     return _between(context, "other", "timestamp")
 

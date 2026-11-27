@@ -32,7 +32,6 @@ Not ported: the panicking operators (`Add<UnsignedDuration>`, ...: the checked f
 serde, and `std::time::Duration`'s methods jiff doesn't use."""
 
 from . import relative
-from . import round as rounding
 from .civil import DATE, DATETIME, TIME, date
 from .duration import SIGNED_DURATION_MAX, SIGNED_DURATION_MIN, signed_duration_argument
 from .fmt_friendly import (
@@ -362,7 +361,7 @@ def _arithmetic(type_name, type_, parameter_type, checked_add, saturating_add, s
             calls=list(dict.fromkeys([conversion, saturating_add] + calls)),
         )
         def saturating(context, conversion=conversion, make=make):
-            converted = rounding.call_result(context, conversion, context.parameter("duration"))
+            converted = context.call_result(conversion, context.parameter("duration"))
             arms = [
                 (
                     "ok",

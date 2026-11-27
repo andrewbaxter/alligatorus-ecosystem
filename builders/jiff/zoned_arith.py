@@ -101,7 +101,12 @@ SUBSECOND_FIELDS = ["milliseconds", "microseconds", "nanoseconds"]
     [("timestamp", TIMESTAMP), ("span", SPAN)],
     TIMESTAMP,
     fallible=True,
-    calls=["span_to_invariant_duration", "timestamp_from_duration"],
+    calls=[
+        "span_calendar_unit",
+        "signed_duration_checked_add",
+        "span_to_invariant_duration",
+        "timestamp_from_duration",
+    ],
 )
 def timestamp_checked_add_span(context):
     """jiff's `Timestamp::checked_add_span`: time units only; without subseconds (in the timestamp or the span) by
@@ -123,7 +128,7 @@ def timestamp_checked_add_span(context):
         context.return_(ts_value(context, context.use("seconds"), context.constant(0, "i32"))),
     )
     return context.sequence(
-        _calendar_units_check(context, span_field),
+        _calendar_units_check(context),
         context.if_(
             context.equal(span_field("sign"), context.constant(0, "i8")),
             context.return_(context.parameter("timestamp")),
@@ -216,14 +221,14 @@ _timestamp_difference_result(True)
     [("offset", OFFSET), ("span", SPAN)],
     OFFSET,
     fallible=True,
-    calls=["span_to_invariant_duration", "offset_from_seconds"],
+    calls=["span_calendar_unit", "span_to_invariant_duration", "offset_from_seconds"],
 )
 def offset_checked_add_span(context):
     """jiff's `Offset::checked_add_span`: time units only, the invariant duration's whole seconds within an offset's
     range, added."""
     secs = context.get(context.call("span_to_invariant_duration", context.parameter("span")), "secs")
     return context.sequence(
-        _calendar_units_check(context, _parameter_field(context, "span")),
+        _calendar_units_check(context),
         context.let("seconds", secs),
         context.check("seconds", "offset_total_seconds"),
         context.return_(
@@ -260,19 +265,15 @@ def _span_forms(name, type_, calendar_first):
         [(name, type_), ("span", SPAN)],
         type_,
         fallible=calendar_first,
-        calls=[add_name, name + "_min", name + "_max"],
+        calls=[add_name, name + "_min", name + "_max"] + (["span_calendar_unit"] if calendar_first else []),
     )
     def saturating_add(context):
-        added = rounding.call_result(context, add_name, context.parameter(name), context.parameter("span"))
+        added = context.call_result(add_name, context.parameter(name), context.parameter("span"))
         extreme = context.if_(_negative(context), context.call(name + "_min"), context.call(name + "_max"))
         out = context.match(
             added, [("ok", context.return_(context.use("sum"))), ("err", context.return_(extreme))], bind="sum"
         )
-        return (
-            context.sequence(_calendar_units_check(context, _parameter_field(context, "span")), out)
-            if calendar_first
-            else out
-        )
+        return context.sequence(_calendar_units_check(context), out) if calendar_first else out
 
     @function(
         name + "_saturating_sub_span",
@@ -372,10 +373,10 @@ def offset_round(context):
         return context.get(context.parameter("options"), field)
 
     signed_duration = context.call("offset_to_signed_duration", context.parameter("offset"))
-    rounded = rounding.call_result(
-        context, "round_increment_round", context.use("increment"), option_field("mode"), signed_duration
+    rounded = context.call_result(
+        "round_increment_round", context.use("increment"), option_field("mode"), signed_duration
     )
-    out = rounding.call_result(context, "offset_try_from_signed_duration", context.use("rounded"))
+    out = context.call_result("offset_try_from_signed_duration", context.use("rounded"))
     return context.sequence(
         context.let(
             "increment", context.call("round_increment_for_offset", option_field("smallest"), option_field("increment"))
@@ -422,7 +423,7 @@ def zoned_checked_add(context):
         return context.enum(UNIT, "day")
 
     def add_ts(ts, span):
-        return rounding.call_result(context, "timestamp_checked_add_span", ts, span)
+        return context.call_result("timestamp_checked_add_span", ts, span)
 
     time_only = context.sequence(
         _context_let(
@@ -430,11 +431,9 @@ def zoned_checked_add(context):
         ),
         context.return_(_in_zone(context, context.use("ts"))),
     )
-    datetime = rounding.call_result(
-        context, "datetime_checked_add", _zoned_field(context, "datetime"), context.use("calendar")
-    )
-    converted = rounding.call_result(
-        context, "time_zone_to_timestamp", _zoned_field(context, "time_zone"), context.use("datetime")
+    datetime = context.call_result("datetime_checked_add", _zoned_field(context, "datetime"), context.use("calendar"))
+    converted = context.call_result(
+        "time_zone_to_timestamp", _zoned_field(context, "time_zone"), context.use("datetime")
     )
     return context.sequence(
         context.let("calendar", context.call("span_without_lower", context.parameter("span"), day())),
@@ -509,12 +508,10 @@ def _round_days(context, option_field):
         _context_let(
             context,
             "start",
-            rounding.call_result(context, "zoned_start_of_day", context.parameter("zoned")),
+            context.call_result("zoned_start_of_day", context.parameter("zoned")),
             "zoned_failed_start_of_day",
         ),
-        _context_let(
-            context, "end", rounding.call_result(context, "zoned_tomorrow", start()), "zoned_failed_length_of_day"
-        ),
+        _context_let(context, "end", context.call_result("zoned_tomorrow", start()), "zoned_failed_length_of_day"),
         context.if_(_same_timestamp(context, start, end), context.fail("zoned_failed_length_of_day")),
         context.let("day_length", until(start(), end())),
         context.let("progress", until(start(), context.parameter("zoned"))),
@@ -540,6 +537,7 @@ def _round_days(context, option_field):
     ZONED,
     fallible=True,
     calls=[
+        "signed_duration_checked_add",
         "unit_rank",
         "round_increment_for_datetime",
         "zoned_start_of_day",

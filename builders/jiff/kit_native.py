@@ -299,8 +299,6 @@ def _union(builder, out, setup_body, name, variants):
 def _text_setup(builder, out):
     """Binds the text bindings (TEXT_BINDINGS) into the setup block `out`."""
     lib = builder.use("library")
-    out.append(builder.let("slice", builder.import_local("slice", SLICE)))
-    out.append(builder.let("vector", builder.import_local("vector", VEC)))
     out.append(builder.let("type_u8", builder.field(lib, "u8")))
     out.append(
         builder.let("string_slice", builder.call(builder.field(builder.use("slice"), "type"), builder.use("type_u8")))
@@ -745,20 +743,35 @@ def function_exports(builder, functions):
     return out
 
 
-def module(builder):
+def _setup_imports(builder):
+    """The modules the setup block's statements read (a setup part imports those its statements read)."""
+    modules = [
+        ("library", LIB),
+        ("union", UNION),
+        ("option", OPTION),
+        ("shared", SHARED),
+        ("lifetimes", LIFETIMES),
+        ("slice", SLICE),
+        ("vector", VEC),
+    ]
+    return [builder.let(name, builder.import_local(name, file)) for name, file in modules]
+
+
+def _setup_groups(builder):
+    """The setup block's statements but its imports (`_setup_imports`), the types, in groups a setup part
+    (`_setup_parts`) holds whole: the structs, declared then implemented (`library.record_implementation` completes
+    the record its module declared), and each union's declaration, implementation and constructors."""
     setup_body = SetupBody(builder)
     structs = spec.structs_for(REPRESENTATION, KIT)
-    setup = [
-        builder.let("library", builder.import_local("library", LIB)),
-        builder.let("union", builder.import_local("union", UNION)),
+    groups = [
+        [builder.let("type_" + primitive, builder.field(builder.use("library"), primitive))]
+        for primitive in BOUND_PRIMITIVES
     ]
-    setup.append(builder.let("option", builder.import_local("option", OPTION)))
-    setup.append(builder.let("shared", builder.import_local("shared", SHARED)))
-    setup.append(builder.let("lifetimes", builder.import_local("lifetimes", LIFETIMES)))
-    for primitive in BOUND_PRIMITIVES:
-        setup.append(builder.let("type_" + primitive, builder.field(builder.use("library"), primitive)))
-    _text_setup(builder, setup)
-    _tzdb_setup(builder, setup)
+    for make in [_text_setup, _tzdb_setup]:
+        group = []
+        make(builder, group)
+        groups.append(group)
+    setup = []
     for struct in structs:
         setup.append(
             builder.let(
@@ -793,8 +806,12 @@ def module(builder):
                     builder.record(entry("record", builder.use("struct_" + item.name)), entry("fields", fields)),
                 )
             )
+    groups.append(setup)
     for name, variants in kit.unions(KIT):
-        _union(builder, setup, setup_body, name, variants)
+        group = []
+        _union(builder, group, setup_body, name, variants)
+        groups.append(group)
+    setup = []
     for type_ in refs():
         setup.append(builder.let(ref_name(type_), _ref_type(builder, type_)))
     for function in spec.functions_for(KIT):
@@ -825,13 +842,79 @@ def module(builder):
             ),
         )
     )
-    exported = setup_names()
-    setup.append(builder.return_(builder.record(*[entry(name, builder.use(name)) for name in exported])))
+    return groups + [[statement] for statement in setup]
 
+
+# The setup block (the types: `_setup_groups`) is made in SETUP_PARTS parts, a module each (SETUP_FILES, a `lower`
+# block of its own): one block would be a single expression of some 50k nodes. A part is a run of the statement
+# groups, cut by size (each about a SETUP_PARTS-th of the nodes); it imports the earlier parts whose bindings it reads
+# and returns, as `setup`, its bindings this module or a later part reads.
+SETUP_PARTS = 4
+SETUP_FILES = ["jiff_llvm_setup_" + str(part + 1) + ".atz" for part in range(SETUP_PARTS)]
+
+
+def _setup_parts(builder):
+    """The setup's statements by part (SETUP_PARTS), each a list of statements."""
+    groups = _setup_groups(builder)
+    sizes = [kit.nodes(group) for group in groups]
+    total = sum(sizes)
+    parts = [[] for _ in range(SETUP_PARTS)]
+    made = 0
+    for group, size in zip(groups, sizes):
+        parts[made * SETUP_PARTS // total] += group
+        made += size
+    return parts
+
+
+def _part_names(parts):
+    """The names each part (`_setup_parts`) binds."""
+    return [
+        [kit.name_bound(statement) for statement in part if kit.name_bound(statement) is not None] for part in parts
+    ]
+
+
+def setup_part(builder, part):
+    """The module of the setup's part `part` (SETUP_FILES): its `setup`, the record of its bindings this module or a
+    later part reads."""
+    parts = _setup_parts(builder)
+    bound = _part_names(parts)
+    reads = set()
+    for statement in parts[part]:
+        reads |= kit.names_used(statement)
+    setup = [statement for statement in _setup_imports(builder) if kit.name_bound(statement) in reads]
+    for earlier in range(part):
+        read = [name for name in bound[earlier] if name in reads]
+        if not read:
+            continue
+        setup.append(builder.let("setup_" + str(earlier + 1), builder.import_local("setup", SETUP_FILES[earlier])))
+        for name in read:
+            setup.append(builder.let(name, builder.field(builder.use("setup_" + str(earlier + 1)), "setup", name)))
+    setup += parts[part]
+    later = set(setup_names())
+    for statement in [statement for other in parts[part + 1 :] for statement in other]:
+        later |= kit.names_used(statement)
+    returned = [name for name in bound[part] if name in later]
+    setup.append(builder.return_(builder.record(*[entry(name, builder.use(name)) for name in returned])))
+    return [
+        builder.let("setup", builder.lower(builder.module_builder.sequence(setup))),
+        builder.return_(builder.record(entry("setup", builder.use("setup")))),
+    ]
+
+
+def module(builder):
+    structs = spec.structs_for(REPRESENTATION, KIT)
+    exported = setup_names()
+    bound = _part_names(_setup_parts(builder))
     statements = [*_core_imports(builder), builder.let("library", builder.import_local("library", LIB))]
-    statements.append(builder.let("setup", builder.lower(builder.module_builder.sequence(setup))))
-    for exported_name in exported:
-        statements.append(builder.let(exported_name, builder.field(builder.use("setup"), exported_name)))
+    for part, file in enumerate(SETUP_FILES):
+        statements.append(builder.let("setup_" + str(part + 1), builder.import_local("setup", file)))
+    for part, names in enumerate(bound):
+        for name in names:
+            if name in exported:
+                statements.append(
+                    builder.let(name, builder.field(builder.use("setup_" + str(part + 1)), "setup", name))
+                )
+    statements.append(builder.let("setup", builder.record(*[entry(name, builder.use(name)) for name in exported])))
     for name in core.text_operations():
         # a text constant of the bodies (core.Context.text_constant): its bytes, a data dependency
         dependency = builder.record(

@@ -238,7 +238,8 @@ def time_zone_equal(context):
         return context.call("tzif_zone_view", right())
 
     def checksum(zone):
-        return context.call("tzif_checksum", context.get(zone, "data"), context.get(zone, "tzif", "end"))
+        """The checksum of the TZif zone view `zone()` makes."""
+        return context.call("tzif_checksum", context.get(zone(), "data"), context.get(zone(), "tzif", "end"))
 
     def tzif_equal(right):
         # the same name: both none (unnamed), or both some of the same text
@@ -254,7 +255,7 @@ def time_zone_equal(context):
             context.get(view(right), "name"), [("some", _no(context)), ("none", _yes(context))], bind="right_name"
         )
         name = context.match(left_tzif("name"), [("some", some), ("none", none)], bind="left_name")
-        return context.if_(name, context.equal(checksum(left_tzif()), checksum(view(right))), _no(context))
+        return context.if_(name, context.equal(checksum(left_tzif), checksum(lambda: view(right))), _no(context))
 
     then = {
         "utc": lambda right: _yes(context),

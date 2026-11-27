@@ -27,7 +27,6 @@ from .spec import (
     enum,
     error,
     function,
-    function_named,
     struct,
 )
 from .time import datetime_value, time
@@ -92,15 +91,6 @@ UNIT_DURATIONS = {
 
 # the int128.py functions of the nanosecond conversions (`sd_nanos`, `sd_from_nanos`)
 I128_CALLS = ["i128_from_i64", "i128_to_i64", "i128_add", "i128_multiply", "i128_divide", "i128_remainder"]
-
-
-def call_result(context, name, *args):
-    """The call of the fallible function `name` (one of `context.function.calls`) as its result union, unmatched
-    (`Context.call` returns an error at once; this lets the caller give it jiff's context)."""
-    assert name in context.function.calls and function_named(name).fallible, (context.function.name, name)
-    return context.builder.call(
-        context.operation("function_" + name), args[0] if len(args) == 1 else context.builder.tuple(*args)
-    )
 
 
 def rank(context, unit):
@@ -369,28 +359,6 @@ def _increment_checked(context, target):
     return context.if_(out, context.fail("round_increment_bounds", _target(context, target)))
 
 
-def _divides(context, target, unit, must, inclusive):
-    """`for_limits`/`for_maximums` of one unit: the increment below (or up to, `inclusive`) `must` and dividing it."""
-    value = lambda: context.parameter("value")  # noqa: E731
-    below = (
-        context.less_or_equal(value(), context.constant(must, "i64"))
-        if inclusive
-        else context.less(value(), context.constant(must, "i64"))
-    )
-    divides = context.equal(context.remainder(context.constant(must, "i64"), value()), context.constant(0, "i64"))
-    payload = context.new(
-        ROUND_DIVIDE,
-        target=_target(context, target),
-        unit=context.enum(UNIT, unit),
-        must_divide=context.constant(must, "i64"),
-    )
-    return context.sequence(
-        _increment_checked(context, target),
-        context.if_(context.and_(below, divides), _increment_ok(context)),
-        context.fail("round_increment_divide", payload),
-    )
-
-
 def _unsupported(context, target):
     return context.fail(
         "round_unit_unsupported",
@@ -398,47 +366,75 @@ def _unsupported(context, target):
     )
 
 
-def _limits_arms(context, target, limits, inclusive, beyond=None):
-    """The arms (one per unit) of a validation by `limits` (by rank); a unit past them is unsupported, or
-    `beyond(unit)` (statements)."""
-    arms = []
-    for unit in UNITS:
-        if RANK[unit] < len(limits):
-            arms.append((unit, _divides(context, target, unit, limits[RANK[unit]], inclusive)))
-        else:
-            arms.append((unit, _unsupported(context, target) if beyond is None else beyond(unit)))
-    return arms
+def _increment_function(target, limits, inclusive, beyond_checked):
+    """`for_limits`/`for_maximums`: the unit's limit (`limits` by rank) `must`, the increment checked, below (or up
+    to, `inclusive`) `must` and dividing it; a unit past the limits is unsupported, or (`beyond_checked`) takes any
+    checked increment."""
 
-
-def _increment_function(target, limits, inclusive, beyond=None):
     @function("round_increment_for_" + target, INCREMENT_PARAMS, INCREMENT, fallible=True)
     def for_target(context):
-        return context.match(
-            context.parameter("unit"),
-            _limits_arms(context, target, limits, inclusive, beyond and (lambda unit: beyond(context, unit))),
+        value, must = (lambda: context.parameter("value")), (lambda: context.use("must"))
+        below = context.less_or_equal(value(), must()) if inclusive else context.less(value(), must())
+        divides = context.equal(context.remainder(must(), value()), context.constant(0, "i64"))
+        payload = context.new(
+            ROUND_DIVIDE, target=_target(context, target), unit=context.parameter("unit"), must_divide=must()
+        )
+        beyond = (
+            context.sequence(_increment_checked(context, target), _increment_ok(context))
+            if beyond_checked
+            else _unsupported(context, target)
+        )
+        return context.sequence(
+            # 0: the unit lies past the limits
+            context.let("must", context.constant(0, "i64")),
+            context.match(
+                context.parameter("unit"),
+                [
+                    (
+                        unit,
+                        (
+                            context.set(must(), context.constant(limits[RANK[unit]], "i64"))
+                            if RANK[unit] < len(limits)
+                            else context.sequence()
+                        ),
+                    )
+                    for unit in UNITS
+                ],
+            ),
+            context.if_(context.equal(must(), context.constant(0, "i64")), beyond),
+            _increment_checked(context, target),
+            context.if_(context.and_(below, divides), _increment_ok(context)),
+            context.fail("round_increment_divide", payload),
         )
 
 
-_increment_function(
-    "span",
-    LIMITS_TIME,
-    False,
-    lambda context, unit: context.sequence(_increment_checked(context, "span"), _increment_ok(context)),
-)
-_increment_function("datetime", LIMITS_DATETIME, False)
-_increment_function("time", LIMITS_TIME, False)
-_increment_function("timestamp", MAXIMUMS_TIMESTAMP, True)
+_increment_function("span", LIMITS_TIME, False, True)
+_increment_function("datetime", LIMITS_DATETIME, False, False)
+_increment_function("time", LIMITS_TIME, False, False)
+_increment_function("timestamp", MAXIMUMS_TIMESTAMP, True, False)
 
 
 @function("round_increment_for_signed_duration", INCREMENT_PARAMS, INCREMENT, fallible=True)
 def round_increment_for_signed_duration(context):
-    calendar = lambda: context.fail("round_signed_duration_calendar_unit", context.parameter("unit"))  # noqa: E731
-
-    def checked():
-        return context.sequence(_increment_checked(context, "signed_duration"), _increment_ok(context))
-
-    return context.match(
-        context.parameter("unit"), [(unit, calendar() if RANK[unit] > RANK["hour"] else checked()) for unit in UNITS]
+    """A unit above hours is a calendar unit."""
+    return context.sequence(
+        context.let("calendar", context.constant(False, "bool")),
+        context.match(
+            context.parameter("unit"),
+            [
+                (
+                    (unit, context.set(context.use("calendar"), context.constant(True, "bool")))
+                    if RANK[unit] > RANK["hour"]
+                    else (unit, context.sequence())
+                )
+                for unit in UNITS
+            ],
+        ),
+        context.if_(
+            context.use("calendar"), context.fail("round_signed_duration_calendar_unit", context.parameter("unit"))
+        ),
+        _increment_checked(context, "signed_duration"),
+        _increment_ok(context),
     )
 
 
@@ -516,8 +512,7 @@ def _rounded(context, quantity):
 )
 def signed_duration_round(context):
     options = _options(context)
-    result = call_result(
-        context,
+    result = context.call_result(
         "round_increment_round",
         context.use("validated_increment"),
         options("mode"),
@@ -621,8 +616,7 @@ def datetime_round(context):
         context.if_(context.less(year(), context.constant(0, "i16")), constant(-1), constant(0)),
     )
     nanos = context.call("signed_duration_from_nanos", context.call("time_to_nanosecond", datetime_field("time")))
-    added = call_result(
-        context,
+    added = context.call_result(
         "date_checked_add_days",
         context.call("date_first_of_month", datetime_field("date")),
         context.wrap(context.use("days_from_first"), "i32"),

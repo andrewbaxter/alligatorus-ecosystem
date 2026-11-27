@@ -88,7 +88,7 @@ error("span_to_duration_zoned_failed")
 
 
 def _or_fail(context, call, variant):
-    """The value of the fallible call `call` (round.call_result's union), failing with `variant` (jiff's context)."""
+    """The value of the fallible call `call` (Context.call_result's union), failing with `variant` (jiff's context)."""
     name = context.fresh("result")
     return context.match(call, [("ok", context.use(name)), ("err", context.fail(variant))], bind=name)
 
@@ -166,14 +166,13 @@ def zoned_until_outcome(context):
             context.call("span_new"),
             context.multiply(context.use("day_correction"), context.negate(context.wrap(sign(), "i64"))),
         )
-        moved = rounding.call_result(context, "date_checked_add", difference_field("zoned", "datetime", "date"), days)
+        moved = context.call_result("date_checked_add", difference_field("zoned", "datetime", "date"), days)
         return context.call(
             "date_to_datetime", _or_fail(context, moved, "zoned_add_days"), zoned_field("datetime", "time")
         )
 
     def middle_zoned():
-        made = rounding.call_result(
-            context,
+        made = context.call_result(
             "datetime_to_zoned",
             context.use("middle_datetime"),
             context.call("time_zone_clone", zoned_field("time_zone")),
@@ -342,9 +341,7 @@ def relative_zoned_until(context):
     difference = context.new(
         ZONED_DIFFERENCE, zoned=context.call("zoned_clone", context.parameter("other")), round=round_
     )
-    call = rounding.call_result(
-        context, "zoned_until_outcome", context.use("difference"), context.parameter("relative")
-    )
+    call = context.call_result("zoned_until_outcome", context.use("difference"), context.parameter("relative"))
     return context.sequence(
         context.let("difference", difference),
         _context_let(context, "outcome", call, "span_between_zoned_failed", lambda: context.parameter("largest")),
@@ -451,9 +448,7 @@ def span_nudge_relative_zoned_time(context):
     def rounded(amount):
         return context.call("round_increment_round", context.parameter("increment"), context.parameter("mode"), amount)
 
-    span_call = rounding.call_result(
-        context, "span_from_invariant_duration", _unit(context, "hour"), context.use("rounded_time")
-    )
+    span_call = context.call_result("span_from_invariant_duration", _unit(context, "hour"), context.use("rounded_time"))
     grows = context.or_(
         context.equal(_signed_duration_sign(context, beyond), context.constant(0, "i8")),
         context.equal(_signed_duration_sign(context, beyond), sign()),

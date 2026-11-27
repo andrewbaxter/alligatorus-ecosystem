@@ -856,10 +856,18 @@ def rfc2822_parser_relaxed_weekday(context):
 
 def _into_full(context):
     """The unparsed input after the parsed value is an error (`Parsed::into_full`)."""
-    left = context.subtract(
-        context.call("text_length", context.parameter("input")), context.get(context.use("parsed"), "position")
+    return context.sequence(
+        context.let(
+            "unparsed",
+            context.subtract(
+                context.call("text_length", context.parameter("input")), context.get(context.use("parsed"), "position")
+            ),
+        ),
+        context.if_(
+            context.not_equal(context.use("unparsed"), context.constant_i64(0)),
+            context.fail("fmt_into_full", context.use("unparsed")),
+        ),
     )
-    return context.if_(context.not_equal(left, context.constant_i64(0)), context.fail("fmt_into_full", left))
 
 
 @function(
@@ -951,9 +959,16 @@ def _print_str(context, text):
     return context.sequence(*[push(context, "sink", character) for character in text])
 
 
-def _print_civil(context, day_width):
-    """The statements printing the datetime parameter's weekday, day (`day_width` digits at least), month, year
-    and time and the space after them; a negative year is an error."""
+@function(
+    "rfc2822_print_civil",
+    [("datetime", DATETIME), ("day_width", "i8"), ("sink", SINK)],
+    "i64",
+    fallible=True,
+    calls=PRINT_CALLS,
+)
+def rfc2822_print_civil(context):
+    """Prints the datetime's weekday, day (`day_width` digits at least), month, year and time and the space after
+    them; a negative year is an error."""
 
     def datetime_field(*fields):
         return context.get(context.parameter("datetime"), *fields)
@@ -969,14 +984,19 @@ def _print_civil(context, day_width):
         )
         for i, month_name in enumerate(MONTHS)
     ]
-    return [
+    return context.sequence(
         context.if_(
             context.less(datetime_field("date", "year"), context.constant(0, "i16")),
             context.fail("rfc2822_negative_year"),
         ),
         weekday,
         _print_str(context, ", "),
-        _print_int(context, datetime_field("date", "day"), day_width),
+        context.call(
+            "text_print_int",
+            context.wrap(datetime_field("date", "day"), "i64"),
+            context.parameter("day_width"),
+            context.parameter("sink"),
+        ),
         push(context, "sink", " "),
         *month,
         push(context, "sink", " "),
@@ -988,7 +1008,21 @@ def _print_civil(context, day_width):
         push(context, "sink", ":"),
         _print_int(context, datetime_field("time", "second"), 2),
         push(context, "sink", " "),
-    ]
+        done(context, "sink"),
+    )
+
+
+def _print_civil(context, day_width):
+    """The statement printing the datetime parameter (`rfc2822_print_civil`, the day `day_width` digits at least)."""
+    return context.sequence(
+        context.call(
+            "rfc2822_print_civil",
+            context.parameter("datetime"),
+            context.constant_i8(day_width),
+            context.parameter("sink"),
+        ),
+        context.sequence(),
+    )
 
 
 @function(
@@ -996,7 +1030,7 @@ def _print_civil(context, day_width):
     [("datetime", DATETIME), ("offset", OPTION_OFFSET), ("sink", SINK)],
     "i64",
     fallible=True,
-    calls=PRINT_CALLS + ["offset_round_to_nearest_minute"],
+    calls=["sink_push", "text_print_int", "sink_length", "rfc2822_print_civil", "offset_round_to_nearest_minute"],
 )
 def rfc2822_print_civil_with_offset(context):
     """`print_civil_with_offset`: the datetime, then the offset's sign and its hours and minutes rounded to the
@@ -1016,7 +1050,7 @@ def rfc2822_print_civil_with_offset(context):
         _print_int(context, hours_minutes("minutes"), 2),
     )
     return context.sequence(
-        *_print_civil(context, 1),
+        _print_civil(context, 1),
         context.match(
             context.parameter("offset"),
             [("some", with_offset), ("none", _print_str(context, "-0000"))],
@@ -1027,11 +1061,15 @@ def rfc2822_print_civil_with_offset(context):
 
 
 @function(
-    "rfc2822_print_civil_always_utc", [("datetime", DATETIME), ("sink", SINK)], "i64", fallible=True, calls=PRINT_CALLS
+    "rfc2822_print_civil_always_utc",
+    [("datetime", DATETIME), ("sink", SINK)],
+    "i64",
+    fallible=True,
+    calls=["sink_push", "sink_length", "rfc2822_print_civil"],
 )
 def rfc2822_print_civil_always_utc(context):
     """`print_civil_always_utc` (RFC 9110): the datetime (the day two digits), then `GMT`."""
-    return context.sequence(*_print_civil(context, 2), _print_str(context, "GMT"), done(context, "sink"))
+    return context.sequence(_print_civil(context, 2), _print_str(context, "GMT"), done(context, "sink"))
 
 
 @function(

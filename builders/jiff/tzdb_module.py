@@ -5,6 +5,7 @@ since jiff_dynamic.atz itself imports this module for its `tzdb_bundled`), flatt
 every kit reads (`flat_lets`: a constant list of primitives converts and embeds as one block of data, where a list
 of lists converts per element)."""
 
+from .. import target_builder
 from ..source_builder import entry
 from . import kit_dynamic, zic_db
 
@@ -110,13 +111,48 @@ def build(builder):
 
 def source_files(builder):
     """Module-level statements binding `tzdb_files`, a `list(byte)` per source file (`text`s of the dynamic kit) of
-    the tz repository at zic_db.TZ_COMMIT (each opened with `open_git`), in zic_db.TZ_FILES's order."""
-    out = [builder.let("tzdb_files", builder.list_new(kit_dynamic.text_type(builder)))]
+    the tz repository at zic_db.TZ_COMMIT (each opened with `open_git`), in zic_db.TZ_FILES's order: each read whole
+    by the const function `tzdb_file_bytes` (a file handle is evaluation-local: the read is staged where it is
+    opened)."""
+    module_builder = builder.module_builder
+    read = builder.call_method(
+        builder.use("__file"),
+        "read",
+        builder.record(entry("offset", builder.int_of(0)), entry("len", builder.field(builder.use("__file"), "len"))),
+    )
+    staged = builder.sequence(
+        builder.let("__file", target_builder.graft(builder, target_builder.argument(builder, "argument"))),
+        builder.return_(read),
+    )
+    definition = [builder.let("definer", builder.define())]
+    target_builder.const_function(
+        builder,
+        definition,
+        "tzdb_file_bytes_definition",
+        "jiff_tzdb.file_bytes",
+        target_builder.body(
+            builder,
+            target_builder.return_method(
+                builder,
+                target_builder.const_eval_in(
+                    builder, target_builder.xx(builder), target_builder.loc(builder), builder.stage(staged)
+                ),
+            ),
+        ),
+    )
+    definition.append(builder.finish(builder.use("definer")))
+    definition.append(builder.return_(builder.field(builder.use("tzdb_file_bytes_definition"), "func")))
+    out = [
+        builder.let("tzdb_file_bytes", builder.lower(builder.sequence(*definition))),
+        builder.let(
+            "tzdb_source",
+            module_builder.source_git(
+                module_builder.string(zic_db.TZ_REPOSITORY), module_builder.string(zic_db.TZ_COMMIT)
+            ),
+        ),
+        builder.let("tzdb_files", builder.list_new(kit_dynamic.text_type(builder))),
+    ]
     for name in zic_db.TZ_FILES:
-        out.append(
-            builder.push(
-                builder.use("tzdb_files"),
-                builder.file_bytes(builder.open_git(zic_db.TZ_REPOSITORY, zic_db.TZ_COMMIT, name)),
-            )
-        )
+        file = module_builder.open_(module_builder.source_entry(builder.use("tzdb_source"), builder.string(name)))
+        out.append(builder.push(builder.use("tzdb_files"), builder.call(builder.use("tzdb_file_bytes"), file)))
     return out

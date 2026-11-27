@@ -38,7 +38,6 @@ from .civil import DATE, DATETIME, ISO_WEEK_DATE, TIME, WEEKDAY, WEEKDAYS
 from .fmt_rfc2822 import _between
 from .fmt_util import byte_of
 from .offset import OFFSET
-from .round import call_result
 from .spec import (
     I64_MAX,
     UNIX_EPOCH_SECONDS_MAX,
@@ -784,7 +783,7 @@ def _ok_of(name, conversion, type_):
 
     @function(name, [("tm", BROKEN_DOWN_TIME_REF)], type_, calls=[conversion])
     def gen(context):
-        result = call_result(context, conversion, context.parameter("tm"))
+        result = context.call_result(conversion, context.parameter("tm"))
         return context.return_(
             context.match(
                 result, [("ok", context.some(type_, context.use("value"))), ("err", context.none(type_))], bind="value"
@@ -1142,6 +1141,24 @@ def strtime_write_int_pad(context):
     )
 
 
+def _flag_is(context, flag_option, flag):
+    """A bool: the option of a flag `flag_option` holds the flag `flag`."""
+    return context.match(
+        flag_option,
+        [
+            (
+                "some",
+                context.match(
+                    context.use("given_flag"),
+                    [(variant, _yes(context) if variant == flag else _no(context)) for variant in FLAG_VARIANTS],
+                ),
+            ),
+            ("none", _no(context)),
+        ],
+        bind="given_flag",
+    )
+
+
 @function(
     "strtime_write_int",
     [("flag", OPTION_FLAG), ("width", OPTION_I16), ("item", INT_ITEM), ("sink", SINK)],
@@ -1156,22 +1173,6 @@ def strtime_write_int(context):
 
     def item(field):
         return context.get(context.parameter("item"), field)
-
-    def flag_is(flag):
-        return context.match(
-            context.parameter("flag"),
-            [
-                (
-                    "some",
-                    context.match(
-                        context.use("given_flag"),
-                        [(variant, _yes(context) if variant == flag else _no(context)) for variant in FLAG_VARIANTS],
-                    ),
-                ),
-                ("none", _no(context)),
-            ],
-            bind="given_flag",
-        )
 
     width = context.match(
         context.parameter("width"),
@@ -1211,9 +1212,16 @@ def strtime_write_int(context):
             ),
         ),
         context.let("pad_byte", item("pad_byte")),
-        context.if_(flag_is("pad_zero"), context.set(use("pad_byte"), byte(context, "0"))),
-        context.if_(flag_is("pad_space"), context.set(use("pad_byte"), byte(context, " "))),
-        context.let("pad_width", context.if_(flag_is("no_pad"), context.constant_i64(0), width)),
+        context.if_(
+            _flag_is(context, context.parameter("flag"), "pad_zero"), context.set(use("pad_byte"), byte(context, "0"))
+        ),
+        context.if_(
+            _flag_is(context, context.parameter("flag"), "pad_space"), context.set(use("pad_byte"), byte(context, " "))
+        ),
+        context.let(
+            "pad_width",
+            context.if_(_flag_is(context, context.parameter("flag"), "no_pad"), context.constant_i64(0), width),
+        ),
         context.if_(
             context.less(use("number"), context.constant_i64(0)),
             context.if_(
@@ -1617,21 +1625,6 @@ def _strings(context):
             )
         return [context.let("month", _month(context, directive))], out
 
-    swap = context.match(
-        context.get(context.parameter("extension"), "flag"),
-        [
-            (
-                "some",
-                context.match(
-                    context.use("given_flag"),
-                    [(flag, _yes(context) if flag == "swapcase" else _no(context)) for flag in FLAG_VARIANTS],
-                ),
-            ),
-            ("none", _no(context)),
-        ],
-        bind="given_flag",
-    )
-
     def lower():
         return context.match(
             _meridiem(context, "P"), [("am", context.text_constant("am")), ("pm", context.text_constant("pm"))]
@@ -1641,8 +1634,22 @@ def _strings(context):
         return context.match(
             context.use("printed_meridiem"),
             [
-                ("am", context.if_(swap, context.text_constant("am"), context.text_constant("AM"))),
-                ("pm", context.if_(swap, context.text_constant("pm"), context.text_constant("PM"))),
+                (
+                    "am",
+                    context.if_(
+                        _flag_is(context, context.get(context.parameter("extension"), "flag"), "swapcase"),
+                        context.text_constant("am"),
+                        context.text_constant("AM"),
+                    ),
+                ),
+                (
+                    "pm",
+                    context.if_(
+                        _flag_is(context, context.get(context.parameter("extension"), "flag"), "swapcase"),
+                        context.text_constant("pm"),
+                        context.text_constant("PM"),
+                    ),
+                ),
             ],
         )
 
@@ -2016,7 +2023,7 @@ def _format_loop(context, top):
     def directive(result):
         args = (context.parameter("tm"), use("extension"), custom(), context.parameter("sink"))
         return (
-            call_result(context, "strtime_directive", *args)
+            context.call_result("strtime_directive", *args)
             if result
             else _statement_of(context, context.call("strtime_directive", *args))
         )
@@ -2030,7 +2037,7 @@ def _format_loop(context, top):
             context.parameter("sink"),
         )
         call = (
-            call_result(context, "strtime_format_custom", *args)
+            context.call_result("strtime_format_custom", *args)
             if result
             else _statement_of(context, context.call("strtime_format_custom", *args))
         )
@@ -2059,7 +2066,7 @@ def _format_loop(context, top):
         context.match(dispatch(True), [("ok", after()), ("err", catch())], bind="written"),
     )
     leniently = context.match(
-        call_result(context, "strtime_extension_parse", context.parameter("fmt"), use("position")),
+        context.call_result("strtime_extension_parse", context.parameter("fmt"), use("position")),
         [("ok", parsed), ("err", catch())],
         bind="parsed_extension",
     )
