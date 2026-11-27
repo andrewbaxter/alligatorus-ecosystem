@@ -390,12 +390,13 @@ def _operations_functions(builder, top, qualifier):
     )
 
 
-def ops_module(builder, qualifier, entries, extra=None):
+def ops_module(builder, qualifier, entries, extra=None, aliases=None):
     """A module of const functions staging code over a record of ops (json.atz's pattern, shared by matrix.atz and
     jiff.atz): `entries` are (name, op names, code thunk); each const function `<qual>.<name>` binds `operation_<op>` to
     its argument's fields (`operations_take`), then the statements `extra[name]()` makes for an entry `extra` names
     (json's `next` binds its event fields), and stages `code()` in the caller's context, its result the code of the
-    argument, the ops and the staged body (`operations_result`). The module yields them by name."""
+    argument, the ops and the staged body (`operations_result`). The module yields them by name, and each name of
+    `aliases` (alias -> entry name) as its entry's const function."""
     extra = {} if extra is None else extra
     top = [
         builder.let("definer", builder.define()),
@@ -472,7 +473,11 @@ def ops_module(builder, qualifier, entries, extra=None):
                 *[
                     builder.entry(name, builder.field(builder.use(name + "_definition"), "func"))
                     for name, _, _ in entries
-                ]
+                ],
+                *[
+                    builder.entry(alias, builder.field(builder.use(name + "_definition"), "func"))
+                    for alias, name in (aliases or {}).items()
+                ],
             )
         )
     )
