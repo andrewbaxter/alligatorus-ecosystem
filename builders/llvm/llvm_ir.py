@@ -6662,6 +6662,29 @@ def _llvm_module_render(builder, statements):
     )
 
 
+def _llvm_module_new(builder, id_expr, sip):
+    """A fresh module builder of identity `id_expr` and SipHash cell `sip` (the module function `llvm_module_new`)."""
+    return target_builder.module_function_call(
+        builder,
+        target_builder.module_function(
+            builder,
+            "llvm_module_new",
+            [
+                ("id", functools.partial(target_builder.unique_type, builder)),
+                ("siphash_cell", lambda: object_type(builder, "dependency_cell")),
+            ],
+            functools.partial(_llvm_module_type, builder),
+            lambda: body(
+                builder,
+                *_llvm_module_new_statements(builder, argument(builder, "id"), argument(builder, "siphash_cell")),
+                builder.return_(builder.use("new_module")),
+            ),
+        ),
+        builder.entry("id", id_expr),
+        builder.entry("siphash_cell", sip),
+    )
+
+
 def _llvm_module_new_statements(builder, id_expr, sip):
     """Statements binding `new_module` to a fresh builder of identity `id_expr`: empty tables, its own context (a scope
     and an eval context of its own; module code and function bodies compile against it), the module's SipHash cell
@@ -7278,7 +7301,7 @@ def _declaration_functions(builder, middle_statements):
 _DEPENDENCY_COMPILE = target_builder.DependencyCompile(
     "compiled_function",
     ".",
-    lambda builder, field: _llvm_module_new_statements(builder, field("id"), field("siphash_cell")),
+    lambda builder, field: [builder.let("new_module", _llvm_module_new(builder, field("id"), field("siphash_cell")))],
     lambda builder, field: (
         builder.entry("public", builder.boolean(False)),
         builder.entry("strict", field("strict")),
@@ -7468,7 +7491,9 @@ def _function_method(builder, statements, is_coroutine):
     `is_coroutine`, `coroutine_at` (a coroutine: the body compiled the same way, its parameter stores kept apart, then
     split
     into the frame type and the `init`/`resume`/`result` functions, see `coro.split_tail`)."""
-    result_type = coroutine.result_type(builder) if is_coroutine else string_type(builder)
+    signature_result_type = coroutine.result_type(builder) if is_coroutine else string_type(builder)
+    # the coroutine's result record type, bound once at the body's start
+    result_type = builder.use("coroutine_result_type") if is_coroutine else signature_result_type
 
     def _unwrap_result(builder, result):
         return unwrap_method(builder, result, result_type)
@@ -7501,9 +7526,10 @@ def _function_method(builder, statements, is_coroutine):
                 ]
             ),
         ),
-        builder.call(builder.module_builder.types_eresult(), result_type),
+        builder.call(builder.module_builder.types_eresult(), signature_result_type),
         body(
             builder,
+            *([builder.let("coroutine_result_type", coroutine.result_type(builder))] if is_coroutine else []),
             # A public function keeps its name, the symbol other objects link against; any other function's name
             # is a hint, minted into a module-unique symbol.
             builder.let("function_name", argument(builder, "symbol")),
@@ -13977,7 +14003,7 @@ def module(builder, part="target"):
         builder,
         inner_statements,
         "llvm_module",
-        lambda id_: _llvm_module_new_statements(builder, id_, inner_field(builder, "siphash_cell")),
+        lambda id_: [builder.let("new_module", _llvm_module_new(builder, id_, inner_field(builder, "siphash_cell")))],
     )
     # A zeroed global a dependency defines (named by its identity; once per builder, the assembler merges by name).
     method(
@@ -17177,8 +17203,9 @@ def module(builder, part="target"):
             builder.module_builder.option_none_type(),
             builder.stage(
                 builder.sequence(
-                    *_llvm_module_new_statements(builder, target_builder.fresh_unique(builder), builder.use("arg")),
-                    builder.return_(builder.use("new_module")),
+                    builder.return_(
+                        _llvm_module_new(builder, target_builder.fresh_unique(builder), builder.use("arg"))
+                    ),
                 )
             ),
         )

@@ -3119,8 +3119,9 @@ def dependency_definitions(builder, statements):
         body(
             builder,
             builder.let("function_identity", target_builder.fresh_unique(builder)),
-            *llvm_ir._llvm_module_new_statements(
-                builder, builder.use("function_identity"), argument(builder, "siphash_cell")
+            builder.let(
+                "new_module",
+                llvm_ir._llvm_module_new(builder, builder.use("function_identity"), argument(builder, "siphash_cell")),
             ),
             builder.let(
                 "symbol", target_builder.symbol_of(builder, argument(builder, "name"), builder.use("function_identity"))
