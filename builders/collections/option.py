@@ -225,6 +225,12 @@ def _pair_value(builder, tag_cell, leaves, code):
     ]
 
 
+def _parts(builder, tag_cell, leaves, code):
+    """Ends a constructor kind's statements: the option's parts, the tag cell `tag_cell` (a staged expression), the
+    slot values `leaves` (code values, in slot order) and the code `code` run first (`_pair_value` makes the option)."""
+    return builder.return_(builder.record(entry("tag_cell", tag_cell), entry("leaves", leaves), entry("code", code)))
+
+
 def _tag_cell(builder, tag):
     return builder.stage(builder.module_builder.as_(builder.number(tag), builder.lower(inner_field(builder, "i32"))))
 
@@ -284,22 +290,68 @@ def _setup(builder):
     return builder.module_builder.sequence(out)
 
 
-def _tag_test(builder, tag_code_value, option_type, index, return_type):
-    """The staged test of the tag code value `tag_code_value` against the variant `index` (a host int: `some` is 0,
-    `none` 1): `some` holds when the tag is not zero."""
+def _tag_test_function(builder, statements):
+    """`option_tag_test({xx, loc, tag, option_type, index})`: the staged test (an eresult of the code value) of the tag
+    code value `tag` against the variant `index` (a host int: `some` is 0, `none` 1): `some` holds when the tag is not
+    zero."""
+    target_builder.function_definition(
+        builder,
+        statements,
+        "option",
+        "option_tag_test",
+        builder.record(
+            entry("xx", target_builder.xx_type(builder)),
+            entry("loc", target_builder.loc_type(builder)),
+            entry("tag", code_value_type(builder)),
+            entry("option_type", eval_type(builder)),
+            entry("index", target_builder.int_type(builder)),
+        ),
+        builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
+    )
 
     def staged(expr):
-        return unwrap_method(
-            builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(expr)), return_type
-        )
+        return const_eval_in(builder, xx(builder), loc(builder), builder.stage(expr))
 
     zero = builder.module_builder.as_(
-        builder.number(0), builder.lower(aspect_call(builder, xx(builder), option_type, "option_type_interface", "i32"))
+        builder.number(0),
+        builder.lower(
+            aspect_call(builder, xx(builder), argument(builder, "option_type"), "option_type_interface", "i32")
+        ),
     )
-    return builder.if_else(
-        builder.equal(index, builder.int_of(SOME)),
-        staged(builder.not_(builder.equal(graft(builder, tag_code_value), zero))),
-        staged(builder.equal(graft(builder, tag_code_value), zero)),
+    tag = argument(builder, "tag")
+    target_builder.function_implementation(
+        builder,
+        statements,
+        "option_tag_test",
+        body(
+            builder,
+            builder.return_(
+                builder.if_else(
+                    builder.equal(argument(builder, "index"), builder.int_of(SOME)),
+                    staged(builder.not_(builder.equal(graft(builder, tag), zero))),
+                    staged(builder.equal(graft(builder, tag), zero)),
+                )
+            ),
+        ),
+    )
+
+
+def _tag_test(builder, tag_code_value, option_type, index, return_type):
+    """The staged test of the tag code value `tag_code_value` against the variant `index` (`option_tag_test`; errors
+    leave as `return_type`)."""
+    return unwrap_method(
+        builder,
+        builder.call(
+            builder.lower(builder.use("option_tag_test")),
+            builder.record(
+                entry("xx", xx(builder)),
+                entry("loc", loc(builder)),
+                entry("tag", tag_code_value),
+                entry("option_type", option_type),
+                entry("index", index),
+            ),
+        ),
+        return_type,
     )
 
 
@@ -365,36 +417,20 @@ def _objects(builder, statements):
     ]
     define_interface(builder, statements, "option_type_interface", *base_fields)
     define_object(builder, statements, "option_type_object", "option type", builder.record(*base_fields))
+    _tag_test_function(builder, statements)
     tagged.bound(builder, shape, statements)
     no = no_cast_to(builder)
 
     # ---- the constructors `some(v)`, `none(())`, `of((tag, v))`: constant callables that modules bind and export,
-    # one object type each (`option_constructor_some`, `option_constructor_none`, `option_constructor_of`) over the
-    # option's types and its result type `result_type` ----
+    # one object type (`option_constructor`) over the option's types, its result type `result_type` and the kind ----
     define_empty_binding(builder, statements, "option_constructor_binding", "option constructor binding")
 
+    constructors = {}
+
     def constructor(kind, call_statements):
-        """The constructor `kind`'s object type: the option's types and `result_type`; its call runs `statements`."""
-        object_name = "option_constructor_" + kind
-        callable_type(
-            builder,
-            statements,
-            object_name,
-            builder.concatenate(
-                builder.string("option." + kind + "("),
-                type_description(builder, inner_field(builder, "element")),
-                builder.string(")"),
-            ),
-            base_fields + [entry("result_type", eval_type(builder))],
-            lambda other: is_equal(
-                builder,
-                xx(builder),
-                inner_field(builder, "element"),
-                aspect_call(builder, xx(builder), other, object_name + "_interface", "element"),
-            ),
-            "option_constructor_binding",
-            call_statements,
-        )
+        """The constructor `kind`'s call: `call_statements`, ending with the tag cell, the leaves and the code of the
+        option it makes (`_parts`)."""
+        constructors[kind] = call_statements
 
     # some(v): the tag 1 and the element's leaves
     constructor(
@@ -422,7 +458,7 @@ def _objects(builder, statements):
                 ),
             ),
             builder.let("split", _split(builder, builder.use("converted"))),
-            *_pair_value(
+            _parts(
                 builder,
                 _tag_cell(builder, 1),
                 builder.field(builder.use("split"), "leaves"),
@@ -464,7 +500,7 @@ def _objects(builder, statements):
                     ),
                 ),
             ),
-            *_pair_value(
+            _parts(
                 builder,
                 _tag_cell(builder, 0),
                 builder.use("zeros"),
@@ -526,7 +562,7 @@ def _objects(builder, statements):
                 ),
             ),
             builder.let("split", _split(builder, builder.use("element_value"))),
-            *_pair_value(
+            _parts(
                 builder,
                 builder.stage(
                     graft(
@@ -540,6 +576,57 @@ def _objects(builder, statements):
                 _codes(
                     builder, code_value_code(builder, builder.use("tag")), builder.field(builder.use("split"), "code")
                 ),
+            ),
+        ],
+    )
+    # one object type (`option_constructor`) over the option's types, its result type `result_type` and the
+    # constructor's `kind`: its call makes the kind's parts, then the option over them
+    callable_type(
+        builder,
+        statements,
+        "option_constructor",
+        builder.concatenate(
+            builder.string("option."),
+            target_builder.key_string(builder, inner_field(builder, "kind")),
+            builder.string("("),
+            type_description(builder, inner_field(builder, "element")),
+            builder.string(")"),
+        ),
+        base_fields
+        + [entry("result_type", eval_type(builder)), entry("kind", builder.module_builder.types_constkey())],
+        lambda other: and_bool(
+            builder,
+            is_equal(
+                builder,
+                xx(builder),
+                inner_field(builder, "element"),
+                aspect_call(builder, xx(builder), other, "option_constructor_interface", "element"),
+            ),
+            builder.equal(
+                inner_field(builder, "kind"),
+                aspect_call(builder, xx(builder), other, "option_constructor_interface", "kind"),
+            ),
+        ),
+        "option_constructor_binding",
+        [
+            builder.let(
+                "parts",
+                builder.module_builder.if_of(
+                    [
+                        (
+                            target_builder.key_equals(builder, inner_field(builder, "kind"), kind),
+                            builder.sequence(*constructors[kind]),
+                        )
+                        for kind in KINDS[:-1]
+                    ],
+                    builder.sequence(*constructors[KINDS[-1]]),
+                ),
+            ),
+            *_pair_value(
+                builder,
+                builder.field(builder.use("parts"), "tag_cell"),
+                builder.field(builder.use("parts"), "leaves"),
+                builder.field(builder.use("parts"), "code"),
             ),
         ],
     )
@@ -848,9 +935,13 @@ def _type_parts(builder, fail, inner_return_type):
                 kind + "_instance",
                 construct(
                     builder,
-                    "option_constructor_" + kind,
+                    "option_constructor",
                     *[entry(field_name, builder.use(field_name)) for field_name in BASE],
                     entry("result_type", builder.use("result_type")),
+                    entry(
+                        "kind",
+                        builder.module_builder.as_(builder.string(kind), builder.module_builder.types_constkey()),
+                    ),
                 ),
             )
             for kind in KINDS

@@ -20,6 +20,7 @@ from .. import target_builder
 from ..source_builder import entry
 from ..memory.borrows import (
     borrow_kind,
+    borrow_kind_type,
     cast_held,
     drop_value,
     empty_path,
@@ -261,14 +262,14 @@ def _union_binding_origin(builder, union_binding, setter):
     )
 
 
-def _union_binding_use(builder, union_binding, kind, return_type):
-    """Statement, inside a `union_reference` method: a `kind` use of the union binding `union_binding` (a temporary one,
-    checked against the borrows of it)."""
+def _union_binding_use(builder, union_binding, kind, return_type, setter):
+    """Statement: a `kind` use of the union binding `union_binding` reached through `setter` (a temporary one, checked
+    against the borrows of it)."""
     return builder.let(
         "__use",
         use_in_method(
             builder,
-            _union_binding_origin(builder, union_binding, inner_field(builder, "setter")),
+            _union_binding_origin(builder, union_binding, setter),
             empty_path(builder),
             kind,
             builder.option_none(int_type(builder)),
@@ -278,40 +279,84 @@ def _union_binding_use(builder, union_binding, kind, return_type):
     )
 
 
+def _union_binding_get_match(builder, return_type, setter):
+    """The union binding the handle `setter` leads to in the method's context (the current fork's own); a handle
+    leading nowhere (the binding left its scope, or was consumed) is the error (leaving as `return_type`)."""
+    return builder.match_of(
+        target_builder.setter_get(builder, setter),
+        "__found",
+        None,
+        entry(
+            "none",
+            target_builder.return_method(
+                builder,
+                builder.eresult_error(
+                    return_type,
+                    loc(builder),
+                    builder.string("union reference: its binding is no longer in scope"),
+                ),
+            ),
+        ),
+        entry("some", reinterpret(builder, builder.use("__found"), "union_binding")),
+    )
+
+
 def _union_binding_get(builder, return_type):
     """Inside a `union_reference` method (errors leaving as `return_type`): statements binding `union_binding` to the
-    union binding the reference's handle leads to in the method's context (the current fork's own); a handle leading
-    nowhere (the binding left its scope, or was consumed) is the error."""
+    union binding the reference's handle leads to (`union_binding_get`)."""
     return [
         builder.let(
             "union_binding",
-            builder.match_of(
-                target_builder.setter_get(builder, inner_field(builder, "setter")),
-                "__found",
-                None,
-                entry(
-                    "none",
-                    target_builder.return_method(
-                        builder,
-                        builder.eresult_error(
-                            return_type,
-                            loc(builder),
-                            builder.string("union reference: its binding is no longer in scope"),
-                        ),
+            unwrap_method(
+                builder,
+                builder.call(
+                    builder.lower(builder.use("union_binding_get")),
+                    builder.record(
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry("setter", _reference_setter(builder)),
                     ),
                 ),
-                entry("some", reinterpret(builder, builder.use("__found"), "union_binding")),
+                return_type,
             ),
         )
     ]
 
 
-def _union_binding_mark(builder, active, moved, drop_modified):
+def _union_binding_enter(builder, kind, return_type):
+    """Inside a `union_reference` method (errors leaving as `return_type`): statements binding `union_binding` to the
+    union binding the reference's handle leads to, after a `kind` use of it (`union_binding_enter`)."""
+    return [
+        builder.let(
+            "union_binding",
+            unwrap_method(
+                builder,
+                builder.call(
+                    builder.lower(builder.use("union_binding_enter")),
+                    builder.record(
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry("setter", _reference_setter(builder)),
+                        entry("kind", kind),
+                    ),
+                ),
+                return_type,
+            ),
+        )
+    ]
+
+
+def _reference_setter(builder):
+    """Inside a `union_reference` method: the handle to the referenced binding."""
+    return inner_field(builder, "setter")
+
+
+def _union_binding_mark(builder, active, moved, drop_modified, setter):
     """Inside a `union_reference` method: the setting (whether the handle led somewhere) of the tracker state of the
     referenced binding as it is now (`current_binding`): its active variants `active(current_binding)` and moved flags
     `moved(current_binding)`, the storage binding kept."""
     return builder.match_of(
-        target_builder.setter_get(builder, inner_field(builder, "setter")),
+        target_builder.setter_get(builder, setter),
         "__found",
         None,
         entry("none", builder.module_builder.as_(builder.boolean(False), bool_type(builder))),
@@ -325,7 +370,7 @@ def _union_binding_mark(builder, active, moved, drop_modified):
                         "__mark",
                         _set_through(
                             builder,
-                            inner_field(builder, "setter"),
+                            setter,
                             _union_binding_with(
                                 builder,
                                 builder.use("current_binding"),
@@ -342,9 +387,27 @@ def _union_binding_mark(builder, active, moved, drop_modified):
     )
 
 
-def _union_setter(builder):
-    """Inside a `union_reference` method: the handle to the storage binding of the referenced binding."""
-    return construct(builder, "union_setter", entry("setter", inner_field(builder, "setter")))
+def _union_setter(builder, setter):
+    """The handle to the storage binding of the binding `setter` leads to."""
+    return construct(builder, "union_setter", entry("setter", setter))
+
+
+def _union_pair_use(builder, union_binding, return_type):
+    """Inside a `union_reference` method: the use of the storage of `union_binding` through the reference's handle
+    (`union_pair_use`; its errors leave as `return_type`)."""
+    return unwrap_method(
+        builder,
+        builder.call(
+            builder.lower(builder.use("union_pair_use")),
+            builder.record(
+                entry("xx", xx(builder)),
+                entry("loc", loc(builder)),
+                entry("setter", _reference_setter(builder)),
+                entry("union_binding", union_binding),
+            ),
+        ),
+        return_type,
+    )
 
 
 def _use(builder, binding, setter, return_type):
@@ -446,14 +509,8 @@ def _bound_of(builder, shape, tagged_type, bind_result, bind_result_type):
                         builder,
                         tagged_type,
                         builder.field(bind_result, "binding"),
-                        _active_all(builder, shape, tagged_type),
-                        _per_variant(
-                            builder,
-                            shape,
-                            tagged_type,
-                            lambda i: builder.module_builder.as_(builder.boolean(False), bool_type(builder)),
-                            "moved_none",
-                        ),
+                        _variants(builder, "tagged_variants_all", tagged_type),
+                        _variants(builder, "tagged_variants_none", tagged_type),
                         builder.call_method(tracker(builder), "state_new", builder.tuple()),
                         builder.call_method(tracker(builder), "next_id", builder.tuple()),
                     ),
@@ -486,6 +543,7 @@ def bound(builder, shape, statements):
     where the variant is active, which must agree."""
     binding_interface = _binding_interface(builder)
     setter_interface = _setter_interface(builder)
+    _variant_functions(builder, shape, statements)
     ints_type = builder.list_type(int_type(builder))
     bools_type = builder.list_type(bool_type(builder))
     define_object(
@@ -755,9 +813,7 @@ def bound(builder, shape, statements):
                             builder, inner_field(builder, "state"), "dropped (union binding)", code_type(builder)
                         ),
                     ),
-                    *_union_binding_drop_live(
-                        builder, shape, lambda name: inner_field(builder, name), code_type(builder)
-                    ),
+                    _drop_live(builder, lambda name: inner_field(builder, name), code_type(builder)),
                     builder.return_(_code_list_sequence(builder, builder.use("drop_codes"))),
                 ),
             ),
@@ -851,7 +907,153 @@ def bound(builder, shape, statements):
             ),
         )
     )
+    _union_functions(builder, shape, statements)
     _bound_ref(builder, shape, statements)
+
+
+def _variants(builder, function, tagged_type):
+    """The per-variant list the host function `function` (`tagged_variants_all`, `tagged_variants_none`) makes for
+    `tagged_type`."""
+    return builder.call(
+        builder.lower(builder.use(function)),
+        builder.record(entry("xx", xx(builder)), entry("tagged_type", tagged_type)),
+    )
+
+
+def _variant_functions(builder, shape, statements):
+    """The module's host functions over a tagged type's variants, which do not need its binding objects: the
+    per-variant lists `tagged_variants_all`, `tagged_variants_none` and `union_binding_drop_live`."""
+
+    def define(name, fields, result_type, body_expression):
+        target_builder.function_definition(builder, statements, "tagged", name, builder.record(*fields), result_type)
+        target_builder.function_implementation(builder, statements, name, body_expression)
+
+    for name, element_type, value in [
+        ("tagged_variants_all", int_type, None),
+        ("tagged_variants_none", bool_type, builder.module_builder.as_(builder.boolean(False), bool_type(builder))),
+    ]:
+        define(
+            name,
+            [entry("xx", target_builder.xx_type(builder)), entry("tagged_type", eval_type(builder))],
+            builder.list_type(element_type(builder)),
+            body(
+                builder,
+                builder.return_(
+                    _active_all(builder, shape, argument(builder, "tagged_type"))
+                    if value is None
+                    else _per_variant(builder, shape, argument(builder, "tagged_type"), lambda i: value, "moved_none")
+                ),
+            ),
+        )
+    _drop_live_function(builder, shape, statements)
+
+
+def _union_functions(builder, shape, statements):
+    """The module's host functions over union bindings, which the reference's methods call: `union_binding_get`,
+    `union_binding_enter`, `union_pair_use`, `union_binding_mark_taken` and `union_reference_take`."""
+    union_binding_type = object_type(builder, "union_binding")
+    union_binding_inner = target_builder.lowered_object_type(builder, "union_binding")
+
+    def define(name, fields, result_type, body_expression):
+        target_builder.function_definition(builder, statements, "tagged", name, builder.record(*fields), result_type)
+        target_builder.function_implementation(builder, statements, name, body_expression)
+
+    def eresult(type_):
+        return builder.call(builder.module_builder.types_eresult(), type_)
+
+    def xx_loc():
+        return [entry("xx", target_builder.xx_type(builder)), entry("loc", target_builder.loc_type(builder))]
+
+    def setter():
+        return entry("setter", _setter_interface(builder))
+
+    define(
+        "union_binding_get",
+        [*xx_loc(), setter()],
+        eresult(union_binding_type),
+        body(
+            builder,
+            builder.return_(
+                builder.eresult_ok(
+                    union_binding_inner,
+                    _union_binding_get_match(builder, union_binding_inner, argument(builder, "setter")),
+                )
+            ),
+        ),
+    )
+    define(
+        "union_binding_enter",
+        [*xx_loc(), setter(), entry("kind", borrow_kind_type(builder))],
+        eresult(union_binding_type),
+        body(
+            builder,
+            builder.let(
+                "union_binding",
+                _union_binding_get_match(builder, union_binding_inner, argument(builder, "setter")),
+            ),
+            _union_binding_use(
+                builder,
+                builder.use("union_binding"),
+                argument(builder, "kind"),
+                union_binding_inner,
+                argument(builder, "setter"),
+            ),
+            builder.return_(builder.eresult_ok(union_binding_inner, builder.use("union_binding"))),
+        ),
+    )
+    define(
+        "union_pair_use",
+        [*xx_loc(), setter(), entry("union_binding", union_binding_type)],
+        eresult(code_value_type(builder)),
+        body(
+            builder,
+            builder.return_(
+                interface_call(
+                    builder,
+                    _binding_interface(builder),
+                    "use",
+                    builder.call_method(argument(builder, "union_binding"), "pair", builder.tuple()),
+                    builder.record(
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry("setter", _union_setter(builder, argument(builder, "setter"))),
+                        entry("code", code_none(builder, loc(builder))),
+                    ),
+                )
+            ),
+        ),
+    )
+    define(
+        "union_binding_mark_taken",
+        [*xx_loc(), setter(), entry("tagged_type", eval_type(builder))],
+        bool_type(builder),
+        body(
+            builder,
+            builder.return_(
+                _union_binding_mark(
+                    builder,
+                    lambda current_binding: builder.call_method(current_binding, "active", builder.tuple()),
+                    lambda current_binding: _per_variant(
+                        builder,
+                        shape,
+                        argument(builder, "tagged_type"),
+                        lambda i: builder.call_method(
+                            shape.field(builder, argument(builder, "tagged_type"), "drops"), "get", i
+                        ),
+                        "moved_all",
+                    ),
+                    True,
+                    argument(builder, "setter"),
+                )
+            ),
+        ),
+    )
+    define(
+        "union_reference_take",
+        [*xx_loc(), setter(), entry("tagged_type", eval_type(builder))],
+        eresult(code_value_type(builder)),
+        _union_reference_take_body(builder, shape),
+    )
 
 
 def _code_list_sequence(builder, codes):
@@ -937,10 +1139,60 @@ def _union_binding_drop_live(builder, shape, field, return_type):
     ]
 
 
-def _refuse_moved(builder, shape, union_binding, return_type, what):
-    """Inside a `union_reference` method: statement leaving with the error (an eresult of `return_type`) when an active
-    variant of the union binding `union_binding` was moved out; `what` ends the message (the use refused)."""
-    tagged_type = inner_field(builder, "tagged_type")
+def _drop_live_function(builder, shape, statements):
+    """`union_binding_drop_live({xx, loc, tagged_type, active, moved, pair})`: the drops of a union binding's live
+    payloads (`_union_binding_drop_live` over the argument's fields), an eresult of the code list."""
+    codes_type = builder.list_type(code_type(builder))
+    target_builder.function_definition(
+        builder,
+        statements,
+        "tagged",
+        "union_binding_drop_live",
+        builder.record(
+            entry("xx", target_builder.xx_type(builder)),
+            entry("loc", target_builder.loc_type(builder)),
+            entry("tagged_type", eval_type(builder)),
+            entry("active", builder.list_type(int_type(builder))),
+            entry("moved", builder.list_type(bool_type(builder))),
+            entry("pair", _binding_interface(builder)),
+        ),
+        builder.call(builder.module_builder.types_eresult(), codes_type),
+    )
+    target_builder.function_implementation(
+        builder,
+        statements,
+        "union_binding_drop_live",
+        body(
+            builder,
+            *_union_binding_drop_live(builder, shape, lambda name: argument(builder, name), codes_type),
+            builder.return_(builder.eresult_ok(codes_type, builder.use("drop_codes"))),
+        ),
+    )
+
+
+def _drop_live(builder, field, return_type):
+    """Statement binding `drop_codes`, the drops of the live payloads of the union binding whose fields `field(name)`
+    reads (`union_binding_drop_live`); errors leave as `return_type`."""
+    return builder.let(
+        "drop_codes",
+        unwrap_method(
+            builder,
+            builder.call(
+                builder.lower(builder.use("union_binding_drop_live")),
+                builder.record(
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    *[entry(name, field(name)) for name in ["tagged_type", "active", "moved", "pair"]],
+                ),
+            ),
+            return_type,
+        ),
+    )
+
+
+def _refuse_moved(builder, shape, union_binding, return_type, what, tagged_type):
+    """Statement leaving with the error (an eresult of `return_type`) when an active variant of the union binding
+    `union_binding` (of the type `tagged_type`) was moved out; `what` ends the message (the use refused)."""
     return builder.foreach(
         builder.call_method(union_binding, "active", builder.tuple()),
         "active_variant",
@@ -971,42 +1223,74 @@ def _refuse_moved(builder, shape, union_binding, return_type, what):
     )
 
 
-def _union_reference_take(builder, shape, return_type):
-    """Inside a `union_reference` method: statements binding `union_binding` and `union_value`, the union value the
-    reference loads whole (a mutable use of the binding, refused when an active variant was moved out): the tuple read
-    from the storage binding and viewed as the union; every variant whose payload drops is marked moved (the binding
-    holds nothing to drop after)."""
-    tagged_type = inner_field(builder, "tagged_type")
-    return [
-        *_union_binding_get(builder, return_type),
-        _union_binding_use(builder, builder.use("union_binding"), borrow_kind(builder, True), return_type),
-        _refuse_moved(builder, shape, builder.use("union_binding"), return_type, ": the union can't be taken whole"),
+def _union_reference_take_body(builder, shape):
+    """The body of `union_reference_take({xx, loc, setter, tagged_type})`: the union value (an eresult of the code
+    value) the reference whose handle is `setter` loads whole (a mutable use of the binding, refused when an active
+    variant was moved out): the tuple read from the storage binding and viewed as the union; every variant whose
+    payload drops is marked moved (the binding holds nothing to drop after)."""
+    setter = argument(builder, "setter")
+    tagged_type = argument(builder, "tagged_type")
+    return body(
+        builder,
+        builder.let("union_binding", _union_binding_get_match(builder, code_value_type(builder), setter)),
+        _union_binding_use(
+            builder, builder.use("union_binding"), borrow_kind(builder, True), code_value_type(builder), setter
+        ),
+        _refuse_moved(
+            builder,
+            shape,
+            builder.use("union_binding"),
+            code_value_type(builder),
+            ": the union can't be taken whole",
+            tagged_type,
+        ),
         builder.let(
             "taken_pair_value",
             _use(
                 builder,
                 builder.call_method(builder.use("union_binding"), "pair", builder.tuple()),
-                _union_setter(builder),
-                return_type,
+                _union_setter(builder, setter),
+                code_value_type(builder),
             ),
         ),
-        builder.let(
-            "__marked",
-            _union_binding_mark(
-                builder,
-                lambda current_binding: builder.call_method(current_binding, "active", builder.tuple()),
-                lambda current_binding: _per_variant(
-                    builder,
-                    shape,
-                    tagged_type,
-                    lambda i: builder.call_method(shape.field(builder, tagged_type, "drops"), "get", i),
-                    "moved_all",
+        builder.let("__marked", _mark_taken(builder, setter, tagged_type)),
+        builder.return_(ok_code_value(builder, retag_values(builder, builder.use("taken_pair_value"), tagged_type))),
+    )
+
+
+def _union_reference_take(builder, return_type):
+    """Inside a `union_reference` method: statement binding `union_value`, the union value the reference loads whole
+    (`union_reference_take`; errors leave as `return_type`)."""
+    return builder.let(
+        "union_value",
+        unwrap_method(
+            builder,
+            builder.call(
+                builder.lower(builder.use("union_reference_take")),
+                builder.record(
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry("setter", _reference_setter(builder)),
+                    entry("tagged_type", inner_field(builder, "tagged_type")),
                 ),
-                True,
             ),
+            return_type,
         ),
-        builder.let("union_value", retag_values(builder, builder.use("taken_pair_value"), tagged_type)),
-    ]
+    )
+
+
+def _mark_taken(builder, setter, tagged_type):
+    """The marking of every variant whose payload drops moved in the binding `setter` leads to
+    (`union_binding_mark_taken`)."""
+    return builder.call(
+        builder.lower(builder.use("union_binding_mark_taken")),
+        builder.record(
+            entry("xx", xx(builder)),
+            entry("loc", loc(builder)),
+            entry("setter", setter),
+            entry("tagged_type", tagged_type),
+        ),
+    )
 
 
 def bound_type(builder, shape, statements):
@@ -1275,24 +1559,25 @@ def _bound_ref(builder, shape, statements):
             builder.if_only(
                 is_equal(builder, xx(builder), tagged_type, argument(builder, "dest_type")),
                 builder.sequence(
-                    *_union_reference_take(builder, shape, code_value_type(builder)),
+                    _union_reference_take(builder, code_value_type(builder)),
                     target_builder.return_method(builder, ok_code_value(builder, builder.use("union_value"))),
                 ),
             ),
             builder.let("borrow_kind", borrow_type_field(builder, argument(builder, "dest_type"), "kind")),
-            *_union_binding_get(builder, code_value_type(builder)),
-            _union_binding_use(builder, union_binding, builder.use("borrow_kind"), code_value_type(builder)),
-            _refuse_moved(builder, shape, union_binding, code_value_type(builder), " (by a match): nothing to borrow"),
+            *_union_binding_enter(builder, builder.use("borrow_kind"), code_value_type(builder)),
+            _refuse_moved(
+                builder,
+                shape,
+                union_binding,
+                code_value_type(builder),
+                " (by a match): nothing to borrow",
+                inner_field(builder, "tagged_type"),
+            ),
             builder.let(
                 "union_value",
                 retag_values(
                     builder,
-                    _use(
-                        builder,
-                        builder.call_method(union_binding, "pair", builder.tuple()),
-                        _union_setter(builder),
-                        code_value_type(builder),
-                    ),
+                    _union_pair_use(builder, union_binding, code_value_type(builder)),
                     tagged_type,
                 ),
             ),
@@ -1484,7 +1769,7 @@ def _bound_ref(builder, shape, statements):
                 "bind",
                 body(
                     builder,
-                    *_union_reference_take(builder, shape, bind_result_type),
+                    _union_reference_take(builder, bind_result_type),
                     builder.return_(
                         interface_call(
                             builder,
@@ -1571,9 +1856,8 @@ def _bound_ref(builder, shape, statements):
                             code_value_type(builder),
                         ),
                     ),
-                    *_union_binding_drop_live(
+                    _drop_live(
                         builder,
-                        shape,
                         lambda name: builder.call_method(union_binding, name, builder.tuple()),
                         code_value_type(builder),
                     ),
@@ -1601,12 +1885,7 @@ def _bound_ref(builder, shape, statements):
                     ),
                     builder.let(
                         "storage_target",
-                        _use(
-                            builder,
-                            builder.call_method(union_binding, "pair", builder.tuple()),
-                            _union_setter(builder),
-                            code_value_type(builder),
-                        ),
+                        _union_pair_use(builder, union_binding, code_value_type(builder)),
                     ),
                     builder.let(
                         "set_result",
@@ -1654,15 +1933,10 @@ def _bound_ref(builder, shape, statements):
                         "__marked",
                         _union_binding_mark(
                             builder,
-                            lambda current_binding: _active_all(builder, shape, tagged_type),
-                            lambda current_binding: _per_variant(
-                                builder,
-                                shape,
-                                tagged_type,
-                                lambda i: builder.module_builder.as_(builder.boolean(False), bool_type(builder)),
-                                "moved_none",
-                            ),
+                            lambda current_binding: _variants(builder, "tagged_variants_all", tagged_type),
+                            lambda current_binding: _variants(builder, "tagged_variants_none", tagged_type),
                             True,
+                            _reference_setter(builder),
                         ),
                     ),
                     builder.return_(
@@ -1704,8 +1978,7 @@ def _bound_ref(builder, shape, statements):
                 "test",
                 body(
                     builder,
-                    *_union_binding_get(builder, code_value_type(builder)),
-                    _union_binding_use(builder, union_binding, borrow_kind(builder, False), code_value_type(builder)),
+                    *_union_binding_enter(builder, borrow_kind(builder, False), code_value_type(builder)),
                     builder.let(
                         "taken_pair_value",
                         _use(
@@ -1738,7 +2011,6 @@ def _bound_ref(builder, shape, statements):
                 "extract",
                 body(
                     builder,
-                    *_union_binding_get(builder, code_value_type(builder)),
                     builder.let("extracted_variant", argument(builder, "variant_index")),
                     builder.let(
                         "extracted_drops",
@@ -1746,9 +2018,8 @@ def _bound_ref(builder, shape, statements):
                             shape.field(builder, tagged_type, "drops"), "get", builder.use("extracted_variant")
                         ),
                     ),
-                    _union_binding_use(
+                    *_union_binding_enter(
                         builder,
-                        union_binding,
                         builder.if_else(
                             builder.use("extracted_drops"), borrow_kind(builder, True), borrow_kind(builder, False)
                         ),
@@ -1809,6 +2080,7 @@ def _bound_ref(builder, shape, statements):
                                     "moved_extracted",
                                 ),
                                 True,
+                                _reference_setter(builder),
                             ),
                             _union_binding_mark(
                                 builder,
@@ -1817,17 +2089,13 @@ def _bound_ref(builder, shape, statements):
                                 ),
                                 lambda current_binding: builder.call_method(current_binding, "moved", builder.tuple()),
                                 False,
+                                _reference_setter(builder),
                             ),
                         ),
                     ),
                     builder.let(
                         "extracted_pair_value",
-                        _use(
-                            builder,
-                            builder.call_method(union_binding, "pair", builder.tuple()),
-                            _union_setter(builder),
-                            code_value_type(builder),
-                        ),
+                        _union_pair_use(builder, union_binding, code_value_type(builder)),
                     ),
                     builder.return_(
                         builder.eresult_ok(
@@ -1892,9 +2160,8 @@ def _union_drop(builder, shape, statements):
                             code_value_type(builder),
                         ),
                     ),
-                    *_union_binding_drop_live(
+                    _drop_live(
                         builder,
-                        shape,
                         lambda name: builder.call_method(union_binding, name, builder.tuple()),
                         code_value_type(builder),
                     ),
@@ -1906,20 +2173,7 @@ def _union_drop(builder, shape, statements):
                     ),
                     builder.let(
                         "__marked",
-                        _union_binding_mark(
-                            builder,
-                            lambda current_binding: builder.call_method(current_binding, "active", builder.tuple()),
-                            lambda current_binding: _per_variant(
-                                builder,
-                                shape,
-                                inner_field(builder, "tagged_type"),
-                                lambda i: builder.call_method(
-                                    shape.field(builder, inner_field(builder, "tagged_type"), "drops"), "get", i
-                                ),
-                                "moved_all",
-                            ),
-                            True,
-                        ),
+                        _mark_taken(builder, _reference_setter(builder), inner_field(builder, "tagged_type")),
                     ),
                     builder.return_(ok_code_value(builder, code_value_no_value(builder, builder.use("drop_code")))),
                 ),
