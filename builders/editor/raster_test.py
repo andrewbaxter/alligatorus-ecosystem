@@ -76,94 +76,129 @@ def module(builder):
                 builder.lower(builder.field(builder.use("color"), "color_model_" + name)), builder.tuple()
             )
 
-        def paint(model, stroke_name, color):
-            """Paints the stroke `stroke_name` (sampled again: the job takes the samples) in `color` (the model
-            `model`, a name) on `image` with a job of its own."""
-            return [
-                builder.let(
-                    "stops",
-                    builder.call(builder.lower(builder.field(builder.use("color"), "rgbs_new")), builder.tuple()),
+        # `paint_stroke(image, brush, spline, segments, model, red, green, blue)`: paints the stroke of `spline` and
+        # `segments` (sampled again: the job takes the samples) in the color (red, green, blue) of the model `model` on
+        # `image` with a job of its own; whether the job's first step painted all three dabs it was given.
+        for name, library in [
+            ("image_mut", "tiles"),
+            ("brush_ref", "brush"),
+            ("spline_ref", "spline"),
+            ("segments_ref", "spline"),
+            ("color_model_type", "color"),
+        ]:
+            kit.extra.append(builder.let(name, builder.field(use(library), name)))
+        kit.dependency(
+            kit.extra,
+            "paint_stroke",
+            ["image", "brush", "spline", "segments", "model", "red", "green", "blue"],
+            [
+                "image_mut",
+                "brush_ref",
+                "spline_ref",
+                "segments_ref",
+                "color_model_type",
+                "type_f64",
+                "type_f64",
+                "type_f64",
+            ],
+            "type_bool",
+            builder.let(
+                "stops",
+                builder.call(builder.lower(builder.field(builder.use("color"), "rgbs_new")), builder.tuple()),
+            ),
+            kit.call_method(
+                use("stops"),
+                "push",
+                builder.module_builder.as_(
+                    builder.tuple(use("red"), use("green"), use("blue")),
+                    builder.lower(builder.field(builder.use("color"), "rgb_type")),
                 ),
-                kit.call_method(
+            ),
+            builder.let("copy", spline_call("samples_new")),
+            spline_call("spline_sample", use("spline"), use("segments"), kit.f64(0.25), use("copy")),
+            builder.let(
+                "job",
+                kit.library_call(
+                    "brush",
+                    "brush_new",
+                    kit.library_call("color", "color_new", use("model")),
+                    use("brush"),
                     use("stops"),
+                ),
+            ),
+            # the samples as dabs: full pressure, no speed or tilt
+            builder.let("dabs", kit.library_call("brush", "dabs_new", builder.tuple())),
+            kit.for_(
+                "j",
+                kit.number(0, "type_usize"),
+                builder.field(use("copy"), "len"),
+                "dabs",
+                kit.call_method(
+                    use("dabs"),
                     "push",
                     builder.module_builder.as_(
-                        builder.tuple(*[kit.f64(channel) for channel in color]),
-                        builder.lower(builder.field(builder.use("color"), "rgb_type")),
-                    ),
-                ),
-                builder.let("copy", spline_call("samples_new")),
-                spline_call(
-                    "spline_sample",
-                    use(stroke_name + "_spline"),
-                    use(stroke_name + "_segments"),
-                    kit.f64(0.25),
-                    use("copy"),
-                ),
-                builder.let(
-                    "job",
-                    kit.library_call(
-                        "brush",
-                        "brush_new",
-                        kit.library_call("color", "color_new", color_model_constant(model)),
-                        use("brush"),
-                        use("stops"),
-                    ),
-                ),
-                # the samples as dabs: full pressure, no speed or tilt
-                builder.let("dabs", kit.library_call("brush", "dabs_new", builder.tuple())),
-                kit.for_(
-                    "j",
-                    kit.number(0, "type_usize"),
-                    builder.field(use("copy"), "len"),
-                    "dabs",
-                    kit.call_method(
-                        use("dabs"),
-                        "push",
-                        builder.module_builder.as_(
-                            builder.record(
-                                *[
-                                    builder.entry(name, value)
-                                    for name, value in zip(
-                                        DAB_FIELDS,
-                                        [
-                                            builder.field(kit.call_method(use("copy"), "at", use("j")), "x"),
-                                            builder.field(kit.call_method(use("copy"), "at", use("j")), "y"),
-                                            builder.field(kit.call_method(use("copy"), "at", use("j")), "tangent_x"),
-                                            builder.field(kit.call_method(use("copy"), "at", use("j")), "tangent_y"),
-                                            kit.f64(1),
-                                            kit.f64(0),
-                                            kit.f64(0),
-                                            kit.f64(0),
-                                            builder.field(kit.call_method(use("copy"), "at", use("j")), "t"),
-                                        ],
-                                    )
-                                ]
-                            ),
-                            builder.lower(builder.field(builder.use("brush"), "dab_type")),
+                        builder.record(
+                            *[
+                                builder.entry(name, value)
+                                for name, value in zip(
+                                    DAB_FIELDS,
+                                    [
+                                        builder.field(kit.call_method(use("copy"), "at", use("j")), "x"),
+                                        builder.field(kit.call_method(use("copy"), "at", use("j")), "y"),
+                                        builder.field(kit.call_method(use("copy"), "at", use("j")), "tangent_x"),
+                                        builder.field(kit.call_method(use("copy"), "at", use("j")), "tangent_y"),
+                                        kit.f64(1),
+                                        kit.f64(0),
+                                        kit.f64(0),
+                                        kit.f64(0),
+                                        builder.field(kit.call_method(use("copy"), "at", use("j")), "t"),
+                                    ],
+                                )
+                            ]
                         ),
+                        builder.lower(builder.field(builder.use("brush"), "dab_type")),
                     ),
                 ),
-                kit.library_call(
-                    "brush", "brush_stroke", use("job"), kit.call_method(use("dabs"), "move", builder.tuple())
+            ),
+            kit.library_call(
+                "brush", "brush_stroke", use("job"), kit.call_method(use("dabs"), "move", builder.tuple())
+            ),
+            kit.library_call("brush", "brush_start", use("job")),
+            builder.let(
+                "first",
+                kit.equal(
+                    kit.library_call("brush", "brush_step", use("job"), use("image"), builder.number(3)),
+                    builder.number(3),
                 ),
-                kit.library_call("brush", "brush_start", use("job")),
+            ),
+            kit.loop(
+                "paint",
+                kit.if_(
+                    kit.less(
+                        kit.library_call("brush", "brush_step", use("job"), use("image"), builder.number(50)),
+                        builder.number(50),
+                    ),
+                    kit.break_("paint"),
+                ),
+            ),
+            builder.return_(use("first")),
+        )
+
+        def paint(model, stroke_name, color):
+            """Paints the stroke `stroke_name` in `color` (the model `model`, a name) on `image` (`paint_stroke`),
+            checking its first step."""
+            return [
                 kit.check(
-                    kit.equal(
-                        kit.library_call("brush", "brush_step", use("job"), use("image"), builder.number(3)),
-                        builder.number(3),
+                    kit.call(
+                        "paint_stroke",
+                        use("image"),
+                        use("brush"),
+                        use(stroke_name + "_spline"),
+                        use(stroke_name + "_segments"),
+                        color_model_constant(model),
+                        *[kit.f64(channel) for channel in color],
                     )
-                ),
-                kit.loop(
-                    "paint",
-                    kit.if_(
-                        kit.less(
-                            kit.library_call("brush", "brush_step", use("job"), use("image"), builder.number(50)),
-                            builder.number(50),
-                        ),
-                        kit.break_("paint"),
-                    ),
-                ),
+                )
             ]
 
         def rgb_at(pixel_x, pixel_y):
