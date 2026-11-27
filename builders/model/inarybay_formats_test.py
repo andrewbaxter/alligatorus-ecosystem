@@ -858,8 +858,11 @@ def setup(builder, functions):
     return block, mirrors
 
 
-def module(builder):
-    return inarybay_functions.test_module(builder, functions(builder), setup, cases)
+SETUP_FILE = "inarybay_formats_test_setup.atz"
+
+
+def module(builder, part="test"):
+    return inarybay_functions.test_module(builder, functions(builder), setup, cases, SETUP_FILE, part)
 
 
 def expected_text(builder):

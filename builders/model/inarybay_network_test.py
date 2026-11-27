@@ -2306,8 +2306,11 @@ def cases(builder, setup, mirrors, vectors):
     return out
 
 
-def module(builder):
-    return inarybay_functions.test_module(builder, functions(builder), setup, cases)
+SETUP_FILE = "inarybay_network_test_setup.atz"
+
+
+def module(builder, part="test"):
+    return inarybay_functions.test_module(builder, functions(builder), setup, cases, SETUP_FILE, part)
 
 
 def expected_text(builder):

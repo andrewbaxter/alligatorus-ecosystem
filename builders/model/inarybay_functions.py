@@ -107,14 +107,17 @@ class Functions:
         self.names[name] = builder.use("function_" + name)
 
 
-def test_module(builder, functions, setup, cases):
-    """A test module: the staged setup (`setup(builder, functions)` -> (statements, mirrors)), the cases' byte vectors
-    (`Vectors`), then each case's statement."""
+def test_module(builder, functions, setup, cases, setup_file, part):
+    """A test module's two parts: `setup`, the module of the setup statements (`setup(builder, functions)` ->
+    (statements, mirrors)) at its top level, returning the record of what the tests use; `test`, which imports it
+    (`setup_file`), binds the cases' byte vectors (`Vectors`), then each case's statement."""
     block, mirrors = setup(builder, functions)
+    if part == "setup":
+        return block
     top = [
         builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", "themodel_dynamic.atz")),
         builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", "inarybay_dynamic.atz")),
-        builder.let("setup", builder.lower(builder.sequence(*block))),
+        builder.let("setup", builder.import_local("setup", setup_file)),
     ]
     vectors = Vectors(builder)
     statements = [case.statement() for case in cases(builder, builder.use("setup"), mirrors, vectors)]
