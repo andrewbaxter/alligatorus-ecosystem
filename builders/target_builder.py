@@ -8692,6 +8692,7 @@ def siphash_value(
     function_id,
     dependency_fields=(),
     code_value=None,
+    module_type=None,
 ):
     """In a values.hash implementation (host code): the argument `code_value` (the method's by default; `code_value` a
     host expression for another, a pointer's address converted on the host), converted to i64 by `to_i64(x)` in staged
@@ -8704,6 +8705,26 @@ def siphash_value(
 
     def key(i):
         return pointer_at(builder, graft(builder, builder.use("key_pointer_cell")), builder.number(i))
+
+    # the SipHash call over `siphash_type` and `siphash_arguments` (the module function `siphash_dependency_call`)
+    call_expression = host_call_record(
+        builder,
+        "host_function_dependency_call",
+        builder.entry("xx", argument(builder, "xx")),
+        builder.entry("loc", argument(builder, "loc")),
+        builder.entry("id", function_id),
+        builder.entry("name", builder.string(SIPHASH_NAME)),
+        builder.entry(
+            "parameters",
+            builder.list_new(
+                builder.module_builder.types_string(),
+                *[builder.string(parameter_name) for parameter_name in SIPHASH_PARAMETERS],
+            ),
+        ),
+        builder.entry("type", builder.use("siphash_type")),
+        *dependency_fields,
+        builder.entry("argument", builder.use("siphash_arguments")),
+    )
 
     return as_eresult(
         builder,
@@ -8732,7 +8753,7 @@ def siphash_value(
                         builder,
                         "host_retag",
                         builder.entry("loc", argument(builder, "loc")),
-                        builder.entry("module", current_module_must),
+                        builder.entry("module", builder.use("siphash_module")),
                         builder.entry("cv", key_code_value),
                         builder.entry("type", builder.use("pointer_i64")),
                     ),
@@ -8751,23 +8772,35 @@ def siphash_value(
                 ),
                 builder.module_builder.return_to(
                     "hashed",
-                    host_call_record(
+                    must_ok(
                         builder,
-                        "host_function_dependency_call",
-                        builder.entry("xx", argument(builder, "xx")),
-                        builder.entry("loc", argument(builder, "loc")),
-                        builder.entry("id", function_id),
-                        builder.entry("name", builder.string(SIPHASH_NAME)),
-                        builder.entry(
-                            "parameters",
-                            builder.list_new(
-                                builder.module_builder.types_string(),
-                                *[builder.string(parameter_name) for parameter_name in SIPHASH_PARAMETERS],
+                        module_function_call(
+                            builder,
+                            module_function(
+                                builder,
+                                "siphash_dependency_call",
+                                [
+                                    ("xx", functools.partial(xx_type, builder)),
+                                    ("loc", functools.partial(loc_type, builder)),
+                                    ("type", functools.partial(eval_type, builder)),
+                                    ("module", module_type),
+                                    ("argument", functools.partial(code_value_type, builder)),
+                                ],
+                                functools.partial(eresult_code_value_type, builder),
+                                lambda: body(
+                                    builder,
+                                    builder.let("siphash_module", argument(builder, "module")),
+                                    builder.let("siphash_type", argument(builder, "type")),
+                                    builder.let("siphash_arguments", argument(builder, "argument")),
+                                    builder.return_(as_eresult(builder, call_expression, code_value_type(builder))),
+                                ),
                             ),
+                            entry("xx", argument(builder, "xx")),
+                            entry("loc", argument(builder, "loc")),
+                            entry("type", builder.use("siphash_type")),
+                            entry("module", builder.use("siphash_module")),
+                            entry("argument", builder.use("siphash_arguments")),
                         ),
-                        builder.entry("type", builder.use("siphash_type")),
-                        *dependency_fields,
-                        builder.entry("argument", builder.use("siphash_arguments")),
                     ),
                 ),
             ),

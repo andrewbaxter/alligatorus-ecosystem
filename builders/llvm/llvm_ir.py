@@ -1248,6 +1248,7 @@ def _integer_hash_body(builder):
             builder.use("key_pointer"),
             code_value=code_value,
             symbolic=True,
+            module_type=functools.partial(_llvm_module_type, builder),
         )
 
     def next_word(value):
@@ -1375,6 +1376,7 @@ def _pointer_hash_body(builder):
                 builder.use("key_pointer"),
                 code_value=builder.use("pointer_code_value"),
                 symbolic=True,
+                module_type=functools.partial(_llvm_module_type, builder),
             )
         ),
     )
