@@ -1148,7 +1148,7 @@ def _conversion_methods(builder, out):
                 builder.let("target_bits", aspect_call(builder, xx(builder), target_type, "aspect_integer", "bits")),
                 when(
                     builder.equal(builder.use("source_bits"), builder.use("target_bits")),
-                    retag_code_value(builder, value, target_type, _current_module(builder)),
+                    _retag(builder, value, target_type),
                 ),
                 when(
                     builder.module_builder.operator_gt(builder.use("source_bits"), builder.use("target_bits")),
@@ -1208,7 +1208,7 @@ def _conversion_methods(builder, out):
                 builder.let("target_bits", aspect_call(builder, xx(builder), target_type, "aspect_float", "bits")),
                 when(
                     builder.equal(builder.use("source_bits"), builder.use("target_bits")),
-                    retag_code_value(builder, value, target_type, _current_module(builder)),
+                    _retag(builder, value, target_type),
                 ),
                 when(
                     builder.module_builder.operator_gt(builder.use("source_bits"), builder.use("target_bits")),
@@ -2027,13 +2027,71 @@ def _signed_operator(builder, signed, unsigned):
 
 
 def _convert(builder, operator_, source, target_type):
-    return target_builder.host_operator_code_value(
+    """The llvm conversion `operator_` of `source` to `target_type` in the current module (the module function
+    `llvm_convert`): its code value, or the errors."""
+    return target_builder.module_function_call(
         builder,
-        "host_convert",
-        _current_module(builder),
+        target_builder.module_function(
+            builder,
+            "llvm_convert",
+            [
+                ("xx", functools.partial(xx_type, builder)),
+                ("loc", functools.partial(loc_type, builder)),
+                ("op", functools.partial(string_type, builder)),
+                ("a", functools.partial(code_value_type, builder)),
+                ("to", functools.partial(eval_type, builder)),
+            ],
+            functools.partial(eresult_code_value_type, builder),
+            lambda: body(
+                builder,
+                builder.return_(
+                    target_builder.host_operator_code_value(
+                        builder,
+                        "host_convert",
+                        _current_module(builder),
+                        builder.entry("op", argument(builder, "op")),
+                        builder.entry("a", argument(builder, "a")),
+                        builder.entry("to", argument(builder, "to")),
+                    )
+                ),
+            ),
+        ),
+        builder.entry("xx", xx(builder)),
+        builder.entry("loc", loc(builder)),
         builder.entry("op", operator_),
         builder.entry("a", source),
         builder.entry("to", target_type),
+    )
+
+
+def _retag(builder, code_value, type_):
+    """`code_value` retagged as `type_` (the same representation) in the current module (the module function
+    `llvm_retag`): the code value, or the errors."""
+    return target_builder.module_function_call(
+        builder,
+        target_builder.module_function(
+            builder,
+            "llvm_retag",
+            [
+                ("xx", functools.partial(xx_type, builder)),
+                ("loc", functools.partial(loc_type, builder)),
+                ("cv", functools.partial(code_value_type, builder)),
+                ("type", functools.partial(eval_type, builder)),
+            ],
+            functools.partial(eresult_code_value_type, builder),
+            lambda: body(
+                builder,
+                builder.return_(
+                    retag_code_value(
+                        builder, argument(builder, "cv"), argument(builder, "type"), _current_module(builder)
+                    )
+                ),
+            ),
+        ),
+        builder.entry("xx", xx(builder)),
+        builder.entry("loc", loc(builder)),
+        builder.entry("cv", code_value),
+        builder.entry("type", type_),
     )
 
 
@@ -3812,9 +3870,7 @@ def _composite_type_object(builder, out):
                         ),
                         return_method(
                             builder,
-                            retag_code_value(
-                                builder, argument(builder, "cv"), outer(builder), _current_module(builder)
-                            ),
+                            _retag(builder, argument(builder, "cv"), outer(builder)),
                         ),
                     ),
                 ),
@@ -14404,7 +14460,7 @@ def module(builder, part="target"):
                 builder.equal(builder.use("source_bits"), inner_field(builder, "bits")),
                 return_method(
                     builder,
-                    retag_code_value(builder, argument(builder, "cv"), outer(builder), _current_module(builder)),
+                    _retag(builder, argument(builder, "cv"), outer(builder)),
                 ),
             ),
             builder.let(
@@ -17346,7 +17402,7 @@ def module(builder, part="target"):
                     ),
                 ),
             ),
-            loaded(code_value, lambda value: retag_code_value(builder, value, to, _current_module(builder))),
+            loaded(code_value, lambda value: _retag(builder, value, to)),
         )
 
     target_builder.named_conversion(
@@ -17410,9 +17466,7 @@ def module(builder, part="target"):
         "llvm.pointer_to_function",
         is_pointer,
         is_function,
-        lambda code_value, to: loaded(
-            code_value, lambda value: retag_code_value(builder, value, to, _current_module(builder))
-        ),
+        lambda code_value, to: loaded(code_value, lambda value: _retag(builder, value, to)),
     )
 
     # `numeric_cast`: the C conversion between numeric types, named once at the site instead of per rule: integers wrap
@@ -17481,7 +17535,7 @@ def module(builder, part="target"):
                         builder.let("__target_bits", aspect_call(builder, xx(builder), to, "aspect_integer", "bits")),
                         when(
                             builder.equal(builder.use("__source_bits"), builder.use("__target_bits")),
-                            retag_code_value(builder, value, to, _current_module(builder)),
+                            _retag(builder, value, to),
                         ),
                         when(
                             builder.module_builder.operator_gt(
@@ -17542,7 +17596,7 @@ def module(builder, part="target"):
                 builder.let("__target_float_bits", aspect_call(builder, xx(builder), to, "aspect_float", "bits")),
                 when(
                     builder.equal(builder.use("__source_float_bits"), builder.use("__target_float_bits")),
-                    retag_code_value(builder, value, to, _current_module(builder)),
+                    _retag(builder, value, to),
                 ),
                 when(
                     builder.module_builder.operator_gt(
