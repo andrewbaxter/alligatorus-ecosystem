@@ -12,7 +12,8 @@ from ..numeric.text_test_llvm import app_main, line
 def module(builder, imports, checks):
     """`imports`: (binding, file) pairs; `checks(kit)`: the list of statements, using `check(condition)` from the kit
     (`kit.check`), `str_const(text)` (the constant text as a `str`) and `print(value)` (an i32 and a newline on
-    stdout, for looking at values while a test is being written)."""
+    stdout, for looking at values while a test is being written); `kit.extra` takes module statements over the imports
+    (dependencies the checks call)."""
     kit = Kit(builder)
     top = []
     kit.bind(top)
@@ -39,16 +40,19 @@ def module(builder, imports, checks):
             ),
         )
 
-    texts = []
+    extra = []
+    texts = [0]
 
     def str_const(text):
-        name = "text_%d" % len(texts)
-        kit.text(texts, name, text)
+        name = "text_%d" % texts[0]
+        texts[0] += 1
+        kit.text(extra, name, text)
         return kit.string_constant(name)
 
     kit.check = check
     kit.print = print_
     kit.str_const = str_const
+    kit.extra = extra
     body = [
         builder.let("print_buffer", kit.call("bytes_new", builder.tuple())),
         builder.let("fail", kit.i32(0)),
@@ -62,4 +66,4 @@ def module(builder, imports, checks):
     libraries = [(name, file, []) for name, file in imports]
     libraries.append(("types", editor_types.FILE, [name for name in editor_types.EXPORTS if name != "type_pointer_u8"]))
     libraries.append(("text", text_llvm.FILE, []))
-    return app_main(builder, kit, top, libraries, body, texts)
+    return app_main(builder, kit, top, libraries, body, extra)
