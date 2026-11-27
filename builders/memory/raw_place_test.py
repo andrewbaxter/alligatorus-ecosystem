@@ -32,21 +32,24 @@ def module(builder, error=None):
     top.append(builder.let("llvm", builder.import_local("llvm", "llvm_ir_22.atz")))
     top.append(builder.let("llvm_module", builder.call(builder.field(builder.use("llvm"), "new"), builder.tuple())))
     top.append(builder.let("heap", builder.import_local("libc", "libc_hosted.atz")))
-    library = builder.use("llvm")
+
+    def library():
+        return builder.use("llvm")
+
     for kind_type in ["i32", "void"]:
-        top.append(builder.let("type_" + kind_type, builder.field(library, kind_type)))
+        top.append(builder.let("type_" + kind_type, builder.field(library(), kind_type)))
     top.append(
-        builder.let("type_pointer_void", builder.call(builder.field(library, "pointer"), builder.use("type_void")))
+        builder.let("type_pointer_void", builder.call(builder.field(library(), "pointer"), builder.use("type_void")))
     )
     top.append(
-        builder.let("type_pointer_i32", builder.call(builder.field(library, "pointer"), builder.use("type_i32")))
+        builder.let("type_pointer_i32", builder.call(builder.field(library(), "pointer"), builder.use("type_i32")))
     )
-    top.append(builder.let("pointer_cast", builder.field(library, "pointer_cast")))
+    top.append(builder.let("pointer_cast", builder.field(library(), "pointer_cast")))
 
     def static(name, type_name):
         """A zeroed static block of the type binding `type_name`."""
         return builder.call(
-            builder.field(library, "allocation_dependency"),
+            builder.field(library(), "allocation_dependency"),
             builder.record(builder.entry("name", builder.string(name)), builder.entry("type", builder.use(type_name))),
         )
 
@@ -70,7 +73,7 @@ def module(builder, error=None):
     top.append(
         typed_function_dependency(
             builder,
-            library,
+            library(),
             "destroy",
             ["pointer"],
             ["type_pointer_void"],
@@ -111,7 +114,7 @@ def module(builder, error=None):
         "own": builder.use("block_type"),
         "option": builder.field(builder.use("block_option"), "type"),
         "record": builder.call(
-            builder.field(library, "record"),
+            builder.field(library(), "record"),
             builder.record(
                 builder.entry("block", builder.use("block_type")), builder.entry("number", builder.use("type_i32"))
             ),
@@ -120,7 +123,9 @@ def module(builder, error=None):
     for kind, kind_type in kind_types.items():
         top.append(builder.let("type_" + kind, kind_type))
         top.append(
-            builder.let("pointer_" + kind, builder.call(builder.field(library, "pointer"), builder.use("type_" + kind)))
+            builder.let(
+                "pointer_" + kind, builder.call(builder.field(library(), "pointer"), builder.use("type_" + kind))
+            )
         )
         top.append(builder.let("cell_" + kind, static("cell_" + kind, "type_" + kind)))
 
@@ -154,33 +159,87 @@ def module(builder, error=None):
 
     numbers = iter(range(1, 100))
 
-    def check(condition):
-        """The first failed check's number is the status."""
-        number = next(numbers)
-        return builder.if_only(
-            builder.module_builder.operator_and(
-                builder.not_(condition), builder.equal(builder.use("fails"), builder.number(0))
+    # the checking functions of the app (the error modes check nothing)
+    checking = []
+    # `destroyed(fails, number, expected)`: the status after check `number` that the destroy count is `expected` (the
+    # first failed check's number is the status)
+    checking.append(
+        typed_function_dependency(
+            builder,
+            library(),
+            "destroyed",
+            ["fails", "number", "expected"],
+            ["type_i32", "type_i32", "type_i32"],
+            "type_i32",
+            builder.sequence(
+                builder.if_only(
+                    builder.module_builder.operator_and(
+                        builder.not_(builder.equal(count(), builder.use("expected"))),
+                        builder.equal(builder.use("fails"), builder.number(0)),
+                    ),
+                    builder.return_(builder.use("number")),
+                ),
+                builder.return_(builder.use("fails")),
             ),
-            builder.module_builder.set(builder.use("fails"), i32(number)),
         )
+    )
+
+    def destroyed_status(status, number, expected):
+        return builder.call(_lower_use(builder, "destroyed"), builder.tuple(builder.use(status), number, expected))
 
     def destroyed(expected):
-        return check(builder.equal(count(), builder.number(expected)))
+        return builder.module_builder.set(
+            builder.use("fails"), destroyed_status("fails", i32(next(numbers)), i32(expected))
+        )
+
+    def plus(name, amount):
+        return builder.module_builder.operator_add(builder.use(name), i32(amount))
+
+    # `cycle_<kind>(fails, first, destroys)`: the status after a value put into the kind's empty place (check `first`:
+    # nothing destroyed beyond `destroys`), taken out (check `first + 1` while the binding owns it), and dropped with
+    # the binding (check `first + 2`: one more destroy)
+    for kind in KINDS:
+        checking.append(
+            typed_function_dependency(
+                builder,
+                library(),
+                "cycle_" + kind,
+                ["fails", "first", "destroys"],
+                ["type_i32", "type_i32", "type_i32"],
+                "type_i32",
+                builder.sequence(
+                    values_operation("element_put", builder.tuple(place(kind), value(kind))),
+                    builder.let("status", destroyed_status("fails", builder.use("first"), builder.use("destroys"))),
+                    builder.sequence(
+                        builder.let("old", values_operation("element_take", place(kind))),
+                        builder.module_builder.set(
+                            builder.use("status"), destroyed_status("status", plus("first", 1), builder.use("destroys"))
+                        ),
+                    ),
+                    builder.return_(destroyed_status("status", plus("first", 2), plus("destroys", 1))),
+                ),
+            )
+        )
 
     statements = [builder.let("fails", i32(0))]
     if error is None:
+        top += checking
         destroys = 0
         for kind in KINDS:
             for _ in range(2):
-                statements += [
-                    values_operation("element_put", builder.tuple(place(kind), value(kind))),
-                    destroyed(destroys),
-                    builder.sequence(
-                        builder.let("old", values_operation("element_take", place(kind))), destroyed(destroys)
-                    ),
-                ]
+                first = next(numbers)
+                next(numbers)
+                next(numbers)
+                statements.append(
+                    builder.module_builder.set(
+                        builder.use("fails"),
+                        builder.call(
+                            _lower_use(builder, "cycle_" + kind),
+                            builder.tuple(builder.use("fails"), i32(first), i32(destroys)),
+                        ),
+                    )
+                )
                 destroys += 1
-                statements.append(destroyed(destroys))
         statements += [
             builder.sequence(
                 builder.let("option_value", some(block())),
@@ -211,7 +270,7 @@ def module(builder, error=None):
         builder.let(
             "main_function_type",
             builder.call(
-                builder.field(library, "function"),
+                builder.field(library(), "function"),
                 builder.record(
                     builder.entry("parameters", builder.tuple()), builder.entry("return_type", builder.use("type_i32"))
                 ),
