@@ -4894,23 +4894,33 @@ def _handle_merge_body(builder):
     )
 
 
-def _handle_bind_body(builder):
+def _handle_bind_body(builder, initial):
     """The body of `handle_bind({xx, loc, cv, under, description})`: the representation type `under`'s bind of the
-    value `cv` (retagged as it), the bind result whose binding the handle wraps."""
-    bind_result_type = builder.module_builder.types_bind_result()
-    aspect = builder.module_builder.eval_aspect_bind()
+    value `cv` (retagged as it), the bind result whose binding the handle wraps; `initial`: the body of
+    `handle_initial_bind({xx, loc, slot, under, description})`, its initial binding of the parameter slot `slot`, the
+    binding the handle wraps."""
+    if initial:
+        result_type = builder.module_builder.eval_binding()
+        aspect = builder.module_builder.eval_aspect_initial_bind()
+        method, aspect_name, refusal = "initial_bind", "under_initial_bind_aspect", "be a parameter"
+        value = entry("slot", argument(builder, "slot"))
+    else:
+        result_type = builder.module_builder.types_bind_result()
+        aspect = builder.module_builder.eval_aspect_bind()
+        method, aspect_name, refusal = "bind", "under_bind_aspect", "be bound"
+        value = entry("cv", retag_values(builder, argument(builder, "cv"), argument(builder, "under")))
     return body(
         builder,
-        builder.let("under_bind_aspect", aspect_lookup(builder, xx(builder), argument(builder, "under"), aspect)),
+        builder.let(aspect_name, aspect_lookup(builder, xx(builder), argument(builder, "under"), aspect)),
         builder.if_only(
-            builder.not_(builder.field(builder.use("under_bind_aspect"), "is_some")),
+            builder.not_(builder.field(builder.use(aspect_name), "is_some")),
             return_method(
                 builder,
                 builder.eresult_error(
-                    bind_result_type,
+                    result_type,
                     loc(builder),
                     builder.concatenate(
-                        argument(builder, "description"), builder.string(": the representation cannot be bound")
+                        argument(builder, "description"), builder.string(": the representation cannot " + refusal)
                     ),
                 ),
             ),
@@ -4919,50 +4929,9 @@ def _handle_bind_body(builder):
             interface_call(
                 builder,
                 aspect,
-                "bind",
-                builder.field(builder.use("under_bind_aspect"), "value"),
-                builder.record(
-                    entry("xx", xx(builder)),
-                    entry("loc", loc(builder)),
-                    entry("cv", retag_values(builder, argument(builder, "cv"), argument(builder, "under"))),
-                ),
-            )
-        ),
-    )
-
-
-def _handle_initial_bind_body(builder):
-    """The body of `handle_initial_bind({xx, loc, slot, under, description})`: the representation type `under`'s
-    initial binding of the parameter slot `slot`, the binding the handle wraps."""
-    binding_type = builder.module_builder.eval_binding()
-    aspect = builder.module_builder.eval_aspect_initial_bind()
-    return body(
-        builder,
-        builder.let(
-            "under_initial_bind_aspect", aspect_lookup(builder, xx(builder), argument(builder, "under"), aspect)
-        ),
-        builder.if_only(
-            builder.not_(builder.field(builder.use("under_initial_bind_aspect"), "is_some")),
-            return_method(
-                builder,
-                builder.eresult_error(
-                    binding_type,
-                    loc(builder),
-                    builder.concatenate(
-                        argument(builder, "description"), builder.string(": the representation cannot be a parameter")
-                    ),
-                ),
-            ),
-        ),
-        builder.return_(
-            interface_call(
-                builder,
-                aspect,
-                "initial_bind",
-                builder.field(builder.use("under_initial_bind_aspect"), "value"),
-                builder.record(
-                    entry("xx", xx(builder)), entry("loc", loc(builder)), entry("slot", argument(builder, "slot"))
-                ),
+                method,
+                builder.field(builder.use(aspect_name), "value"),
+                builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), value),
             )
         ),
     )
@@ -5075,33 +5044,23 @@ def _handle_merge(builder, inner, others):
     )
 
 
-def _handle_bind(builder, under, description):
+def _handle_bind(builder, under, description, initial):
+    """A call of `handle_bind` (`initial`: `handle_initial_bind`, over the parameter slot) of the method's value."""
+
     def make():
-        return _handle_bind_body(builder)
+        return _handle_bind_body(builder, initial)
 
     module_builder = builder.module_builder
     return _handle_call(
         builder,
-        "handle_bind",
-        ["xx", "loc", "cv", "under", "description"],
-        lambda: module_builder.call(module_builder.types_eresult(), module_builder.types_bind_result()),
+        "handle_initial_bind" if initial else "handle_bind",
+        ["xx", "loc", "slot" if initial else "cv", "under", "description"],
+        lambda: module_builder.call(
+            module_builder.types_eresult(),
+            module_builder.eval_binding() if initial else module_builder.types_bind_result(),
+        ),
         make,
-        [xx(builder), loc(builder), argument(builder, "cv"), under, builder.string(description)],
-    )
-
-
-def _handle_initial_bind(builder, under, description):
-    def make():
-        return _handle_initial_bind_body(builder)
-
-    module_builder = builder.module_builder
-    return _handle_call(
-        builder,
-        "handle_initial_bind",
-        ["xx", "loc", "slot", "under", "description"],
-        lambda: module_builder.call(module_builder.types_eresult(), module_builder.eval_binding()),
-        make,
-        [xx(builder), loc(builder), argument(builder, "slot"), under, builder.string(description)],
+        [xx(builder), loc(builder), argument(builder, "slot" if initial else "cv"), under, builder.string(description)],
     )
 
 
@@ -5128,31 +5087,21 @@ def _handle_can_cast_from(builder, under):
     )
 
 
-def _handle_cast_from(builder, under):
-    def make():
-        return _handle_cast_from_body(builder)
+def _handle_cast(builder, under, to):
+    """A call of `handle_cast_from` (`to`: `handle_cast_to`, to the method's `dest_type`) of the method's value."""
 
+    def make():
+        return _handle_cast_to_body(builder) if to else _handle_cast_from_body(builder)
+
+    fields = ["xx", "loc", "cv", *(["dest_type"] if to else []), "outer", "under"]
+    values = [xx(builder), loc(builder), argument(builder, "cv"), *([argument(builder, "dest_type")] if to else [])]
     return _handle_call(
         builder,
-        "handle_cast_from",
-        ["xx", "loc", "cv", "outer", "under"],
+        "handle_cast_to" if to else "handle_cast_from",
+        fields,
         lambda: _code_value_result_type(builder),
         make,
-        [xx(builder), loc(builder), argument(builder, "cv"), outer(builder), under],
-    )
-
-
-def _handle_cast_to(builder, under):
-    def make():
-        return _handle_cast_to_body(builder)
-
-    return _handle_call(
-        builder,
-        "handle_cast_to",
-        ["xx", "loc", "cv", "dest_type", "outer", "under"],
-        lambda: _code_value_result_type(builder),
-        make,
-        [xx(builder), loc(builder), argument(builder, "cv"), argument(builder, "dest_type"), outer(builder), under],
+        [*values, outer(builder), under],
     )
 
 
@@ -5344,7 +5293,9 @@ def handle_binds(builder, out, object_name, under, binding_object, description):
                     builder.let(
                         "bound",
                         unwrap_method(
-                            builder, _handle_bind(builder, inner_field(builder, under), description), bind_result_type
+                            builder,
+                            _handle_bind(builder, inner_field(builder, under), description, False),
+                            bind_result_type,
                         ),
                     ),
                     builder.return_(
@@ -5375,7 +5326,7 @@ def handle_binds(builder, out, object_name, under, binding_object, description):
                         "bound",
                         unwrap_method(
                             builder,
-                            _handle_initial_bind(builder, inner_field(builder, under), description),
+                            _handle_bind(builder, inner_field(builder, under), description, True),
                             binding_type,
                         ),
                     ),
@@ -5477,7 +5428,7 @@ def handle_type(
                 )
             ),
         ),
-        body(builder, builder.return_(_handle_cast_from(builder, inner_field(builder, under)))),
+        body(builder, builder.return_(_handle_cast(builder, inner_field(builder, under), False))),
         # A handle casts to itself and to its representation (its identity is its own, so the representation type
         # does not take the handle for its own: the unwrapping is the handle's to do).
         body(
@@ -5486,7 +5437,7 @@ def handle_type(
                 is_equal(builder, xx(builder), inner_field(builder, under), argument(builder, "dest_type"))
             ),
         ),
-        body(builder, builder.return_(_handle_cast_to(builder, inner_field(builder, under)))),
+        body(builder, builder.return_(_handle_cast(builder, inner_field(builder, under), True))),
         body(
             builder,
             builder.return_(
