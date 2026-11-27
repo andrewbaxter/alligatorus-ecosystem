@@ -17791,6 +17791,8 @@ def module(builder, part="target"):
             builder.use("c_" + name),
             specification,
             result="type",
+            # `tail` yields a struct tail (an object), every other factory a type
+            yields_type=name != "tail",
         )
     # `range(element)`: the range constructor's lowering wrapper (its function value in a body).
     target_builder.const_factory(

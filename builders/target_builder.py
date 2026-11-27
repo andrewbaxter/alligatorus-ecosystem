@@ -1743,13 +1743,14 @@ def owner_result(*extra):
     return ("record", OWNER_SPEC + list(extra))
 
 
-def const_factory(builder, out, bind, name, host_function, spec, result=None, check=None):
+def const_factory(builder, out, bind, name, host_function, spec, result=None, check=None, yields_type=False):
     """A const function `name` (bound as `bind`) over the host function `host_function` (an expression at the module
     level): its argument, a constant of the shape `spec` (`const_argument`), is the host function's, and the host
     function's result (a type, a declaration's lowering wrapper: data) is yielded as a constant, lowered into the
     caller's stage (so a wrapper is the function value inside a target body, and stays the wrapper in host code).
     `result` (the spec of that result) makes it serve dynamic arguments too (`const_function`); `check(argument)` makes
     the statements validating the host argument `argument` first, leaving with `fail_return` on a bad one.
+    `yields_type`: the host function's result is a type, lifted by the module function `const_type_lifted`.
     """
     const_function(
         builder,
@@ -1762,19 +1763,45 @@ def const_factory(builder, out, bind, name, host_function, spec, result=None, ch
             *(() if check is None else check(builder.use("__argument"))),
             builder.let("__result", builder.call(builder.lower(host_function), builder.use("__argument"))),
             builder.return_(
-                ok_code_value(
+                module_function_call(
                     builder,
-                    unwrap_code_value_method(
-                        builder,
-                        const_eval_in(
-                            builder, xx(builder), loc(builder), builder.stage(builder.lower(builder.use("__result")))
-                        ),
-                    ),
+                    _const_type_lifted(builder),
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry("type", builder.use("__result")),
                 )
+                if yields_type
+                else _lifted(builder, builder.use("__result"))
             ),
         ),
         result=result,
         argument_spec=spec,
+    )
+
+
+def _lifted(builder, value):
+    """The host value `value` as a constant at the caller's compile: its code value, or the errors."""
+    return ok_code_value(
+        builder,
+        unwrap_code_value_method(
+            builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(builder.lower(value)))
+        ),
+    )
+
+
+def _const_type_lifted(builder):
+    """The module function `const_type_lifted`: the type `type` (a type factory's result) as a constant at the
+    caller's compile (`_lifted`)."""
+    return module_function(
+        builder,
+        "const_type_lifted",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            ("type", functools.partial(eval_type, builder)),
+        ],
+        functools.partial(eresult_code_value_type, builder),
+        lambda: body(builder, builder.return_(_lifted(builder, argument(builder, "type")))),
     )
 
 
