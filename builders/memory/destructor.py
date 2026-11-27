@@ -3361,8 +3361,8 @@ def _owned_reference(builder, out):
 
 def _moving(builder, setter, code_value, result, result_type, ends_loans=False):
     """Statements moving an owned binding out through its reference, `setter` the handle to the binding, `code_value`
-    the value moved (the module function `owned_moving`, `owned_moving_ending_loans` where the move ends the loans the
-    owned value holds): `owned` is the binding's owned type, `moved_value` is `code_value` retagged to `result` (an
+    the value moved (the module function `owned_moving`; `ends_loans` where the move ends the loans the owned value
+    holds): `owned` is the binding's owned type, `moved_value` is `code_value` retagged to `result` (an
     expression that may read `owned`), their errors leaving the method with an eresult of `result_type`."""
     return [
         builder.let(
@@ -3371,10 +3371,11 @@ def _moving(builder, setter, code_value, result, result_type, ends_loans=False):
                 builder,
                 target_builder.module_function_call(
                     builder,
-                    _owned_moving(builder, ends_loans),
+                    _owned_moving(builder),
                     entry("xx", xx(builder)),
                     entry("loc", loc(builder)),
                     entry("setter", setter),
+                    entry("ends_loans", builder.boolean(ends_loans)),
                 ),
                 result_type,
             ),
@@ -3383,11 +3384,12 @@ def _moving(builder, setter, code_value, result, result_type, ends_loans=False):
     ]
 
 
-def _owned_moving(builder, ends_loans):
+def _owned_moving(builder):
     """The module function moving an owned binding out through its reference (`_moving`): the binding as the handle
     `setter` leads to it now (`__moving`: its moved flag, tracker state and levels are the binding's, not the
-    reference's) is marked moved (its levels released first, ending the borrows of itself they hold, then the binding
-    read again as the releases left it; refused while borrowed); the result is the binding's owned type."""
+    reference's) is marked moved (the loans its owned value holds ended first where `ends_loans`, then its levels
+    released, ending the borrows of itself they hold, then the binding read again as the releases left it; refused
+    while borrowed); the result is the binding's owned type."""
 
     def make():
         def fail(message):
@@ -3417,7 +3419,7 @@ def _owned_moving(builder, ends_loans):
             builder.let("owned", moving("owned")),
             builder.let("id", moving("id")),
             builder.let("level_records", moving("level_records")),
-            *([_loans_release(builder, builder.use("owned"))] if ends_loans else []),
+            builder.if_only(argument(builder, "ends_loans"), _loans_release(builder, builder.use("owned"))),
             _levels_release(builder, builder.use("level_records"), fail_result(builder, eval_type(builder))),
             # the binding again, as the releases left it (a tracker registration or release in them lands in the
             # binding through its handle, never in `__moving`): what is marked moved is that
@@ -3457,11 +3459,12 @@ def _owned_moving(builder, ends_loans):
 
     return target_builder.module_function(
         builder,
-        "owned_moving_ending_loans" if ends_loans else "owned_moving",
+        "owned_moving",
         [
             ("xx", lambda: target_builder.xx_type(builder)),
             ("loc", lambda: target_builder.loc_type(builder)),
             ("setter", lambda: setter_type(builder)),
+            ("ends_loans", lambda: bool_type(builder)),
         ],
         lambda: builder.module_builder.call(builder.module_builder.types_eresult(), eval_type(builder)),
         make,
