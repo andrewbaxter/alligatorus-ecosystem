@@ -73,7 +73,17 @@ from ..target_builder import (
     loc,
     return_method,
     self_value,
-    tuple_elements,
+    tuple_elements_any,
+    count_let,
+    count_loop,
+    fail_eresult,
+    function_definition,
+    function_implementation,
+    int_type,
+    loc_type,
+    string_type,
+    unwrap_method,
+    xx_type,
     eval_type,
     type_description,
     staged_in,
@@ -964,6 +974,72 @@ def _setup(builder, target, out):
     )
 
 
+def tuple_elements_function(builder, statements, target):
+    """Define `tuple_elements({xx, loc, value, count, label})`: the list of the element code values of the tuple
+    `value`, else the error `label` (`value` no tuple, or not of `count` elements)."""
+    statements.append(builder.let("code_value_list", builder.list_type(builder.module_builder.types_code_value())))
+    list_type = builder.lower(builder.use("code_value_list"))
+    function_definition(
+        builder,
+        statements,
+        target,
+        "tuple_elements",
+        builder.record(
+            entry("xx", xx_type(builder)),
+            entry("loc", loc_type(builder)),
+            entry("value", builder.module_builder.types_code_value()),
+            entry("count", int_type(builder)),
+            entry("label", string_type(builder)),
+        ),
+        builder.call(builder.module_builder.types_eresult(), builder.use("code_value_list")),
+    )
+    label = argument(builder, "label")
+    function_implementation(
+        builder,
+        statements,
+        "tuple_elements",
+        body(
+            builder,
+            *tuple_elements_any(
+                builder, label, argument(builder, "value"), "elements", fail_eresult(builder, list_type, loc(builder))
+            ),
+            count_let(builder, "elements_count"),
+            count_loop(builder, "elements_count", builder.use("elements")),
+            builder.if_only(
+                builder.not_(
+                    builder.equal(builder.field(builder.use("elements_count"), "value"), argument(builder, "count"))
+                ),
+                return_method(builder, builder.eresult_error(list_type, loc(builder), label)),
+            ),
+            builder.return_(builder.eresult_ok(list_type, builder.use("elements"))),
+        ),
+    )
+
+
+def tuple_elements(builder, label, code_value, bind, count):
+    """Statements binding `bind` to the `count` element code values of the tuple `code_value` (`tuple_elements_function`
+    of the module), else leaving the method with the error `label`."""
+    return [
+        builder.let(
+            bind,
+            unwrap_method(
+                builder,
+                builder.call(
+                    builder.lower(builder.use("tuple_elements")),
+                    builder.record(
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry("value", code_value),
+                        entry("count", builder.int_of(count)),
+                        entry("label", builder.string(label)),
+                    ),
+                ),
+                builder.module_builder.types_code_value(),
+            ),
+        )
+    ]
+
+
 def _vec_handle_type(builder, statements):
     """The unowned vec handle type: a pointer carrying the element type, the vec's places and its method
     dependencies."""
@@ -1212,6 +1288,7 @@ def module(builder, variant="public"):
                 ),
             )
         )
+    tuple_elements_function(builder, statements, "vec")
     _vec_handle_type(builder, statements)
     parts = [
         builder.let("argument_value", argument(builder, "argument")),

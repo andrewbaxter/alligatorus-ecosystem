@@ -46,7 +46,6 @@ from ..target_builder import (
     unwrap_code_value_method,
     drop_aspect,
     TargetLlvm,
-    tuple_elements,
     owner_result,
     function_type_of,
     function_dependency,
@@ -73,7 +72,7 @@ from ..target_builder import (
     lower_times,
     xx,
 )
-from .vec import const_type_argument, size_of
+from .vec import const_type_argument, size_of, tuple_elements, tuple_elements_function
 
 FILES = {True: "map_llvm.atz", False: "set_llvm.atz"}
 
@@ -164,30 +163,33 @@ def _as_plain_pointer(builder, pointer, depth):
     )
 
 
-def _pointer_cell(builder, header, index):
-    return target_builder.pointer_at(
-        builder,
-        convert(
-            builder,
-            builder.lower(builder.use("pointer_cast")),
-            builder.module_builder.as_(header, builder.lower(builder.use("pointer_void"))),
-            builder.lower(builder.use("pointer_pointer")),
-        ),
-        builder.number(index),
-    )
+# A body's header cells: the header as a pointer to its array pointer cells (`pointer_cells`) and to its `usize` cells
+# (`size_cells`), each bound once at the body's start (`_cell_lets`).
+CELL_TYPES = {"pointer_cells": "pointer_pointer", "size_cells": "pointer_usize"}
 
 
-def _size_cell(builder, header, index):
-    return target_builder.pointer_at(
-        builder,
-        convert(
-            builder,
-            builder.lower(builder.use("pointer_cast")),
-            builder.module_builder.as_(header, builder.lower(builder.use("pointer_void"))),
-            builder.lower(builder.use("pointer_usize")),
-        ),
-        builder.number(index),
-    )
+def _cell_lets(builder, header, *cells):
+    """The lets of the header cell pointers `cells` (`CELL_TYPES` names) of the header `header`."""
+    return [
+        builder.let(
+            cell,
+            convert(
+                builder,
+                builder.lower(builder.use("pointer_cast")),
+                builder.module_builder.as_(header, builder.lower(builder.use("pointer_void"))),
+                builder.lower(builder.use(CELL_TYPES[cell])),
+            ),
+        )
+        for cell in cells
+    ]
+
+
+def _pointer_cell(builder, index):
+    return target_builder.pointer_at(builder, builder.use("pointer_cells"), builder.number(index))
+
+
+def _size_cell(builder, index):
+    return target_builder.pointer_at(builder, builder.use("size_cells"), builder.number(index))
 
 
 def _typed(builder, pointer_expression, type_name):
@@ -217,7 +219,7 @@ def _equal(builder, first_key, second_key, depth):
     )
 
 
-def _probe(builder, target, layout, header, key, depth, on_found, on_empty, label=None):
+def _probe(builder, target, layout, key, depth, on_found, on_empty, label=None):
     """Linear probing from the key's hash. `on_found(index)` and `on_empty(index)` are the bodies run (inside the loop,
     so they must leave it with a return) when a full slot with an equal key, or an empty slot, is reached. With
     `label`, the loop sits in a block of that name."""
@@ -249,16 +251,16 @@ def _probe(builder, target, layout, header, key, depth, on_found, on_empty, labe
     )
     return builder.sequence(
         builder.let(
-            "mask", builder.module_builder.operator_sub(_size_cell(builder, header, layout.capacity), builder.number(1))
+            "mask", builder.module_builder.operator_sub(_size_cell(builder, layout.capacity), builder.number(1))
         ),
         builder.let("index", builder.module_builder.operator_and(_slot_of(builder, key, depth), builder.use("mask"))),
-        builder.let("keys", _typed(builder, _pointer_cell(builder, header, layout.keys), "pointer_key")),
-        builder.let("states", _typed(builder, _pointer_cell(builder, header, layout.states), "pointer_u8")),
+        builder.let("keys", _typed(builder, _pointer_cell(builder, layout.keys), "pointer_key")),
+        builder.let("states", _typed(builder, _pointer_cell(builder, layout.states), "pointer_u8")),
         builder.module_builder.labeled(label, loop) if label else loop,
     )
 
 
-def _insert_body(builder, target, layout, header, key, depth, key_drops):
+def _insert_body(builder, target, layout, key, depth):
     """Inserts `key` (fresh in the table; a key that drops moves in) at the first empty or removed slot; yields its
     index. The slot is found first (the probe loop yields it), then the key is stored once: a key that drops moves
     on every path."""
@@ -267,13 +269,13 @@ def _insert_body(builder, target, layout, header, key, depth, key_drops):
         builder.sequence(
             builder.let(
                 "mask",
-                builder.module_builder.operator_sub(_size_cell(builder, header, layout.capacity), builder.number(1)),
+                builder.module_builder.operator_sub(_size_cell(builder, layout.capacity), builder.number(1)),
             ),
             builder.let(
                 "index", builder.module_builder.operator_and(_slot_of(builder, key, depth), builder.use("mask"))
             ),
-            builder.let("keys", _typed(builder, _pointer_cell(builder, header, layout.keys), "pointer_key")),
-            builder.let("states", _typed(builder, _pointer_cell(builder, header, layout.states), "pointer_u8")),
+            builder.let("keys", _typed(builder, _pointer_cell(builder, layout.keys), "pointer_key")),
+            builder.let("states", _typed(builder, _pointer_cell(builder, layout.states), "pointer_u8")),
             builder.let(
                 "slot",
                 builder.module_builder.labeled(
@@ -293,9 +295,9 @@ def _insert_body(builder, target, layout, header, key, depth, key_drops):
                                         builder.if_only(
                                             builder.equal(builder.use("state"), builder.number(REMOVED)),
                                             builder.module_builder.set(
-                                                _size_cell(builder, header, layout.tombstones),
+                                                _size_cell(builder, layout.tombstones),
                                                 builder.module_builder.operator_sub(
-                                                    _size_cell(builder, header, layout.tombstones), builder.number(1)
+                                                    _size_cell(builder, layout.tombstones), builder.number(1)
                                                 ),
                                             ),
                                         ),
@@ -317,84 +319,89 @@ def _insert_body(builder, target, layout, header, key, depth, key_drops):
             builder.module_builder.set(
                 target_builder.pointer_at(builder, builder.use("states"), builder.use("slot")), builder.number(FULL)
             ),
-            (
-                _put(builder, target_builder.pointer_at(builder, builder.use("keys"), builder.use("slot")), key)
-                if key_drops
-                else builder.module_builder.set(
-                    target_builder.pointer_at(builder, builder.use("keys"), builder.use("slot")), key
-                )
-            ),
+            _put(builder, target_builder.pointer_at(builder, builder.use("keys"), builder.use("slot")), key),
             builder.module_builder.set(
-                _size_cell(builder, header, layout.length),
-                builder.module_builder.operator_add(_size_cell(builder, header, layout.length), builder.number(1)),
+                _size_cell(builder, layout.length),
+                builder.module_builder.operator_add(_size_cell(builder, layout.length), builder.number(1)),
             ),
             builder.module_builder.return_to("insert", builder.use("slot")),
         ),
     )
 
 
-def _capacity_check(builder, target, capacity, size_name):
-    """A trap when `capacity` slots of the host local `size_name` bytes each pass the largest size (`usize`'s)."""
+def _allocate_body(builder, target):
+    """allocate(bytes) -> the void pointer to `bytes` (a `usize`) bytes from the heap, or a trap when the allocation
+    fails."""
+    return builder.sequence(builder.return_(target.malloc(builder, builder.use("bytes"), BODY_MODULE)))
+
+
+def _allocate(builder, byte_count):
+    """In a dependency body: `allocate(byte_count)`."""
+    return _call_dependency(builder, "allocate", BODY_HOST, byte_count)
+
+
+def _capacity_check(builder, target, capacity, with_values):
+    """A trap when `capacity` slots of the largest element (the host locals `key_size`, and `value_size` for maps)
+    pass the largest size (`usize`'s): an array of them would not fit."""
     module_depth = BODY_MODULE
+    element_size = builder.use("key_size")
+    if with_values:
+        element_size = builder.if_else(
+            builder.module_builder.operator_gt(builder.use("value_size"), builder.use("key_size")),
+            builder.use("value_size"),
+            builder.use("key_size"),
+        )
     limit = builder.module_builder.operator_div(
         target.size_max(builder, module_depth),
-        target.size(builder, lower_times(builder, builder.use(size_name), BODY_HOST), module_depth),
+        target.size(builder, lower_times(builder, element_size, BODY_HOST), module_depth),
     )
     return builder.if_only(builder.module_builder.operator_gt(capacity, limit), target.trap(builder, module_depth))
 
 
-def _allocate_arrays(builder, target, layout, with_values, header, capacity):
-    """Allocates zeroed arrays for `capacity` slots into the header `header` and sets the capacity, length and
+def _allocate_arrays(builder, target, layout, with_values, capacity):
+    """Allocates zeroed arrays for `capacity` slots into the header (`_cell_lets`) and sets the capacity, length and
     tombstones."""
     module_depth = BODY_MODULE
     out = [
         # The array byte sizes must fit `usize`: a capacity past the largest size over the element size traps.
-        _capacity_check(builder, target, capacity, "key_size"),
+        _capacity_check(builder, target, capacity, with_values),
         builder.module_builder.set(
-            _pointer_cell(builder, header, layout.keys),
-            target.malloc(
+            _pointer_cell(builder, layout.keys),
+            _allocate(
                 builder,
                 builder.module_builder.operator_mul(capacity, lower_times(builder, builder.use("key_size"), BODY_HOST)),
-                module_depth,
             ),
         ),
-        builder.module_builder.set(
-            _pointer_cell(builder, header, layout.states), target.malloc(builder, capacity, module_depth)
-        ),
-        target.memory_fill(builder, _pointer_cell(builder, header, layout.states), capacity, module_depth),
-        builder.module_builder.set(_size_cell(builder, header, layout.capacity), capacity),
-        builder.module_builder.set(_size_cell(builder, header, layout.length), builder.number(0)),
-        builder.module_builder.set(_size_cell(builder, header, layout.tombstones), builder.number(0)),
+        builder.module_builder.set(_pointer_cell(builder, layout.states), _allocate(builder, capacity)),
+        target.memory_fill(builder, _pointer_cell(builder, layout.states), capacity, module_depth),
+        builder.module_builder.set(_size_cell(builder, layout.capacity), capacity),
+        builder.module_builder.set(_size_cell(builder, layout.length), builder.number(0)),
+        builder.module_builder.set(_size_cell(builder, layout.tombstones), builder.number(0)),
     ]
     if with_values:
         out.insert(
             2,
             builder.module_builder.set(
-                _pointer_cell(builder, header, layout.values),
-                target.malloc(
+                _pointer_cell(builder, layout.values),
+                _allocate(
                     builder,
                     builder.module_builder.operator_mul(
                         capacity, lower_times(builder, builder.use("value_size"), BODY_HOST)
                     ),
-                    module_depth,
                 ),
             ),
-        )
-        out.insert(
-            1,
-            _capacity_check(builder, target, capacity, "value_size"),
         )
     return builder.sequence(*out)
 
 
-def _free_arrays(builder, target, layout, with_values, header):
+def _free_arrays(builder, target, layout, with_values):
     module_depth = BODY_MODULE
     out = [
-        target.free(builder, _pointer_cell(builder, header, layout.keys), module_depth),
-        target.free(builder, _pointer_cell(builder, header, layout.states), module_depth),
+        target.free(builder, _pointer_cell(builder, layout.keys), module_depth),
+        target.free(builder, _pointer_cell(builder, layout.states), module_depth),
     ]
     if with_values:
-        out.append(target.free(builder, _pointer_cell(builder, header, layout.values), module_depth))
+        out.append(target.free(builder, _pointer_cell(builder, layout.values), module_depth))
     return builder.sequence(*out)
 
 
@@ -412,20 +419,9 @@ def _take(builder, place):
 
 
 def _rehash_body(builder, target, layout, with_values):
-    """rehash(table): moves every full slot into arrays of twice the capacity (the staged body chosen by whether the
-    keys drop: a key that drops is taken out of the old array into a binding and moved into its new slot)."""
-    return builder.stage(
-        builder.if_else(
-            lower_times(builder, builder.use("key_drops"), BODY_HOST),
-            _rehash_variant(builder, target, layout, with_values, True),
-            _rehash_variant(builder, target, layout, with_values, False),
-        )
-    )
-
-
-def _rehash_variant(builder, target, layout, with_values, key_drops):
+    """rehash(table): moves every full slot into arrays of twice the capacity (each key taken out of the old array
+    into a binding and moved into its new slot, a plain key read and stored)."""
     module_depth = BODY_MODULE
-    header = builder.use("table")
     copy_value = []
     if with_values:
         # the value moves to its new slot (taken out of the old array, put into the new one's empty slot)
@@ -434,18 +430,19 @@ def _rehash_variant(builder, target, layout, with_values, key_drops):
                 builder,
                 target_builder.pointer_at(
                     builder,
-                    _typed(builder, _pointer_cell(builder, header, layout.values), "pointer_value"),
+                    _typed(builder, _pointer_cell(builder, layout.values), "pointer_value"),
                     builder.use("new_index"),
                 ),
                 _take(builder, target_builder.pointer_at(builder, builder.use("old_values"), builder.use("old_index"))),
             )
         ]
     return builder.sequence(
-        builder.let("old_capacity", _size_cell(builder, header, layout.capacity)),
-        builder.let("old_keys", _typed(builder, _pointer_cell(builder, header, layout.keys), "pointer_key")),
-        builder.let("old_states", _typed(builder, _pointer_cell(builder, header, layout.states), "pointer_u8")),
+        *_cell_lets(builder, builder.use("table"), "pointer_cells", "size_cells"),
+        builder.let("old_capacity", _size_cell(builder, layout.capacity)),
+        builder.let("old_keys", _typed(builder, _pointer_cell(builder, layout.keys), "pointer_key")),
+        builder.let("old_states", _typed(builder, _pointer_cell(builder, layout.states), "pointer_u8")),
         *(
-            [builder.let("old_values", _typed(builder, _pointer_cell(builder, header, layout.values), "pointer_value"))]
+            [builder.let("old_values", _typed(builder, _pointer_cell(builder, layout.values), "pointer_value"))]
             if with_values
             else []
         ),
@@ -457,7 +454,7 @@ def _rehash_variant(builder, target, layout, with_values, key_drops):
                 builder.module_builder.operator_mul(builder.use("old_capacity"), builder.number(2)),
             ),
         ),
-        _allocate_arrays(builder, target, layout, with_values, header, builder.use("new_capacity")),
+        _allocate_arrays(builder, target, layout, with_values, builder.use("new_capacity")),
         builder.let("old_index", _usize(builder, 0)),
         builder.module_builder.labeled(
             "move",
@@ -475,38 +472,18 @@ def _rehash_variant(builder, target, layout, with_values, key_drops):
                             builder.number(FULL),
                         ),
                         builder.sequence(
-                            *(
-                                [
-                                    builder.let(
-                                        "moved_key",
-                                        _take(
-                                            builder,
-                                            target_builder.pointer_at(
-                                                builder, builder.use("old_keys"), builder.use("old_index")
-                                            ),
-                                        ),
-                                    )
-                                ]
-                                if key_drops
-                                else []
+                            builder.let(
+                                "moved_key",
+                                _take(
+                                    builder,
+                                    target_builder.pointer_at(
+                                        builder, builder.use("old_keys"), builder.use("old_index")
+                                    ),
+                                ),
                             ),
                             builder.let(
                                 "new_index",
-                                _insert_body(
-                                    builder,
-                                    target,
-                                    layout,
-                                    header,
-                                    (
-                                        builder.use("moved_key")
-                                        if key_drops
-                                        else target_builder.pointer_at(
-                                            builder, builder.use("old_keys"), builder.use("old_index")
-                                        )
-                                    ),
-                                    module_depth,
-                                    key_drops,
-                                ),
+                                _insert_body(builder, target, layout, builder.use("moved_key"), module_depth),
                             ),
                             *copy_value,
                         ),
@@ -555,17 +532,16 @@ def _found(builder, index_option, depth=BODY_HOST):
 
 def _find_body(builder, target, layout):
     """find(table, key) -> option(usize): the index of `key` when present."""
-    header = builder.use("table")
     none = builder.module_builder.return_to("find", _call_dependency(builder, "index_option_none", BODY_HOST))
     return builder.module_builder.labeled(
         "find",
         builder.sequence(
-            builder.if_only(builder.equal(_size_cell(builder, header, layout.capacity), builder.number(0)), none),
+            *_cell_lets(builder, builder.use("table"), "pointer_cells", "size_cells"),
+            builder.if_only(builder.equal(_size_cell(builder, layout.capacity), builder.number(0)), none),
             _probe(
                 builder,
                 target,
                 layout,
-                header,
                 builder.use("key"),
                 BODY_MODULE,
                 lambda index: builder.module_builder.return_to(
@@ -579,127 +555,96 @@ def _find_body(builder, target, layout):
 
 def _insert_function_body(builder, target, layout):
     """insert(table, key): inserts `key` (known absent), growing first when needed; yields its index."""
-    return builder.stage(
-        builder.if_else(
-            lower_times(builder, builder.use("key_drops"), BODY_HOST),
-            _insert_function_variant(builder, target, layout, True),
-            _insert_function_variant(builder, target, layout, False),
-        )
-    )
-
-
-def _insert_function_variant(builder, target, layout, key_drops):
-    header = builder.use("table")
 
     def rehash():
-        return builder.call(lower_times(builder, builder.use("rehash"), BODY_HOST), header)
+        return builder.call(lower_times(builder, builder.use("rehash"), BODY_HOST), builder.use("table"))
 
     return builder.module_builder.labeled(
         "insert_function",
         builder.sequence(
-            builder.if_only(builder.equal(_size_cell(builder, header, layout.capacity), builder.number(0)), rehash()),
+            *_cell_lets(builder, builder.use("table"), "pointer_cells", "size_cells"),
+            builder.if_only(builder.equal(_size_cell(builder, layout.capacity), builder.number(0)), rehash()),
             builder.if_only(
                 builder.module_builder.operator_gt(
                     builder.module_builder.operator_mul(
                         builder.module_builder.operator_add(
                             builder.module_builder.operator_add(
-                                _size_cell(builder, header, layout.length),
-                                _size_cell(builder, header, layout.tombstones),
+                                _size_cell(builder, layout.length),
+                                _size_cell(builder, layout.tombstones),
                             ),
                             builder.number(1),
                         ),
                         builder.number(4),
                     ),
-                    builder.module_builder.operator_mul(
-                        _size_cell(builder, header, layout.capacity), builder.number(3)
-                    ),
+                    builder.module_builder.operator_mul(_size_cell(builder, layout.capacity), builder.number(3)),
                 ),
                 rehash(),
             ),
             builder.module_builder.return_to(
                 "insert_function",
-                _insert_body(builder, target, layout, header, builder.use("key"), BODY_MODULE, key_drops),
+                _insert_body(builder, target, layout, builder.use("key"), BODY_MODULE),
             ),
         ),
     )
 
 
-def _variants(builder, body):
-    """The staged body chosen by whether the values and the keys drop: `body(value_drops, key_drops)`."""
-    return builder.stage(
-        builder.if_else(
-            lower_times(builder, builder.use("value_drops"), BODY_HOST),
-            builder.if_else(
-                lower_times(builder, builder.use("key_drops"), BODY_HOST), body(True, True), body(True, False)
-            ),
-            builder.if_else(
-                lower_times(builder, builder.use("key_drops"), BODY_HOST), body(False, True), body(False, False)
-            ),
-        )
-    )
+def _drops(builder, flag):
+    """In a dependency body: the host bool `flag` (`value_drops`, `key_drops`), a constant the body's code is chosen by
+    (an `if` over it keeps only the branch taken)."""
+    return lower_times(builder, builder.use(flag), BODY_HOST)
+
+
+def _when(builder, flag, statement):
+    """`statement` where the host bool `flag` holds (`_drops`)."""
+    return builder.if_only(_drops(builder, flag), statement)
 
 
 def _remove_body(builder, target, layout, with_values):
     """remove(table, key) -> i1: removes `key` (dropping its value when values drop, and the stored key when keys do);
     whether it was present."""
-    header = builder.use("table")
-
-    def body(drops, key_drops):
-        return builder.module_builder.labeled(
-            "remove",
-            builder.sequence(
-                builder.if_only(
-                    builder.equal(_size_cell(builder, header, layout.capacity), builder.number(0)),
-                    builder.module_builder.return_to("remove", _boolean_i1(builder, False)),
-                ),
-                _probe(
-                    builder,
-                    target,
-                    layout,
-                    header,
-                    builder.use("key"),
-                    BODY_MODULE,
-                    lambda index: builder.sequence(
-                        _drop_value_at(builder, layout, header, index) if drops else builder.sequence(),
-                        _drop_key_at(builder, layout, header, index) if key_drops else builder.sequence(),
-                        builder.module_builder.set(
-                            target_builder.pointer_at(
-                                builder,
-                                _typed(builder, _pointer_cell(builder, header, layout.states), "pointer_u8"),
-                                index,
-                            ),
-                            builder.number(REMOVED),
-                        ),
-                        builder.module_builder.set(
-                            _size_cell(builder, header, layout.length),
-                            builder.module_builder.operator_sub(
-                                _size_cell(builder, header, layout.length), builder.number(1)
-                            ),
-                        ),
-                        builder.module_builder.set(
-                            _size_cell(builder, header, layout.tombstones),
-                            builder.module_builder.operator_add(
-                                _size_cell(builder, header, layout.tombstones), builder.number(1)
-                            ),
-                        ),
-                        builder.module_builder.return_to("remove", _boolean_i1(builder, True)),
-                    ),
-                    lambda index: builder.module_builder.return_to("remove", _boolean_i1(builder, False)),
-                ),
+    return builder.module_builder.labeled(
+        "remove",
+        builder.sequence(
+            *_cell_lets(builder, builder.use("table"), "pointer_cells", "size_cells"),
+            builder.if_only(
+                builder.equal(_size_cell(builder, layout.capacity), builder.number(0)),
+                builder.module_builder.return_to("remove", _boolean_i1(builder, False)),
             ),
-        )
-
-    return _variants(builder, body)
+            _probe(
+                builder,
+                target,
+                layout,
+                builder.use("key"),
+                BODY_MODULE,
+                lambda index: builder.sequence(
+                    _when(builder, "value_drops", _drop_value_at(builder, layout, index)),
+                    _when(builder, "key_drops", _drop_key_at(builder, layout, index)),
+                    builder.module_builder.set(
+                        target_builder.pointer_at(builder, builder.use("states"), index), builder.number(REMOVED)
+                    ),
+                    builder.module_builder.set(
+                        _size_cell(builder, layout.length),
+                        builder.module_builder.operator_sub(_size_cell(builder, layout.length), builder.number(1)),
+                    ),
+                    builder.module_builder.set(
+                        _size_cell(builder, layout.tombstones),
+                        builder.module_builder.operator_add(_size_cell(builder, layout.tombstones), builder.number(1)),
+                    ),
+                    builder.module_builder.return_to("remove", _boolean_i1(builder, True)),
+                ),
+                lambda index: builder.module_builder.return_to("remove", _boolean_i1(builder, False)),
+            ),
+        ),
+    )
 
 
 def _clear_body(builder, target, layout, with_values):
     """clear(table): empties the table, dropping the values and the keys when they drop."""
-    header = builder.use("table")
 
-    def drop_all(drops, key_drops):
+    def drop_all():
         return builder.sequence(
             builder.let("__index", _usize(builder, 0)),
-            builder.let("states", _typed(builder, _pointer_cell(builder, header, layout.states), "pointer_u8")),
+            builder.let("states", _typed(builder, _pointer_cell(builder, layout.states), "pointer_u8")),
             builder.module_builder.labeled(
                 "drop_all",
                 builder.foreach(
@@ -709,7 +654,7 @@ def _clear_body(builder, target, layout, with_values):
                         builder.if_only(
                             builder.not_(
                                 builder.module_builder.operator_lt(
-                                    builder.use("__index"), _size_cell(builder, header, layout.capacity)
+                                    builder.use("__index"), _size_cell(builder, layout.capacity)
                                 )
                             ),
                             builder.module_builder.return_label("drop_all"),
@@ -720,16 +665,8 @@ def _clear_body(builder, target, layout, with_values):
                                 builder.number(FULL),
                             ),
                             builder.sequence(
-                                (
-                                    _drop_value_at(builder, layout, header, builder.use("__index"))
-                                    if drops
-                                    else builder.sequence()
-                                ),
-                                (
-                                    _drop_key_at(builder, layout, header, builder.use("__index"))
-                                    if key_drops
-                                    else builder.sequence()
-                                ),
+                                _when(builder, "value_drops", _drop_value_at(builder, layout, builder.use("__index"))),
+                                _when(builder, "key_drops", _drop_key_at(builder, layout, builder.use("__index"))),
                             ),
                         ),
                         builder.module_builder.set(
@@ -741,33 +678,37 @@ def _clear_body(builder, target, layout, with_values):
             ),
         )
 
-    def body(drops, key_drops):
-        return builder.if_only(
-            builder.not_(builder.equal(_size_cell(builder, header, layout.capacity), builder.number(0))),
+    return builder.sequence(
+        *_cell_lets(builder, builder.use("table"), "pointer_cells", "size_cells"),
+        builder.if_only(
+            builder.not_(builder.equal(_size_cell(builder, layout.capacity), builder.number(0))),
             builder.sequence(
-                drop_all(drops, key_drops) if drops or key_drops else builder.sequence(),
+                builder.if_only(
+                    target_builder.or_bool(builder, _drops(builder, "value_drops"), _drops(builder, "key_drops")),
+                    drop_all(),
+                ),
                 target.memory_fill(
                     builder,
-                    _pointer_cell(builder, header, layout.states),
-                    _size_cell(builder, header, layout.capacity),
+                    _pointer_cell(builder, layout.states),
+                    _size_cell(builder, layout.capacity),
                     BODY_MODULE,
                 ),
-                builder.module_builder.set(_size_cell(builder, header, layout.length), builder.number(0)),
-                builder.module_builder.set(_size_cell(builder, header, layout.tombstones), builder.number(0)),
+                builder.module_builder.set(_size_cell(builder, layout.length), builder.number(0)),
+                builder.module_builder.set(_size_cell(builder, layout.tombstones), builder.number(0)),
             ),
-        )
-
-    return _variants(builder, body)
+        ),
+    )
 
 
 def _free_body(builder, target, layout, with_values):
     """free(table): destroys the values (through `clear`), frees the arrays and the header."""
     header = builder.use("table")
     return builder.sequence(
+        *_cell_lets(builder, builder.use("table"), "pointer_cells", "size_cells"),
         _call_dependency(builder, "clear", BODY_HOST, header),
         builder.if_only(
-            builder.not_(builder.equal(_size_cell(builder, header, layout.capacity), builder.number(0))),
-            _free_arrays(builder, target, layout, with_values, header),
+            builder.not_(builder.equal(_size_cell(builder, layout.capacity), builder.number(0))),
+            _free_arrays(builder, target, layout, with_values),
         ),
         target.free(builder, header, BODY_MODULE),
     )
@@ -776,11 +717,16 @@ def _free_body(builder, target, layout, with_values):
 def _new_body(builder, target, layout):
     return builder.sequence(
         builder.let(
-            "header", target.malloc(builder, lower_times(builder, builder.use("header_size"), BODY_MODULE), BODY_MODULE)
+            "header",
+            _allocate(
+                builder,
+                target.size(builder, lower_times(builder, builder.use("header_size"), BODY_MODULE), BODY_MODULE),
+            ),
         ),
-        builder.module_builder.set(_size_cell(builder, builder.use("header"), layout.length), builder.number(0)),
-        builder.module_builder.set(_size_cell(builder, builder.use("header"), layout.capacity), builder.number(0)),
-        builder.module_builder.set(_size_cell(builder, builder.use("header"), layout.tombstones), builder.number(0)),
+        *_cell_lets(builder, builder.use("header"), "size_cells"),
+        builder.module_builder.set(_size_cell(builder, layout.length), builder.number(0)),
+        builder.module_builder.set(_size_cell(builder, layout.capacity), builder.number(0)),
+        builder.module_builder.set(_size_cell(builder, layout.tombstones), builder.number(0)),
         builder.return_(builder.use("header")),
     )
 
@@ -806,57 +752,54 @@ def _put_body(builder, target, layout):
     """put(table, key, value): puts `value` under `key` (moving it: the table owns it now), inserting the key when
     absent; a value that drops it replaces is dropped first."""
 
-    def body(drops, key_drops):
-        # a present key keeps the stored one: a key that drops is dropped (moved into a binding that is left); an
-        # absent one moves in
-        present = builder.use("found_index")
-        if key_drops:
-            present = builder.module_builder.labeled(
-                "present_key",
-                builder.sequence(
-                    builder.let(
-                        "__dropped_key", builder.call(builder.field(builder.use("key"), "move"), builder.tuple())
-                    ),
-                    builder.module_builder.return_to("present_key", builder.use("found_index")),
-                ),
-            )
-        return builder.sequence(
-            builder.let("found", _call_dependency(builder, "find", BODY_HOST, builder.use("table"), _key_ref(builder))),
-            builder.let(
-                "index",
-                builder.match_of(
-                    builder.use("found"),
-                    "found_index",
-                    None,
-                    builder.entry("some", present),
-                    builder.entry(
-                        "none", _call_dependency(builder, "insert", BODY_HOST, builder.use("table"), builder.use("key"))
-                    ),
+    # a present key keeps the stored one: a key that drops is dropped (moved into a binding that is left); an
+    # absent one moves in
+    present = builder.if_else(
+        _drops(builder, "key_drops"),
+        builder.module_builder.labeled(
+            "present_key",
+            builder.sequence(
+                builder.let("__dropped_key", builder.call(builder.field(builder.use("key"), "move"), builder.tuple())),
+                builder.module_builder.return_to("present_key", builder.use("found_index")),
+            ),
+        ),
+        builder.use("found_index"),
+    )
+    return builder.sequence(
+        *_cell_lets(builder, builder.use("table"), "pointer_cells"),
+        builder.let("found", _call_dependency(builder, "find", BODY_HOST, builder.use("table"), _key_ref(builder))),
+        builder.let(
+            "index",
+            builder.match_of(
+                builder.use("found"),
+                "found_index",
+                None,
+                builder.entry("some", present),
+                builder.entry(
+                    "none", _call_dependency(builder, "insert", BODY_HOST, builder.use("table"), builder.use("key"))
                 ),
             ),
-            (
-                builder.if_only(
-                    _found(builder, builder.use("found")),
-                    _drop_value_at(builder, layout, builder.use("table"), builder.use("index")),
-                )
-                if drops
-                else builder.sequence()
+        ),
+        _when(
+            builder,
+            "value_drops",
+            builder.if_only(
+                _found(builder, builder.use("found")), _drop_value_at(builder, layout, builder.use("index"))
             ),
-            _put(
+        ),
+        _put(
+            builder,
+            target_builder.pointer_at(
                 builder,
-                target_builder.pointer_at(
-                    builder,
-                    _typed(builder, _pointer_cell(builder, builder.use("table"), layout.values), "pointer_value"),
-                    builder.use("index"),
-                ),
-                builder.use("value"),
+                _typed(builder, _pointer_cell(builder, layout.values), "pointer_value"),
+                builder.use("index"),
             ),
-        )
+            builder.use("value"),
+        ),
+    )
 
-    return _variants(builder, body)
 
-
-def _drop_value_at(builder, layout, header, index):
+def _drop_value_at(builder, layout, index):
     """A statement dropping the value in slot `index` (values that drop): taken out into a binding whose drop drops
     it."""
     return builder.sequence(
@@ -865,14 +808,14 @@ def _drop_value_at(builder, layout, header, index):
             _take(
                 builder,
                 target_builder.pointer_at(
-                    builder, _typed(builder, _pointer_cell(builder, header, layout.values), "pointer_value"), index
+                    builder, _typed(builder, _pointer_cell(builder, layout.values), "pointer_value"), index
                 ),
             ),
         )
     )
 
 
-def _drop_key_at(builder, layout, header, index):
+def _drop_key_at(builder, layout, index):
     """A statement dropping the key in slot `index` (keys that drop), as `_drop_value_at`."""
     return builder.sequence(
         builder.let(
@@ -880,7 +823,7 @@ def _drop_key_at(builder, layout, header, index):
             _take(
                 builder,
                 target_builder.pointer_at(
-                    builder, _typed(builder, _pointer_cell(builder, header, layout.keys), "pointer_key"), index
+                    builder, _typed(builder, _pointer_cell(builder, layout.keys), "pointer_key"), index
                 ),
             ),
         )
@@ -897,27 +840,22 @@ def _add_body(builder, target, layout):
     """add(table, key): inserts `key` when absent; a present one keeps the stored key, and a key passed that drops is
     dropped (moved into a binding that is left)."""
 
-    def body(key_drops):
-        absent = builder.not_(
+    return builder.if_else(
+        builder.not_(
             _found(builder, _call_dependency(builder, "find", BODY_HOST, builder.use("table"), _key_ref(builder)))
-        )
-        insert = builder.sequence(
+        ),
+        builder.sequence(
             builder.let(
                 "__inserted", _call_dependency(builder, "insert", BODY_HOST, builder.use("table"), builder.use("key"))
             )
-        )
-        if not key_drops:
-            return builder.if_only(absent, insert)
-        return builder.if_else(
-            absent,
-            insert,
+        ),
+        _when(
+            builder,
+            "key_drops",
             builder.sequence(
                 builder.let("__dropped_key", builder.call(builder.field(builder.use("key"), "move"), builder.tuple()))
             ),
-        )
-
-    return builder.stage(
-        builder.if_else(lower_times(builder, builder.use("key_drops"), BODY_HOST), body(True), body(False))
+        ),
     )
 
 
@@ -945,6 +883,7 @@ def _get_body(builder, target, layout, module_depth, host_depth):
         )
 
     return builder.sequence(
+        *_cell_lets(builder, builder.use("table"), "pointer_cells"),
         builder.return_(
             builder.match_of(
                 _call_dependency(builder, "find", host_depth, builder.use("table"), builder.use("key")),
@@ -960,7 +899,7 @@ def _get_body(builder, target, layout, module_depth, host_depth):
                                 lower_times(builder, builder.use("pointer_cast"), host_depth),
                                 target.element_pointer(
                                     builder,
-                                    _pointer_cell(builder, builder.use("table"), layout.values),
+                                    _pointer_cell(builder, layout.values),
                                     builder.use("found_index"),
                                     lower_times(builder, builder.use("pointer_value"), host_depth),
                                 ),
@@ -985,10 +924,6 @@ def _get_body(builder, target, layout, module_depth, host_depth):
     )
 
 
-# The dependencies whose body maker makes the staged body itself (choosing between variants on the host).
-STAGED = {"rehash", "insert", "remove", "clear", "method_put", "method_add"}
-
-
 # The function types made in the const function's host body (over the key and value types); the others are module
 # values.
 HOST_FUNCTION_TYPES = ["find_type", "index_type", "has_type", "put_type", "add_type"]
@@ -998,6 +933,7 @@ def _dependencies(builder, target, layout, with_values, out):
     """In the const function's host body: the table's dependencies (constants from here on), the internal ones and
     the methods' but `get`, which the setup defines over the option type."""
     dependencies = [
+        ("allocate", "allocate", "allocate_type", ("bytes",), _allocate_body(builder, target)),
         ("rehash", "rehash", "rehash_type", ("table",), _rehash_body(builder, target, layout, with_values)),
         ("find", "find", "find_type", ("table", "key"), _find_body(builder, target, layout)),
         ("insert", "insert", "index_type", ("table", "key"), _insert_function_body(builder, target, layout)),
@@ -1035,7 +971,7 @@ def _dependencies(builder, target, layout, with_values, out):
                     builder.concatenate(builder.use("name"), builder.string("_" + suffix)),
                     parameters,
                     type_,
-                    dependency_body if local_name in STAGED else builder.stage(dependency_body),
+                    builder.stage(dependency_body),
                 ),
             )
         )
@@ -1364,6 +1300,7 @@ def module(builder, with_values):
         ("rehash_type", ["pointer_void"], "void"),
         ("free_type", ["pointer_void"], "void"),
         ("new_type", [], "pointer_void"),
+        ("allocate_type", ["usize"], "pointer_void"),
     ]:
         statements.append(
             builder.let(
@@ -1379,6 +1316,8 @@ def module(builder, with_values):
                 ),
             )
         )
+    if with_values:
+        tuple_elements_function(builder, statements, label)
     _table_handle_type(builder, statements, target, layout, with_values)
     if with_values:
         _value_pointer_handle_type(builder, statements)
@@ -1507,10 +1446,18 @@ def module(builder, with_values):
         )
     parts.append(target_builder.fail_gathered(builder, "__key_checks", fail_return(builder)))
     parts.append(target_builder.part_value(builder, "key_size"))
-    name_parts = [builder.string(label + "_"), identifier_of(builder, type_description(builder, builder.use("key")))]
+    # one identifier of the type descriptions joined by `_` (an identifier byte, kept as it is)
+    descriptions = [type_description(builder, builder.use("key"))]
     if with_values:
-        name_parts += [builder.string("_"), identifier_of(builder, type_description(builder, builder.use("value")))]
-    parts.append(builder.let("name", builder.concatenate(*name_parts)))
+        descriptions += [builder.string("_"), type_description(builder, builder.use("value"))]
+    parts.append(
+        builder.let(
+            "name",
+            builder.concatenate(
+                builder.string(label + "_"), identifier_of(builder, builder.concatenate(*descriptions))
+            ),
+        )
+    )
     # Host copies of the module types: the dependency bodies find every type one lower up.
     for type_name in [
         "i32",
@@ -1557,13 +1504,18 @@ def module(builder, with_values):
         parts.append(builder.let("pointer_value", builder.use("pointer_void")))
 
     def function_type(parameters, return_type):
+        """A host function type over the parameter type list `parameters`."""
         return builder.call(
             builder.lower(builder.field(builder.use("lib"), "host_function")),
-            builder.record(
-                entry("parameters", builder.list_new(builder.module_builder.eval_type(), *parameters)),
-                entry("return_type", return_type),
-            ),
+            builder.record(entry("parameters", parameters), entry("return_type", return_type)),
         )
+
+    def parameter_list(*names):
+        return builder.list_new(builder.module_builder.eval_type(), *[builder.use(name) for name in names])
+
+    # the parameter lists shared by the function types: (table, key reference) for the lookups, (table, key)
+    parts.append(builder.let("lookup_parameters", parameter_list("pointer_void", "key_reference")))
+    parts.append(builder.let("key_parameters", parameter_list("pointer_void", "key")))
 
     # find's result: the index when the key is present
     parts += target_builder.macro_types(
@@ -1578,36 +1530,20 @@ def module(builder, with_values):
     parts.append(
         builder.let(
             "find_type",
-            function_type(
-                [builder.use("pointer_void"), builder.use("key_reference")], builder.use("index_option_type")
-            ),
+            function_type(builder.use("lookup_parameters"), builder.use("index_option_type")),
         )
     )
-    parts.append(
-        builder.let(
-            "index_type", function_type([builder.use("pointer_void"), builder.use("key")], builder.use("usize"))
-        )
-    )
-    parts.append(
-        builder.let(
-            "has_type", function_type([builder.use("pointer_void"), builder.use("key_reference")], builder.use("i1"))
-        )
-    )
+    parts.append(builder.let("index_type", function_type(builder.use("key_parameters"), builder.use("usize"))))
+    parts.append(builder.let("has_type", function_type(builder.use("lookup_parameters"), builder.use("i1"))))
     if with_values:
         parts.append(
             builder.let(
                 "put_type",
-                function_type(
-                    [builder.use("pointer_void"), builder.use("key"), builder.use("value")], builder.use("void")
-                ),
+                function_type(parameter_list("pointer_void", "key", "value"), builder.use("void")),
             )
         )
     else:
-        parts.append(
-            builder.let(
-                "add_type", function_type([builder.use("pointer_void"), builder.use("key")], builder.use("void"))
-            )
-        )
+        parts.append(builder.let("add_type", function_type(builder.use("key_parameters"), builder.use("void"))))
     _dependencies(builder, target, layout, with_values, parts)
     _setup(builder, target, layout, with_values, parts)
     const_function(
