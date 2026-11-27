@@ -430,6 +430,16 @@ def push_opcode_value(builder, shorthands, out, opcode):
 
 def opcodes_operation(builder, shorthands, names):
     """The instructions of the operand-less instructions `names`, in order (the module function `java_opcodes`)."""
+    return opcodes_operation_of(
+        builder,
+        shorthands,
+        builder.list_new(target_builder.int_type(builder), *[builder.int_of(OP[name]) for name in names]),
+    )
+
+
+def opcodes_operation_of(builder, shorthands, opcodes):
+    """The instructions of the operand-less instructions of the opcodes `opcodes` (a list of ints), in order (the
+    module function `java_opcodes`)."""
     return target_builder.module_function_call(
         builder,
         target_builder.module_function(
@@ -439,10 +449,7 @@ def opcodes_operation(builder, shorthands, names):
             lambda: builder.list_type(builder.use("java_instruction_type")),
             functools.partial(_opcodes_operation_body, builder, shorthands),
         ),
-        entry(
-            "opcodes",
-            builder.list_new(target_builder.int_type(builder), *[builder.int_of(OP[name]) for name in names]),
-        ),
+        entry("opcodes", opcodes),
     )
 
 

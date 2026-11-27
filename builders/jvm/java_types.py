@@ -63,6 +63,7 @@ from .assembler_tables import OP
 from .java_core import (
     call_arguments_converted,
     opcodes_operation,
+    opcodes_operation_of,
     push_opcode,
     HANDLE_DESCRIPTOR,
     METHOD_HANDLE,
@@ -491,19 +492,15 @@ def _java_numeric(builder, shorthands, operator_name):
     def numeric():
         # the operator method's own argument record, passed whole as the field `arg`
         method_argument = argument(builder, "arg")
-        method_xx = builder.field(method_argument, "xx")
-        reference = builder.field(method_argument, "reference")
+        widened = builder.use("__widened")
         return body(
             builder,
+            builder.let(
+                "__widened",
+                builder.call(_java_widens(builder), builder.use("arg")),
+            ),
             builder.if_only(
-                target_builder.module_function_call(
-                    builder,
-                    _java_widens(builder),
-                    entry("xx", method_xx),
-                    entry("loc", builder.field(method_argument, "loc")),
-                    entry("outer", argument(builder, "outer")),
-                    entry("reference", reference),
-                ),
+                builder.field(widened, "is_some"),
                 return_method(
                     builder,
                     target_builder.interface_call(
@@ -512,21 +509,15 @@ def _java_numeric(builder, shorthands, operator_name):
                         operator_name,
                         aspect_of_type(
                             builder,
-                            method_xx,
-                            code_value_value_type(builder, reference),
+                            builder.field(method_argument, "xx"),
+                            builder.field(widened, "value"),
                             operator_interface(builder, operator_name),
                         ),
                         method_argument,
                     ),
                 ),
             ),
-            builder.return_(
-                target_builder.module_function_call(
-                    builder,
-                    _java_binary(builder, shorthands),
-                    *[entry(name, argument(builder, name)) for name in _BINARY_FIELD_NAMES],
-                )
-            ),
+            builder.return_(builder.call(_java_binary(builder, shorthands), builder.use("arg"))),
         )
 
     return target_builder.module_function(
@@ -544,52 +535,57 @@ def _instructions_type(builder):
 
 
 def _java_widens(builder):
-    """The module function: whether the operand `reference` of an operation on `outer` (a java numeric type) is of a
-    wider java numeric type, one `outer` widens into losslessly (the operation is then that type's)."""
+    """The module function: the type of the operand `reference` of the operator method argument `arg` of an operation
+    on `outer` (a java numeric type) when it is a wider java numeric type, one `outer` widens into losslessly (the
+    operation is then that type's); none otherwise."""
 
     def widens():
-        reference_type = code_value_value_type(builder, argument(builder, "reference"))
+        method_argument = argument(builder, "arg")
+        method_xx = builder.field(method_argument, "xx")
+        method_loc = builder.field(method_argument, "loc")
+        reference_type = builder.use("__reference_type")
         return body(
             builder,
             builder.let("outer", argument(builder, "outer")),
-            builder.return_(
+            builder.let(
+                "__reference_type", code_value_value_type(builder, builder.field(method_argument, "reference"))
+            ),
+            builder.if_only(
                 target_builder.and_bool(
                     builder,
                     target_builder.and_bool(
                         builder,
-                        builder.not_(is_equal(builder, xx(builder), outer(builder), reference_type)),
-                        builder.not_(is_const(builder, xx(builder), reference_type)),
+                        builder.not_(is_equal(builder, method_xx, outer(builder), reference_type)),
+                        builder.not_(is_const(builder, method_xx, reference_type)),
                     ),
                     target_builder.and_bool(
                         builder,
                         builder.not_(
                             target_builder.type_can_cast_from(
-                                builder, xx(builder), loc(builder), outer(builder), reference_type
+                                builder, method_xx, method_loc, outer(builder), reference_type
                             )
                         ),
                         target_builder.and_bool(
                             builder,
-                            has_aspect(builder, xx(builder), reference_type, "aspect_java_type"),
+                            has_aspect(builder, method_xx, reference_type, "aspect_java_type"),
                             target_builder.type_can_cast_from(
-                                builder, xx(builder), loc(builder), reference_type, outer(builder)
+                                builder, method_xx, method_loc, reference_type, outer(builder)
                             ),
                         ),
                     ),
-                )
+                ),
+                return_method(builder, builder.option_some(eval_type(builder), reference_type)),
             ),
+            builder.return_(builder.option_none(eval_type(builder))),
         )
 
     return target_builder.module_function(
         builder,
         "java_widens",
-        [
-            ("xx", functools.partial(target_builder.xx_type, builder)),
-            ("loc", functools.partial(target_builder.loc_type, builder)),
-            ("outer", functools.partial(eval_type, builder)),
-            ("reference", functools.partial(code_value_type, builder)),
-        ],
-        functools.partial(target_builder.bool_type, builder),
+        _binary_fields(builder),
+        lambda: builder.call(builder.module_builder.types_option(), eval_type(builder)),
         widens,
+        argument_type="type_java_binary_argument",
     )
 
 
@@ -858,57 +854,138 @@ def _java_bool_of_jump(builder, shorthands):
     )
 
 
+def _numeric_widen(builder, shorthands, conversion):
+    """The method argument `cv` (of a java numeric type narrower than `outer`) converted to `outer` by the opcode
+    `conversion` (None: none needed) (the module function `java_numeric_widen`), an eresult."""
+    return target_builder.module_function_call(
+        builder,
+        target_builder.module_function(
+            builder,
+            "java_numeric_widen",
+            [
+                ("xx", functools.partial(target_builder.xx_type, builder)),
+                ("loc", functools.partial(target_builder.loc_type, builder)),
+                ("outer", functools.partial(eval_type, builder)),
+                ("cv", functools.partial(code_value_type, builder)),
+                ("opcodes", lambda: builder.list_type(target_builder.int_type(builder))),
+            ],
+            lambda: builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
+            lambda: body(
+                builder,
+                builder.return_(
+                    java_operation(
+                        builder,
+                        shorthands,
+                        [argument(builder, "cv")],
+                        opcodes_operation_of(builder, shorthands, argument(builder, "opcodes")),
+                        argument(builder, "outer"),
+                    )
+                ),
+            ),
+        ),
+        entry("xx", xx(builder)),
+        entry("loc", loc(builder)),
+        entry("outer", outer(builder)),
+        entry("cv", argument(builder, "cv")),
+        entry(
+            "opcodes",
+            builder.list_new(
+                target_builder.int_type(builder), *([] if conversion is None else [builder.int_of(OP[conversion])])
+            ),
+        ),
+    )
+
+
+def _int_literal_body(builder, shorthands):
+    """The integer constant `cv` as the java integer type `outer` named `name`, range-checked by `low`..`high`."""
+    double_value = builder.use("double_value")
+    return body(
+        builder,
+        builder.let("outer", argument(builder, "outer")),
+        builder.let("double_value", _constant_double(builder, argument(builder, "cv"))),
+        builder.let("truncated", builder.call_method(double_value, "trunc", builder.module_builder.types_long())),
+        builder.if_only(
+            builder.not_(
+                builder.equal(
+                    builder.call_method(builder.use("truncated"), "to_float", builder.types_double()), double_value
+                )
+            ),
+            return_method(
+                builder, error_code_value(builder, loc(builder), "java: an integer constant must be integral")
+            ),
+        ),
+        builder.if_only(
+            or_bool(
+                builder,
+                builder.module_builder.operator_lt(
+                    builder.use("truncated"),
+                    argument(builder, "low"),
+                ),
+                builder.module_builder.operator_gt(
+                    builder.use("truncated"),
+                    argument(builder, "high"),
+                ),
+            ),
+            return_method(
+                builder,
+                error_code_value(
+                    builder,
+                    loc(builder),
+                    builder.concatenate(
+                        builder.string("java: the constant does not fit in "), argument(builder, "name")
+                    ),
+                ),
+            ),
+        ),
+        return_method(
+            builder,
+            ok_code_value(
+                builder,
+                java_code_value(
+                    builder,
+                    code_value_code(builder, argument(builder, "cv")),
+                    outer(builder),
+                    shorthands.operand(
+                        "constant_int",
+                        value=builder.call_method(builder.use("truncated"), "wrap", builder.module_builder.types_int()),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+
 def _number_literal(builder, shorthands, object_name, sort):
     """A constant converted to the numeric type `obj`: its literal source, range-checked."""
     double_value = builder.use("double_value")
     if sort == SORT_INT:
         low, high = RANGES[object_name]
-        return builder.sequence(
-            builder.let("double_value", _constant_double(builder, argument(builder, "cv"))),
-            builder.let("truncated", builder.call_method(double_value, "trunc", builder.module_builder.types_long())),
-            builder.if_only(
-                builder.not_(
-                    builder.equal(
-                        builder.call_method(builder.use("truncated"), "to_float", builder.types_double()), double_value
-                    )
-                ),
-                return_method(
-                    builder, error_code_value(builder, loc(builder), "java: an integer constant must be integral")
-                ),
-            ),
-            builder.if_only(
-                or_bool(
-                    builder,
-                    builder.module_builder.operator_lt(
-                        builder.use("truncated"),
-                        builder.module_builder.as_(builder.number(low), builder.module_builder.types_long()),
-                    ),
-                    builder.module_builder.operator_gt(
-                        builder.use("truncated"),
-                        builder.module_builder.as_(builder.number(high), builder.module_builder.types_long()),
-                    ),
-                ),
-                return_method(
-                    builder,
-                    error_code_value(builder, loc(builder), "java: the constant does not fit in " + object_name[3:]),
-                ),
-            ),
-            return_method(
+        return return_method(
+            builder,
+            target_builder.module_function_call(
                 builder,
-                ok_code_value(
+                target_builder.module_function(
                     builder,
-                    java_code_value(
-                        builder,
-                        code_value_code(builder, argument(builder, "cv")),
-                        outer(builder),
-                        shorthands.operand(
-                            "constant_int",
-                            value=builder.call_method(
-                                builder.use("truncated"), "wrap", builder.module_builder.types_int()
-                            ),
-                        ),
-                    ),
+                    "java_int_literal",
+                    [
+                        ("xx", functools.partial(target_builder.xx_type, builder)),
+                        ("loc", functools.partial(target_builder.loc_type, builder)),
+                        ("outer", functools.partial(eval_type, builder)),
+                        ("cv", functools.partial(code_value_type, builder)),
+                        ("low", builder.module_builder.types_long),
+                        ("high", builder.module_builder.types_long),
+                        ("name", builder.module_builder.types_string),
+                    ],
+                    lambda: builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
+                    functools.partial(_int_literal_body, builder, shorthands),
                 ),
+                entry("xx", xx(builder)),
+                entry("loc", loc(builder)),
+                entry("outer", outer(builder)),
+                entry("cv", argument(builder, "cv")),
+                entry("low", builder.module_builder.as_(builder.number(low), builder.module_builder.types_long())),
+                entry("high", builder.module_builder.as_(builder.number(high), builder.module_builder.types_long())),
+                entry("name", builder.string(object_name[3:])),
             ),
         )
     if sort == SORT_LONG:
@@ -1041,26 +1118,6 @@ def numeric_types(builder, statements, shorthands):
         )
         for wider_marker in widen:
             can_cast = or_bool(builder, can_cast, has_aspect(builder, xx(builder), source_type(builder), wider_marker))
-        # the cast: itself, a constant's literal, or a narrower java value widened
-        widen_arms = []
-        for wider_marker, conversion in widen.items():
-            widen_arms.append(
-                builder.if_only(
-                    has_aspect(
-                        builder, xx(builder), code_value_value_type(builder, argument(builder, "cv")), wider_marker
-                    ),
-                    return_method(
-                        builder,
-                        java_operation(
-                            builder,
-                            shorthands,
-                            [argument(builder, "cv")],
-                            opcodes_operation(builder, shorthands, [] if conversion is None else [conversion]),
-                            outer(builder),
-                        ),
-                    ),
-                )
-            )
         _java_type(
             builder,
             statements,
@@ -1078,13 +1135,26 @@ def numeric_types(builder, statements, shorthands):
             body(builder, builder.return_(can_cast)),
             body(
                 builder,
+                # the cast: itself, a narrower java value widened, or a constant's literal
+                builder.let("__cv_type", code_value_value_type(builder, argument(builder, "cv"))),
                 builder.if_only(
-                    is_equal(
-                        builder, xx(builder), outer(builder), code_value_value_type(builder, argument(builder, "cv"))
-                    ),
+                    is_equal(builder, xx(builder), outer(builder), builder.use("__cv_type")),
                     return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
                 ),
-                *widen_arms,
+                *[
+                    builder.if_only(
+                        functools.reduce(
+                            lambda left, right: or_bool(builder, left, right),
+                            [
+                                has_aspect(builder, xx(builder), builder.use("__cv_type"), wider_marker)
+                                for wider_marker, wider_conversion in widen.items()
+                                if wider_conversion == conversion
+                            ],
+                        ),
+                        return_method(builder, _numeric_widen(builder, shorthands, conversion)),
+                    )
+                    for conversion in dict.fromkeys(widen.values())
+                ],
                 _number_literal(builder, shorthands, object_name, sort),
             ),
             body(builder, builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), marker))),
@@ -1214,7 +1284,10 @@ def conversion_methods(builder, statements, shorthands):
             ),
             builder.module_builder.types_int(),
         )
-        return [
+        return body(
+            builder,
+            builder.let("to", argument(builder, "to")),
+            builder.let("result_code_value", argument(builder, "value")),
             builder.let("operation", instructions_new(builder)),
             builder.let(
                 "__converted",
@@ -1258,7 +1331,7 @@ def conversion_methods(builder, statements, shorthands):
             builder.return_(
                 java_operation(builder, shorthands, [result_code_value], builder.use("operation"), builder.use("to"))
             ),
-        ]
+        )
 
     def conversion(operator_name, from_category, to_category):
         object_name = "conversion_" + operator_name
@@ -1316,7 +1389,29 @@ def conversion_methods(builder, statements, shorthands):
                                 ),
                             ),
                         ),
-                        *converted(),
+                        builder.return_(
+                            target_builder.module_function_call(
+                                builder,
+                                target_builder.module_function(
+                                    builder,
+                                    "java_conversion",
+                                    [
+                                        ("xx", functools.partial(target_builder.xx_type, builder)),
+                                        ("loc", functools.partial(target_builder.loc_type, builder)),
+                                        ("value", functools.partial(code_value_type, builder)),
+                                        ("to", functools.partial(eval_type, builder)),
+                                    ],
+                                    lambda: builder.call(
+                                        builder.module_builder.types_eresult(), code_value_type(builder)
+                                    ),
+                                    converted,
+                                ),
+                                entry("xx", xx(builder)),
+                                entry("loc", loc(builder)),
+                                entry("value", result_code_value),
+                                entry("to", builder.use("to")),
+                            )
+                        ),
                     ),
                 ),
                 entry("exception_type", builder.option_type_lowered_none()),
