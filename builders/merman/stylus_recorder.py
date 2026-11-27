@@ -52,22 +52,19 @@ def module(builder):
         "tool",
         "canvas.canvas_child_type",
         [
-            *[
-                (
-                    method,
-                    "pointer",
-                    "pointer_type",
-                    builder.match_of(
-                        recorder_operation("recorder_pointer", use("pointer")),
-                        "_",
-                        None,
-                        builder.entry("some", builder.sequence(app.commit(), refresh)),
-                        builder.entry("none", builder.sequence()),
-                    ),
-                )
-                for method in ["down", "move", "up"]
-            ],
-            ("dblclick", "pointer", "pointer_type", builder.sequence()),
+            (
+                ["down", "move", "up"],
+                "pointer",
+                "pointer_type",
+                builder.match_of(
+                    recorder_operation("recorder_pointer", use("pointer")),
+                    "_",
+                    None,
+                    builder.entry("some", builder.sequence(app.commit(), refresh)),
+                    builder.entry("none", builder.sequence()),
+                ),
+            ),
+            (["dblclick"], "pointer", "pointer_type", builder.sequence()),
         ],
     )
     start = builder.sequence(

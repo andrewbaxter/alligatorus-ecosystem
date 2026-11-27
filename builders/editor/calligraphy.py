@@ -158,17 +158,22 @@ def module(builder):
     def raster_operation(function, *arguments):
         return raster_call(function, raster_state(), *arguments)
 
-    refresh = builder.sequence(
-        layers_operation("layers_sync"),
-        recorder_operation("recorder_sync"),
-        smooth_operation("smooth_sync", field("recorder")),
-        spline_editor_operation("spline_editor_sync", smooth_state()),
-        raster_operation("raster_sync"),
+    app.function(
+        "refresh",
+        builder.sequence(
+            layers_operation("layers_sync"),
+            recorder_operation("recorder_sync"),
+            smooth_operation("smooth_sync", field("recorder")),
+            spline_editor_operation("spline_editor_sync", smooth_state()),
+            raster_operation("raster_sync"),
+        ),
     )
+    refresh = app.function_call("refresh")
+    # a change of the document by the editor: an undo level, then everything follows it
+    app.function("changed", builder.sequence(app.commit(), app.function_call("refresh")))
 
     def changed():
-        """A change of the document by the editor: an undo level, then everything follows it."""
-        return builder.sequence(app.commit(), refresh)
+        return app.function_call("changed")
 
     def is_selected(layer):
         """Whether `layer` is the selected layer."""
@@ -205,9 +210,9 @@ def module(builder):
         "tool",
         "canvas.canvas_child_type",
         [
-            *[(kind, "pointer", "pointer_type", pointer) for kind in ["down", "move", "up"]],
+            (["down", "move", "up"], "pointer", "pointer_type", pointer),
             (
-                "dblclick",
+                ["dblclick"],
                 "pointer",
                 "pointer_type",
                 kit.if_(
@@ -240,7 +245,7 @@ def module(builder):
         ),
         builder.let(
             "layers_component",
-            layers_call("layers_new", use("store"), app.string("key_layers"), use("side"), app.handler("on_layer")),
+            layers_call("layers_new", use("store"), app.string("key_layers"), use("side"), app.handler("on_change")),
         ),
         *[
             layers_call("layers_add", use("layers_component"), builder.number(layer_id), app.string(binding_name))
@@ -308,7 +313,7 @@ def module(builder):
                     builder.field(use("smooth_component"), "state"),
                     builder.lower(app._type("smooth.smooth_shared_ref")),
                 ),
-                app.handler("on_edit"),
+                app.handler("on_change"),
             ),
         ),
         # the brush reads the pressure, speed and tilt slots
@@ -323,7 +328,7 @@ def module(builder):
                 kit.call("option_usize_some", builder.number(SLOT_TILT)),
                 kit.call("option_usize_some", builder.number(SLOT_TILT + 1)),
                 use("brush_properties"),
-                app.handler("on_raster"),
+                app.handler("on_change"),
             ),
         ),
         builder.let(
@@ -360,19 +365,21 @@ def module(builder):
     )
     # fit: the splines' extent
     app.event("on_fit", canvas_operation("canvas_fit", spline_editor_operation("spline_editor_extent")))
-    # a layer's visibility or opacity changed (the list wrote it): an undo level
-    app.event("on_layer", changed())
+    # a layer's visibility or opacity changed (the list wrote it), the splines were edited or the brush changed: an
+    # undo level
+    app.event("on_change", changed())
     # removing strokes or changing a smoothing amount drops what depended on it, in the same change
-    stale = builder.sequence(
-        recorder_operation("recorder_sync"),
-        smooth_operation("smooth_stale", field("recorder")),
-        smooth_operation("smooth_sync", field("recorder")),
-        spline_editor_operation("spline_editor_stale", smooth_state()),
+    app.function(
+        "stale",
+        builder.sequence(
+            recorder_operation("recorder_sync"),
+            smooth_operation("smooth_stale", field("recorder")),
+            smooth_operation("smooth_sync", field("recorder")),
+            spline_editor_operation("spline_editor_stale", smooth_state()),
+        ),
     )
-    app.event("on_clear", builder.sequence(recorder_operation("recorder_clear"), stale, changed()))
-    app.event("on_smooth", builder.sequence(stale, changed()))
-    app.event("on_edit", changed())
-    app.event("on_raster", changed())
+    app.event("on_clear", builder.sequence(recorder_operation("recorder_clear"), app.function_call("stale"), changed()))
+    app.event("on_smooth", builder.sequence(app.function_call("stale"), changed()))
 
     def visible(layer):
         return layers_operation("layers_visible", builder.number(layer))

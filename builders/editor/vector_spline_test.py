@@ -78,20 +78,35 @@ def module(builder):
         def point_field(j):
             return builder.field(use("point"), vector_spline.POINT_FIELDS[j])
 
+        # `node_push(spline, x, y, geometry, value)`: a node pushed at (x, y) with `geometry` and channel 0 `value`
+        # (linear)
+        for name in ["spline_mut", "geometry_type"]:
+            kit.extra.append(builder.let(name, builder.field(use("spline"), name)))
+        kit.dependency(
+            kit.extra,
+            "node_push",
+            ["spline", "x", "y", "geometry", "value"],
+            ["spline_mut", "type_f64", "type_f64", "geometry_type", "type_f64"],
+            "type_void",
+            builder.let("node_index", spline_call("spline_push", use("spline"))),
+            kit.set(node_field(use("spline"), "x", use("node_index")), use("x")),
+            kit.set(node_field(use("spline"), "y", use("node_index")), use("y")),
+            kit.set(node_field(use("spline"), "geometry", use("node_index")), use("geometry")),
+            kit.set(channel_place(use("spline"), use("node_index"), builder.number(0)), use("value")),
+            kit.set(
+                interpolation_place(use("spline"), use("node_index"), builder.number(0)),
+                interpolation_constant("linear"),
+            ),
+        )
+
         def nodes(name, points, geometry, values):
             out = [builder.let(name, spline_call("spline_new", builder.number(1)))]
             for (x, y), value in zip(points, values):
-                out += [
-                    builder.let("node_index", spline_call("spline_push", use(name))),
-                    kit.set(node_field(use(name), "x", use("node_index")), kit.f64(x)),
-                    kit.set(node_field(use(name), "y", use("node_index")), kit.f64(y)),
-                    kit.set(node_field(use(name), "geometry", use("node_index")), geometry_constant(geometry)),
-                    kit.set(channel_place(use(name), use("node_index"), builder.number(0)), kit.f64(value)),
-                    kit.set(
-                        interpolation_place(use(name), use("node_index"), builder.number(0)),
-                        interpolation_constant("linear"),
-                    ),
-                ]
+                out.append(
+                    kit.call(
+                        "node_push", use(name), kit.f64(x), kit.f64(y), geometry_constant(geometry), kit.f64(value)
+                    )
+                )
             return out
 
         points = [(0, 0), (10, 0), (10, 10), (0, 10), (-5, 5)]

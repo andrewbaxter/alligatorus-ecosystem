@@ -64,6 +64,7 @@ DRY_MAX = 0.85
 
 TYPE_EXPORTS = [
     "brush_type",
+    "brush_ref",
     "job_type",
     "job_mut",
     "dab_type",

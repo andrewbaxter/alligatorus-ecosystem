@@ -88,11 +88,8 @@ def module(builder):
         )
 
     def big_endian_32(buffer, value):
-        """A big-endian 32-bit value, the low 32 bits of an integer (an expression read four times: a binding or a
-        constant)."""
-        return builder.sequence(
-            *[put(buffer, kit.shift_right_unsigned(value, builder.number(shift))) for shift in [24, 16, 8, 0]]
-        )
+        """A big-endian 32-bit value, the low 32 bits of an i32 (`png_u32`)."""
+        return kit.call("png_u32", buffer, value)
 
     def text(buffer, letters):
         return builder.sequence(*[put(buffer, ord(letter)) for letter in letters])
@@ -133,22 +130,37 @@ def module(builder):
         ),
     )
 
-    def chunk(buffer, kind, *data):
-        """A chunk: the length (patched in once the data is written: the format's 32-bit field, the low 32 bits of the
-        `usize` byte count, which a chunk's data never exceeds), the type, the data, the CRC of type and data."""
-        return builder.sequence(
-            builder.let("length_at", kit.number(builder.field(buffer, "len"), "type_usize")),
-            big_endian_32(buffer, kit.i32(0)),
-            builder.let("type_at", kit.number(builder.field(buffer, "len"), "type_usize")),
-            text(buffer, kind),
-            *data,
+    # `png_u32(out, value)`: the big-endian 32-bit `value`.
+    kit.dependency(
+        statements,
+        "png_u32",
+        ["out", "value"],
+        ["bytes_mut", "type_i32"],
+        "type_void",
+        builder.sequence(
+            *[
+                put(use("out"), kit.shift_right_unsigned(use("value"), builder.number(shift)))
+                for shift in [24, 16, 8, 0]
+            ]
+        ),
+    )
+    # `png_chunk_end(out, length_at, type_at)`: a chunk's end once its data is written: the length (the format's
+    # 32-bit field at `length_at`, the low 32 bits of the `usize` byte count, which a chunk's data never exceeds)
+    # patched in, the CRC of the type (at `type_at`) and the data.
+    kit.dependency(
+        statements,
+        "png_chunk_end",
+        ["out", "length_at", "type_at"],
+        ["bytes_mut", "type_usize", "type_usize"],
+        "type_void",
+        builder.sequence(
             builder.let(
                 "data_length",
-                kit.subtract(kit.subtract(builder.field(buffer, "len"), use("type_at")), builder.number(4)),
+                kit.subtract(kit.subtract(builder.field(use("out"), "len"), use("type_at")), builder.number(4)),
             ),
             *[
                 kit.set(
-                    kit.call_method(buffer, "at", kit.add(use("length_at"), builder.number(i))),
+                    kit.call_method(use("out"), "at", kit.add(use("length_at"), builder.number(i))),
                     kit.call_method(
                         kit.and_(
                             kit.shift_right_unsigned(use("data_length"), builder.number(shift)), builder.number(0xFF)
@@ -159,19 +171,31 @@ def module(builder):
                 )
                 for i, shift in enumerate([24, 16, 8, 0])
             ],
-            # bound first: `big_endian_32` reads its value four times, and the buffer grows as it writes
+            # bound first: the buffer grows as `png_u32` writes
             builder.let(
                 "crc",
                 kit.call(
                     "png_crc",
                     kit.call_method(
-                        kit.call_method(buffer, "slice"),
+                        kit.call_method(use("out"), "slice"),
                         "sub",
-                        builder.tuple(use("type_at"), builder.field(buffer, "len")),
+                        builder.tuple(use("type_at"), builder.field(use("out"), "len")),
                     ),
                 ),
             ),
-            big_endian_32(buffer, use("crc")),
+            kit.call("png_u32", use("out"), use("crc")),
+        ),
+    )
+
+    def chunk(buffer, kind, *data):
+        """A chunk: the length (zero until `png_chunk_end` patches it), the type, the data, the CRC."""
+        return builder.sequence(
+            builder.let("length_at", kit.number(builder.field(buffer, "len"), "type_usize")),
+            big_endian_32(buffer, kit.i32(0)),
+            builder.let("type_at", kit.number(builder.field(buffer, "len"), "type_usize")),
+            text(buffer, kind),
+            *data,
+            kit.call("png_chunk_end", buffer, use("length_at"), use("type_at")),
         )
 
     def writer_field(name):

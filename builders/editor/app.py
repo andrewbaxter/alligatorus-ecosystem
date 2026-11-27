@@ -25,7 +25,7 @@ Event handlers (`app.event(name, body)`) and the frame (`app.frame(body)`) are c
 (closure_llvm.atz; editor_ui.atz's `ev_cb`, whose `call` takes the owned event, and `frame_cb`): `app.handler(name)`
 is a fresh owned closure of the handler `name`, for a control or a component (each owns the callable it is given).
 A component taking a child interface (interface_llvm.atz; editor_canvas.atz's `cv_child`) gets
-the app's implementation: `app.implement(name, iface, methods)` defines one dependency per method over the
+the app's implementation: `app.implement(name, iface, methods)` defines one dependency per method body over the
 cell's address (a plain pointer: the interface values own nothing, the app being the module's) and
 `app.child(name)` (staged) is the interface value over it. Staged code reaches the store as
 `app.store()` and commits a change with `app.commit()` (an undo level when anything changed). Module-level texts
@@ -274,20 +274,23 @@ class App:
 
     def implement(self, name, interface, methods):
         """The app's implementation `name` of the interface `interface` (its declared type, a `lib.name` binding):
-        `methods` lists (method, parameter name, parameter type, body) for every method (results void); each is a
-        dependency `<name>_<method>(self, param)` over the cell handle, its body seeing the parameter under its name.
-        `child(name)` is the owned interface value."""
+        `methods` lists (methods, parameter name, parameter type, body) covering every method (results void): the
+        methods (names) sharing one body are one dependency `<name>_<first method>(self, param)` over the cell handle,
+        its body seeing the parameter under its name. `child(name)` is the owned interface value."""
         builder = self.builder
         use = builder.use
-        for method, param, param_type, body_ in methods:
+        dependencies = []
+        for method_names, param, param_type, body_ in methods:
+            dependency = name + "_" + method_names[0]
             self.kit.dependency(
                 self.module_statements,
-                name + "_" + method,
+                dependency,
                 ["self", param],
                 ["type_pointer_void", param_type],
                 "type_void",
                 self.with_app(body_),
             )
+            dependencies += [(method, dependency) for method in method_names]
         # the upcast under its own name (`<name>_up` would be the `up` method's dependency), bound here so the
         # closures defined after it (event bodies) can take the child
         self.module_statements.append(
@@ -302,7 +305,9 @@ class App:
                             entry("self", use("type_pointer_void")),
                             entry(
                                 "methods",
-                                builder.record(*[entry(method, use(name + "_" + method)) for method, *_ in methods]),
+                                builder.record(
+                                    *[entry(method, use(dependency)) for method, dependency in dependencies]
+                                ),
                             ),
                         ),
                     ),
@@ -611,6 +616,15 @@ class App:
             entry("some", builder.sequence(*body)),
             entry("none", component.trap(builder)),
         )
+
+    def function(self, name, body_):
+        """A dependency `name(__app)` running `body_` over the app record borrowed mutably (`field` reaches it), for
+        code several handlers or exports run (`function_call`)."""
+        self.kit.dependency(self.module_statements, name, ["__app"], ["app_mut"], "type_void", body_)
+
+    def function_call(self, name):
+        """A call of the dependency `name` (`function`) in a handler's or an export's run."""
+        return self.kit.call(name, self.builder.use("__app"))
 
     def field(self, name):
         """A field of the app record (`fields`, plus the record's own), in a handler's or an export's run."""
