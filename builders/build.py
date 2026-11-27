@@ -21,7 +21,7 @@ import sys
 
 from . import duplicate_check, fails
 from .source_builder import SourceBuilder, sys_gate_check
-from .module_builder import module_json
+from .module_builder import module_json, renumber_reused
 from .registry import modules
 
 ZSTD_LEVEL = 19
@@ -54,7 +54,7 @@ def build_text(file):
                 return None
             builder = SourceBuilder(project, build, module_name, registered)
             exprs = builder_module.module(builder, *builder_args)
-            text = module_json(fails.resolve(builder, exprs))
+            text = module_json(renumber_reused(builder.module_builder, fails.resolve(builder, exprs)))
             provenance = builder.module_builder.provenance
             return text, json.dumps({str(k): provenance[k] for k in sorted(provenance)}, separators=(",", ":"))
     raise KeyError(file)
