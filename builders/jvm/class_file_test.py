@@ -172,14 +172,24 @@ def module(builder):
         builder.let("class_file", builder.import_local("class_file", class_file.FILE)),
         builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
     ]
-    # the report functions' `hex` (`hex_`), read from the record `setup` as the inarybay tests read it
-    body += [
-        builder.let("definer", builder.define()),
-        builder.option_type_let(),
-        *report_functions(builder),
-        builder.finish(builder.use("definer")),
-        builder.let("setup", builder.record(*report_exports(builder))),
-    ]
+    # the report functions' `hex` (`hex_`): defined a stage earlier and returned as the record `setup`, as the
+    # inarybay tests' setup returns them
+    body.append(
+        builder.let(
+            "setup",
+            builder.lower(
+                builder.sequence(
+                    # `error_text` reads inarybay_dynamic's error kinds
+                    builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
+                    builder.let("definer", builder.define()),
+                    builder.option_type_let(),
+                    *report_functions(builder),
+                    builder.finish(builder.use("definer")),
+                    builder.return_(builder.record(*report_exports(builder))),
+                )
+            ),
+        )
+    )
     body.append(
         builder.module_builder.try_catch_finally(
             builder.sequence(*checks),
