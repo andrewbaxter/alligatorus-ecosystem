@@ -58,6 +58,8 @@ Staging: a definition set function's body is host code one stage below the modul
 into it).
 """
 
+import functools
+
 from .. import target_builder
 from ..source_builder import entry
 from ..memory import box
@@ -230,6 +232,100 @@ def _macro(builder, label, library_function, staged_argument, bind, fields, valu
     return [
         builder.let(bind + "_code_value", must_ok(builder, macro_result(builder, library_function, staged_argument))),
         *macro_fields(builder, label, bind, fields, values_, fail=_host_fail(builder)),
+    ]
+
+
+# The type parts every collection information object has (`COLLECTION_INFORMATION_OBJECTS`).
+COLLECTION_TYPES = ["type", "ref", "mut"]
+
+
+def _collection_types_result(builder):
+    """The host record `collection_types` yields: the fields of the collection library's result and its types."""
+    return builder.record(
+        entry(
+            "fields",
+            builder.map_type(builder.module_builder.types_constkey(), target_builder.eresult_code_value_type(builder)),
+        ),
+        *[entry(part, builder.module_builder.eval_type()) for part in COLLECTION_TYPES],
+    )
+
+
+def _collection_types(builder):
+    """The module function `collection_types{xx, loc, collection_code_value}`: the record fields of the code value a
+    collection library's constant function yields and its types `type`, `ref` and `mut` (all of them taken before their
+    errors leave)."""
+
+    def function_body():
+        fail = target_builder.fail_eresult(builder, _collection_types_result(builder), loc(builder))
+        return body(
+            builder,
+            builder.let("collection_code_value", argument(builder, "collection_code_value")),
+            *macro_fields(builder, "themodel_llvm", "collection", COLLECTION_TYPES, fail=fail),
+            return_method(
+                builder,
+                builder.eresult_ok(
+                    _collection_types_result(builder),
+                    builder.record(
+                        entry("fields", builder.use("collection_record_fields")),
+                        *[entry(part, builder.use("collection_" + part)) for part in COLLECTION_TYPES],
+                    ),
+                ),
+            ),
+        )
+
+    return target_builder.module_function(
+        builder,
+        "collection_types",
+        [
+            *gen.context_fields(builder),
+            ("collection_code_value", functools.partial(target_builder.code_value_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), _collection_types_result(builder)),
+        function_body,
+    )
+
+
+def _collection_macro(builder, library_function, staged_argument, values_):
+    """In a failing host function taking `{xx, loc, ...}`: binds `collection_<part>` (each type part, then each value
+    part `values_`) from the record the collection library's constant function `library_function` yields for the staged
+    argument `staged_argument`, run in the caller's context."""
+    return [
+        builder.let(
+            "collection",
+            must_ok(
+                builder,
+                target_builder.module_function_call(
+                    builder,
+                    _collection_types(builder),
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry(
+                        "collection_code_value",
+                        must_ok(builder, macro_result(builder, library_function, staged_argument)),
+                    ),
+                ),
+            ),
+        ),
+        *[
+            builder.let("collection_" + part, builder.field(builder.use("collection"), part))
+            for part in COLLECTION_TYPES
+        ],
+        *[
+            builder.let(
+                "collection_" + part,
+                target_builder.code_value_value(
+                    builder,
+                    target_builder.unwrap_or(
+                        builder,
+                        builder.call_method(
+                            builder.field(builder.use("collection"), "fields"), "get", builder.string(part)
+                        ),
+                        _host_fail(builder),
+                    ),
+                ),
+            )
+            for part in values_
+        ],
     ]
 
 
@@ -487,7 +583,7 @@ def _ref_functions(builder, top):
 
     # the collections: the library's type over the payload's types, kept as an information object
     for name, map_name, variant, fields, library, information in COLLECTIONS:
-        types_, values_ = _information_parts(information)
+        _, values_ = _information_parts(information)
         lowered = [builder.lower(builder.use(_part_binding(field))) for field in fields]
         set_function(
             builder,
@@ -504,16 +600,32 @@ def _ref_functions(builder, top):
                         builder.let(_part_binding(field), ref_type(builder.field(builder.use("__payload"), field)))
                         for field in fields
                     ],
-                    *_macro(
-                        builder,
-                        "themodel_llvm",
-                        builder.field(builder.use(library), "type"),
-                        lowered[0] if len(lowered) == 1 else builder.tuple(*lowered),
-                        "collection",
-                        types_,
-                        values_,
+                    *(
+                        # an option is the one over its element's type (`option_of_type`)
+                        [
+                            builder.let(
+                                "__new",
+                                host_call_record(
+                                    builder,
+                                    "option_of_type",
+                                    entry("xx", xx(builder)),
+                                    entry("loc", loc(builder)),
+                                    entry("graph", graph),
+                                    entry("type", builder.use(_part_binding("element"))),
+                                ),
+                            )
+                        ]
+                        if name == "option_of"
+                        else [
+                            *_collection_macro(
+                                builder,
+                                builder.field(builder.use(library), "type"),
+                                lowered[0] if len(lowered) == 1 else builder.tuple(*lowered),
+                                values_,
+                            ),
+                            builder.let("__new", _information_new(builder, information, "collection")),
+                        ]
                     ),
-                    builder.let("__new", _information_new(builder, information, "collection")),
                 ],
             ),
             fails=True,
@@ -523,7 +635,7 @@ def _ref_functions(builder, top):
     # `option_of_type({xx, loc, graph, type})`: the option over a type given directly, for a holder of a boxed type's
     # value as the type itself (inarybay_llvm's slots: the value a pass makes, boxed only when a field, payload or
     # element takes it); made per call (no ref to key a cache on: the caller keeps one per holder).
-    option_types, option_values = _information_parts("option_information")
+    _, option_values = _information_parts("option_information")
     set_function(
         builder,
         top,
@@ -538,13 +650,10 @@ def _ref_functions(builder, top):
         object_type(builder, "option_information"),
         builder.sequence(
             builder.let("__element", argument(builder, "type")),
-            *_macro(
+            *_collection_macro(
                 builder,
-                "themodel_llvm",
                 builder.field(builder.use("option"), "type"),
                 builder.lower(builder.use("__element")),
-                "collection",
-                option_types,
                 option_values,
             ),
             builder.return_(_information_new(builder, "option_information", "collection")),
@@ -961,13 +1070,11 @@ def _build(builder, top):
             ),
             # the byte vec strings and bytes are
             builder.let("__u8", _llvm(builder, "u8")),
-            *_macro(
+            *_collection_macro(
                 builder,
-                "themodel_llvm",
                 builder.field(builder.use("vec"), "type"),
                 builder.lower(builder.use("__u8")),
-                "byte_vector",
-                *_information_parts("vector_information"),
+                _information_parts("vector_information")[1],
             ),
             builder.let(
                 "__graph",
@@ -975,7 +1082,7 @@ def _build(builder, top):
                     builder.lower(builder.field(builder.use("graph"), "new")),
                     builder.record(
                         entry("model", argument(builder, "model")),
-                        entry("bytes", _information_new(builder, "vector_information", "byte_vector")),
+                        entry("bytes", _information_new(builder, "vector_information", "collection")),
                         *[
                             entry(
                                 map_name,
