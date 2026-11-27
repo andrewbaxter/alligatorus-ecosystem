@@ -141,8 +141,8 @@ def _declaration(builder, out, declaration, body, declarations):
                     builder.record(
                         builder.entry("name", builder.string(name)),
                         builder.entry("arg", builder.tuple()),
-                        builder.entry("ret", builder.module_builder.option_some_type(type_in(body))),
-                        builder.entry("exception_type", builder.module_builder.option_none_type()),
+                        builder.entry("ret", builder.option_type_some(type_in(body))),
+                        builder.entry("exception_type", builder.option_type_none()),
                     ),
                 )
             )
@@ -169,6 +169,9 @@ def program(builder, matrix_file, declarations, functions, statements):
             builder.let("matrix", builder.import_local("matrix", matrix_file)),
             builder.let("definer", builder.define()),
         ]
+        # `option_type` (the option of eval types): the functions' and interface methods' result and exception types
+        if functions or any(declaration.kind == "interface" for declaration in declarations):
+            block_statements.append(builder.option_type_let())
         block_body = Body(builder, BLOCK, declarations_by_key)
         # Every struct is declared first, so any declaration can name it.
         for declaration in declarations:
@@ -205,9 +208,9 @@ def program(builder, matrix_file, declarations, functions, statements):
                     for i, (name, _) in enumerate(function.parameters)
                 }
             return_type = (
-                builder.module_builder.option_none_type()
+                builder.option_type_none()
                 if function.return_type is None
-                else builder.module_builder.option_some_type(function.return_type(block_body))
+                else builder.option_type_some(function.return_type(block_body))
             )
             code = function.call(Body(builder, INNER, declarations_by_key, parameters))
             block_statements.append(
@@ -215,7 +218,7 @@ def program(builder, matrix_file, declarations, functions, statements):
                     builder.use("function_builder_" + function.key),
                     argument,
                     return_type,
-                    builder.module_builder.option_none_type(),
+                    builder.option_type_none(),
                     builder.stage(code),
                 )
             )
