@@ -55,6 +55,8 @@ awaiter's: destroying the awaiter drops the awaiter's bindings, not that frame, 
 whatever it awaits in place in turn, before the caller's own bindings (which it may borrow) drop.
 """
 
+import functools
+
 from .. import target_builder
 from ..source_builder import entry
 from ..target_builder import (
@@ -1032,17 +1034,12 @@ def type_definitions(builder, statements):
             ),
         ]
 
-    def escape_check_statements(offset):
-        """Host statements refusing (the gathered errors `__escape_errors`) an argument in `elements` that a reference
-        parameter of `parameter_types` (one with values.atz's `under_aspect`: a borrow type; element `i` converts to
-        parameter `i + offset`) would keep in the frame while it refers to the caller's places: (a) a reference the
-        borrow checker tracks (values.atz's `escape_aspect` refuses: nothing bounds how long the frame holds its root),
-        or (b) an argument that is no reference (no `under_aspect`: an owned binding, which the call's conversion to the
-        parameter borrows; a plain value converts to no borrow type at all), whose address the frame would hold. A
-        reference without a root (a raw handle as a borrow: lifetimes_sys's `unchecked`) is kept as it is, and a raw
-        pointer parameter (`pointer(T)`, no `under_aspect`) is not a reference the check sees: a pointer is the unsafe
-        hatch of the sys layers, for `new` and `init` as for every other call."""
-        return [
+    def escape_errors_body():
+        """The module function `coroutine_escape_errors`: the errors of `escape_check_statements`."""
+        return body(
+            builder,
+            builder.let("elements", argument(builder, "elements")),
+            builder.let("parameter_types", argument(builder, "parameter_types")),
             target_builder.gather_let(builder, "__escape_errors"),
             count_let(builder, "element_index"),
             builder.foreach(
@@ -1052,7 +1049,7 @@ def type_definitions(builder, statements):
                     builder.let(
                         "parameter_index",
                         builder.module_builder.operator_add(
-                            builder.field(builder.use("element_index"), "value"), builder.int_of(offset)
+                            builder.field(builder.use("element_index"), "value"), argument(builder, "offset")
                         ),
                     ),
                     builder.if_only(
@@ -1135,6 +1132,44 @@ def type_definitions(builder, statements):
                         ),
                     ),
                     builder.increment(builder.field(builder.use("element_index"), "value")),
+                ),
+            ),
+            builder.return_(builder.use("__escape_errors")),
+        )
+
+    def escape_check_statements(offset):
+        """Host statements refusing (the gathered errors `__escape_errors`) an argument in `elements` that a reference
+        parameter of `parameter_types` (one with values.atz's `under_aspect`: a borrow type; element `i` converts to
+        parameter `i + offset`) would keep in the frame while it refers to the caller's places: (a) a reference the
+        borrow checker tracks (values.atz's `escape_aspect` refuses: nothing bounds how long the frame holds its root),
+        or (b) an argument that is no reference (no `under_aspect`: an owned binding, which the call's conversion to the
+        parameter borrows; a plain value converts to no borrow type at all), whose address the frame would hold. A
+        reference without a root (a raw handle as a borrow: lifetimes_sys's `unchecked`) is kept as it is, and a raw
+        pointer parameter (`pointer(T)`, no `under_aspect`) is not a reference the check sees: a pointer is the unsafe
+        hatch of the sys layers, for `new` and `init` as for every other call."""
+        return [
+            builder.let(
+                "__escape_errors",
+                target_builder.module_function_call(
+                    builder,
+                    target_builder.module_function(
+                        builder,
+                        "coroutine_escape_errors",
+                        [
+                            ("xx", functools.partial(target_builder.xx_type, builder)),
+                            ("loc", functools.partial(target_builder.loc_type, builder)),
+                            ("elements", lambda: builder.list_type(target_builder.code_value_type(builder))),
+                            ("parameter_types", lambda: builder.list_type(eval_type(builder))),
+                            ("offset", functools.partial(target_builder.int_type, builder)),
+                        ],
+                        functools.partial(target_builder.errors_type, builder),
+                        escape_errors_body,
+                    ),
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry("elements", builder.use("elements")),
+                    entry("parameter_types", builder.use("parameter_types")),
+                    entry("offset", builder.int_of(offset)),
                 ),
             ),
             target_builder.fail_gathered(builder, "__escape_errors", target_builder.fail_return(builder)),

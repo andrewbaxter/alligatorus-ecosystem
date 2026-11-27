@@ -3665,6 +3665,20 @@ def _number_widening(builder, interfaces):
     return function
 
 
+def operator_argument_type(builder):
+    """The argument record type of a binary operator method, `{xx, loc, base, reference}` (the module constant
+    `type_operator_argument`)."""
+    return builder.module_builder.constant(
+        "type_operator_argument",
+        lambda: builder.record(
+            builder.entry("xx", xx_type(builder)),
+            builder.entry("loc", loc_type(builder)),
+            builder.entry("base", code_value_type(builder)),
+            builder.entry("reference", code_value_type(builder)),
+        ),
+    )
+
+
 def number_operator(builder, out, object_name, operator_name, interfaces, body_expression):
     """`operator` for a binary operator (not a shift) of a register target's numeric type, `interfaces` its (integer,
     float, target type) aspect names. With a constant or an operand of the same type the operation is `body_expression`.
@@ -3745,18 +3759,7 @@ def number_operator(builder, out, object_name, operator_name, interfaces, body_e
         builder,
         "number_widen_" + operator_name,
         [
-            (
-                "arg",
-                lambda: builder.module_builder.constant(
-                    "type_operator_argument",
-                    lambda: builder.record(
-                        builder.entry("xx", xx_type(builder)),
-                        builder.entry("loc", loc_type(builder)),
-                        builder.entry("base", code_value_type(builder)),
-                        builder.entry("reference", code_value_type(builder)),
-                    ),
-                ),
-            ),
+            ("arg", functools.partial(operator_argument_type, builder)),
             ("outer", builder.module_builder.eval_type),
         ],
         widened_type,

@@ -4946,6 +4946,50 @@ def _global_value(builder, code_value):
     )
 
 
+def _global_operator_argument(builder):
+    """The binary operator argument `arg` of a global (its `inner`) with the global operand `base` as its llvm_value
+    (`_global_value`): the argument of the operator of the global's base type (the module function
+    `llvm_global_operator_argument`)."""
+
+    def global_argument():
+        method_argument = argument(builder, "arg")
+        return body(
+            builder,
+            builder.let(
+                "inner", builder.record(*[builder.entry(name, argument(builder, name)) for name in GLOBAL_FIELDS])
+            ),
+            builder.return_(
+                builder.record(
+                    builder.entry("xx", builder.field(method_argument, "xx")),
+                    builder.entry("loc", builder.field(method_argument, "loc")),
+                    builder.entry("base", _global_value(builder, builder.field(method_argument, "base"))),
+                    builder.entry("reference", builder.field(method_argument, "reference")),
+                )
+            ),
+        )
+
+    return target_builder.module_function_call(
+        builder,
+        target_builder.module_function(
+            builder,
+            "llvm_global_operator_argument",
+            [
+                ("arg", functools.partial(target_builder.operator_argument_type, builder)),
+                ("mem", functools.partial(bool_type, builder)),
+                ("base", functools.partial(eval_type, builder)),
+                ("ref", functools.partial(string_type, builder)),
+            ],
+            functools.partial(target_builder.operator_argument_type, builder),
+            global_argument,
+        ),
+        builder.entry("arg", builder.use("arg")),
+        *[builder.entry(name, inner_field(builder, name)) for name in GLOBAL_FIELDS],
+    )
+
+
+GLOBAL_FIELDS = ("mem", "base", "ref")
+
+
 def _global_value_body(builder):
     return body(
         builder,
@@ -6711,6 +6755,106 @@ def _llvm_module_debug_methods(builder, statements):
     )
 
 
+def _call_exception_check(builder):
+    """The module function `llvm_call_exception_check`: after the call of a throwing callee (its exception type
+    `throws`), the flag and the exception extracted from the ABI aggregate `call_result` into an `exception_check`, and
+    the value at 1 into `call_value_result` (when some), appended to `out`."""
+
+    def extract_value(result, aggregate, index):
+        return _instruction(
+            builder,
+            loc(builder),
+            "extractvalue",
+            builder.entry("result", result),
+            builder.entry("aggregate", aggregate),
+            builder.entry("index", index),
+        )
+
+    def check():
+        return body(
+            builder,
+            builder.let("call_module", argument(builder, "module")),
+            builder.let("out", argument(builder, "out")),
+            builder.let("call_result", argument(builder, "call_result")),
+            builder.let("call_value_result", argument(builder, "call_value_result")),
+            builder.let("aggregate_value", builder.field(builder.use("call_result"), "value")),
+            builder.let(
+                "flag_value",
+                _llvm_value_new(builder, _integer_type(builder, "i1"), _fresh(builder, builder.use("call_module"))),
+            ),
+            push(
+                builder,
+                builder.use("out"),
+                extract_value(builder.use("flag_value"), builder.use("aggregate_value"), builder.int_of(0)),
+            ),
+            builder.let(
+                "exception_value",
+                _llvm_value_new(
+                    builder,
+                    builder.field(argument(builder, "throws"), "value"),
+                    _fresh(builder, builder.use("call_module")),
+                ),
+            ),
+            push(
+                builder,
+                builder.use("out"),
+                extract_value(
+                    builder.use("exception_value"),
+                    builder.use("aggregate_value"),
+                    builder.if_else(
+                        builder.field(builder.use("call_value_result"), "is_some"),
+                        builder.int_of(2),
+                        builder.int_of(1),
+                    ),
+                ),
+            ),
+            push(
+                builder,
+                builder.use("out"),
+                _instruction(
+                    builder,
+                    loc(builder),
+                    "exception_check",
+                    builder.entry("flag", builder.use("flag_value")),
+                    builder.entry("exception", builder.use("exception_value")),
+                ),
+            ),
+            builder.match_of(
+                builder.use("call_value_result"),
+                "value_register",
+                None,
+                builder.entry(
+                    "some",
+                    push(
+                        builder,
+                        builder.use("out"),
+                        extract_value(builder.use("value_register"), builder.use("aggregate_value"), builder.int_of(1)),
+                    ),
+                ),
+                builder.entry("none", builder.sequence()),
+            ),
+        )
+
+    llvm_value_option = lambda: builder.call(  # noqa: E731
+        builder.module_builder.types_option(), object_type(builder, "llvm_value")
+    )
+    return target_builder.module_function(
+        builder,
+        "llvm_call_exception_check",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            ("module", functools.partial(_llvm_module_type, builder)),
+            ("out", functools.partial(_instructions_type, builder)),
+            ("throws", lambda: builder.call(builder.module_builder.types_option(), eval_type(builder))),
+            ("call_result", llvm_value_option),
+            ("call_value_result", llvm_value_option),
+        ],
+        lambda: None,
+        check,
+    )
+
+
 def _function_call_implementation(
     builder, statements, object_name, parameters, return_type, variadic, throws, callee, boundary, call_instruction=None
 ):
@@ -6777,65 +6921,16 @@ def _function_call_implementation(
             push(builder, builder.use("out"), call_instruction(builder.use("call_result"))),
             builder.if_only(
                 throwing,
-                builder.sequence(
-                    builder.let("aggregate_value", builder.field(builder.use("call_result"), "value")),
-                    builder.let(
-                        "flag_value",
-                        _llvm_value_new(
-                            builder, _integer_type(builder, "i1"), _fresh(builder, builder.use("call_module"))
-                        ),
-                    ),
-                    push(
-                        builder,
-                        builder.use("out"),
-                        extract_value(builder.use("flag_value"), builder.use("aggregate_value"), builder.int_of(0)),
-                    ),
-                    builder.let(
-                        "exception_value",
-                        _llvm_value_new(
-                            builder, builder.field(throws, "value"), _fresh(builder, builder.use("call_module"))
-                        ),
-                    ),
-                    push(
-                        builder,
-                        builder.use("out"),
-                        extract_value(
-                            builder.use("exception_value"),
-                            builder.use("aggregate_value"),
-                            builder.if_else(
-                                builder.field(builder.use("call_value_result"), "is_some"),
-                                builder.int_of(2),
-                                builder.int_of(1),
-                            ),
-                        ),
-                    ),
-                    push(
-                        builder,
-                        builder.use("out"),
-                        _instruction(
-                            builder,
-                            loc(builder),
-                            "exception_check",
-                            builder.entry("flag", builder.use("flag_value")),
-                            builder.entry("exception", builder.use("exception_value")),
-                        ),
-                    ),
-                    builder.match_of(
-                        builder.use("call_value_result"),
-                        "value_register",
-                        None,
-                        builder.entry(
-                            "some",
-                            push(
-                                builder,
-                                builder.use("out"),
-                                extract_value(
-                                    builder.use("value_register"), builder.use("aggregate_value"), builder.int_of(1)
-                                ),
-                            ),
-                        ),
-                        builder.entry("none", builder.sequence()),
-                    ),
+                target_builder.module_function_call(
+                    builder,
+                    _call_exception_check(builder),
+                    builder.entry("xx", xx(builder)),
+                    builder.entry("loc", loc(builder)),
+                    builder.entry("module", builder.use("call_module")),
+                    builder.entry("out", builder.use("out")),
+                    builder.entry("throws", throws),
+                    builder.entry("call_result", builder.use("call_result")),
+                    builder.entry("call_value_result", builder.use("call_value_result")),
                 ),
             ),
         ]
@@ -16337,12 +16432,7 @@ def module(builder, part="target"):
                                     inner_field(builder, "base"),
                                     operator_interface(builder, operator_name),
                                 ),
-                                builder.record(
-                                    builder.entry("xx", xx(builder)),
-                                    builder.entry("loc", loc(builder)),
-                                    builder.entry("base", _global_value(builder, argument(builder, "base"))),
-                                    builder.entry("reference", argument(builder, "reference")),
-                                ),
+                                _global_operator_argument(builder),
                             )
                         ),
                     ),
