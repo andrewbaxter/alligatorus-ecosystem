@@ -31,12 +31,14 @@ app's are one ABI, and the link takes nothing from outside the build.
 The module is wasm32's alone (the browser's), so it hard-codes ILP32 (`BITS`: `long`, `size_t` and pointers 32 bits
 wide, `long long` 64) in the generated musl headers and in the llvm code (the memory intrinsics' length type)."""
 
+import functools
+
 from .. import target_builder
 from ..source_builder import entry
 from ..libc import libc_core
 from ..llvm.extern import Extern
 from ..llvm.kit import Kit
-from . import compiler_rt
+from . import compiler_rt, source_reads
 
 FILE = "crt_browser.atz"
 
@@ -205,11 +207,6 @@ def _headers():
 
 def _bytes_type(builder):
     return builder.call(builder.module_builder.types_array(), builder.module_builder.types_byte())
-
-
-def _read(builder, handle):
-    """The bytes of the opened file `handle` as an `array(byte)`."""
-    return builder.module_builder.as_(builder.file_bytes(handle), _bytes_type(builder))
 
 
 class Crt:
@@ -459,12 +456,33 @@ class Crt:
         utf8 = builder.module_builder.eval_str_utf8()
         entries = [entry("crt/build.sh", builder.call(utf8, builder.string(_script(self.dlmalloc_flags))))]
         entries += [entry(f"{GENERATED}/{path}", builder.call(utf8, builder.string(text))) for path, text in _headers()]
+        bytes_type = functools.partial(_bytes_type, builder)
+        source_reads.block(
+            builder,
+            top,
+            [
+                ("musl", source_reads.git(builder, MUSL_REPO, MUSL_COMMIT, bytes_type)),
+                ("remote", source_reads.http(builder, bytes_type)),
+            ],
+        )
         for path in MUSL_SOURCES + MUSL_HEADERS:
-            entries.append(entry("crt/musl/" + path, _read(builder, builder.open_git(MUSL_REPO, MUSL_COMMIT, path))))
-        entries.append(entry("crt/dlmalloc/malloc.c", _read(builder, builder.open_http(DLMALLOC_URL, DLMALLOC_SHA256))))
+            entries.append(entry("crt/musl/" + path, source_reads.read(builder, "musl", builder.string(path))))
+        entries.append(
+            entry(
+                "crt/dlmalloc/malloc.c",
+                source_reads.read(
+                    builder, "remote", source_reads.http_argument(builder, DLMALLOC_URL, DLMALLOC_SHA256)
+                ),
+            )
+        )
         for name, sha256 in {**compiler_rt.HEADERS, **compiler_rt.SOURCES}.items():
             entries.append(
-                entry(f"{COMPILER_RT}/{name}", _read(builder, builder.open_http(compiler_rt.URL + name, sha256)))
+                entry(
+                    f"{COMPILER_RT}/{name}",
+                    source_reads.read(
+                        builder, "remote", source_reads.http_argument(builder, compiler_rt.URL + name, sha256)
+                    ),
+                )
             )
         top.append(
             builder.return_(
