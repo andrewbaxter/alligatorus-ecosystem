@@ -6759,35 +6759,6 @@ def function_definition_fields(builder, module, name, parameters, type_, body_ex
     ]
 
 
-def host_operator_body(builder, host_function, operator_name, module, *extra):
-    """A binary operator's body on a register target: the host function `host_function` over the module `module`, the
-    operator's type (`type`, the self type), the operation `operator_name` and the two operands, plus the `extra`
-    fields.
-    """
-    return host_call_record(
-        builder,
-        host_function,
-        builder.entry("xx", xx(builder)),
-        builder.entry("loc", loc(builder)),
-        builder.entry("module", module),
-        builder.entry("type", outer(builder)),
-        builder.entry("op", operator_name),
-        builder.entry("a", argument(builder, "base")),
-        builder.entry("b", argument(builder, "reference")),
-        *extra,
-    )
-
-
-def binary_operator_body(builder, operator_name, module):
-    return host_operator_body(
-        builder, "host_binary_operator", operator_name, module, builder.entry("result", outer(builder))
-    )
-
-
-def compare_body(builder, operator_name, module):
-    return host_operator_body(builder, "host_compare", operator_name, module)
-
-
 IntSpec = namedtuple("IntSpec", ["name", "bits", "signed", "min", "max"])
 
 # The integer types of the register target (llvm): name, width, signedness and range.
