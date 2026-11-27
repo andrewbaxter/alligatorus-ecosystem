@@ -393,7 +393,7 @@ def _java_set(builder, shorthands):
 def stand_in_dispatch(builder, own_marker, held):
     """The aspects of a type standing in for the type `held` (a dependency, a static): `tm.stand_in_dispatch` over
     VT_IDENT."""
-    return target_builder.stand_in_dispatch(builder, own_marker, held, IDENTITY_MARKERS)
+    return target_builder.stand_in_dispatch(builder, own_marker, held, IDENTITY_MARKERS, "java_identity_marker")
 
 
 # --- operations ---
@@ -464,6 +464,10 @@ def _binary_call(builder, function, operation, result_type, jump):
     )
 
 
+# The argument fields of `java_binary` and `java_numeric_<operator>` (`_binary_fields`).
+_BINARY_FIELD_NAMES = ("arg", "outer", "operation", "result_type", "jump")
+
+
 def _binary_fields(builder):
     """The argument fields of `java_binary` and `java_numeric_<operator>`."""
     return [
@@ -485,22 +489,20 @@ def _java_numeric(builder, shorthands, operator_name):
     the operand `reference` is of a wider java numeric type (`java_widens`), as that type's operation."""
 
     def numeric():
-        reference_type = code_value_value_type(builder, argument(builder, "reference"))
+        # the operator method's own argument record, passed whole as the field `arg`
+        method_argument = argument(builder, "arg")
+        method_xx = builder.field(method_argument, "xx")
+        reference = builder.field(method_argument, "reference")
         return body(
             builder,
-            builder.let("outer", argument(builder, "outer")),
-            builder.let("operation", argument(builder, "operation")),
-            builder.let("result_type", argument(builder, "result_type")),
-            builder.let("jump", argument(builder, "jump")),
-            builder.let("arg", argument(builder, "arg")),
             builder.if_only(
                 target_builder.module_function_call(
                     builder,
                     _java_widens(builder),
-                    entry("xx", xx(builder)),
-                    entry("loc", loc(builder)),
-                    entry("outer", outer(builder)),
-                    entry("reference", argument(builder, "reference")),
+                    entry("xx", method_xx),
+                    entry("loc", builder.field(method_argument, "loc")),
+                    entry("outer", argument(builder, "outer")),
+                    entry("reference", reference),
                 ),
                 return_method(
                     builder,
@@ -509,9 +511,12 @@ def _java_numeric(builder, shorthands, operator_name):
                         operator_interface(builder, operator_name),
                         operator_name,
                         aspect_of_type(
-                            builder, xx(builder), reference_type, operator_interface(builder, operator_name)
+                            builder,
+                            method_xx,
+                            code_value_value_type(builder, reference),
+                            operator_interface(builder, operator_name),
                         ),
-                        builder.use("arg"),
+                        method_argument,
                     ),
                 ),
             ),
@@ -519,11 +524,7 @@ def _java_numeric(builder, shorthands, operator_name):
                 target_builder.module_function_call(
                     builder,
                     _java_binary(builder, shorthands),
-                    entry("arg", builder.use("arg")),
-                    entry("outer", outer(builder)),
-                    entry("operation", builder.use("operation")),
-                    entry("result_type", builder.use("result_type")),
-                    entry("jump", builder.use("jump")),
+                    *[entry(name, argument(builder, name)) for name in _BINARY_FIELD_NAMES],
                 )
             ),
         )
@@ -534,6 +535,7 @@ def _java_numeric(builder, shorthands, operator_name):
         _binary_fields(builder),
         lambda: builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
         numeric,
+        argument_type="type_java_binary_argument",
     )
 
 
@@ -643,6 +645,7 @@ def _java_binary(builder, shorthands):
         _binary_fields(builder),
         lambda: builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
         binary,
+        argument_type="type_java_binary_argument",
     )
 
 
@@ -1945,7 +1948,8 @@ def function_type(builder, statements, shorthands):
         call_valued=lambda: (
             [
                 builder.let(
-                    "__result_local", fresh_local(builder, current_module(builder), inner_field(builder, "return_type"))
+                    "__result_local",
+                    fresh_local(builder, builder.use("call_module"), inner_field(builder, "return_type")),
                 ),
                 _call_instructions(builder, shorthands),
                 store_into(

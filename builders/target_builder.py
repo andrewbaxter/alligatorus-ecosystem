@@ -2939,12 +2939,13 @@ def set_function(
         out.append(builder.let(name, builder.field(builder.use(name + "_definition"), "func")))
 
 
-def module_function(builder, name, fields, result_type, body_expression):
+def module_function(builder, name, fields, result_type, body_expression, argument_type=None):
     """The module's host function `name`, to call (`builder.call(f, record)`) at whatever stage the call is: defined
     once in the block's definition set (`definer`), where the module first calls it (constants.py), over a record
     argument `arg` of `fields` ((name, type function) pairs), returning `result_type()` (None: nothing) from the body
     `body_expression()` (a `body`). A helper called in many places is this function and its calls, not its expansion
-    at each."""
+    at each. `argument_type`: the name of the module constant the argument's record type is, shared by the functions
+    over the same fields."""
     code = getattr(body_expression, "func", body_expression).__code__
     known = builder.module_functions.setdefault(name, code)
     if known is not code:
@@ -2954,11 +2955,15 @@ def module_function(builder, name, fields, result_type, body_expression):
         module_builder = builder.module_builder
         option_type = module_builder.call(module_builder.types_option(), module_builder.eval_type())
         result = result_type()
+
+        def record_type():
+            return builder.record(*[entry(field_name, field_type()) for field_name, field_type in fields])
+
         return [
             builder.let(name + "_definition", builder.define_function(builder.use("definer"), "module." + name)),
             builder.function_implementation(
                 builder.use(name + "_definition"),
-                builder.record(*[entry(field_name, field_type()) for field_name, field_type in fields]),
+                record_type() if argument_type is None else builder.module_builder.constant(argument_type, record_type),
                 (
                     builder.call_method(option_type, "none", module_builder.tuple_of())
                     if result is None
@@ -10478,23 +10483,47 @@ def target_value_type(
         implementation(builder, out, object_name)
 
 
-def stand_in_dispatch(builder, own_marker, held, identity_markers):
+def stand_in_dispatch(builder, own_marker, held, identity_markers, identity_name):
     """The aspects of a type standing in for the type `held` (a declaration, a dependency): its own marker, none of
-    the identity markers `identity_markers`, and every other aspect of `held`."""
-    identifier = builder.equal(argument(builder, "key"), lower_use(builder, identity_markers[0] + "_id"))
-    for marker in identity_markers[1:]:
-        identifier = or_bool(
-            builder, identifier, builder.equal(argument(builder, "key"), lower_use(builder, marker + "_id"))
-        )
+    the identity markers `identity_markers` (the module function `identity_name`, `_identity_marker`), and every other
+    aspect of `held`."""
     return builder.module_builder.if_of(
         [
             (
                 builder.equal(argument(builder, "key"), lower_use(builder, own_marker + "_id")),
                 builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
             ),
-            (identifier, builder.option_none(builder.module_builder.types_aspect())),
+            (
+                module_function_call(
+                    builder,
+                    _identity_marker(builder, identity_markers, identity_name),
+                    entry("key", argument(builder, "key")),
+                ),
+                builder.option_none(builder.module_builder.types_aspect()),
+            ),
         ],
         type_aspect(builder, xx(builder), held, argument(builder, "key")),
+    )
+
+
+def _identity_marker(builder, identity_markers, name):
+    """The module function `name`: whether the aspect key `key` (a unique) is one of the identity markers
+    `identity_markers`."""
+
+    def identifies():
+        identifier = builder.equal(argument(builder, "key"), lower_use(builder, identity_markers[0] + "_id"))
+        for marker in identity_markers[1:]:
+            identifier = or_bool(
+                builder, identifier, builder.equal(argument(builder, "key"), lower_use(builder, marker + "_id"))
+            )
+        return body(builder, builder.return_(identifier))
+
+    return module_function(
+        builder,
+        name,
+        [("key", functools.partial(unique_type, builder))],
+        functools.partial(bool_type, builder),
+        identifies,
     )
 
 

@@ -1771,8 +1771,7 @@ def _method_call(
         return_type,
         [
             builder.let("__signature", inner_field(builder, "sig")),
-            builder.let("module", current_module(builder)),
-            use_unit_option(builder, builder.use("module"), unit_option),
+            use_unit_option(builder, builder.use("call_module"), unit_option),
         ]
         + (
             [
@@ -1803,7 +1802,7 @@ def _method_call(
         call_valued=lambda: (
             ([] if receiver_parameters else [load(builder, builder.use("out"), target_builder.receiver_of(builder))])
             + [
-                builder.let("__result_local", fresh_local(builder, current_module(builder), return_type)),
+                builder.let("__result_local", fresh_local(builder, builder.use("call_module"), return_type)),
                 call_insns(),
                 store_into(builder, builder.use("out"), builder.use("__result_local"), return_type),
             ],
@@ -2268,10 +2267,9 @@ def host_new_type(builder, statements, shorthands):
         inner_field(builder, "parameters"),
         class_name,
         [
-            builder.let("module", current_module(builder)),
             use_unit_option(
                 builder,
-                builder.use("module"),
+                builder.use("call_module"),
                 builder.call_method(reinterpret(builder, class_name, "type_object"), "unit", builder.tuple()),
             ),
             builder.let("__class_name", class_of(builder, xx(builder), class_name)),
@@ -2287,7 +2285,7 @@ def host_new_type(builder, statements, shorthands):
         call_void=lambda: [],
         call_valued=lambda: (
             [
-                builder.let("__result_local", fresh_local(builder, current_module(builder), class_name)),
+                builder.let("__result_local", fresh_local(builder, builder.use("call_module"), class_name)),
                 target_builder.push(
                     builder, builder.use("out"), shorthands.type_instruction("new", builder.use("__class_name"))
                 ),

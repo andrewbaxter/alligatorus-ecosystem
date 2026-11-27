@@ -885,7 +885,9 @@ def _part_bound(builder, collector, label, binds, statements):
     """A definition's independent part: the statement binding `label + "_option"` to an option of the record of the
     values `statements(fail)` (statements leaving by `fail`) bind to the names of `binds` (`(name, type)` pairs), none
     when the part failed, its errors added to the expr_err list `collector` (`fail_gathered`, then `_part_read`)."""
-    record_type = builder.record(*[builder.entry(name, type_) for name, type_ in binds])
+    # the record's type, bound once at the block's start: both options name it
+    type_let = builder.let(label + "_type", builder.record(*[builder.entry(name, type_) for name, type_ in binds]))
+    record_type = builder.use(label + "_type")
     fail = target_builder.fail_collect(
         builder, collector, builder.module_builder.return_to(label, builder.option_none(record_type))
     )
@@ -894,6 +896,7 @@ def _part_bound(builder, collector, label, binds, statements):
         builder.module_builder.labeled(
             label,
             builder.sequence(
+                type_let,
                 *statements(fail),
                 builder.module_builder.return_to(
                     label,
@@ -1416,7 +1419,7 @@ def _js_type(
 def _stand_in_dispatch(builder, own_marker, held):
     """The aspects of a type standing in for the type `held` (a global): `target_builder.stand_in_dispatch` over
     TYPE_IDENTITY_MARKERS."""
-    return target_builder.stand_in_dispatch(builder, own_marker, held, TYPE_IDENTITY_MARKERS)
+    return target_builder.stand_in_dispatch(builder, own_marker, held, TYPE_IDENTITY_MARKERS, "js_identity_marker")
 
 
 def _constant_double(builder, code_value):
@@ -5348,7 +5351,7 @@ def _function_call_implementation(
 
     def call_valued():
         return [
-            builder.let("call_result", _fresh(builder, _current_module(builder))),
+            builder.let("call_result", _fresh(builder, builder.use("call_module"))),
             push(
                 builder,
                 builder.use("out"),
