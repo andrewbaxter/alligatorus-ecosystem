@@ -17,12 +17,16 @@ the whole module is built, when every use and the stage it is at are known:
 A use no block reaches, and one inside a `graft` (code spliced from the stage below), is the expression itself.
 
 A module definition (`ModuleBuilder.definition(name, make)`, a host function the module's helpers call) is placed the
-same way: the statements `make()` (binding `name`) go before the first statement of the block using it.
+same way: the statements `make()` (binding `name`) go before the first statement of the block using it. A block
+code at two stages uses (the stages a `lower` block and the module's top level run at) defines it in the `lower` block,
+which returns it, and binds the returned value in the other block (`ModuleBuilder.definition_provided`): the uses after
+that statement read the binding.
 """
 
 from . import fails
 
 CONSTANT = "__constant"
+PROVIDED = "__definition_provided"
 
 
 def _is_node(expression):
@@ -86,6 +90,15 @@ class Resolver:
         resolved = []
         for index, statement in enumerate(statements):
             block.statement = index
+            if _is_node(statement) and _kind(statement)[0] == PROVIDED:
+                provided = _kind(statement)[1]
+                name = provided["name"]
+                if name in block.bound:
+                    raise AssertionError("builders: " + name + " is used before the statement providing it")
+                block.bound.add(name)
+                value = self.walk(provided["value"], level, inner, False)
+                resolved.append(self.builder.let(name, value))
+                continue
             resolved.append(self.walk(statement, level, inner, False))
         out = []
         for index, statement in enumerate(resolved):

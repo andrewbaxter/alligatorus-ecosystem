@@ -43,6 +43,9 @@ class ModuleBuilder:
         self.constants = {}
         # The module definitions by name: the function making the statements binding each one (constants.py).
         self.definitions = {}
+        # The name of each read of a module definition, in the order the builders made them (a block's builder reads
+        # which definitions code built after a point uses, `definition_provided`).
+        self.definition_reads = []
         # The staged method bodies of implementation records: stage node id -> method key (shared_bodies.py).
         self.method_stages = {}
         # Bind node id -> the builder lines that constructed it (`merman-tool errors` names them).
@@ -100,7 +103,23 @@ class ModuleBuilder:
         known = self.definitions.setdefault(name, make)
         if known.__code__ is not make.__code__:
             raise AssertionError("builders: two module definitions are named " + name)
+        self.definition_reads.append(name)
         return self._node(constants.CONSTANT, name)
+
+    def definition_read(self, name):
+        """A read of the module definition `name` another builder already made (constants.py places it as any)."""
+        if name not in self.definitions:
+            raise AssertionError("builders: no module definition is named " + name)
+        self.definition_reads.append(name)
+        return self._node(constants.CONSTANT, name)
+
+    def definition_provided(self, name, value):
+        """A statement binding the module definition `name` to `value` (`let name = value`), the definition itself
+        made in a block this one does not see (a `lower` block exporting it): the block's uses after it read this
+        binding instead of placing the definition again (constants.py)."""
+        if name not in self.definitions:
+            raise AssertionError("builders: no module definition is named " + name)
+        return self._node(constants.PROVIDED, {"name": name, "value": value})
 
     def copy(self, node):
         """A copy of `node` with fresh ids."""
