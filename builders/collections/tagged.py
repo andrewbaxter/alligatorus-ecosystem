@@ -567,7 +567,7 @@ def bound(builder, shape, statements):
             entry("pair", binding_interface),
             entry("active", ints_type),
             entry("moved", bools_type),
-            entry("state", root_state_type(builder, module=True)),
+            entry("state", root_state_type(builder)),
             entry("id", int_type(builder)),
         ),
     )
@@ -575,7 +575,7 @@ def bound(builder, shape, statements):
     target_builder.accessor(builder, statements, "union_binding", "pair", binding_interface)
     target_builder.accessor(builder, statements, "union_binding", "active", ints_type)
     target_builder.accessor(builder, statements, "union_binding", "moved", bools_type)
-    target_builder.accessor(builder, statements, "union_binding", "state", root_state_type(builder, module=True))
+    target_builder.accessor(builder, statements, "union_binding", "state", root_state_type(builder))
     target_builder.accessor(builder, statements, "union_binding", "id", int_type(builder))
     statements.append(
         builder.implement_interface(

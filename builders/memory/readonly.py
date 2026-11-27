@@ -650,7 +650,23 @@ def _sealed(builder, out):
 
     # the reference: acts as `under`; `set` assigns until sealed; `.seal()` seals the binding
     def reference_under():
-        return aspect_call(builder, xx(builder), inner_field(builder, "sealed"), "sealed_interface", "under")
+        """The sealed type's under (the module function `sealed_under`)."""
+        return target_builder.module_function_call(
+            builder, sealed_under, entry("xx", xx(builder)), entry("sealed", inner_field(builder, "sealed"))
+        )
+
+    sealed_under = target_builder.module_function(
+        builder,
+        "sealed_under",
+        [("xx", lambda: target_builder.xx_type(builder)), ("sealed", lambda: eval_type(builder))],
+        lambda: eval_type(builder),
+        lambda: body(
+            builder,
+            builder.return_(
+                aspect_call(builder, xx(builder), argument(builder, "sealed"), "sealed_interface", "under")
+            ),
+        ),
+    )
 
     out.append(
         builder.implement_interface(

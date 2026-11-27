@@ -739,9 +739,9 @@ def _reference_under(builder):
     return _under_of(builder, inner_field(builder, "owned"))
 
 
-def _level_type_destination(builder, destination):
-    """Whether `destination` is a level type (lifetimes' `L<i>(T)`) over this reference's under or a type it converts
-    to."""
+def _level_type_destination(builder, destination, under):
+    """Whether `destination` is a level type (lifetimes' `L<i>(T)`) over the reference's under `under` or a type it
+    converts to."""
     return and_bool(
         builder,
         has_aspect(builder, xx(builder), destination, "level_type_interface"),
@@ -750,14 +750,14 @@ def _level_type_destination(builder, destination):
             is_equal(
                 builder,
                 xx(builder),
-                _reference_under(builder),
+                under,
                 aspect_call(builder, xx(builder), destination, "level_type_interface", "under"),
             ),
             type_can_convert(
                 builder,
                 xx(builder),
                 loc(builder),
-                _reference_under(builder),
+                under,
                 aspect_call(builder, xx(builder), destination, "level_type_interface", "under"),
             ),
         ),
@@ -809,29 +809,64 @@ def is_local(builder, owned):
 
 def _copy_destination(builder, destination):
     """Whether this reference's owned type is an owned local and `destination` its under or a type the under converts to
-    (not a borrow or level type: those borrow the binding)."""
-    return and_bool(
-        builder,
-        is_local(builder, inner_field(builder, "owned")),
-        and_bool(
+    (not a borrow or level type: those borrow the binding): the module function `owned_copy_destination`."""
+
+    def make():
+        owned = argument(builder, "owned")
+        under = builder.use("under")
+        destination_ = argument(builder, "destination")
+        return body(
             builder,
-            builder.not_(
-                or_bool(
-                    builder, _borrow_destination(builder, destination), _level_type_destination(builder, destination)
+            builder.let("under", _under_of(builder, owned)),
+            builder.return_(
+                and_bool(
+                    builder,
+                    is_local(builder, owned),
+                    and_bool(
+                        builder,
+                        builder.not_(
+                            or_bool(
+                                builder,
+                                _borrow_destination(builder, destination_, under),
+                                _level_type_destination(builder, destination_, under),
+                            )
+                        ),
+                        or_bool(
+                            builder,
+                            is_equal(builder, xx(builder), under, destination_),
+                            type_can_convert(builder, xx(builder), loc(builder), under, destination_),
+                        ),
+                    ),
                 )
             ),
-            or_bool(
-                builder,
-                is_equal(builder, xx(builder), _reference_under(builder), destination),
-                type_can_convert(builder, xx(builder), loc(builder), _reference_under(builder), destination),
-            ),
-        ),
+        )
+
+    function = target_builder.module_function(
+        builder,
+        "owned_copy_destination",
+        [
+            ("xx", lambda: target_builder.xx_type(builder)),
+            ("loc", lambda: target_builder.loc_type(builder)),
+            ("owned", lambda: eval_type(builder)),
+            ("destination", lambda: eval_type(builder)),
+        ],
+        lambda: bool_type(builder),
+        make,
+    )
+    return target_builder.module_function_call(
+        builder,
+        function,
+        entry("xx", xx(builder)),
+        entry("loc", loc(builder)),
+        entry("owned", inner_field(builder, "owned")),
+        entry("destination", destination),
     )
 
 
-def _borrow_destination(builder, destination):
-    """Whether `destination` is a borrow type over this reference's under or over a type it converts to (an upcast)."""
-    return is_borrow_type_over_call(builder, _reference_under(builder), destination)
+def _borrow_destination(builder, destination, under):
+    """Whether `destination` is a borrow type over the reference's under `under` or over a type it converts to (an
+    upcast)."""
+    return is_borrow_type_over_call(builder, under, destination)
 
 
 def _owned_binding(builder, inner, owned, moved, state, id_, levels):
@@ -1086,64 +1121,94 @@ def _levels_none(builder):
 
 
 def _level_new(builder, owned, result_inner_type):
-    """The level of a fresh binding of the owned type `owned`: for a leveled type (`leveled_interface`), its declared
+    """The level of a fresh binding of the owned type `owned` (the module function `owned_level_new`, its errors left as
+    `result_inner_type`'s, the enclosing method's result type): for a leveled type (`leveled_interface`), its declared
     level in its set (held while the binding lives: `holder_interface`); else none. A plain type whose under holds level
     references (a floor) is refused: its binding could outlive what they point at."""
-    return builder.module_builder.labeled(
-        "__levels",
-        builder.sequence(
-            builder.if_only(
-                builder.not_(has_aspect(builder, xx(builder), owned, "leveled_interface")),
-                builder.sequence(
-                    builder.let(
-                        "__under_floor",
-                        unwrap_method(
-                            builder,
-                            host_call_record(
+
+    def make():
+        levels_type = builder.list_type(lower_use(builder, "level_record_type"))
+        levels = builder.module_builder.labeled(
+            "__levels",
+            builder.sequence(
+                builder.if_only(
+                    builder.not_(has_aspect(builder, xx(builder), argument(builder, "owned"), "leveled_interface")),
+                    builder.sequence(
+                        builder.let(
+                            "__under_floor",
+                            unwrap_method(
                                 builder,
-                                "host_floor_join",
-                                entry("xx", xx(builder)),
-                                entry("loc", loc(builder)),
-                                entry("accumulated", builder.option_none(lower_use(builder, "floor_record_type"))),
-                                entry("type", _under_of(builder, owned)),
+                                host_call_record(
+                                    builder,
+                                    "host_floor_join",
+                                    entry("xx", xx(builder)),
+                                    entry("loc", loc(builder)),
+                                    entry("accumulated", builder.option_none(lower_use(builder, "floor_record_type"))),
+                                    entry("type", _under_of(builder, argument(builder, "owned"))),
+                                ),
+                                levels_type,
                             ),
-                            result_inner_type,
                         ),
-                    ),
-                    builder.if_only(
-                        builder.field(builder.use("__under_floor"), "is_some"),
-                        return_method(
-                            builder,
-                            builder.eresult_error(
-                                result_inner_type,
-                                loc(builder),
-                                builder.concatenate(
-                                    builder.string("destructor: "),
-                                    type_description(builder, owned),
-                                    builder.string(" holds a level "),
-                                    to_string(
-                                        builder,
-                                        builder.field(builder.field(builder.use("__under_floor"), "value"), "level"),
-                                    ),
-                                    builder.string(
-                                        " reference: bind it as a leveled type above that level (destructor.leveled)"
+                        builder.if_only(
+                            builder.field(builder.use("__under_floor"), "is_some"),
+                            return_method(
+                                builder,
+                                builder.eresult_error(
+                                    levels_type,
+                                    loc(builder),
+                                    builder.concatenate(
+                                        builder.string("destructor: "),
+                                        type_description(builder, argument(builder, "owned")),
+                                        builder.string(" holds a level "),
+                                        to_string(
+                                            builder,
+                                            builder.field(
+                                                builder.field(builder.use("__under_floor"), "value"), "level"
+                                            ),
+                                        ),
+                                        builder.string(
+                                            " reference: bind it as a leveled type above that level"
+                                            " (destructor.leveled)"
+                                        ),
                                     ),
                                 ),
                             ),
                         ),
+                        builder.module_builder.return_to("__levels", _levels_none(builder)),
                     ),
-                    builder.module_builder.return_to("__levels", _levels_none(builder)),
+                ),
+                builder.module_builder.return_to(
+                    "__levels",
+                    _levels_one(
+                        builder,
+                        aspect_call(builder, xx(builder), argument(builder, "owned"), "leveled_interface", "set"),
+                        aspect_call(builder, xx(builder), argument(builder, "owned"), "leveled_interface", "level"),
+                    ),
                 ),
             ),
-            builder.module_builder.return_to(
-                "__levels",
-                _levels_one(
-                    builder,
-                    aspect_call(builder, xx(builder), owned, "leveled_interface", "set"),
-                    aspect_call(builder, xx(builder), owned, "leveled_interface", "level"),
-                ),
-            ),
+        )
+
+        return body(builder, builder.return_(builder.eresult_ok(levels_type, levels)))
+
+    function = target_builder.module_function(
+        builder,
+        "owned_level_new",
+        [
+            ("xx", lambda: target_builder.xx_type(builder)),
+            ("loc", lambda: target_builder.loc_type(builder)),
+            ("owned", lambda: eval_type(builder)),
+        ],
+        lambda: builder.module_builder.call(
+            builder.module_builder.types_eresult(), builder.list_type(builder.use("level_record_type"))
         ),
+        make,
+    )
+    return unwrap_method(
+        builder,
+        target_builder.module_function_call(
+            builder, function, entry("xx", xx(builder)), entry("loc", loc(builder)), entry("owned", owned)
+        ),
+        result_inner_type,
     )
 
 
@@ -2506,8 +2571,8 @@ def _owned_reference(builder, out):
                     builder,
                     or_bool(
                         builder,
-                        _borrow_destination(builder, argument(builder, "dest_type")),
-                        _level_type_destination(builder, argument(builder, "dest_type")),
+                        _borrow_destination(builder, argument(builder, "dest_type"), _reference_under(builder)),
+                        _level_type_destination(builder, argument(builder, "dest_type"), _reference_under(builder)),
                     ),
                     _copy_destination(builder, argument(builder, "dest_type")),
                 ),
@@ -2541,7 +2606,7 @@ def _owned_reference(builder, out):
                 ),
             ),
             builder.if_only(
-                _borrow_destination(builder, argument(builder, "dest_type")),
+                _borrow_destination(builder, argument(builder, "dest_type"), _reference_under(builder)),
                 builder.sequence(
                     builder.let("borrow_kind", borrow_field(builder, argument(builder, "dest_type"), "kind")),
                     builder.let("__use", use_(builder.use("borrow_kind"), code_value_type(builder))),
@@ -2634,7 +2699,7 @@ def _owned_reference(builder, out):
                 ),
             ),
             builder.if_only(
-                _level_type_destination(builder, argument(builder, "dest_type")),
+                _level_type_destination(builder, argument(builder, "dest_type"), _reference_under(builder)),
                 builder.sequence(
                     builder.let(
                         "level_set",
@@ -4360,7 +4425,7 @@ def module(builder, variant="public"):
     )
     # A loan an owned value holds (lifetimes' `loans_interface`: a `lifetimes.call_of` result's on its borrowed
     # arguments).
-    out.append(builder.let("loan_type", loan_type(builder, module=True)))
+    out.append(builder.let("loan_type", loan_type(builder)))
     out.append(
         builder.let("floor_type", builder.call(builder.module_builder.types_option(), builder.use("floor_record_type")))
     )
@@ -4387,7 +4452,7 @@ def module(builder, variant="public"):
     # an owned binding's root in the tracker: its state (the binding's alone: a reference or setter made from it reads
     # the state of the binding its handle leads to, never a copy), its id and its levels
     tracking_fields = [entry("id", int_type(builder)), entry("level_records", builder.use("level_records_type"))]
-    root_fields = [entry("state", root_state_type(builder, module=True)), *tracking_fields]
+    root_fields = [entry("state", root_state_type(builder)), *tracking_fields]
     define_interface(
         builder,
         out,
@@ -4485,7 +4550,7 @@ def module(builder, variant="public"):
     for field_name, field_type in [
         ("inner", binding_type(builder)),
         ("moved", bool_type(builder)),
-        ("state", root_state_type(builder, module=True)),
+        ("state", root_state_type(builder)),
         ("id", int_type(builder)),
         ("level_records", builder.use("level_records_type")),
         ("owned", eval_type(builder)),

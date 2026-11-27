@@ -505,35 +505,61 @@ def borrow_type(builder, kind, under, owned, declared, origin, path, held, level
     )
 
 
+def _module_type(builder, name, make):
+    """The record type `make()` (written at module level) bound once at the module's top level as `name` and read by
+    name, lowered into the stage of each use (constants.py's module definitions)."""
+    return builder.module_builder.definition(name, make)
+
+
 def root_reference_type(builder):
     """A root reference: a root binding's id in the tracker and the handle (`eval.binding_setter`) leading to the
     binding in a context, which resolves the root's current state there (its fork's)."""
-    return builder.record(entry("id", int_type(builder)), entry("setter", setter_type(builder)))
+
+    def make():
+        return [
+            builder.let(
+                "type_root_reference",
+                builder.record(entry("id", int_type(builder)), entry("setter", setter_type(builder))),
+            )
+        ]
+
+    return _module_type(builder, "type_root_reference", make)
 
 
 def root_reference(builder, id_, setter):
     return builder.record(entry("id", id_), entry("setter", setter))
 
 
-def stake_type(builder, module=False):
+def stake_type(builder):
     """One stake of a reservation on a root: the reservation's id, the kind and the path borrowed, and where and how
-    (`how`) it was registered, for the errors of a drop it outlives and of a use it refuses. In a body by default;
-    `module` at module level (the kind unlowered, as `loan_type` does)."""
-    kind = borrow_kind_type(builder) if module else builder.lower(borrow_kind_type(builder))
-    return builder.record(
-        entry("id", int_type(builder)),
-        entry("kind", kind),
-        entry("path", path_type(builder)),
-        entry("loc", builder.types_loc()),
-        entry("how", builder.module_builder.types_string()),
-    )
+    (`how`) it was registered, for the errors of a drop it outlives and of a use it refuses."""
+
+    def make():
+        return [
+            builder.let(
+                "type_stake",
+                builder.record(
+                    entry("id", int_type(builder)),
+                    entry("kind", borrow_kind_type(builder)),
+                    entry("path", path_type(builder)),
+                    entry("loc", builder.types_loc()),
+                    entry("how", builder.module_builder.types_string()),
+                ),
+            )
+        ]
+
+    return _module_type(builder, "type_stake", make)
 
 
-def root_state_type(builder, module=False):
+def root_state_type(builder):
     """A root binding's own tracker state: its live stakes. A value: never written after it is made. A registration
     or release makes a new state and replaces the root binding with one holding it (`root_interface`'s `retracked`,
     set through the root reference's handle), so a fork shares its source's state and a merge unions the branches'."""
-    return builder.record(entry("stakes", builder.list_type(stake_type(builder, module))))
+
+    def make():
+        return [builder.let("type_root_state", builder.record(entry("stakes", builder.list_type(stake_type(builder)))))]
+
+    return _module_type(builder, "type_root_state", make)
 
 
 def retracked(builder, root_binding, state):
@@ -625,27 +651,44 @@ def optional_level_type(builder):
 def input_output_level_type(builder):
     """A borrow type's declared level: the level and whether the type is a function's output (else one of its inputs,
     or a call's result inside a body: what it carries)."""
-    return builder.record(entry("level", int_type(builder)), entry("output", bool_type(builder)))
+
+    def make():
+        return [
+            builder.let(
+                "type_input_output_level",
+                builder.record(entry("level", int_type(builder)), entry("output", bool_type(builder))),
+            )
+        ]
+
+    return _module_type(builder, "type_input_output_level", make)
 
 
 def optional_input_output_level_type(builder):
     return builder.call(builder.module_builder.types_option(), input_output_level_type(builder))
 
 
-def loan_type(builder, module=False):
+def loan_type(builder):
     """A loan a value holds on a root besides its origin's (a function's result on its borrowed arguments' roots; a
     block landing on the roots of its arrivals other than its origin's): the root (a `root_reference_type`), the path
     borrowed, the kind it is borrowed as (the parameter's: a mutable borrow stays one while the result lives, whatever
     the result's kind; a landing's kind) and the id of that borrow in the tracker (registered where the value is made,
-    ended where it is). In a body by default; `module` at module level."""
-    kind = borrow_kind_type(builder) if module else builder.lower(borrow_kind_type(builder))
-    return builder.record(
-        entry("root", root_reference_type(builder)),
-        entry("path", path_type(builder)),
-        entry("kind", kind),
-        entry("id", int_type(builder)),
-        entry("via", builder.list_type(int_type(builder))),
-    )
+    ended where it is)."""
+
+    def make():
+        return [
+            builder.let(
+                "type_loan",
+                builder.record(
+                    entry("root", root_reference_type(builder)),
+                    entry("path", path_type(builder)),
+                    entry("kind", borrow_kind_type(builder)),
+                    entry("id", int_type(builder)),
+                    entry("via", builder.list_type(int_type(builder))),
+                ),
+            )
+        ]
+
+    return _module_type(builder, "type_loan", make)
 
 
 def _loan_specification_type(builder):
@@ -730,11 +773,20 @@ def origin_type(builder):
     parameter of that level; else none), and the payload bindings it reaches the root through (`via`, ids: Rust's
     `match &slot { Some(h) => .. }` binds `h` as a reborrow of `slot`'s place, no root of its own; each holds its borrow
     of the root, which what derives from it never conflicts with)."""
-    return builder.record(
-        entry("root", root_reference_type(builder)),
-        entry("level", optional_level_type(builder)),
-        entry("via", builder.list_type(int_type(builder))),
-    )
+
+    def make():
+        return [
+            builder.let(
+                "type_origin",
+                builder.record(
+                    entry("root", root_reference_type(builder)),
+                    entry("level", optional_level_type(builder)),
+                    entry("via", builder.list_type(int_type(builder))),
+                ),
+            )
+        ]
+
+    return _module_type(builder, "type_origin", make)
 
 
 def optional_origin_type(builder):
@@ -1061,11 +1113,24 @@ OPERATORS = [
 
 
 def is_operator_key(builder, key):
-    """Whether the aspect key `key` is an operator's."""
-    result = builder.equal(key, target_builder.operator_id(builder, OPERATORS[0]))
-    for operator in OPERATORS[1:]:
-        result = or_bool(builder, result, builder.equal(key, target_builder.operator_id(builder, operator)))
-    return result
+    """Whether the aspect key `key` is an operator's (the module function `operator_key_is`)."""
+
+    def make():
+        result = builder.equal(argument(builder, "key"), target_builder.operator_id(builder, OPERATORS[0]))
+        for operator in OPERATORS[1:]:
+            result = or_bool(
+                builder, result, builder.equal(argument(builder, "key"), target_builder.operator_id(builder, operator))
+            )
+        return body(builder, builder.return_(result))
+
+    function = target_builder.module_function(
+        builder,
+        "operator_key_is",
+        [("key", builder.module_builder.types_unique)],
+        lambda: bool_type(builder),
+        make,
+    )
+    return target_builder.module_function_call(builder, function, entry("key", key))
 
 
 def reference_aspect(builder):
@@ -1106,13 +1171,38 @@ def _reference_call(builder, method, type_, code_value, *fields):
 
 def ref_type(builder, under, kind):
     """The target's type of a reference to an `under` place at `kind` (the aspect's `ref_type`): what a borrow of
-    such a place is to the target (its storage, size, alignment, zero: `_borrow_type_implementation`'s dispatch)."""
-    return interface_call(
+    such a place is to the target (its storage, size, alignment, zero: `_borrow_type_implementation`'s dispatch): the
+    module function `borrow_ref_type`."""
+
+    def make():
+        return body(
+            builder,
+            builder.return_(
+                interface_call(
+                    builder,
+                    reference_aspect(builder),
+                    "ref_type",
+                    aspect_of_type(builder, xx(builder), argument(builder, "under"), reference_aspect(builder)),
+                    builder.record(
+                        entry("xx", xx(builder)), entry("kind", reference_kind(builder, argument(builder, "kind")))
+                    ),
+                )
+            ),
+        )
+
+    function = target_builder.module_function(
         builder,
-        reference_aspect(builder),
-        "ref_type",
-        aspect_of_type(builder, xx(builder), under, reference_aspect(builder)),
-        builder.record(entry("xx", xx(builder)), entry("kind", reference_kind(builder, kind))),
+        "borrow_ref_type",
+        [
+            ("xx", lambda: target_builder.xx_type(builder)),
+            ("under", lambda: eval_type(builder)),
+            ("kind", lambda: borrow_kind_type(builder)),
+        ],
+        lambda: eval_type(builder),
+        make,
+    )
+    return target_builder.module_function_call(
+        builder, function, entry("xx", xx(builder)), entry("under", under), entry("kind", kind)
     )
 
 
@@ -1240,7 +1330,7 @@ def borrow_field_types(builder):
         path_type(builder),
         optional_int_type(builder),
         optional_input_output_level_type(builder),
-        builder.list_type(loan_type(builder, module=True)),
+        builder.list_type(loan_type(builder)),
         bool_type(builder),
     ]
 
@@ -1302,7 +1392,7 @@ def _reference_functions(builder, out):
         ),
         (
             "host_loans_release",
-            [entry("loans", builder.list_type(loan_type(builder, module=True)))],
+            [entry("loans", builder.list_type(loan_type(builder)))],
             lambda: _loans_release_statement(builder, argument(builder, "loans")),
         ),
     ]:
@@ -2288,7 +2378,7 @@ def _host_functions(builder, out):
             entry("path", path_type(builder)),
             entry("key", builder.module_builder.types_constkey()),
             entry("held", optional_int_type(builder)),
-            entry("loans", builder.list_type(loan_type(builder, module=True))),
+            entry("loans", builder.list_type(loan_type(builder))),
         ),
         code_value_type(builder),
     )
@@ -2758,7 +2848,7 @@ def _borrow_type_implementation(builder, out):
         ("path", path_type(builder)),
         ("held", optional_int_type(builder)),
         ("level", optional_input_output_level_type(builder)),
-        ("loans", builder.list_type(loan_type(builder, module=True))),
+        ("loans", builder.list_type(loan_type(builder))),
         ("payload", bool_type(builder)),
     ]
     out.append(
@@ -5887,7 +5977,7 @@ def _derive_functions(builder, out):
 
 def definitions(builder, out):
     """The borrow objects and interfaces (`definer` is the module's define set)."""
-    root_id = [entry("state", root_state_type(builder, module=True)), entry("id", int_type(builder))]
+    root_id = [entry("state", root_state_type(builder)), entry("id", int_type(builder))]
     define_interface(builder, out, "owner_interface", entry("under", eval_type(builder)))
     # A reference to an owned binding (destructor's `oref`): the owner type it refers to. Reached from a root (a part
     # of an owned record through a reference to it, the payload of a borrowed union), `host_wrap` makes it a borrow of
@@ -5900,8 +5990,8 @@ def definitions(builder, out):
         builder,
         out,
         "loans_interface",
-        entry("loans", builder.list_type(loan_type(builder, module=True))),
-        ("with_loans", builder.list_type(loan_type(builder, module=True)), eval_type(builder)),
+        entry("loans", builder.list_type(loan_type(builder))),
+        ("with_loans", builder.list_type(loan_type(builder)), eval_type(builder)),
     )
     # A handle of a wrapper's own: a cell holding the inner binding, for a use that consumes it inside the wrapper
     # (its drop: what the destroy moves out of the inner is recorded in the cell, so the inner dropped after is the
@@ -5928,7 +6018,7 @@ def definitions(builder, out):
             entry("inner", binding_type(builder)),
             entry("borrow_type", eval_type(builder)),
             *root_id,
-            entry("binding_loans", builder.list_type(loan_type(builder, module=True))),
+            entry("binding_loans", builder.list_type(loan_type(builder))),
             entry("alias", bool_type(builder)),
         ),
     )
@@ -5943,14 +6033,14 @@ def definitions(builder, out):
             entry("setter", setter_type(builder)),
             entry("borrow_type", eval_type(builder)),
             entry("id", int_type(builder)),
-            entry("binding_loans", builder.list_type(loan_type(builder, module=True))),
+            entry("binding_loans", builder.list_type(loan_type(builder))),
             entry("alias", bool_type(builder)),
         ),
     )
     for field_name, field_type in [
         ("inner", binding_type(builder)),
-        ("state", root_state_type(builder, module=True)),
-        ("binding_loans", builder.list_type(loan_type(builder, module=True))),
+        ("state", root_state_type(builder)),
+        ("binding_loans", builder.list_type(loan_type(builder))),
     ]:
         out.append(
             builder.method_implementation(
@@ -5985,7 +6075,7 @@ def definitions(builder, out):
         "payload borrow binding setter",
         builder.record(entry("setter", setter_type(builder)), *payload_borrow_fields),
     )
-    for field_name, field_type in [("inner", binding_type(builder)), ("state", root_state_type(builder, module=True))]:
+    for field_name, field_type in [("inner", binding_type(builder)), ("state", root_state_type(builder))]:
         out.append(
             builder.method_implementation(
                 builder.use("payload_borrow_binding"),
@@ -6001,7 +6091,7 @@ def definitions(builder, out):
         entry("origin", optional_origin_type(builder)),
         entry("path", path_type(builder)),
         entry("held", optional_int_type(builder)),
-        entry("loans", builder.list_type(loan_type(builder, module=True))),
+        entry("loans", builder.list_type(loan_type(builder))),
     ]
     define_object(
         builder,

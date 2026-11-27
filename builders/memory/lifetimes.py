@@ -287,7 +287,24 @@ def _own_set(builder, owner_type):
 
 
 def _own_under(builder, owner_type):
-    return aspect_call(builder, xx(builder), owner_type, "lifetime_owner_interface", "under")
+    """The under type of the lifetime owner type `owner_type` (the module function `lifetime_owner_under`)."""
+
+    def make():
+        return body(
+            builder,
+            builder.return_(
+                aspect_call(builder, xx(builder), argument(builder, "type"), "lifetime_owner_interface", "under")
+            ),
+        )
+
+    function = target_builder.module_function(
+        builder,
+        "lifetime_owner_under",
+        [("xx", lambda: target_builder.xx_type(builder)), ("type", lambda: eval_type(builder))],
+        lambda: eval_type(builder),
+        make,
+    )
+    return target_builder.module_function_call(builder, function, entry("xx", xx(builder)), entry("type", owner_type))
 
 
 def _at_set(builder, level_type):
@@ -460,7 +477,7 @@ def _tracker_functions(builder, out):
     `path` (a stake it already has there is replaced), registered at `loc` as `how`;
     `host_stake_remove({state, id})`, the state without the stake of reservation `id`;
     `host_path_concatenate({path, extension})`, `path` extended by the keys `extension`."""
-    state_type = root_state_type(builder, module=True)
+    state_type = root_state_type(builder)
     option_binding = builder.call(builder.module_builder.types_option(), binding_type(builder))
     function_definition(
         builder,
@@ -528,14 +545,14 @@ def _tracker_functions(builder, out):
             ),
         ),
     )
-    stakes_type = builder.list_type(stake_type(builder, module=True))
+    stakes_type = builder.list_type(stake_type(builder))
     function_definition(
         builder,
         out,
         TARGET,
         "host_stake_of",
         builder.record(entry("stakes", stakes_type), entry("id", int_type(builder))),
-        builder.call(builder.module_builder.types_option(), stake_type(builder, module=True)),
+        builder.call(builder.module_builder.types_option(), stake_type(builder)),
     )
     function_implementation(
         builder,
@@ -915,7 +932,7 @@ def _set_borrow_methods(builder, out):
         "lifetime_set",
         "state_new",
         builder.tuple(),
-        root_state_type(builder, module=True),
+        root_state_type(builder),
         builder.record(entry("stakes", builder.list_new(stake_type(builder)))),
     )
     # state_merge({self, others}): the state of a merged root binding: the union of the branches' stakes by id; an id
@@ -928,10 +945,10 @@ def _set_borrow_methods(builder, out):
         "lifetime_set",
         "state_merge",
         builder.record(
-            entry("self", root_state_type(builder, module=True)),
-            entry("others", builder.list_type(root_state_type(builder, module=True))),
+            entry("self", root_state_type(builder)),
+            entry("others", builder.list_type(root_state_type(builder))),
         ),
-        root_state_type(builder, module=True),
+        root_state_type(builder),
         builder.sequence(
             builder.let("__states", builder.list_new(root_state_type(builder), argument(builder, "self"))),
             builder.foreach(
@@ -1440,10 +1457,8 @@ def _set_borrow_methods(builder, out):
         out,
         "lifetime_set",
         "unstake",
-        builder.record(
-            entry("state", root_state_type(builder, module=True)), entry("ids", builder.list_type(int_type(builder)))
-        ),
-        root_state_type(builder, module=True),
+        builder.record(entry("state", root_state_type(builder)), entry("ids", builder.list_type(int_type(builder)))),
+        root_state_type(builder),
         builder.sequence(
             builder.let("__remaining", builder.list_new(stake_type(builder))),
             builder.foreach(
@@ -1477,7 +1492,7 @@ def _set_borrow_methods(builder, out):
         "root_drop",
         builder.record(
             entry("loc", builder.types_loc()),
-            entry("state", root_state_type(builder, module=True)),
+            entry("state", root_state_type(builder)),
             entry("what", string_type(builder)),
         ),
         eresult_int,
@@ -3403,7 +3418,7 @@ def _level_objects(builder, out):
     # an owner binding's root in the tracker: its state (the binding's alone: a reference or setter made from it reads
     # the state of the binding its handle leads to, never a copy) and id there
     tracker_fields = [entry("tracker_id", int_type(builder))]
-    root_fields = [entry("state", root_state_type(builder, module=True)), *tracker_fields]
+    root_fields = [entry("state", root_state_type(builder)), *tracker_fields]
     define_interface(
         builder,
         out,
@@ -3503,7 +3518,7 @@ def _level_objects(builder, out):
     for field_name, field_type in [
         ("inner", binding_type(builder)),
         ("level", borrows.optional_int_type(builder)),
-        ("state", root_state_type(builder, module=True)),
+        ("state", root_state_type(builder)),
         ("tracker_id", int_type(builder)),
     ]:
         out.append(
@@ -3587,8 +3602,8 @@ def module(builder, variant="public"):
         builder,
         set_statements,
         "root_interface",
-        entry("tracked", root_state_type(builder, module=True)),
-        ("retracked", root_state_type(builder, module=True), binding_type(builder)),
+        entry("tracked", root_state_type(builder)),
+        ("retracked", root_state_type(builder), binding_type(builder)),
     )
     # A binding holding levels (an owner with a level, a level reference, a leveled owned binding): `levels`, the
     # set and level of each; a set's `release` scans the live scope for them.
