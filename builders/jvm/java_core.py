@@ -387,6 +387,12 @@ def _store_into_body(builder):
 
 def push_opcode(builder, shorthands, out, name):
     """Appends the operand-less instruction `name` to `out` (the module function `java_push_opcode`)."""
+    return push_opcode_value(builder, shorthands, out, builder.int_of(OP[name]))
+
+
+def push_opcode_value(builder, shorthands, out, opcode):
+    """Appends the operand-less instruction of the opcode `opcode` (an int expression) to `out` (the module function
+    `java_push_opcode`)."""
     return target_builder.module_function_call(
         builder,
         target_builder.module_function(
@@ -400,7 +406,38 @@ def push_opcode(builder, shorthands, out, name):
             functools.partial(_push_opcode_body, builder, shorthands),
         ),
         entry("out", out),
-        entry("opcode", builder.int_of(OP[name])),
+        entry("opcode", opcode),
+    )
+
+
+def opcodes_operation(builder, shorthands, names):
+    """The instructions of the operand-less instructions `names`, in order (the module function `java_opcodes`)."""
+    return target_builder.module_function_call(
+        builder,
+        target_builder.module_function(
+            builder,
+            "java_opcodes",
+            [("opcodes", lambda: builder.list_type(target_builder.int_type(builder)))],
+            lambda: builder.list_type(builder.use("java_instruction_type")),
+            functools.partial(_opcodes_operation_body, builder, shorthands),
+        ),
+        entry(
+            "opcodes",
+            builder.list_new(target_builder.int_type(builder), *[builder.int_of(OP[name]) for name in names]),
+        ),
+    )
+
+
+def _opcodes_operation_body(builder, shorthands):
+    return body(
+        builder,
+        builder.let("operation", instructions_new(builder)),
+        builder.foreach(
+            argument(builder, "opcodes"),
+            "opcode",
+            push_opcode_value(builder, shorthands, builder.use("operation"), builder.use("opcode")),
+        ),
+        builder.return_(builder.use("operation")),
     )
 
 

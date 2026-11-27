@@ -61,6 +61,7 @@ from ..target_builder import (
 )
 from .assembler_tables import OP
 from .java_core import (
+    opcodes_operation,
     push_opcode,
     HANDLE_DESCRIPTOR,
     METHOD_HANDLE,
@@ -397,15 +398,10 @@ def stand_in_dispatch(builder, own_marker, held):
 # --- operations ---
 
 
-def _binary_operator(
-    builder, statements, shorthands, object_name, operator_name, result_type, emit, numeric=False, jump=None
-):
+def _binary_operator(builder, statements, shorthands, object_name, operator_name, result_type, emit, jump=None):
     """`op_` on `obj` values: both operands converted to this type, their loads then `emit(out)` (statements appending
     the operation) and, with a `jump` (an opcode name), the bool that jump takes, the result stored into a fresh
-    local of type `rty` (the module function `java_binary`). `numeric`: an operand of a wider java numeric type (one
-    this type widens into losslessly) makes it the wider type's operation (the module function
-    `java_numeric_<operator_name>`)."""
-    function = _java_numeric(builder, shorthands, operator_name) if numeric else _java_binary(builder, shorthands)
+    local of type `rty` (the module function `java_binary`)."""
     statements.append(
         builder.implement_interface(
             builder.use(object_name),
@@ -417,19 +413,53 @@ def _binary_operator(
                     builder.let("operation", instructions_new(builder)),
                     *emit(builder.use("operation")),
                     builder.return_(
-                        target_builder.module_function_call(
-                            builder,
-                            function,
-                            entry("arg", builder.use("arg")),
-                            entry("outer", outer(builder)),
-                            entry("operation", builder.use("operation")),
-                            entry("result_type", result_type),
-                            entry("jump", _jump_option(builder, jump)),
+                        _binary_call(
+                            builder, _java_binary(builder, shorthands), builder.use("operation"), result_type, jump
                         )
                     ),
                 ),
             ),
         )
+    )
+
+
+def _numeric_operator(builder, statements, shorthands, object_name, operator_name, result_type, opcodes, jump=None):
+    """`op_` on a java numeric type's values: as `_binary_operator`, the operation the operand-less instructions
+    `opcodes`; an operand of a wider java numeric type (one this type widens into losslessly) makes it the wider
+    type's operation (the module function `java_numeric_<operator_name>`)."""
+    statements.append(
+        builder.implement_interface(
+            builder.use(object_name),
+            operator_interface(builder, operator_name),
+            entry(
+                operator_name,
+                body(
+                    builder,
+                    builder.return_(
+                        _binary_call(
+                            builder,
+                            _java_numeric(builder, shorthands, operator_name),
+                            opcodes_operation(builder, shorthands, opcodes),
+                            result_type,
+                            jump,
+                        )
+                    ),
+                ),
+            ),
+        )
+    )
+
+
+def _binary_call(builder, function, operation, result_type, jump):
+    """The call of `java_binary` or `java_numeric_<operator>` (`function`) from an operator method."""
+    return target_builder.module_function_call(
+        builder,
+        function,
+        entry("arg", builder.use("arg")),
+        entry("outer", outer(builder)),
+        entry("operation", operation),
+        entry("result_type", result_type),
+        entry("jump", _jump_option(builder, jump)),
     )
 
 
@@ -1010,23 +1040,21 @@ def numeric_types(builder, statements, shorthands):
         # the cast: itself, a constant's literal, or a narrower java value widened
         widen_arms = []
         for wider_marker, conversion in widen.items():
-            method_statements = [builder.let("operation", instructions_new(builder))]
-            if conversion is not None:
-                method_statements.append(push_opcode(builder, shorthands, builder.use("operation"), conversion))
-            method_statements.append(
-                return_method(
-                    builder,
-                    java_operation(
-                        builder, shorthands, [argument(builder, "cv")], builder.use("operation"), outer(builder)
-                    ),
-                )
-            )
             widen_arms.append(
                 builder.if_only(
                     has_aspect(
                         builder, xx(builder), code_value_value_type(builder, argument(builder, "cv")), wider_marker
                     ),
-                    builder.sequence(*method_statements),
+                    return_method(
+                        builder,
+                        java_operation(
+                            builder,
+                            shorthands,
+                            [argument(builder, "cv")],
+                            opcodes_operation(builder, shorthands, [] if conversion is None else [conversion]),
+                            outer(builder),
+                        ),
+                    ),
                 )
             )
         _java_type(
@@ -1060,38 +1088,19 @@ def numeric_types(builder, statements, shorthands):
         prefix = PREFIX[sort]
         narrow = [NARROW[object_name]] if object_name in NARROW else []
 
-        def arith(jvm_opcode, long_shift):
-            """The operation's instructions: a long shift takes an int count; a byte or short narrows its result."""
-
-            def emit(out):
-                prefix = [push_opcode(builder, shorthands, out, "l2i")] if long_shift else []
-                return (
-                    prefix
-                    + [push_opcode(builder, shorthands, out, jvm_opcode)]
-                    + [push_opcode(builder, shorthands, out, narrowing) for narrowing in narrow]
-                )
-
-            return emit
-
-        def compare(compare_instruction):
-            def emit(out):
-                if compare_instruction is None:
-                    return []
-                return [push_opcode(builder, shorthands, out, compare_instruction)]
-
-            return emit
-
         for operator_name in binary_operators:
-            jvm_opcode = prefix + JVM_OPCODE_NAMES.get(operator_name, operator_name)
-            _binary_operator(
+            # a long shift takes an int count; a byte or short narrows its result
+            long_shift = sort == SORT_LONG and operator_name in ("shl", "shr", "ushr")
+            _numeric_operator(
                 builder,
                 statements,
                 shorthands,
                 object_name,
                 operator_name,
                 outer(builder),
-                arith(jvm_opcode, sort == SORT_LONG and operator_name in ("shl", "shr", "ushr")),
-                numeric=True,
+                (["l2i"] if long_shift else [])
+                + [prefix + JVM_OPCODE_NAMES.get(operator_name, operator_name)]
+                + narrow,
             )
         _unary_operator(
             builder,
@@ -1144,15 +1153,14 @@ def numeric_types(builder, statements, shorthands):
             compare_instruction = (
                 None if sort == SORT_INT else COMPARE_INSTRUCTIONS[sort][1 if operator_name in ("lt", "le") else 0]
             )
-            _binary_operator(
+            _numeric_operator(
                 builder,
                 statements,
                 shorthands,
                 object_name,
                 operator_name,
                 java_bool_type(builder),
-                compare(compare_instruction),
-                numeric=True,
+                [] if compare_instruction is None else [compare_instruction],
                 jump=("if_icmp" if compare_instruction is None else "if") + condition,
             )
         conversions = ["wrap", "to_float"] if category == "int" else ["to_float", "trunc"]

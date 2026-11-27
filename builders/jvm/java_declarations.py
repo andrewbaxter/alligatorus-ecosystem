@@ -11,6 +11,8 @@ the interface over an `inner` field, each method an instance method, made by `im
 params}` its constructor. Every declared class is a unit built when its members are given; a body using the type
 records the unit among its needs."""
 
+import functools
+
 from .. import target_builder
 from ..source_builder import entry
 from ..target_builder import (
@@ -801,9 +803,45 @@ def push_bool_negation(builder, shorthands, out):
 
 
 def record_unit(builder, shorthands, symbol, super_name, names, elements, descriptors):
-    """The class unit of a record `symbol` extending `super_name`: a public field per member (`names`, the descriptors
-    `descriptors`), the canonical constructor `<init>(descriptors)V`, and `equals`/`hashCode`/`toString` bootstrapped by
-    `java/lang/runtime/ObjectMethods` over the fields' getter handles."""
+    """The class unit of a record `symbol` extending `super_name` (a class name): a public field per member (`names`,
+    the descriptors `descriptors`), the canonical constructor `<init>(descriptors)V`, and `equals`/`hashCode`/`toString`
+    bootstrapped by `java/lang/runtime/ObjectMethods` over the fields' getter handles (the module function
+    `java_record_unit`)."""
+    string_list = lambda: builder.list_type(string_type(builder))  # noqa: E731
+    return target_builder.module_function_call(
+        builder,
+        target_builder.module_function(
+            builder,
+            "java_record_unit",
+            [
+                ("xx", functools.partial(target_builder.xx_type, builder)),
+                ("loc", functools.partial(target_builder.loc_type, builder)),
+                ("symbol", functools.partial(string_type, builder)),
+                ("super_name", functools.partial(string_type, builder)),
+                ("names", string_list),
+                ("elements", lambda: builder.list_type(eval_type(builder))),
+                ("descriptors", string_list),
+            ],
+            lambda: target_builder.object_type(builder, "java_unit"),
+            lambda: body(builder, builder.return_(_record_unit_value(builder, shorthands))),
+        ),
+        entry("xx", xx(builder)),
+        entry("loc", loc(builder)),
+        entry("symbol", symbol),
+        entry("super_name", builder.string(super_name) if isinstance(super_name, str) else super_name),
+        entry("names", names),
+        entry("elements", elements),
+        entry("descriptors", descriptors),
+    )
+
+
+def _record_unit_value(builder, shorthands):
+    """The module function `java_record_unit`'s result."""
+    symbol = argument(builder, "symbol")
+    super_name = argument(builder, "super_name")
+    names = argument(builder, "names")
+    elements = argument(builder, "elements")
+    descriptors = argument(builder, "descriptors")
     self_descriptor = builder.use("__self_descriptor")
     bootstrap_method = builder.use("__bootstrap_method")
     bootstrap_method_value = pool_constant(
@@ -929,7 +967,7 @@ def record_unit(builder, shorthands, symbol, super_name, names, elements, descri
                     java_class_record(
                         builder,
                         symbol,
-                        builder.string(super_name) if isinstance(super_name, str) else super_name,
+                        super_name,
                         builder.list_new(string_type(builder)),
                         builder.int_of(PUBLIC | ACCESS["final"] | ACCESS["super"]),
                         builder.use("__fields"),
@@ -945,7 +983,7 @@ def record_unit(builder, shorthands, symbol, super_name, names, elements, descri
                                     shorthands,
                                     xx(builder),
                                     symbol,
-                                    builder.string(super_name) if isinstance(super_name, str) else super_name,
+                                    super_name,
                                     names,
                                     elements,
                                 ),
