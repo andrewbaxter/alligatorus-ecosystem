@@ -9,6 +9,8 @@ import os
 import re
 import sys
 
+from . import constants
+
 _BUILDERS = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_BUILDERS)
 # Builder infrastructure frames are skipped in provenance: they build every module and name no particular one.
@@ -37,6 +39,10 @@ def _option(value):
 class ModuleBuilder:
     def __init__(self):
         self._next_id = 0
+        # The module constants by name: the function making each one's expression (constants.py).
+        self.constants = {}
+        # The module definitions by name: the function making the statements binding each one (constants.py).
+        self.definitions = {}
         # Bind node id -> the builder lines that constructed it (`merman-tool errors` names them).
         self.provenance = {}
 
@@ -78,7 +84,39 @@ class ModuleBuilder:
         """The binding named by the constant key expression `key`."""
         return self._node("scope_use", key)
 
+    def constant(self, name, make):
+        """The module constant `name`: the expression `make()` bound once in the module and read here by name at
+        whatever stage this is (constants.py)."""
+        known = self.constants.setdefault(name, make)
+        if known.__code__ is not make.__code__:
+            raise AssertionError("builders: two module constants are named " + name)
+        return self._node(constants.CONSTANT, name)
+
+    def definition(self, name, make):
+        """The module definition `name`: the statements `make()` binding `name`, placed once in the module before its
+        first use, read here by name at whatever stage this is (constants.py)."""
+        known = self.definitions.setdefault(name, make)
+        if known.__code__ is not make.__code__:
+            raise AssertionError("builders: two module definitions are named " + name)
+        return self._node(constants.CONSTANT, name)
+
+    def copy(self, node):
+        """A copy of `node` with fresh ids."""
+        if isinstance(node, list):
+            return [self.copy(element) for element in node]
+        if not isinstance(node, dict):
+            return node
+        if set(node.keys()) == {"id", "variant"} and isinstance(node["variant"], dict):
+            return {"id": self._fresh_id(), "variant": self.copy(node["variant"])}
+        return {key: self.copy(element) for key, element in node.items()}
+
     def call(self, function, argument):
+        name = constants.constructor_name(function, argument)
+        if name is not None:
+            # A builtin type constructor applied to builtin types: the module constant of that type.
+            return self.constant(
+                name, lambda: self.copy({"id": -1, "variant": {"call": {"func": function, "arg": argument}}})
+            )
         return self._node("call", {"func": function, "arg": argument})
 
     def pipe(self, self_, function, argument):
