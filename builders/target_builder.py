@@ -2947,6 +2947,72 @@ def _target_module_current(builder, prefix):
     )
 
 
+def module_function_implementation(builder, out, object_name, aspect, method, function, arguments):
+    """`object_name`'s implementation of the `aspect` method `method`: the call of the module function `function` with
+    the method's `xx`, `loc`, `outer` and its argument fields `arguments`."""
+    out.append(
+        builder.implement_interface(
+            builder.use(object_name),
+            aspect,
+            entry(
+                method,
+                body(
+                    builder,
+                    builder.return_(
+                        module_function_call(
+                            builder,
+                            function,
+                            entry("xx", xx(builder)),
+                            entry("loc", loc(builder)),
+                            entry("outer", outer(builder)),
+                            *[entry(name, argument(builder, name)) for name in arguments],
+                        )
+                    ),
+                ),
+            ),
+        )
+    )
+
+
+def set_operands(builder, value_of, not_place):
+    """The statements of a set method binding `place` (`target` converted to `outer`, its target value `value_of(cv)`
+    a place, else the error `not_place`) and `value` (`value` converted to `outer`): independent, both run before
+    either's errors leave."""
+    return deferred_method(
+        builder,
+        code_value_type(builder),
+        (
+            "place",
+            as_eresult(
+                builder,
+                builder.module_builder.labeled(
+                    "__target_place",
+                    builder.sequence(
+                        builder.let(
+                            "__target",
+                            must_ok(
+                                builder,
+                                cast_value(
+                                    builder, xx(builder), loc(builder), outer(builder), argument(builder, "target")
+                                ),
+                            ),
+                        ),
+                        builder.if_only(
+                            builder.not_(
+                                builder.call_method(value_of(builder.use("__target")), "place", builder.tuple())
+                            ),
+                            fail_error(builder, loc(builder), not_place),
+                        ),
+                        builder.module_builder.return_to("__target_place", builder.use("__target")),
+                    ),
+                ),
+                code_value_type(builder),
+            ),
+        ),
+        ("value", cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "value"))),
+    )
+
+
 def module_function_call(builder, function, *fields):
     """A call of the module function `function` (`module_function`) with the record of `fields`."""
     return builder.call(function, builder.record(*fields))
@@ -10476,6 +10542,35 @@ def target_module_of(builder):
         "module",
         builder.tuple(),
     )
+
+
+def arms_layout(module, instructions_new_, arms_function):
+    """A target's structured arms layout (for `if_arms`/`match_arms`): `module(builder)` bound to `module`, a fresh
+    `out` (`instructions_new_(builder)`), the statements `preceding`, then the call of the module function
+    `arms_function(builder)` over `arms` and `else_arm` (`cast`: whether each condition is converted to bool there)."""
+
+    def layout(builder, *preceding, cast_conditions):
+        return body(
+            builder,
+            builder.let("module", module(builder)),
+            builder.let("out", instructions_new_(builder)),
+            *preceding,
+            builder.return_(
+                module_function_call(
+                    builder,
+                    arms_function(builder),
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry("module", builder.use("module")),
+                    entry("out", builder.use("out")),
+                    entry("arms", builder.use("arms")),
+                    entry("else_arm", builder.use("else_arm")),
+                    entry("cast", bool_true(builder) if cast_conditions else bool_false(builder)),
+                )
+            ),
+        )
+
+    return layout
 
 
 def if_arms(builder, layout):
