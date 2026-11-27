@@ -1845,7 +1845,7 @@ def _element_type(type_):
 
 def shared(test_case, mirror, label):
     """A case over the mirror `mirror` sharing `test_case`'s statements, bindings and expected lines."""
-    shared_case = Case(test_case.builder, test_case.setup, mirror, label)
+    shared_case = Case(test_case.builder, test_case.setup, mirror, label, test_case.vectors)
     shared_case.statements, shared_case.expected, shared_case.types = (
         test_case.statements,
         test_case.expected,
@@ -2292,11 +2292,11 @@ def real_cases(mirrors, checks, case):
     handshake_case.check("handshake", ["messages", 1, ("variant", "Other"), "hs_type"], 16)
 
 
-def cases(builder, setup, mirrors):
+def cases(builder, setup, mirrors, vectors):
     out = []
 
     def case(schema, label):
-        test_case = Case(builder, setup, mirrors[schema], label)
+        test_case = Case(builder, setup, mirrors[schema], label, vectors)
         out.append(test_case)
         return test_case
 

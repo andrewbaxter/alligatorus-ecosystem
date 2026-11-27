@@ -320,11 +320,11 @@ def _connect(client_id):
     )
 
 
-def cases(builder, setup, mirrors):
+def cases(builder, setup, mirrors, vectors):
     out = []
 
     def case(schema, label):
-        test_case = Case(builder, setup, mirrors[schema], label)
+        test_case = Case(builder, setup, mirrors[schema], label, vectors)
         out.append(test_case)
         return test_case
 
