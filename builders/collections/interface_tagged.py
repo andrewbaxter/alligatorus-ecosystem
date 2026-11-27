@@ -64,7 +64,6 @@ from ..target_builder import (
     function_type_of,
     fresh_unique,
     graft,
-    has_aspect,
     has_aspect_type,
     identifier_of,
     inner_field,
@@ -493,8 +492,9 @@ def _objects(builder, statements):
         ),
         body(
             builder,
+            builder.let("cv_type", code_value_value_type(builder, argument(builder, "cv"))),
             builder.if_only(
-                is_equal(builder, xx(builder), outer(builder), code_value_value_type(builder, argument(builder, "cv"))),
+                is_equal(builder, xx(builder), outer(builder), builder.use("cv_type")),
                 return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
             ),
             # an implementation's value (or what converts to one: a reference to a bound owned value moves in, a
@@ -514,7 +514,7 @@ def _objects(builder, statements):
                             builder,
                             xx(builder),
                             builder.use("__self_type"),
-                            code_value_value_type(builder, argument(builder, "cv")),
+                            builder.use("cv_type"),
                         ),
                     ),
                     builder.let(
@@ -523,7 +523,7 @@ def _objects(builder, statements):
                             builder,
                             xx(builder),
                             loc(builder),
-                            code_value_value_type(builder, argument(builder, "cv")),
+                            builder.use("cv_type"),
                             builder.use("__self_type"),
                         ),
                     ),
@@ -575,7 +575,7 @@ def _objects(builder, statements):
                             builder.string("iface: only a value of an implementation converts to "),
                             type_description(builder, outer(builder)),
                             builder.string(", not a "),
-                            type_description(builder, code_value_value_type(builder, argument(builder, "cv"))),
+                            type_description(builder, builder.use("cv_type")),
                         ),
                     ),
                 ),
@@ -652,13 +652,27 @@ def _objects(builder, statements):
         ),
         body(
             builder,
+            builder.let(
+                "other_interface",
+                aspect_lookup(
+                    builder,
+                    xx(builder),
+                    argument(builder, "other"),
+                    target_builder.lowered_object_type(builder, "interface_type_interface"),
+                ),
+            ),
             builder.return_(
                 and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), argument(builder, "other"), "interface_type_interface"),
+                    builder.field(builder.use("other_interface"), "is_some"),
                     builder.equal(
                         inner_field(builder, "id"),
-                        aspect_call(builder, xx(builder), argument(builder, "other"), "interface_type_interface", "id"),
+                        target_builder.lowered_interface_call_no_argument(
+                            builder,
+                            "interface_type_interface",
+                            "id",
+                            builder.field(builder.use("other_interface"), "value"),
+                        ),
                     ),
                 )
             ),
