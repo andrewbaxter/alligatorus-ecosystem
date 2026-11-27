@@ -6741,106 +6741,103 @@ def _function_call_implementation(
             builder.entry("index", index),
         )
 
-    def throwing_call(value_result):
-        """Statements of a call of a throwing callee: the aggregate, its flag and exception checked; `value_res`
-        (an option of a typed register) receives the value."""
-        return builder.sequence(
-            builder.let("abi", exception.abi_result(builder, xx(builder), return_type, throws)),
+    def call():
+        """The call, emitted once whether it yields a value or not: `call_value_result` (an option of a typed
+        register: none for a void callee) receives the value; a throwing callee's call yields the aggregate
+        `call_result`, its flag and exception checked and its value extracted into `call_value_result`."""
+        throwing = builder.field(throws, "is_some")
+        llvm_value_type = lowered_object_type(builder, "llvm_value")
+        return [
             builder.let(
-                "aggregate_value",
-                _llvm_value_new(builder, builder.use("abi"), _fresh(builder, builder.use("call_module"))),
-            ),
-            push(
-                builder,
-                builder.use("out"),
-                call_instruction(
-                    builder.option_some(lowered_object_type(builder, "llvm_value"), builder.use("aggregate_value"))
-                ),
-            ),
-            builder.let(
-                "flag_value",
-                _llvm_value_new(builder, _integer_type(builder, "i1"), _fresh(builder, builder.use("call_module"))),
-            ),
-            push(
-                builder,
-                builder.use("out"),
-                extract_value(builder.use("flag_value"), builder.use("aggregate_value"), builder.int_of(0)),
-            ),
-            builder.let(
-                "exception_value",
-                _llvm_value_new(builder, builder.field(throws, "value"), _fresh(builder, builder.use("call_module"))),
-            ),
-            push(
-                builder,
-                builder.use("out"),
-                extract_value(
-                    builder.use("exception_value"),
-                    builder.use("aggregate_value"),
-                    builder.if_else(
-                        has_aspect(builder, xx(builder), return_type, "aspect_void"),
-                        builder.int_of(1),
-                        builder.int_of(2),
+                "call_value_result",
+                builder.if_else(
+                    has_aspect(builder, xx(builder), return_type, "aspect_void"),
+                    builder.option_none(llvm_value_type),
+                    builder.option_some(
+                        llvm_value_type,
+                        _llvm_value_new(builder, return_type, _fresh(builder, builder.use("call_module"))),
                     ),
                 ),
             ),
-            push(
-                builder,
-                builder.use("out"),
-                _instruction(
-                    builder,
-                    loc(builder),
-                    "exception_check",
-                    builder.entry("flag", builder.use("flag_value")),
-                    builder.entry("exception", builder.use("exception_value")),
+            builder.let(
+                "call_result",
+                builder.if_else(
+                    throwing,
+                    builder.option_some(
+                        llvm_value_type,
+                        _llvm_value_new(
+                            builder,
+                            exception.abi_result(builder, xx(builder), return_type, throws),
+                            _fresh(builder, builder.use("call_module")),
+                        ),
+                    ),
+                    builder.use("call_value_result"),
                 ),
             ),
-            builder.match_of(
-                value_result,
-                "value_register",
-                None,
-                builder.entry(
-                    "some",
+            push(builder, builder.use("out"), call_instruction(builder.use("call_result"))),
+            builder.if_only(
+                throwing,
+                builder.sequence(
+                    builder.let("aggregate_value", builder.field(builder.use("call_result"), "value")),
+                    builder.let(
+                        "flag_value",
+                        _llvm_value_new(
+                            builder, _integer_type(builder, "i1"), _fresh(builder, builder.use("call_module"))
+                        ),
+                    ),
                     push(
                         builder,
                         builder.use("out"),
-                        extract_value(builder.use("value_register"), builder.use("aggregate_value"), builder.int_of(1)),
+                        extract_value(builder.use("flag_value"), builder.use("aggregate_value"), builder.int_of(0)),
+                    ),
+                    builder.let(
+                        "exception_value",
+                        _llvm_value_new(
+                            builder, builder.field(throws, "value"), _fresh(builder, builder.use("call_module"))
+                        ),
+                    ),
+                    push(
+                        builder,
+                        builder.use("out"),
+                        extract_value(
+                            builder.use("exception_value"),
+                            builder.use("aggregate_value"),
+                            builder.if_else(
+                                builder.field(builder.use("call_value_result"), "is_some"),
+                                builder.int_of(2),
+                                builder.int_of(1),
+                            ),
+                        ),
+                    ),
+                    push(
+                        builder,
+                        builder.use("out"),
+                        _instruction(
+                            builder,
+                            loc(builder),
+                            "exception_check",
+                            builder.entry("flag", builder.use("flag_value")),
+                            builder.entry("exception", builder.use("exception_value")),
+                        ),
+                    ),
+                    builder.match_of(
+                        builder.use("call_value_result"),
+                        "value_register",
+                        None,
+                        builder.entry(
+                            "some",
+                            push(
+                                builder,
+                                builder.use("out"),
+                                extract_value(
+                                    builder.use("value_register"), builder.use("aggregate_value"), builder.int_of(1)
+                                ),
+                            ),
+                        ),
+                        builder.entry("none", builder.sequence()),
                     ),
                 ),
-                builder.entry("none", builder.sequence()),
             ),
-        )
-
-    def call_valued():
-        return [
-            builder.let(
-                "result_value", _llvm_value_new(builder, return_type, _fresh(builder, builder.use("call_module")))
-            ),
-            builder.if_else(
-                builder.field(throws, "is_some"),
-                throwing_call(
-                    builder.option_some(lowered_object_type(builder, "llvm_value"), builder.use("result_value"))
-                ),
-                push(
-                    builder,
-                    builder.use("out"),
-                    call_instruction(
-                        builder.option_some(lowered_object_type(builder, "llvm_value"), builder.use("result_value"))
-                    ),
-                ),
-            ),
-        ], builder.use("result_value")
-
-    def call_void():
-        return [
-            builder.if_else(
-                builder.field(throws, "is_some"),
-                throwing_call(builder.option_none(lowered_object_type(builder, "llvm_value"))),
-                push(
-                    builder,
-                    builder.use("out"),
-                    call_instruction(builder.option_none(lowered_object_type(builder, "llvm_value"))),
-                ),
-            )
         ]
 
     target_builder.function_call_implementation(
@@ -6858,9 +6855,11 @@ def _function_call_implementation(
         operand_value_type=lowered_object_type(builder, "llvm_value"),
         variadic=variadic,
         is_void=lambda type_: has_aspect(builder, xx(builder), type_, "aspect_void"),
-        call_void=call_void,
-        call_valued=call_valued,
+        # the call is emitted once every error was gathered (`call`), for a void and a valued callee alike
+        call_void=lambda: [],
+        call_valued=lambda: ([], builder.field(builder.use("call_value_result"), "value")),
         exception_type=throws,
+        callee_bind=call(),
     )
 
 
