@@ -307,13 +307,36 @@ def code_of(builder, instructions):
 
 
 def load(builder, out, code_value):
-    """Appends the loads of the value `cv` to `out` (its code is appended by the caller)."""
-    return builder.foreach(
-        host_call_record(
-            builder, "host_load", entry("xx", xx(builder)), entry("value", java_value_of(builder, code_value))
+    """Appends the loads of the value `cv` to `out` (its code is appended by the caller) (the module function
+    `java_load`)."""
+    return target_builder.module_function_call(
+        builder,
+        target_builder.module_function(
+            builder,
+            "java_load",
+            [
+                ("xx", functools.partial(target_builder.xx_type, builder)),
+                ("out", lambda: builder.list_type(builder.use("java_instruction_type"))),
+                ("value", functools.partial(target_builder.code_value_type, builder)),
+            ],
+            lambda: None,
+            lambda: body(
+                builder,
+                builder.foreach(
+                    host_call_record(
+                        builder,
+                        "host_load",
+                        entry("xx", xx(builder)),
+                        entry("value", java_value_of(builder, argument(builder, "value"))),
+                    ),
+                    "__instruction",
+                    target_builder.push(builder, argument(builder, "out"), builder.use("__instruction")),
+                ),
+            ),
         ),
-        "__instruction",
-        target_builder.push(builder, out, builder.use("__instruction")),
+        entry("xx", xx(builder)),
+        entry("out", out),
+        entry("value", code_value),
     )
 
 
@@ -2752,7 +2775,22 @@ def function_type_of(builder, xx_, parameters, return_type, throws):
 
 
 def empty_needs(builder):
-    return needs_of(builder, builder.list_new(lowered_object_type(builder, "java_dependency_use")))
+    """A fresh `java_needs` with nothing in it (the module function `java_needs_empty`)."""
+    return target_builder.module_function_call(
+        builder,
+        target_builder.module_function(
+            builder,
+            "java_needs_empty",
+            [],
+            lambda: target_builder.object_type(builder, "java_needs"),
+            lambda: body(
+                builder,
+                builder.return_(
+                    needs_of(builder, builder.list_new(lowered_object_type(builder, "java_dependency_use")))
+                ),
+            ),
+        ),
+    )
 
 
 def needs_of(builder, uses):

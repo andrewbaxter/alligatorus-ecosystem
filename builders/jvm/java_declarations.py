@@ -1795,21 +1795,21 @@ def _method_call(
         operand_value_type=code_value_type(builder),
         variadic=None,
         is_void=lambda type_: has_aspect(builder, xx(builder), type_, "aspect_void"),
-        call_void=lambda: (
-            [] if receiver_parameters else [load(builder, builder.use("out"), target_builder.receiver_of(builder))]
-        )
-        + [call_insns()],
+        call_void=lambda: [],
         call_valued=lambda: (
-            ([] if receiver_parameters else [load(builder, builder.use("out"), target_builder.receiver_of(builder))])
-            + [
+            [
                 builder.let("__result_local", fresh_local(builder, builder.use("call_module"), return_type)),
-                call_insns(),
                 store_into(builder, builder.use("out"), builder.use("__result_local"), return_type),
             ],
             java_value(builder, return_type, shorthands.operand("local", index=builder.use("__result_local")), True),
         ),
         exception_type=aspect_call(builder, xx(builder), inner_field(builder, "sig"), "aspect_function", "throws"),
         receiver=receiver_parameters,
+        # the call's instructions, once: a valued call stores the result after them
+        callee_bind=(
+            [] if receiver_parameters else [load(builder, builder.use("out"), target_builder.receiver_of(builder))]
+        )
+        + [call_insns()],
     )
 
 

@@ -740,9 +740,9 @@ def _operator_argument_type(builder):
     )
 
 
-def _unary_operator(builder, statements, shorthands, object_name, operator_name, result_type, emit):
-    """`op_` on `obj` values: the operand converted to this type, its load then `emit(out)` (statements appending the
-    operation), the result stored into a fresh local of type `rty` (the module function `java_unary`)."""
+def _unary_operator(builder, statements, shorthands, object_name, operator_name, operation, operation_statements=()):
+    """`op_` on `obj` values: the operand converted to this type, its load then the instructions `operation` (made by
+    `operation_statements`), the result stored into a fresh local of this type (the module function `java_unary`)."""
     statements.append(
         builder.implement_interface(
             builder.use(object_name),
@@ -751,8 +751,7 @@ def _unary_operator(builder, statements, shorthands, object_name, operator_name,
                 operator_name,
                 body(
                     builder,
-                    builder.let("operation", instructions_new(builder)),
-                    *emit(builder.use("operation")),
+                    *operation_statements,
                     builder.return_(
                         target_builder.module_function_call(
                             builder,
@@ -761,8 +760,7 @@ def _unary_operator(builder, statements, shorthands, object_name, operator_name,
                             entry("loc", loc(builder)),
                             entry("outer", outer(builder)),
                             entry("base", argument(builder, "base")),
-                            entry("operation", builder.use("operation")),
-                            entry("result_type", result_type),
+                            entry("operation", operation),
                         )
                     ),
                 ),
@@ -780,7 +778,6 @@ def _java_unary(builder, shorthands):
             builder,
             builder.let("outer", argument(builder, "outer")),
             builder.let("operation", argument(builder, "operation")),
-            builder.let("result_type", argument(builder, "result_type")),
             *target_builder.deferred_method(
                 builder,
                 code_value_type(builder),
@@ -795,7 +792,7 @@ def _java_unary(builder, shorthands):
                     shorthands,
                     [builder.use("first_operand")],
                     builder.use("operation"),
-                    builder.use("result_type"),
+                    outer(builder),
                 )
             ),
         )
@@ -809,7 +806,6 @@ def _java_unary(builder, shorthands):
             ("outer", functools.partial(eval_type, builder)),
             ("base", functools.partial(code_value_type, builder)),
             ("operation", functools.partial(_instructions_type, builder)),
-            ("result_type", functools.partial(eval_type, builder)),
         ],
         lambda: builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
         unary,
@@ -1182,9 +1178,7 @@ def numeric_types(builder, statements, shorthands):
             shorthands,
             object_name,
             "neg",
-            outer(builder),
-            lambda out: [push_opcode(builder, shorthands, out, prefix + "neg")]
-            + [push_opcode(builder, shorthands, out, narrowing) for narrowing in narrow],
+            opcodes_operation(builder, shorthands, [prefix + "neg"] + narrow),
         )
         if category == "int":
             if sort == SORT_LONG:
@@ -1194,11 +1188,12 @@ def numeric_types(builder, statements, shorthands):
                     shorthands,
                     object_name,
                     "bit_not",
-                    outer(builder),
-                    lambda out: [
+                    builder.use("operation"),
+                    [
+                        builder.let("operation", instructions_new(builder)),
                         target_builder.push(
                             builder,
-                            out,
+                            builder.use("operation"),
                             shorthands.symbolic_instruction(
                                 "push_long",
                                 value=builder.module_builder.as_(
@@ -1206,7 +1201,7 @@ def numeric_types(builder, statements, shorthands):
                                 ),
                             ),
                         ),
-                        push_opcode(builder, shorthands, out, "lxor"),
+                        push_opcode(builder, shorthands, builder.use("operation"), "lxor"),
                     ],
                 )
             else:
@@ -1216,12 +1211,7 @@ def numeric_types(builder, statements, shorthands):
                     shorthands,
                     object_name,
                     "bit_not",
-                    outer(builder),
-                    lambda out: [
-                        push_opcode(builder, shorthands, out, "iconst_m1"),
-                        push_opcode(builder, shorthands, out, "ixor"),
-                    ]
-                    + [push_opcode(builder, shorthands, out, narrowing) for narrowing in narrow],
+                    opcodes_operation(builder, shorthands, ["iconst_m1", "ixor"] + narrow),
                 )
         for operator_name, condition in COMPARE_OPERATORS.items():
             compare_instruction = (
@@ -1556,11 +1546,7 @@ def scalar_types(builder, statements, shorthands):
         shorthands,
         "type_bool",
         "bit_not",
-        outer(builder),
-        lambda out: [
-            push_opcode(builder, shorthands, out, "iconst_1"),
-            push_opcode(builder, shorthands, out, "ixor"),
-        ],
+        opcodes_operation(builder, shorthands, ["iconst_1", "ixor"]),
     )
 
     _java_type(
@@ -2039,14 +2025,13 @@ def function_type(builder, statements, shorthands):
         operand_value_type=code_value_type(builder),
         variadic=None,
         is_void=lambda type_: has_aspect(builder, xx(builder), type_, "aspect_void"),
-        call_void=lambda: [_call_instructions(builder, shorthands)],
+        call_void=lambda: [],
         call_valued=lambda: (
             [
                 builder.let(
                     "__result_local",
                     fresh_local(builder, builder.use("call_module"), inner_field(builder, "return_type")),
                 ),
-                _call_instructions(builder, shorthands),
                 store_into(
                     builder, builder.use("out"), builder.use("__result_local"), inner_field(builder, "return_type")
                 ),
@@ -2059,7 +2044,8 @@ def function_type(builder, statements, shorthands):
             ),
         ),
         exception_type=inner_field(builder, "throws"),
-        callee_bind=[target_builder.part_value(builder, "callee")],
+        # the call's instructions, once: a valued call stores the result after them
+        callee_bind=[target_builder.part_value(builder, "callee"), _call_instructions(builder, shorthands)],
     )
 
 
