@@ -1015,23 +1015,15 @@ def type_definitions(builder, statements):
         exception_type=throws_of(inner_field(builder, "resume")),
     )
 
-    def frame_argument_statements(callee, single_count):
-        """Host statements binding `parameter_types` (the parameters of the callable type `callee`, a host expression)
-        and `elements` (the call's arguments as code values: the argument itself when the callee takes `single_count`
-        parameters, else its tuple's parts)."""
-        return [
-            builder.let(
-                "parameter_types",
-                lowered_interface_call_no_argument(
-                    builder,
-                    "aspect_function",
-                    "parameters",
-                    aspect_of(builder, xx(builder), callee_function_type(builder, callee), "aspect_function"),
-                ),
-            ),
+    def frame_arguments_body():
+        """The module function `coroutine_frame_arguments`: the call's arguments as code values: the argument itself
+        when the callee takes `single_count` parameters (`parameter_types`), else its tuple's parts."""
+        return body(
+            builder,
+            builder.let("parameter_types", argument(builder, "parameter_types")),
             builder.let("elements", builder.list_new(target_builder.code_value_type(builder))),
             builder.if_else(
-                builder.equal(builder.field(builder.use("parameter_types"), "len"), builder.int_of(single_count)),
+                builder.equal(builder.field(builder.use("parameter_types"), "len"), argument(builder, "single_count")),
                 builder.push(builder.use("elements"), argument(builder, "argument")),
                 builder.sequence(
                     builder.let(
@@ -1051,6 +1043,47 @@ def type_definitions(builder, statements):
                             ),
                         ),
                     ),
+                ),
+            ),
+            builder.return_(builder.use("elements")),
+        )
+
+    def frame_argument_statements(callee, single_count):
+        """Host statements binding `parameter_types` (the parameters of the callable type `callee`, a host expression)
+        and `elements` (the call's arguments as code values: the argument itself when the callee takes `single_count`
+        parameters, else its tuple's parts)."""
+        return [
+            builder.let(
+                "parameter_types",
+                lowered_interface_call_no_argument(
+                    builder,
+                    "aspect_function",
+                    "parameters",
+                    aspect_of(builder, xx(builder), callee_function_type(builder, callee), "aspect_function"),
+                ),
+            ),
+            builder.let(
+                "elements",
+                target_builder.module_function_call(
+                    builder,
+                    target_builder.module_function(
+                        builder,
+                        "coroutine_frame_arguments",
+                        [
+                            ("xx", functools.partial(target_builder.xx_type, builder)),
+                            ("loc", functools.partial(target_builder.loc_type, builder)),
+                            ("argument", functools.partial(target_builder.code_value_type, builder)),
+                            ("parameter_types", lambda: builder.list_type(target_builder.eval_type(builder))),
+                            ("single_count", functools.partial(target_builder.int_type, builder)),
+                        ],
+                        lambda: builder.list_type(target_builder.code_value_type(builder)),
+                        frame_arguments_body,
+                    ),
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry("argument", argument(builder, "argument")),
+                    entry("parameter_types", builder.use("parameter_types")),
+                    entry("single_count", builder.int_of(single_count)),
                 ),
             ),
         ]
