@@ -10,7 +10,6 @@ from ..target_builder import (
     code_type,
     graft,
     loc,
-    or_bool,
     record_target,
     unwrap_code_value_method,
     xx,
@@ -34,7 +33,7 @@ from .inarybay_dynamic_code import (
     tuple_code_value,
 )
 from .inarybay_dynamic_codec import dynamic_call, cell_get, cell_set, throw
-from .gen import by_constant_value, constant_function_implementation
+from .gen import by_constant_value, constant_function_implementation, modes_any
 from .inarybay_snippets import (
     constant_call,
     snippet,
@@ -2429,13 +2428,6 @@ def function_arguments(builder, library, top):
             builder.equal(builder.use("mode"), builder.int_of(ARGUMENT_MODES[mode_name])), builder.sequence(*statements)
         )
 
-    def modes_any(*mode_names):
-        """Host: whether `mode` is one of `mode_names`."""
-        test = builder.equal(builder.use("mode"), builder.int_of(ARGUMENT_MODES[mode_names[-1]]))
-        for mode_name in reversed(mode_names[:-1]):
-            test = or_bool(builder, builder.equal(builder.use("mode"), builder.int_of(ARGUMENT_MODES[mode_name])), test)
-        return test
-
     record_value = record_target(builder, builder.use("record_fields"))
     parameters = (
         builder.let(
@@ -2571,15 +2563,21 @@ def function_arguments(builder, library, top):
                 ),
             ),
             # the other modes' fields, in one order (a mode puts a subset of them)
-            builder.let("__write", modes_any("serial_write", "custom_write", "computed_compute")),
+            builder.let(
+                "__write", modes_any(builder, ARGUMENT_MODES, "serial_write", "custom_write", "computed_compute")
+            ),
             builder.if_only(
-                modes_any(*CONTEXT_MODES),
+                modes_any(builder, ARGUMENT_MODES, *CONTEXT_MODES),
                 builder.sequence(
                     put("node_context", builder.if_else(builder.use("__write"), context(True), context(False))),
-                    builder.if_only(modes_any("serial_read"), put("reader", snippet(builder, io))),
-                    builder.if_only(modes_any("serial_write"), put("writer", snippet(builder, io))),
                     builder.if_only(
-                        modes_any("serial_write", "custom_write"),
+                        modes_any(builder, ARGUMENT_MODES, "serial_read"), put("reader", snippet(builder, io))
+                    ),
+                    builder.if_only(
+                        modes_any(builder, ARGUMENT_MODES, "serial_write"), put("writer", snippet(builder, io))
+                    ),
+                    builder.if_only(
+                        modes_any(builder, ARGUMENT_MODES, "serial_write", "custom_write"),
                         builder.sequence(
                             builder.let(
                                 "port_output",
@@ -2588,11 +2586,14 @@ def function_arguments(builder, library, top):
                             put("value", output_value),
                         ),
                     ),
-                    builder.if_only(modes_any("serial_read", "custom_read", "computed_check"), put("inputs", inputs)),
+                    builder.if_only(
+                        modes_any(builder, ARGUMENT_MODES, "serial_read", "custom_read", "computed_check"),
+                        put("inputs", inputs),
+                    ),
                     # `check` takes its contexts as its inputs
                     builder.let("__contexts", contexts),
                     builder.if_else(
-                        modes_any("check"),
+                        modes_any(builder, ARGUMENT_MODES, "check"),
                         put("inputs", builder.use("__contexts")),
                         put("context", builder.use("__contexts")),
                     ),

@@ -13,7 +13,6 @@ element is not bindable.
 
 from ..source_builder import entry
 from ..target_builder import (
-    or_bool,
     and_bool,
     aspect_interface,
     is_equal,
@@ -46,7 +45,7 @@ from ..target_builder import (
     value_type,
     xx,
 )
-from .gen import by_constant_value, constant_function_implementation
+from .gen import by_constant_value, constant_function_implementation, modes_any
 from .inarybay_snippets import (
     constant_call,
     snippet,
@@ -3516,13 +3515,6 @@ def function_arguments(builder, top):
             builder.equal(builder.use("mode"), builder.int_of(ARGUMENT_MODES[mode_name])), builder.sequence(*statements)
         )
 
-    def modes_any(*mode_names):
-        """Host: whether `mode` is one of `mode_names`."""
-        test = builder.equal(builder.use("mode"), builder.int_of(ARGUMENT_MODES[mode_names[-1]]))
-        for mode_name in reversed(mode_names[:-1]):
-            test = or_bool(builder, builder.equal(builder.use("mode"), builder.int_of(ARGUMENT_MODES[mode_name])), test)
-        return test
-
     record_value = record_target(builder, builder.use("result_fields"))
 
     def parameters(first, write):
@@ -3638,10 +3630,10 @@ def function_arguments(builder, top):
                 put_index(builder.int_of(0), value),
             ),
             # the other modes' fields, in one order (a mode puts a subset of them); writing modes lend the values
-            builder.let("__write", modes_any(*WRITE_MODES)),
-            builder.if_only(modes_any(*CONTEXT_MODES), put("node_context", context_value())),
+            builder.let("__write", modes_any(builder, ARGUMENT_MODES, *WRITE_MODES)),
+            builder.if_only(modes_any(builder, ARGUMENT_MODES, *CONTEXT_MODES), put("node_context", context_value())),
             builder.if_only(
-                modes_any("serial_read"),
+                modes_any(builder, ARGUMENT_MODES, "serial_read"),
                 builder.sequence(
                     put("data", snippet(builder, _here(builder))),
                     put(
@@ -3653,25 +3645,31 @@ def function_arguments(builder, top):
                     ),
                 ),
             ),
-            builder.if_only(modes_any("serial_write"), put("out", output_mutable)),
+            builder.if_only(modes_any(builder, ARGUMENT_MODES, "serial_write"), put("out", output_mutable)),
             builder.if_only(
-                modes_any("serial_write", "custom_write"), builder.sequence(*value_lets, put("value", value))
+                modes_any(builder, ARGUMENT_MODES, "serial_write", "custom_write"),
+                builder.sequence(*value_lets, put("value", value)),
             ),
-            builder.if_only(modes_any("serial_read", "computed_check"), put("inputs", inputs(False))),
-            builder.if_only(modes_any("custom_read"), put("inputs", inputs(False, True))),
+            builder.if_only(
+                modes_any(builder, ARGUMENT_MODES, "serial_read", "computed_check"), put("inputs", inputs(False))
+            ),
+            builder.if_only(modes_any(builder, ARGUMENT_MODES, "custom_read"), put("inputs", inputs(False, True))),
             # `check` takes its contexts as its inputs
             builder.if_only(
-                modes_any(*CONTEXT_MODES),
+                modes_any(builder, ARGUMENT_MODES, *CONTEXT_MODES),
                 builder.sequence(
                     builder.let("__contexts", contexts(True)),
                     builder.if_else(
-                        modes_any("check"),
+                        modes_any(builder, ARGUMENT_MODES, "check"),
                         put("inputs", builder.use("__contexts")),
                         put("context", builder.use("__contexts")),
                     ),
                 ),
             ),
-            builder.if_only(modes_any("custom_read", "custom_write"), builder.sequence(*model_code_values())),
+            builder.if_only(
+                modes_any(builder, ARGUMENT_MODES, "custom_read", "custom_write"),
+                builder.sequence(*model_code_values()),
+            ),
             return_code(builder, record_value),
         ),
     )

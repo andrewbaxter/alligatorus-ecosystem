@@ -21,6 +21,7 @@ from ..target_builder import (
     loc_type,
     module_function,
     module_function_call,
+    or_bool,
     ok_code_value,
     record_target,
     return_method,
@@ -346,3 +347,11 @@ def argument_let(builder, label, bind, shown, kind, code_value, host_type=None):
             fail_return(builder),
         ),
     )
+
+
+def modes_any(builder, modes, *mode_names):
+    """Host: whether the host local `mode` is one of `mode_names` (numbered by the map `modes`)."""
+    test = builder.equal(builder.use("mode"), builder.int_of(modes[mode_names[-1]]))
+    for mode_name in reversed(mode_names[:-1]):
+        test = or_bool(builder, builder.equal(builder.use("mode"), builder.int_of(modes[mode_name])), test)
+    return test
