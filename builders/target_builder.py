@@ -2525,23 +2525,30 @@ _METHOD_ARGUMENT_TYPES = {
     "value": code_value_type,
     "base": code_value_type,
     "reference": code_value_type,
+    "source_type": lambda builder: builder.module_builder.eval_type(),
+    "dest_type": lambda builder: builder.module_builder.eval_type(),
+    "key": lambda builder: builder.module_builder.types_unique(),
 }
 
 
-def method_function(builder, name, arguments, result_type, body_expression):
+def method_function(builder, name, arguments, result_type, body_expression, types=()):
     """A call of the module function `name` (`module_function`) running the method body `body_expression()` (a `body`
-    reading `outer` and the method argument's fields `arguments`): the body every type object implementing the method
+    reading `outer`, the method argument's fields `arguments` and each type `types` names: (name, expression) pairs,
+    the types the method passes, bound by name in the body): the body every type object implementing the method
     shares, defined once."""
     fields = [
         (argument_name, functools.partial(_METHOD_ARGUMENT_TYPES[argument_name], builder))
         for argument_name in arguments
     ]
     fields.append(("outer", builder.module_builder.eval_type))
+    fields.extend((type_name, builder.module_builder.eval_type) for type_name, _ in types)
 
     def function_body():
-        # The body reads the method's `outer` as the argument field it is passed in.
+        # The body reads the method's `outer` and the types passed as the argument fields they are passed in.
         return builder.sequence(
-            builder.let("outer", argument(builder, "outer")), *_body_statements(builder, body_expression())
+            builder.let("outer", argument(builder, "outer")),
+            *[builder.let(type_name, argument(builder, type_name)) for type_name, _ in types],
+            *_body_statements(builder, body_expression()),
         )
 
     function = module_function(builder, name, fields, result_type, function_body)
@@ -2550,6 +2557,7 @@ def method_function(builder, name, arguments, result_type, body_expression):
         function,
         *[builder.entry(argument_name, argument(builder, argument_name)) for argument_name in arguments],
         builder.entry("outer", outer(builder)),
+        *[builder.entry(type_name, value) for type_name, value in types],
     )
 
 
