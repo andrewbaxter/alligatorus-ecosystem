@@ -1191,6 +1191,155 @@ def _const_argument_scalar(builder, spec):
     )
 
 
+def _const_record(builder, label, code_value, fields, bind, shown, fail):
+    """`const_argument` of a record spec of `fields` when `fail` aggregates: the argument's taken record fields (the
+    module function `const_argument_record_fields`), then every field taken (an option, none when it failed; a scalar
+    spec's the call of its module function `const_argument_<spec>_part`) before the errors of all of them leave."""
+    collector = bind + "_error_collector"
+    out = [
+        builder.let(
+            bind + "_taken_fields",
+            unwrap_or(
+                builder,
+                module_function_call(
+                    builder,
+                    _const_argument_record_fields(builder),
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry("argument", code_value),
+                    entry("said", _said_expression(builder, _said(builder, label, shown, ""))),
+                ),
+                fail,
+            ),
+        ),
+        gather_let(builder, collector),
+    ]
+    for field_name, field_spec in fields:
+        if isinstance(field_spec, str) and field_spec in CONST_ARGUMENT_SCALARS:
+            out.append(
+                builder.let(
+                    bind + "_" + field_name + "_option",
+                    module_function_call(
+                        builder,
+                        _const_argument_scalar_part(builder, field_spec),
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry("fields", builder.use(bind + "_taken_fields")),
+                        entry("field", builder.string(field_name)),
+                        entry("label", _said_expression(builder, label)),
+                        entry("named", builder.string(bind + "_" + field_name)),
+                        entry("errors", builder.use(collector)),
+                    ),
+                )
+            )
+            continue
+        out.append(
+            part_option(
+                builder,
+                collector,
+                bind + "_" + field_name,
+                bound_type(builder, field_spec),
+                lambda field_fail, field_name=field_name, field_spec=field_spec: _const_field(
+                    builder,
+                    label,
+                    builder.use(bind + "_taken_fields"),
+                    field_name,
+                    field_spec,
+                    bind + "_" + field_name,
+                    field_fail,
+                ),
+            )
+        )
+    out.append(fail_gathered(builder, collector, fail))
+    return out + [
+        *[part_value(builder, bind + "_" + field_name) for field_name, _ in fields],
+        builder.let(
+            bind,
+            builder.record(*[entry(field_name, builder.use(bind + "_" + field_name)) for field_name, _ in fields]),
+        ),
+    ]
+
+
+def _const_argument_record_fields(builder):
+    """The module function: the fields a record argument `argument` takes (`record_taken`), its message prefix `said`
+    (`<label>: <shown>`); an argument of no value, or no record, is the error."""
+
+    def taken():
+        fail = fail_eresult(builder, _record_fields_type(builder), loc(builder))
+        return body(
+            builder,
+            builder.if_only(
+                builder.not_(code_value_has_value(builder, argument(builder, "argument"))),
+                fail(builder.concatenate(argument(builder, "said"), builder.string(" has no value"))),
+            ),
+            builder.let("taken_option", record_taken(builder, argument(builder, "argument"))),
+            builder.if_only(
+                builder.not_(builder.field(builder.use("taken_option"), "is_some")),
+                fail(builder.concatenate(argument(builder, "said"), builder.string(" must be a record"))),
+            ),
+            builder.return_(
+                builder.eresult_ok(_record_fields_type(builder), builder.field(builder.use("taken_option"), "value"))
+            ),
+        )
+
+    return module_function(
+        builder,
+        "const_argument_record_fields",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            ("argument", functools.partial(code_value_type, builder)),
+            ("said", functools.partial(string_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), _record_fields_type(builder)),
+        taken,
+    )
+
+
+def _const_argument_scalar_part(builder, spec):
+    """The module function: an option of the host value (`bound_type`) of the scalar spec `spec` the field `field` of
+    the taken record fields `fields` holds (its type named `named` in messages), an argument of the const function
+    `label`; none when it fails, its errors pushed to the expr_err list `errors` (one part of `_const_record`)."""
+
+    def parse():
+        fail = fail_collect(
+            builder, "__part_errors", return_method(builder, builder.option_none(bound_type(builder, spec)))
+        )
+        return body(
+            builder,
+            builder.let("__part_errors", argument(builder, "errors")),
+            *const_argument(
+                builder,
+                argument(builder, "label"),
+                unwrap_or(
+                    builder, builder.call_method(argument(builder, "fields"), "get", argument(builder, "field")), fail
+                ),
+                spec,
+                "__argument",
+                argument(builder, "field"),
+                fail,
+                named=argument(builder, "named"),
+            ),
+            builder.return_(builder.option_some(bound_type(builder, spec), builder.use("__argument"))),
+        )
+
+    return module_function(
+        builder,
+        "const_argument_" + spec + "_part",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            ("fields", functools.partial(_record_fields_type, builder)),
+            ("field", functools.partial(string_type, builder)),
+            ("label", functools.partial(string_type, builder)),
+            ("named", functools.partial(string_type, builder)),
+            ("errors", lambda: builder.list_type(builder.module_builder.builtin("types", "expr_err"))),
+        ],
+        lambda: builder.call(builder.module_builder.types_option(), bound_type(builder, spec)),
+        parse,
+    )
+
+
 def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None, named=None):
     """Host statements in a const function binding `bind` to the host value of the constant code value `code_value` as
     `spec` describes it: `"type"` (a type value), `"string"`, `"int"`, `"bool"`, `"expr"` (a staged body), `"value"` (a
@@ -1209,6 +1358,8 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
     """
     shown = shown or bind
     fail = fail or fail_return(builder)
+    if not isinstance(spec, str) and spec[0] == "record" and fail.aggregates:
+        return _const_record(builder, label, code_value, spec[1], bind, shown, fail)
     # the argument's code value, bound once: every check below reads it
     out = [builder.let(bind + "_code_value", code_value)]
     code_value = builder.use(bind + "_code_value")
@@ -1444,53 +1595,22 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
             ),
             builder.let(bind + "_taken_fields", builder.field(builder.use(bind + "_taken_option"), "value")),
         ]
-        if not fail.aggregates:
-            for field_name, field_spec in fields:
-                out += _const_field(
-                    builder,
-                    label,
-                    builder.use(bind + "_taken_fields"),
-                    field_name,
-                    field_spec,
-                    bind + "_" + field_name,
-                    fail,
-                )
-            return out + [
-                builder.let(
-                    bind,
-                    builder.record(
-                        *[entry(field_name, builder.use(bind + "_" + field_name)) for field_name, _ in fields]
-                    ),
-                )
-            ]
-        # every field is taken (an option, none when it failed) before any failure leaves
-        collector = bind + "_error_collector"
-        out.append(gather_let(builder, collector))
+        # a failure leaves at once (`fail` does not aggregate: `_const_record` gathers the fields' errors)
         for field_name, field_spec in fields:
-            out.append(
-                part_option(
-                    builder,
-                    collector,
-                    bind + "_" + field_name,
-                    bound_type(builder, field_spec),
-                    lambda field_fail, field_name=field_name, field_spec=field_spec: _const_field(
-                        builder,
-                        label,
-                        builder.use(bind + "_taken_fields"),
-                        field_name,
-                        field_spec,
-                        bind + "_" + field_name,
-                        field_fail,
-                    ),
-                )
+            out += _const_field(
+                builder,
+                label,
+                builder.use(bind + "_taken_fields"),
+                field_name,
+                field_spec,
+                bind + "_" + field_name,
+                fail,
             )
-        out.append(fail_gathered(builder, collector, fail))
         return out + [
-            *[part_value(builder, bind + "_" + field_name) for field_name, _ in fields],
             builder.let(
                 bind,
                 builder.record(*[entry(field_name, builder.use(bind + "_" + field_name)) for field_name, _ in fields]),
-            ),
+            )
         ]
     if spec[0] in ("map", "keyed"):
         # a map from names to values of the spec: a record's fields by name, or a constant map (a constant object
