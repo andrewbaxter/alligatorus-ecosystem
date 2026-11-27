@@ -576,13 +576,17 @@ def _data_definitions(builder, out):
         """An array initializer from one host list: the type an array of as many elements, each `item(v)`."""
         return body(
             builder,
-            need("aspect_array", what, type_argument),
-            count_check(
-                aspect_call(builder, context_use, type_argument, "aspect_array", "count"),
-                builder.field(payload, "len"),
-                what,
+            builder.let(
+                "element",
+                target_builder.module_function_call(
+                    builder,
+                    _initializer_list_element(builder),
+                    builder.entry("context", context_use),
+                    builder.entry("type", type_argument),
+                    builder.entry("len", builder.field(payload, "len")),
+                    builder.entry("what", builder.string(what)),
+                ),
             ),
-            builder.let("element", aspect_call(builder, context_use, type_argument, "aspect_array", "element")),
             element_check,
             builder.let("parts", builder.list_new(string_type(builder))),
             builder.foreach(payload, "item", push(builder, builder.use("parts"), item(builder.use("item")))),
@@ -5035,6 +5039,61 @@ def _struct_parts(builder, out):
     )
 
 
+def _initializer_list_element(builder):
+    """The module function `initializer_list_element`: the element type of the array type `type` initialized from a
+    host list of `len` elements (`what` names the list in the panic when `type` is not an array of `len`)."""
+
+    def context():
+        return argument(builder, "context")
+
+    def type_():
+        return argument(builder, "type")
+
+    return target_builder.module_function(
+        builder,
+        "initializer_list_element",
+        [
+            ("context", functools.partial(xx_type, builder)),
+            ("type", functools.partial(eval_type, builder)),
+            ("len", functools.partial(int_type, builder)),
+            ("what", functools.partial(string_type, builder)),
+        ],
+        functools.partial(eval_type, builder),
+        lambda: body(
+            builder,
+            builder.if_only(
+                builder.not_(has_aspect(builder, context(), type_(), "aspect_array")),
+                builder.module_builder.panic(
+                    builder.concatenate(
+                        builder.string("llvm: "),
+                        argument(builder, "what"),
+                        builder.string(" initializer for "),
+                        type_description(builder, type_()),
+                    )
+                ),
+            ),
+            builder.if_only(
+                builder.not_(
+                    builder.equal(
+                        aspect_call(builder, context(), type_(), "aspect_array", "count"), argument(builder, "len")
+                    )
+                ),
+                builder.module_builder.panic(
+                    builder.concatenate(
+                        builder.string("llvm: "),
+                        argument(builder, "what"),
+                        builder.string(" initializer has "),
+                        to_string(builder, argument(builder, "len")),
+                        builder.string(" elements, expected "),
+                        to_string(builder, aspect_call(builder, context(), type_(), "aspect_array", "count")),
+                    )
+                ),
+            ),
+            builder.return_(aspect_call(builder, context(), type_(), "aspect_array", "element")),
+        ),
+    )
+
+
 def _global_value(builder, code_value):
     """The global `cv` (an empty of this global type) as its llvm_value: the symbol from the type, with the code of
     `cv` (the module function `global_value`)."""
@@ -5045,17 +5104,22 @@ def _global_value(builder, code_value):
             "global_value",
             [
                 ("cv", functools.partial(code_value_type, builder)),
-                ("mem", functools.partial(bool_type, builder)),
-                ("base", functools.partial(eval_type, builder)),
-                ("ref", functools.partial(string_type, builder)),
+                ("inner", functools.partial(_global_inner_type, builder)),
             ],
             functools.partial(code_value_type, builder),
             functools.partial(_global_value_body, builder),
         ),
         builder.entry("cv", code_value),
-        builder.entry("mem", inner_field(builder, "mem")),
-        builder.entry("base", inner_field(builder, "base")),
-        builder.entry("ref", inner_field(builder, "ref")),
+        builder.entry("inner", builder.use("inner")),
+    )
+
+
+def _global_inner_type(builder):
+    """The data of a global type (`type_global`'s inner record)."""
+    return builder.record(
+        builder.entry("ref", string_type(builder)),
+        builder.entry("base", eval_type(builder)),
+        builder.entry("mem", bool_type(builder)),
     )
 
 
@@ -5068,9 +5132,7 @@ def _global_operator_argument(builder):
         method_argument = argument(builder, "arg")
         return body(
             builder,
-            builder.let(
-                "inner", builder.record(*[builder.entry(name, argument(builder, name)) for name in GLOBAL_FIELDS])
-            ),
+            builder.let("inner", argument(builder, "inner")),
             builder.return_(
                 builder.record(
                     builder.entry("xx", builder.field(method_argument, "xx")),
@@ -5088,19 +5150,14 @@ def _global_operator_argument(builder):
             "llvm_global_operator_argument",
             [
                 ("arg", functools.partial(target_builder.operator_argument_type, builder)),
-                ("mem", functools.partial(bool_type, builder)),
-                ("base", functools.partial(eval_type, builder)),
-                ("ref", functools.partial(string_type, builder)),
+                ("inner", functools.partial(_global_inner_type, builder)),
             ],
             functools.partial(target_builder.operator_argument_type, builder),
             global_argument,
         ),
         builder.entry("arg", builder.use("arg")),
-        *[builder.entry(name, inner_field(builder, name)) for name in GLOBAL_FIELDS],
+        builder.entry("inner", builder.use("inner")),
     )
-
-
-GLOBAL_FIELDS = ("mem", "base", "ref")
 
 
 def _global_value_body(builder):
@@ -5111,9 +5168,9 @@ def _global_value_body(builder):
                 builder,
                 code_value_code(builder, argument(builder, "cv")),
                 builder.if_else(
-                    argument(builder, "mem"),
-                    _llvm_value_memory(builder, argument(builder, "base"), argument(builder, "ref")),
-                    _llvm_value_new(builder, argument(builder, "base"), argument(builder, "ref")),
+                    argument(builder, "inner", "mem"),
+                    _llvm_value_memory(builder, argument(builder, "inner", "base"), argument(builder, "inner", "ref")),
+                    _llvm_value_new(builder, argument(builder, "inner", "base"), argument(builder, "inner", "ref")),
                 ),
             )
         ),
@@ -9363,11 +9420,7 @@ def module(builder, part="target"):
         inner_statements,
         "type_global",
         "llvm global type",
-        builder.record(
-            builder.entry("ref", string_type(builder)),
-            builder.entry("base", eval_type(builder)),
-            builder.entry("mem", bool_type(builder)),
-        ),
+        _global_inner_type(builder),
     )
     define_object(
         builder,
