@@ -383,7 +383,6 @@ def module(builder):
         )
 
     on_open = builder.sequence(
-        flush(),
         builder.let("node", _new_node(builder, builder.string_constant(""))),
         push(builder, _children_of(builder, _stack_top(builder)), builder.use("node")),
         builder.increment(builder.field(builder.use("state"), "depth")),
@@ -394,7 +393,6 @@ def module(builder):
         ),
     )
     on_close = builder.sequence(
-        flush(),
         builder.if_only(
             _state_is(builder, "depth", 0), builder.module_builder.panic(builder.string("witx: unbalanced ')'"))
         ),
@@ -415,13 +413,31 @@ def module(builder):
             ),
         ),
     )
+    # a byte outside a comment ends the pending token (`flush`) when it is a quote in a quoted token, or, outside one,
+    # a comment start, a quote, a parenthesis or a space; then it acts
+    ends_token = builder.if_else(
+        _state_is(builder, "quoted", 1),
+        _byte_is(builder, builder.use("byte"), '"'),
+        or_bool(
+            builder,
+            _byte_is(builder, builder.use("byte"), ";"),
+            or_bool(
+                builder,
+                _byte_is(builder, builder.use("byte"), '"'),
+                or_bool(
+                    builder,
+                    _byte_is(builder, builder.use("byte"), "("),
+                    or_bool(builder, _byte_is(builder, builder.use("byte"), ")"), is_space),
+                ),
+            ),
+        ),
+    )
     plain = builder.if_else(
         _byte_is(builder, builder.use("byte"), ";"),
-        builder.sequence(flush(), _set_state(builder, "comment", builder.int_of(1))),
+        _set_state(builder, "comment", builder.int_of(1)),
         builder.if_else(
             _byte_is(builder, builder.use("byte"), '"'),
             builder.sequence(
-                flush(),
                 _set_state(builder, "quoted", builder.int_of(1)),
                 builder.increment(builder.field(builder.use("state"), "count")),
             ),
@@ -431,7 +447,7 @@ def module(builder):
                 builder.if_else(
                     _byte_is(builder, builder.use("byte"), ")"),
                     on_close,
-                    builder.if_else(is_space, flush(), push_byte()),
+                    builder.if_only(builder.not_(is_space), push_byte()),
                 ),
             ),
         ),
@@ -463,14 +479,17 @@ def module(builder):
                     builder.if_only(
                         _byte_is(builder, builder.use("byte"), "\n"), _set_state(builder, "comment", builder.int_of(0))
                     ),
-                    builder.if_else(
-                        _state_is(builder, "quoted", 1),
+                    builder.sequence(
+                        builder.if_only(ends_token, flush()),
                         builder.if_else(
-                            _byte_is(builder, builder.use("byte"), '"'),
-                            builder.sequence(_set_state(builder, "quoted", builder.int_of(0)), flush()),
-                            push_byte(),
+                            _state_is(builder, "quoted", 1),
+                            builder.if_else(
+                                _byte_is(builder, builder.use("byte"), '"'),
+                                _set_state(builder, "quoted", builder.int_of(0)),
+                                push_byte(),
+                            ),
+                            plain,
                         ),
-                        plain,
                     ),
                 ),
             ),

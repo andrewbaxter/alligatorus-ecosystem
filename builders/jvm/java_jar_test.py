@@ -63,16 +63,19 @@ def module(builder, kind):
     def static(name, key, dependencies="dependencies"):
         return builder.field(builder.use(dependencies), name, "static", key)
 
-    def jar_value():
+    def jar_value(*names):
+        """The jar value of the fixture, lowered; with `names`, a record of that many jar values of it (each its own
+        `java.jar` of the bytes) by those names."""
+        jar = lambda: builder.call(  # noqa: E731
+            builder.field(builder.use("java"), "jar"), builder.record(entry("bytes", builder.use("jar_bytes")))
+        )
         return builder.lower(
             builder.sequence(
                 builder.let("java", builder.import_local("java", java.FILE)),
+                builder.let("jar_bytes", hex_bytes(builder, JAR.read_bytes())),
                 builder.return_(
                     builder.module_builder.try_catch_finally(
-                        builder.call(
-                            builder.field(builder.use("java"), "jar"),
-                            builder.record(entry("bytes", hex_bytes(builder, JAR.read_bytes()))),
-                        ),
+                        builder.record(*[entry(name, jar()) for name in names]) if names else jar(),
                         (
                             "__jar_error",
                             builder.field(builder.use("java"), "jar_error"),
@@ -130,7 +133,14 @@ def module(builder, kind):
         ),
         # the jar value is a constant of its own type: the host function runs in a lowered block (with its own import
         # of the target); a malformed archive would panic with its error text; its fields are the class views
-        builder.let("dependencies", jar_value()),
+        *(
+            [
+                builder.let("jars", jar_value("first", "second")),
+                builder.let("dependencies", builder.field(builder.use("jars"), "first")),
+            ]
+            if kind == DUPLICATE
+            else [builder.let("dependencies", jar_value())]
+        ),
         builder.let("base_type", class_type("fixture/Base")),
         builder.let("new_base", new("fixture/Base", "(I)V")),
         builder.let("twice", static("fixture/Base", "twice")),
@@ -179,7 +189,7 @@ def module(builder, kind):
         builder.let("spec", builder.call(java_field("maven"), coords(entry("sha256", builder.string(DIGEST))))),
     ]
     if kind == DUPLICATE:
-        top.append(builder.let("duplicate_dependencies", jar_value()))
+        top.append(builder.let("duplicate_dependencies", builder.field(builder.use("jars"), "second")))
         top.append(builder.let("duplicate_twice", static("fixture/Base", "twice", "duplicate_dependencies")))
     output = builder.use("output")
 
