@@ -371,6 +371,10 @@ LIBS = {
     ],
     "jiff": [
         ("jiff_llvm.atz", "kit_native", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("jiff_llvm_setup_1.atz", "kit_native_setup", (0,), (ARCH_X86_64, ARCH_WASM32)),
+        ("jiff_llvm_setup_2.atz", "kit_native_setup", (1,), (ARCH_X86_64, ARCH_WASM32)),
+        ("jiff_llvm_setup_3.atz", "kit_native_setup", (2,), (ARCH_X86_64, ARCH_WASM32)),
+        ("jiff_llvm_setup_4.atz", "kit_native_setup", (3,), (ARCH_X86_64, ARCH_WASM32)),
     ],
     "json": [
         ("json_llvm.atz", "json_target", (), (ARCH_X86_64, ARCH_WASM32)),

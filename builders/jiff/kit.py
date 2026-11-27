@@ -27,6 +27,29 @@ def nodes(expression):
     return 0
 
 
+def names_used(expression):
+    """The names `expression` reads (its `scope_use`s of literal names)."""
+    out = set()
+    if isinstance(expression, dict):
+        variant = expression.get("variant", {})
+        if "scope_use" in variant and "str" in variant["scope_use"]["variant"].get("literal", {}):
+            out.add(variant["scope_use"]["variant"]["literal"]["str"])
+        for value in expression.values():
+            out |= names_used(value)
+    elif isinstance(expression, list):
+        for value in expression:
+            out |= names_used(value)
+    return out
+
+
+def name_bound(statement):
+    """The name the statement `statement` binds (a `let`), or None."""
+    variant = statement["variant"]
+    if "bind" not in variant:
+        return None
+    return variant["bind"]["name"]["variant"]["literal"]["str"]
+
+
 def exported(function):
     """Whether a kit exports the function `f`: all but its own sink functions."""
     return not (spec.is_kit_function(function) and spec.is_printer(function))
