@@ -290,7 +290,11 @@ def _fresh(builder, module_):
 
 
 def _current_module(builder, return_inner=None):
-    return target_builder.current_module_of(builder, "glsl_target", return_inner)
+    """The current glsl module (the module function `glsl_module_current`), its errors leaving the body as an eresult
+    of `return_inner` (a code value by default)."""
+    return target_builder.target_module_current(
+        builder, "glsl", builder.module_builder.types_code_value() if return_inner is None else return_inner
+    )
 
 
 def _operand(builder, xx_, loc_, type_, code_value):
