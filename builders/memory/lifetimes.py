@@ -522,22 +522,24 @@ def _set_borrow_methods(builder, out):
             builder.let(bind + "_root", builder.field(builder.use(bind + "_option_binding"), "value")),
         ]
 
+    def stored(root_binding, new_state):
+        """Expression: the root binding `root_binding` (what the handle of `arg.root` led to, `resolve`) replaced
+        through that handle with the same binding holding the state `new_state` (`root_interface`'s `retracked`):
+        where the next tracker method resolving the root finds it. False where the set is refused: the root left its
+        scope meanwhile."""
+        return setter_set(
+            builder,
+            argument(builder, "root", "setter"),
+            borrows.retracked(builder, root_binding, new_state),
+            builder.boolean(False),
+        )
+
     def store(bind, new_state):
-        """Statements replacing the root binding `bind + "_root"` (`resolved`) through the handle of `arg.root` with
-        the same binding holding the state `new_state` (`root_interface`'s `retracked`): where the next tracker method
-        resolving the root finds it. The handle led to the binding a moment ago (`resolved`); a set it refuses is the
-        root leaving its scope meanwhile, the error."""
+        """Statements replacing the root binding `bind + "_root"` (`resolved`) with the same binding holding the state
+        `new_state` (`stored`), leaving (label `method`) with the error when the set is refused."""
         stored_variable = fresh("__stored")
         return [
-            builder.let(
-                stored_variable,
-                setter_set(
-                    builder,
-                    argument(builder, "root", "setter"),
-                    borrows.retracked(builder, builder.use(bind + "_root"), new_state),
-                    builder.boolean(False),
-                ),
-            ),
+            builder.let(stored_variable, stored(builder.use(bind + "_root"), new_state)),
             builder.if_only(builder.not_(builder.use(stored_variable)), out_of_scope()),
         ]
 
@@ -1229,15 +1231,9 @@ def _set_borrow_methods(builder, out):
                     *stake_remove("root_state", argument(builder, "id"), "root_state_new"),
                     builder.let(
                         "__stored",
-                        setter_set(
-                            builder,
-                            argument(builder, "root", "setter"),
-                            borrows.retracked(
-                                builder,
-                                builder.field(builder.use("__root_state_option_binding"), "value"),
-                                builder.use("root_state_new"),
-                            ),
-                            builder.boolean(False),
+                        stored(
+                            builder.field(builder.use("__root_state_option_binding"), "value"),
+                            builder.use("root_state_new"),
                         ),
                     ),
                 ),

@@ -3190,13 +3190,17 @@ def _moving(builder, field, code_value, result, result_type, fail=None, ends_loa
     """Statements moving an owned binding out through its reference: `field(name)` reads the reference's fields (its
     `setter`, the handle to the binding), `code_value` is the value moved; the binding as the handle leads to it now
     (`__moving`: its moved flag, tracker state and levels are the binding's, not the reference's) is marked moved (its
-    levels released first, ending the borrows of itself they hold; then refused while borrowed) and `moved_value` is
+    levels released first, ending the borrows of itself they hold, then the binding read again as the releases left
+    it; refused while borrowed) and `moved_value` is
     `code_value` retagged to `result` (`result_type` the method's result type, for the errors; `fail(message)` the
     error leaving it, a code-value error by default)."""
     fail = fail or (lambda message: return_method(builder, error_code_value(builder, loc(builder), message)))
 
     def moving(name):
         return builder.call_method(builder.use("__moving"), name, builder.tuple())
+
+    def released(name):
+        return builder.call_method(builder.use("__moving_released"), name, builder.tuple())
 
     return [
         builder.let(
@@ -3213,10 +3217,18 @@ def _moving(builder, field, code_value, result, result_type, fail=None, ends_loa
         builder.let("owned", moving("owned")),
         builder.let("id", moving("id")),
         builder.let("level_records", moving("level_records")),
-        # the binding's tracker state without the borrows of itself its levels hold
-        builder.let("moving_state", _levels_unstaked(builder, builder.use("level_records"), moving("state"))),
         *([_loans_release(builder, builder.use("owned"))] if ends_loans else []),
         _levels_release(builder, builder.use("level_records"), fail_result(builder, result_type)),
+        # the binding again, as the releases left it (a tracker registration or release in them lands in the binding
+        # through its handle, never in `__moving`): what is marked moved is that
+        builder.let(
+            "__moving_released",
+            reinterpret(
+                builder, builder.field(target_builder.setter_get(builder, field("setter")), "value"), "owned_binding"
+            ),
+        ),
+        # the binding's tracker state without the borrows of itself its levels hold
+        builder.let("moving_state", _levels_unstaked(builder, builder.use("level_records"), released("state"))),
         builder.let("__root_drop", root_drop_in_method(builder, builder.use("moving_state"), "moved", result_type)),
         builder.let(
             "__moved",
@@ -3225,7 +3237,7 @@ def _moving(builder, field, code_value, result, result_type, fail=None, ends_loa
                 field("setter"),
                 _owned_binding(
                     builder,
-                    moving("inner"),
+                    released("inner"),
                     builder.use("owned"),
                     builder.boolean(True),
                     builder.use("moving_state"),

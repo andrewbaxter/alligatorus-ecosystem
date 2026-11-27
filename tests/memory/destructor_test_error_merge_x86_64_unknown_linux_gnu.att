@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/destructor_test_error_merge_x86_64_unknown_linux_gnu.atz",
+  "mode": "build_fail"
+}

@@ -2,12 +2,15 @@
 
 APP prints, via puts as the destroy function: A (read through two shared borrows, dropped at their block's end), A
 (reassignment destroys the old value), C (an owned parameter: the callee destroys it when it returns), D (an owned
-value returned by a function and passed on as a temporary), A2 (a borrow), end, D2 (the binding of a returned owned
-value drops), B (the moved-into binding drops), A2 (the reassigned binding drops). ERROR moves an owned binding in one
-branch only, which must fail to compile. ERROR_LOAN returns a borrow of a local owned binding from a function,
-ERROR_BORROW takes two mutable borrows of one binding, ERROR_MOVE moves a binding while a borrow of it is live and
-ERROR_PLAIN converts a borrow of an owned binding to its plain under type (only an extern's argument may, as puts's
-does in APP): each must fail to compile."""
+value returned by a function and passed on as a temporary), A2 (a borrow), E E E E (`branch(0)` and `branch(1)`: a
+mutable borrow of an owned binding bound in one branch alone, the sibling branch reading the binding, which the first
+branch's stake must not reach, and the binding moved into `consume` after the merge, which no stake survives), end, D2
+(the binding of a returned owned value drops), B (the moved-into binding drops), A2 (the reassigned binding drops).
+ERROR moves an owned binding in one branch only, which must fail to compile. ERROR_LOAN returns a borrow of a local
+owned binding from a function, ERROR_BORROW takes two mutable borrows of one binding, ERROR_MOVE moves a binding while
+a borrow of it is live, ERROR_MERGE moves a binding after a branch while a borrow of it bound before the branch is live
+(the stake survives the merge) and ERROR_PLAIN converts a borrow of an owned binding to its plain under type (only an
+extern's argument may, as puts's does in APP): each must fail to compile."""
 
 from ..root_mode import APP, root_mode_finish
 from ..llvm.app import llvm_setup
@@ -17,6 +20,7 @@ ERROR = "error"
 ERROR_LOAN = "error_loan"
 ERROR_BORROW = "error_borrow"
 ERROR_MOVE = "error_move"
+ERROR_MERGE = "error_merge"
 ERROR_PLAIN = "error_plain"
 
 
@@ -105,6 +109,7 @@ def module(builder, mode):
         ("text_c", "C"),
         ("text_d", "D"),
         ("text_d2", "D2"),
+        ("text_e", "E"),
         ("text_end", "end"),
     ]:
         top.append(
@@ -186,6 +191,43 @@ def module(builder, mode):
         )
     )
     if mode == APP:
+        # `branch(value)`: an owned binding mutably borrowed in one branch alone (the stake is that fork's: the
+        # sibling's read of the binding is not refused by it) and moved after the merge (no stake survived it).
+        branch_body = builder.sequence(
+            builder.let(
+                "owner_e", builder.module_builder.as_(_c_string(builder, "text_e"), _lower_use(builder, "string_owned"))
+            ),
+            builder.if_else(
+                builder.equal(builder.use("value"), builder.number(0)),
+                builder.sequence(
+                    builder.let(
+                        "mutable",
+                        builder.module_builder.as_(builder.use("owner_e"), _lower_use(builder, "string_mutable")),
+                    ),
+                    builder.let("printed_mutable", builder.call(puts, builder.use("mutable"))),
+                ),
+                builder.sequence(builder.let("printed_shared", builder.call(puts, builder.use("owner_e")))),
+            ),
+            builder.call(
+                _lower_use(builder, "consume"),
+                builder.call(builder.field(builder.use("owner_e"), "move"), builder.tuple()),
+            ),
+        )
+        top.append(
+            builder.let(
+                "branch",
+                builder.call(
+                    builder.field(builder.use("llvm"), "internal_function"),
+                    builder.record(
+                        builder.entry("module", builder.use("llvm_module")),
+                        builder.entry("name", builder.string("branch")),
+                        builder.entry("parameters", builder.tuple(builder.string("value"))),
+                        builder.entry("type", builder.use("condition_function_type")),
+                        builder.entry("body", builder.stage(branch_body)),
+                    ),
+                ),
+            )
+        )
         body = builder.sequence(
             builder.let(
                 "owner_a", builder.module_builder.as_(_c_string(builder, "text_a"), _lower_use(builder, "string_owned"))
@@ -221,6 +263,8 @@ def module(builder, mode):
             builder.call(_lower_use(builder, "consume"), builder.call(_lower_use(builder, "make"), builder.number(0))),
             builder.let("owner_d", builder.call(_lower_use(builder, "make"), builder.number(1))),
             builder.call(puts, builder.use("owner_a")),
+            builder.call(_lower_use(builder, "branch"), builder.number(0)),
+            builder.call(_lower_use(builder, "branch"), builder.number(1)),
             builder.call(puts, _c_string(builder, "text_end")),
             builder.return_(builder.number(0)),
         )
@@ -310,6 +354,50 @@ def module(builder, mode):
                         builder.entry("name", builder.string("bad")),
                         builder.entry("parameters", builder.tuple()),
                         builder.entry("type", builder.use("void_function_type")),
+                        builder.entry("body", builder.stage(body)),
+                    ),
+                ),
+            )
+        )
+        top.append(
+            builder.call(
+                builder.module_builder.log(),
+                builder.field(
+                    target_builder.module_must(
+                        builder, builder.call_method_no_argument(builder.use("llvm_module"), "render")
+                    ),
+                    "ir",
+                ),
+            )
+        )
+    elif mode == ERROR_MERGE:
+        # A borrow bound before a branch is live after the merge (the branches' stakes are unioned, both hold it):
+        # moving the binding then must not compile.
+        body = builder.sequence(
+            builder.let(
+                "owner_a", builder.module_builder.as_(_c_string(builder, "text_a"), _lower_use(builder, "string_owned"))
+            ),
+            builder.let(
+                "borrow_1", builder.module_builder.as_(builder.use("owner_a"), _lower_use(builder, "string_reference"))
+            ),
+            builder.if_else(
+                builder.equal(builder.use("value"), builder.number(0)),
+                builder.sequence(builder.let("printed_borrow", builder.call(puts, builder.use("borrow_1")))),
+                builder.sequence(builder.let("printed_owner", builder.call(puts, builder.use("owner_a")))),
+            ),
+            builder.let("moved", builder.call(builder.field(builder.use("owner_a"), "move"), builder.tuple())),
+            builder.call(puts, builder.use("borrow_1")),
+        )
+        top.append(
+            builder.let(
+                "bad",
+                builder.call(
+                    builder.field(builder.use("llvm"), "internal_function"),
+                    builder.record(
+                        builder.entry("module", builder.use("llvm_module")),
+                        builder.entry("name", builder.string("bad")),
+                        builder.entry("parameters", builder.tuple(builder.string("value"))),
+                        builder.entry("type", builder.use("condition_function_type")),
                         builder.entry("body", builder.stage(body)),
                     ),
                 ),
