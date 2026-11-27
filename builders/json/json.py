@@ -50,8 +50,14 @@ value and never touched again by the caller):
     write_object_begin, write_object_end, write_array_begin, write_array_end   {write, writer}
 """
 
+from ..source_builder import entry
 from ..target_builder import (
+    Fail,
     argument,
+    function_definition,
+    function_implementation,
+    loc_type,
+    xx_type,
     aspect_interface,
     interface_call,
     body,
@@ -143,11 +149,8 @@ def _statement(builder, call):
     return builder.sequence(call, builder.sequence())
 
 
-def take_fields(builder, out, code_value, names, prefix, codes=None):
-    """Binds `<prefix><name>` to the code value of each named field of the record code value `code_value`. With `codes`
-    (the name of a code list), each field's code is pushed there and the field bound code-free: a field grafted into a
-    body wherever it is read must carry no code (a target literal's first component carries the parts' code, see
-    llvm's host_compose), the caller runs `codes` once."""
+def take_fields(builder, out, code_value, names, prefix):
+    """Binds `<prefix><name>` to the code value of each named field of the record code value `code_value`."""
     out.append(
         builder.let(
             prefix + "_record_aspect",
@@ -208,50 +211,215 @@ def take_fields(builder, out, code_value, names, prefix, codes=None):
             )
         )
     out.append(fail_gathered(builder, errors_name, fail_return(builder)))
-    if codes is None:
-        out.extend(part_value(builder, prefix + name) for name in names)
-        return
-    for name in names:
-        taken = builder.field(builder.use(prefix + name + "_option"), "value")
-        out.append(builder.push(builder.use(codes), code_value_code(builder, taken)))
-        out.append(
-            builder.let(
-                prefix + name,
-                code_value_of(builder, code_none(builder, loc(builder)), code_value_value(builder, taken)),
-            )
-        )
+    out.extend(part_value(builder, prefix + name) for name in names)
 
 
-def take_argument(builder, out, names):
-    """Binds `operation_<name>` to the code value of each named field of the argument record, code-free; the argument's
-    code and the fields' are gathered in `__operation_codes` (`ops_module` runs them before the staged body's)."""
-    out.append(builder.let("__operation_codes", builder.list_new(code_type(builder))))
-    out.append(builder.let("argument_value", argument(builder, "argument")))
-    out.append(
-        builder.if_only(
-            builder.not_(code_value_has_value(builder, builder.use("argument_value"))),
-            return_method(builder, error_code_value(builder, loc(builder), "json: the argument has no value")),
-        )
+def _operations_type(builder):
+    """The ops a const function takes (`operations_take`): the code of its argument and of each op, in order
+    (`codes`), and each op's value, code-free (`values`, in the order of the names asked)."""
+    return builder.record(
+        entry("codes", builder.list_type(code_type(builder))),
+        entry("values", builder.list_type(code_value_type(builder))),
     )
-    out.append(builder.push(builder.use("__operation_codes"), code_value_code(builder, builder.use("argument_value"))))
-    take_fields(builder, out, builder.use("argument_value"), names, "operation_", "__operation_codes")
+
+
+def _operations_functions(builder, top, qualifier):
+    """Appends to `top` the dynamic functions of `ops_module`'s const functions: `operations_take{xx, loc, argument,
+    names}` takes the fields `names` of the argument record (every field is taken before any failure leaves: the errors
+    of all of them are the call's), `operations_result{xx, loc, codes, result}` is the call's result, the staged body's
+    `result` after the codes `codes` (the argument's and the ops')."""
+    result_type = builder.call(builder.module_builder.types_eresult(), _operations_type(builder))
+    fail = Fail(
+        lambda message: return_method(
+            builder, builder.eresult_error(_operations_type(builder), loc(builder), builder.string(message))
+        ),
+        lambda errors: return_method(builder, builder.eresult_errors(_operations_type(builder), errors)),
+        True,
+    )
+    function_definition(
+        builder,
+        top,
+        qualifier,
+        "operations_take",
+        builder.record(
+            entry("xx", xx_type(builder)),
+            entry("loc", loc_type(builder)),
+            entry("argument", code_value_type(builder)),
+            entry("names", builder.list_type(builder.module_builder.types_string())),
+        ),
+        result_type,
+    )
+    function_implementation(
+        builder,
+        top,
+        "operations_take",
+        body(
+            builder,
+            builder.let("codes", builder.list_new(code_type(builder))),
+            builder.let("values", builder.list_new(code_value_type(builder))),
+            builder.let("argument_value", argument(builder, "argument")),
+            builder.if_only(
+                builder.not_(code_value_has_value(builder, builder.use("argument_value"))),
+                fail.message("json: the argument has no value"),
+            ),
+            builder.push(builder.use("codes"), code_value_code(builder, builder.use("argument_value"))),
+            builder.let(
+                "record_aspect",
+                aspect_lookup(
+                    builder,
+                    xx(builder),
+                    code_value_value_type(builder, builder.use("argument_value")),
+                    aspect_interface(builder, "record"),
+                ),
+            ),
+            builder.if_only(
+                builder.not_(builder.field(builder.use("record_aspect"), "is_some")),
+                fail.message("json: the operation argument must be a record"),
+            ),
+            builder.let(
+                "fields",
+                interface_call(
+                    builder,
+                    aspect_interface(builder, "record"),
+                    "take_fields",
+                    builder.field(builder.use("record_aspect"), "value"),
+                    builder.record(
+                        builder.entry("xx", xx(builder)),
+                        builder.entry("loc", loc(builder)),
+                        builder.entry("value", code_value_value(builder, builder.use("argument_value"))),
+                    ),
+                ),
+            ),
+            gather_let(builder, "errors"),
+            builder.foreach(
+                argument(builder, "names"),
+                "name",
+                builder.match_eresult(
+                    builder.call_method(builder.use("fields"), "get", builder.use("name")),
+                    "operation_taken",
+                    builder.sequence(
+                        builder.push(builder.use("codes"), code_value_code(builder, builder.use("operation_taken"))),
+                        builder.push(
+                            builder.use("values"),
+                            code_value_of(
+                                builder,
+                                code_none(builder, loc(builder)),
+                                code_value_value(builder, builder.use("operation_taken")),
+                            ),
+                        ),
+                    ),
+                    builder.foreach(
+                        builder.use("operation_taken"),
+                        "error",
+                        builder.push(builder.use("errors"), builder.use("error")),
+                    ),
+                ),
+            ),
+            fail_gathered(builder, "errors", fail),
+            return_method(
+                builder,
+                builder.eresult_ok(
+                    _operations_type(builder),
+                    builder.record(entry("codes", builder.use("codes")), entry("values", builder.use("values"))),
+                ),
+            ),
+        ),
+    )
+    function_definition(
+        builder,
+        top,
+        qualifier,
+        "operations_result",
+        builder.record(
+            entry("xx", xx_type(builder)),
+            entry("loc", loc_type(builder)),
+            entry("codes", builder.list_type(code_type(builder))),
+            entry("result", builder.call(builder.module_builder.types_eresult(), code_value_type(builder))),
+        ),
+        builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
+    )
+    function_implementation(
+        builder,
+        top,
+        "operations_result",
+        body(
+            builder,
+            builder.let("result", unwrap_code_value_method(builder, argument(builder, "result"))),
+            builder.let("codes", argument(builder, "codes")),
+            builder.push(builder.use("codes"), code_value_code(builder, builder.use("result"))),
+            builder.let(
+                "code",
+                unwrap_method(
+                    builder,
+                    interface_call(
+                        builder,
+                        builder.module_builder.eval_target(),
+                        "seq",
+                        builder.field(xx(builder), "target"),
+                        builder.record(
+                            builder.entry("loc", loc(builder)), builder.entry("entries", builder.use("codes"))
+                        ),
+                    ),
+                    builder.module_builder.types_code_value(),
+                ),
+            ),
+            return_method(
+                builder,
+                ok_code_value(
+                    builder,
+                    builder.if_else(
+                        code_value_has_value(builder, builder.use("result")),
+                        code_value_of(builder, builder.use("code"), code_value_value(builder, builder.use("result"))),
+                        code_value_no_value(builder, builder.use("code")),
+                    ),
+                ),
+            ),
+        ),
+    )
 
 
 def ops_module(builder, qualifier, entries, extra=None):
     """A module of const functions staging code over a record of ops (json.atz's pattern, shared by matrix.atz and
     jiff.atz): `entries` are (name, op names, code thunk); each const function `<qual>.<name>` binds `operation_<op>` to
-    its argument's fields, then the statements `extra[name]()` makes for an entry `extra` names (json's `next` binds its
-    event fields), and stages `code()` in the caller's context. The module yields them by name."""
+    its argument's fields (`operations_take`), then the statements `extra[name]()` makes for an entry `extra` names
+    (json's `next` binds its event fields), and stages `code()` in the caller's context, its result the code of the
+    argument, the ops and the staged body (`operations_result`). The module yields them by name."""
     extra = {} if extra is None else extra
     top = [builder.let("definer", builder.define()), builder.option_type_let()]
+    _operations_functions(builder, top, qualifier)
     for name, ops, code in entries:
-        prelude = []
-        take_argument(builder, prelude, ops)
+        prelude = [
+            builder.let(
+                "__operations",
+                unwrap_code_value_method(
+                    builder,
+                    builder.call(
+                        builder.lower(builder.use("operations_take")),
+                        builder.record(
+                            entry("xx", xx(builder)),
+                            entry("loc", loc(builder)),
+                            entry("argument", argument(builder, "argument")),
+                            entry(
+                                "names",
+                                builder.list_new(
+                                    builder.module_builder.types_string(), *[builder.string(op) for op in ops]
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        ]
+        prelude += [
+            builder.let(
+                "operation_" + op,
+                builder.call_method(builder.field(builder.use("__operations"), "values"), "get", builder.int_of(i)),
+            )
+            for i, op in enumerate(ops)
+        ]
         if name in extra:
             prelude.extend(extra[name]())
-        staged_code = code()
-        staged = const_eval_in(builder, xx(builder), loc(builder), builder.stage(staged_code))
-        # the argument's and the ops' code (`__operation_codes`, take_argument) runs before the staged body's
+        staged = const_eval_in(builder, xx(builder), loc(builder), builder.stage(code()))
         const_function(
             builder,
             top,
@@ -260,35 +428,15 @@ def ops_module(builder, qualifier, entries, extra=None):
             body(
                 builder,
                 *prelude,
-                builder.let("__result", unwrap_code_value_method(builder, staged)),
-                builder.push(builder.use("__operation_codes"), code_value_code(builder, builder.use("__result"))),
-                builder.let(
-                    "__code",
-                    unwrap_method(
-                        builder,
-                        interface_call(
-                            builder,
-                            builder.module_builder.eval_target(),
-                            "seq",
-                            builder.field(xx(builder), "target"),
-                            builder.record(
-                                builder.entry("loc", loc(builder)),
-                                builder.entry("entries", builder.use("__operation_codes")),
-                            ),
-                        ),
-                        builder.module_builder.types_code_value(),
-                    ),
-                ),
                 return_method(
                     builder,
-                    ok_code_value(
-                        builder,
-                        builder.if_else(
-                            code_value_has_value(builder, builder.use("__result")),
-                            code_value_of(
-                                builder, builder.use("__code"), code_value_value(builder, builder.use("__result"))
-                            ),
-                            code_value_no_value(builder, builder.use("__code")),
+                    builder.call(
+                        builder.lower(builder.use("operations_result")),
+                        builder.record(
+                            entry("xx", xx(builder)),
+                            entry("loc", loc(builder)),
+                            entry("codes", builder.field(builder.use("__operations"), "codes")),
+                            entry("result", staged),
                         ),
                     ),
                 ),
