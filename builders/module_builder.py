@@ -43,6 +43,8 @@ class ModuleBuilder:
         self.constants = {}
         # The module definitions by name: the function making the statements binding each one (constants.py).
         self.definitions = {}
+        # The staged method bodies of implementation records: stage node id -> method key (shared_bodies.py).
+        self.method_stages = {}
         # Bind node id -> the builder lines that constructed it (`merman-tool errors` names them).
         self.provenance = {}
 

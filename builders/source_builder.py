@@ -9,6 +9,24 @@ def entry(key, value):
     return (key, value)
 
 
+def _shape(node):
+    """`node` without its ids: what two copies of one expression share."""
+    if isinstance(node, list):
+        return tuple(_shape(element) for element in node)
+    if not isinstance(node, dict):
+        return node
+    return tuple(sorted((key, _shape(value)) for key, value in node.items() if key != "id"))
+
+
+class MethodBody:
+    """A method body bound once in the module (`SourceBuilder.method_body`): the implementations sharing it read its
+    binding (an `expr`) instead of each staging a copy."""
+
+    def __init__(self, name, node):
+        self.name = name
+        self.node = node
+
+
 class SourceBuilder:
     """Expression shorthands for the builders. `project` is the building module's project (registry.py), which
     `import_local` uses to place other modules, None for a builder outside the registry; `build` the build of the
@@ -32,7 +50,56 @@ class SourceBuilder:
         self.fail_types = {}
         # The module functions by name: the code of each one's body function (`target_builder.module_function`).
         self.module_functions = {}
+        # The shared method bodies by name (their shape and the body bound), and the shared implementation records
+        # (their keys and bodies).
+        self.shared_bodies = {}
+        self.shared_records = {}
         self.module_builder = ModuleBuilder()
+
+    def method_body(self, name, body_expression):
+        """The method body `body_expression()` (reading the method's `arg` and `outer` as any body does) bound once in
+        the module as `name` (`let name = stage(body)`, placed as module definitions are: constants.py), for
+        `implement_interface` entries of every type implementing the method by it. Every use builds the body: one
+        differing from the bound one under the same name is a builder error."""
+        if not name.startswith("method_"):
+            raise AssertionError("builders: a shared method body's name starts with method_: " + name)
+        built = body_expression()
+        shape = _shape(built)
+        known = self.shared_bodies.setdefault(name, (shape, built))
+        if known[0] != shape:
+            raise AssertionError("builders: two different shared method bodies are named " + name)
+        return MethodBody(name, self.module_builder.definition(name, lambda: [self.let(name, self.stage(known[1]))]))
+
+    def _implementation_record(self, methods):
+        staged = []
+        for key, value in methods:
+            if isinstance(value, MethodBody):
+                staged.append((key, value.node))
+            else:
+                stage = self.module_builder.stage(value)
+                # A candidate for sharing with the same body of other implementations (shared_bodies.py).
+                self.module_builder.method_stages[stage["id"]] = key
+                staged.append((key, stage))
+        return self.module_builder.call(
+            self.module_builder.field(
+                self.module_builder.call(
+                    self.module_builder.types_map(),
+                    self.module_builder.tuple_of(
+                        self.module_builder.types_constkey(), self.module_builder.types_expr()
+                    ),
+                ),
+                self.module_builder.string("new"),
+            ),
+            self.module_builder.record_of(staged),
+        )
+
+    def implement_interface_record(self, object_builder, interface_reference, record):
+        """`object_builder` implements `interface_reference` by the implementation record `record`."""
+        return self.call_method(
+            object_builder,
+            "impl_interface",
+            self.record(entry("iface_ref", interface_reference), entry("record", record)),
+        )
 
     def constant(self, name, make):
         return self.module_builder.constant(name, make)
@@ -290,26 +357,19 @@ class SourceBuilder:
         )
 
     def implement_interface(self, object_builder, interface_reference, *methods):
-        staged = []
-        for key, value in methods:
-            staged.append((key, self.module_builder.stage(value)))
-        record = self.module_builder.call(
-            self.module_builder.field(
-                self.module_builder.call(
-                    self.module_builder.types_map(),
-                    self.module_builder.tuple_of(
-                        self.module_builder.types_constkey(), self.module_builder.types_expr()
-                    ),
-                ),
-                self.module_builder.string("new"),
-            ),
-            self.module_builder.record_of(staged),
-        )
-        return self.call_method(
-            object_builder,
-            "impl_interface",
-            self.record(entry("iface_ref", interface_reference), entry("record", record)),
-        )
+        """`object_builder` implements `interface_reference` by `methods` ((key, body) pairs). When every body is a
+        shared one (`method_body`), the record is shared too: `implementation_<bodies>`, bound once."""
+        if methods and all(isinstance(value, MethodBody) for _, value in methods):
+            name = "implementation_" + "_".join(key + "_" + value.name[len("method_") :] for key, value in methods)
+            shape = tuple((key, value.name) for key, value in methods)
+            if self.shared_records.setdefault(name, shape) != shape:
+                raise AssertionError("builders: two shared implementation records are named " + name)
+            record = self.module_builder.definition(
+                name, lambda: [self.let(name, self._implementation_record(methods))]
+            )
+        else:
+            record = self._implementation_record(methods)
+        return self.implement_interface_record(object_builder, interface_reference, record)
 
     def eresult_ok(self, result_type, value):
         return self.call_method(self.module_builder.call(self.module_builder.types_eresult(), result_type), "ok", value)
