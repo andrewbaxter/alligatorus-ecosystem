@@ -6,6 +6,7 @@ and pass graph values by their uid keys (`lower_key`)."""
 from ..source_builder import entry
 from ..target_builder import (
     const_argument,
+    const_eval_in,
     code_value_no_value,
     code_value_code,
     graft,
@@ -50,6 +51,11 @@ def constant_call(builder, name, *args):
 
 def return_code(builder, code_value):
     return return_method(builder, ok_code_value(builder, code_value))
+
+
+def code_snippet(builder, expr):
+    """Returns the code of the snippet `expr` (const-evaluated in the caller's context) as the method's result."""
+    return return_method(builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(expr)))
 
 
 def snippet(builder, expr):

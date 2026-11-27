@@ -39,6 +39,7 @@ from .inarybay_snippets import (
     lower_use,
     lower_key,
     push_code,
+    code_snippet,
     return_code,
     sequence_codes,
     up,
@@ -54,6 +55,7 @@ CONSTANT_FUNCTIONS = [
     "generate_scope_stop",
     "generate_scope_tag",
     "generate_nodes",
+    "generate_count",
     "generate_value",
     "generate_named",
     "generate_take",
@@ -326,34 +328,49 @@ def codec_object(builder, top):
     )
 
 
+def _key_name(builder, prefix, uid):
+    """`prefix` then the canonical text of the key `uid`, in a host body: the module function
+    `key_name{prefix, uid}`."""
+
+    def function_body():
+        return body(
+            builder,
+            target_builder.return_method(
+                builder,
+                builder.concatenate(
+                    argument(builder, "prefix"),
+                    builder.call(builder.eval_builtin("constkey_canonical"), argument(builder, "uid")),
+                ),
+            ),
+        )
+
+    function = target_builder.module_function(
+        builder,
+        "key_name",
+        [("prefix", builder.module_builder.types_string), ("uid", builder.module_builder.types_constkey)],
+        builder.module_builder.types_string,
+        function_body,
+    )
+    return target_builder.module_function_call(
+        builder, function, entry("prefix", builder.string(prefix)), entry("uid", key(builder, uid))
+    )
+
+
 def slot_key(builder, kind, uid):
     """A state field's key, in a host body: "n" a net's value, "p" a fixed range's position, "s" a segment, "r" a
     custom node's write result, then the uid's canonical text."""
-    return key(
-        builder,
-        builder.concatenate(
-            builder.string(kind), builder.call(builder.eval_builtin("constkey_canonical"), key(builder, uid))
-        ),
-    )
+    return key(builder, _key_name(builder, kind, uid))
 
 
 def state_key(builder, uid):
     """The state binding's name for a scope (by its uid), in a host body."""
-    return key(
-        builder,
-        builder.concatenate(
-            builder.string("__inarybay_state"),
-            builder.call(builder.eval_builtin("constkey_canonical"), key(builder, uid)),
-        ),
-    )
+    return key(builder, _key_name(builder, "__inarybay_state", uid))
 
 
 def root_name(builder, uid):
     """The name of the binding a structure yields a net's value through (writing: a scope's root; a procedure's
     parameter, also reading), by the net's uid, in a host body: a string (a function's parameter name)."""
-    return builder.concatenate(
-        builder.string("__inarybay_root"), builder.call(builder.eval_builtin("constkey_canonical"), key(builder, uid))
-    )
+    return _key_name(builder, "__inarybay_root", uid)
 
 
 def root_key(builder, uid):
@@ -2028,9 +2045,9 @@ def values(builder, top):
         return builder.sequence(
             builder.if_only(
                 builder.use("boxed"),
-                return_code(builder, snippet(builder, builder.call(builder.field(make(), "get"), builder.tuple()))),
+                code_snippet(builder, builder.call(builder.field(make(), "get"), builder.tuple())),
             ),
-            return_code(builder, snippet(builder, make())),
+            code_snippet(builder, make()),
         )
 
     def named_value():
@@ -2118,8 +2135,8 @@ def values(builder, top):
                 ),
                 "is_some",
             ),
-            return_code(builder, snippet(builder, held(field(builder, state(builder), "net_slot_key"), True))),
-            return_code(builder, snippet(builder, held(field(builder, state(builder), "net_slot_key"), False))),
+            code_snippet(builder, held(field(builder, state(builder), "net_slot_key"), True)),
+            code_snippet(builder, held(field(builder, state(builder), "net_slot_key"), False)),
         )
         if not write:
             return builder.sequence(
@@ -2370,7 +2387,7 @@ def values(builder, top):
             *_structural(builder, write),
             builder.if_only(
                 builder.not_(builder.equal(builder.use("writer_kind"), builder.int_of(0))),
-                return_code(builder, snippet(builder, builder.sequence())),
+                code_snippet(builder, builder.sequence()),
             ),
             stored,
         )
@@ -2431,7 +2448,7 @@ def values(builder, top):
                             ),
                         )
                         if write
-                        else return_code(builder, snippet(builder, builder.sequence()))
+                        else code_snippet(builder, builder.sequence())
                     ),
                 ),
             ),
@@ -2504,7 +2521,7 @@ def values(builder, top):
                             ),
                         )
                         if write
-                        else return_code(builder, snippet(builder, builder.sequence()))
+                        else code_snippet(builder, builder.sequence())
                     ),
                 ),
             ),
@@ -2532,7 +2549,7 @@ def values(builder, top):
             builder.let("mode", inarybay_call(builder, "assign_mode", builder.use("port"), builder.use("write"))),
             builder.if_only(
                 builder.equal(builder.use("mode"), builder.int_of(0)),
-                return_code(builder, snippet(builder, builder.sequence())),
+                code_snippet(builder, builder.sequence()),
             ),
             builder.if_only(
                 builder.equal(builder.use("mode"), builder.int_of(1)),

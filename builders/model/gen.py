@@ -97,19 +97,30 @@ def parts_object(builder, top, object_name, description, parts):
 CONSTANT_VALUE_KINDS = ["int", "bool", "str", "bytes"]
 
 
-def by_constant_value(builder, constant_value, build, block=None):
+# The kinds of constant value held as a literal (text and bytes).
+CONSTANT_LITERAL_KINDS = ["str", "bytes"]
+
+
+def by_constant_value(builder, constant_value, build, block=None, literals_alike=False):
     """Host: `build(kind)` for the kind of the inarybay constv `constant_value`, its value bound as `constant_payload`;
     with `block(label, *statements)` (a valued block: an arm's sequence ending in a value yields nothing) the match
-    yields `build`'s value."""
+    yields `build`'s value. `literals_alike`: `build` makes the same code for both literal kinds, not reading the
+    payload: one arm, the match's other arm, takes both."""
 
-    def arm(kind):
-        bind = builder.let("constant_payload", builder.field(builder.use("__constant_value"), "value"))
+    def arm(kind, *statements):
         if block is None:
-            return builder.sequence(bind, build(kind))
-        return block("__constant_block", bind, build(kind))
+            return builder.sequence(*statements, build(kind))
+        return block("__constant_block", *statements, build(kind))
 
+    def payload_arm(kind):
+        return arm(kind, builder.let("constant_payload", builder.field(builder.use("__constant_value"), "value")))
+
+    kinds = [kind for kind in CONSTANT_VALUE_KINDS if not literals_alike or kind not in CONSTANT_LITERAL_KINDS]
     return builder.match_of(
-        constant_value, "__constant_value", None, *[entry(kind, arm(kind)) for kind in CONSTANT_VALUE_KINDS]
+        constant_value,
+        "__constant_value",
+        arm(CONSTANT_LITERAL_KINDS[0]) if literals_alike else None,
+        *[entry(kind, payload_arm(kind)) for kind in kinds],
     )
 
 
