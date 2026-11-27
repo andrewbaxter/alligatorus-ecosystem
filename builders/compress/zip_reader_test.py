@@ -14,7 +14,8 @@ import struct
 import zipfile
 
 from . import zip_reader
-from .test_utilities import hex_bytes, log, same_bytes
+from ..source_builder import entry
+from .test_utilities import hex_text_bytes, log, same_bytes
 
 JAR = pathlib.Path(__file__).resolve().parents[2] / "tests" / "compress" / "zip_reader_fixture.jar"
 
@@ -101,106 +102,195 @@ def damaged():
 
 def module(builder):
     zip_reader_field = lambda *fields: builder.field(builder.use("zip_reader"), *fields)  # noqa: E731
-    checks = []
-    for name, data in archives():
-        statements = [
-            builder.let("__archive", hex_bytes(builder, data)),
-            builder.let("__entries", builder.call(zip_reader_field("entries"), builder.use("__archive"))),
-            builder.let("__names", builder.list_new(builder.module_builder.types_string())),
-            builder.foreach(
-                builder.use("__entries"),
-                "__entry",
-                builder.push(builder.use("__names"), builder.field(builder.use("__entry"), "key")),
-            ),
-            log(builder, builder.string(name + ": "), builder.join(builder.use("__names"), " ")),
-        ]
-        for entry_name, method, raw, decoded in entries_of(data):
-            statements.append(
-                builder.sequence(
-                    builder.let(
-                        "__entry", builder.call_method(builder.use("__entries"), "get", builder.string(entry_name))
-                    ),
-                    log(
-                        builder,
-                        builder.string("  " + entry_name + ": method "),
-                        builder.to_string(builder.field(builder.use("__entry"), "method")),
-                        builder.string(" "),
-                        builder.to_string(builder.field(builder.use("__entry"), "compressed_size")),
-                        builder.string(" -> "),
-                        builder.to_string(builder.field(builder.use("__entry"), "uncompressed_size")),
-                        builder.string(" bytes, stored "),
-                        same_bytes(
-                            builder,
-                            builder.call(
-                                zip_reader_field("entry_raw"),
-                                builder.tuple(builder.use("__archive"), builder.use("__entry")),
-                            ),
-                            hex_bytes(builder, raw),
-                        ),
-                        builder.string(", decoded "),
-                        same_bytes(
-                            builder,
-                            builder.call(
-                                zip_reader_field("entry_bytes"),
-                                builder.tuple(builder.use("__archive"), builder.use("__entry")),
-                            ),
-                            hex_bytes(builder, decoded),
-                        ),
-                    ),
+    string_type = builder.module_builder.types_string()
+    ubyte = builder.module_builder.builtin("types", "ubyte")
+    case = builder.use("__case")
+    archive = builder.use("__archive")
+
+    def record_list(element_type, fields, rows, *extra):
+        """The rows (tuples of strings, one per field of `fields`) as a list of `element_type` records, `extra` (name,
+        type, value per row) appended to each."""
+        return builder.list_new(
+            element_type,
+            *[
+                builder.record(
+                    *[entry(field, builder.string(value)) for field, value in zip(fields, row)],
+                    *[entry(name, values[index]) for name, _, values in extra],
                 )
-            )
-        checks.append(builder.sequence(*statements))
-    for name, data, entry, kind in damaged():
-        read = [
-            builder.let("__archive", hex_bytes(builder, data)),
-            builder.let("__entries", builder.call(zip_reader_field("entries"), builder.use("__archive"))),
-        ]
-        if entry is None:
-            read.append(log(builder, builder.string(name + ": read")))
-        else:
-            read.append(
+                for index, row in enumerate(rows)
+            ],
+        )
+
+    entry_fields = ["name", "raw", "decoded"]
+    entry_type = builder.use("__entry_type")
+
+    def entry_list(data):
+        return record_list(
+            entry_type, entry_fields, [(name, raw.hex(), decoded.hex()) for name, _, raw, decoded in entries_of(data)]
+        )
+
+    # the cases as data: a well-formed archive with its entries (kind ""), a damaged one with the entry it reads
+    # ("" for none) and the error kind
+    rows = [(name, data.hex(), "", "") for name, data in archives()]
+    rows += [(name, data.hex(), "" if read is None else read, kind) for name, data, read, kind in damaged()]
+    entry_lists = [entry_list(data) for _, data in archives()]
+    entry_lists += [builder.list_new(entry_type) for _ in damaged()]
+    case_fields = ["name", "data", "entry", "kind"]
+    case_list = record_list(
+        builder.record(
+            *[entry(field, string_type) for field in case_fields], entry("entries", builder.list_type(entry_type))
+        ),
+        case_fields,
+        rows,
+        ("entries", builder.list_type(entry_type), entry_lists),
+    )
+    expected = builder.use("__expected")
+    well_formed = builder.sequence(
+        builder.let("__entries", builder.call(zip_reader_field("entries"), archive)),
+        builder.let("__names", builder.list_new(string_type)),
+        builder.foreach(
+            builder.use("__entries"),
+            "__entry",
+            builder.push(builder.use("__names"), builder.field(builder.use("__entry"), "key")),
+        ),
+        log(builder, builder.field(case, "name"), builder.string(": "), builder.join(builder.use("__names"), " ")),
+        builder.foreach(
+            builder.field(case, "entries"),
+            "__expected",
+            builder.sequence(
                 builder.let(
-                    "__data",
-                    builder.call(
-                        zip_reader_field("entry_bytes"),
-                        builder.tuple(
-                            builder.use("__archive"),
-                            builder.call_method(builder.use("__entries"), "get", builder.string(entry)),
-                        ),
-                    ),
-                )
-            )
-            read.append(
-                log(
-                    builder,
-                    builder.string(name + ": read "),
-                    builder.to_string(builder.field(builder.use("__data"), "len")),
-                    builder.string(" bytes"),
-                )
-            )
-        checks.append(
-            builder.module_builder.try_catch_finally(
-                builder.sequence(*read),
-                (
-                    "__error",
-                    zip_reader_field("error", "type"),
-                    log(
-                        builder,
-                        builder.string(name + ": "),
-                        builder.match_of(
-                            builder.field(builder.use("__error"), "kind"),
-                            "__payload",
-                            builder.string_constant("fails with another kind"),
-                            (kind, builder.string_constant("fails as expected")),
-                        ),
+                    "__entry",
+                    builder.call_method(builder.use("__entries"), "get", builder.field(expected, "name")),
+                ),
+                # the entry's stored and decoded bytes, each against its expected bytes
+                builder.let(
+                    "__actual",
+                    builder.list_new(
+                        builder.list_type(ubyte),
+                        builder.call(zip_reader_field("entry_raw"), builder.tuple(archive, builder.use("__entry"))),
+                        builder.call(zip_reader_field("entry_bytes"), builder.tuple(archive, builder.use("__entry"))),
                     ),
                 ),
-                None,
-            )
+                builder.let("__same", builder.list_new(string_type)),
+                builder.foreach(
+                    builder.use("__actual"),
+                    "__actual_bytes",
+                    builder.sequence(
+                        builder.push(
+                            builder.use("__same"),
+                            same_bytes(
+                                builder,
+                                builder.use("__actual_bytes"),
+                                builder.call_method(builder.use("__bytes"), "get", builder.use("__expected_index")),
+                            ),
+                        ),
+                        builder.increment(builder.use("__expected_index")),
+                    ),
+                ),
+                log(
+                    builder,
+                    builder.string("  "),
+                    builder.field(expected, "name"),
+                    builder.string(": method "),
+                    builder.to_string(builder.field(builder.use("__entry"), "method")),
+                    builder.string(" "),
+                    builder.to_string(builder.field(builder.use("__entry"), "compressed_size")),
+                    builder.string(" -> "),
+                    builder.to_string(builder.field(builder.use("__entry"), "uncompressed_size")),
+                    builder.string(" bytes, stored "),
+                    builder.call_method(builder.use("__same"), "get", builder.int_of(0)),
+                    builder.string(", decoded "),
+                    builder.call_method(builder.use("__same"), "get", builder.int_of(1)),
+                ),
+            ),
+        ),
+    )
+    damaged_check = builder.module_builder.try_catch_finally(
+        builder.sequence(
+            builder.let("__entries", builder.call(zip_reader_field("entries"), archive)),
+            builder.if_else(
+                builder.equal(builder.field(case, "entry"), builder.string("")),
+                log(builder, builder.field(case, "name"), builder.string(": read")),
+                builder.sequence(
+                    builder.let(
+                        "__data",
+                        builder.call(
+                            zip_reader_field("entry_bytes"),
+                            builder.tuple(
+                                archive,
+                                builder.call_method(builder.use("__entries"), "get", builder.field(case, "entry")),
+                            ),
+                        ),
+                    ),
+                    log(
+                        builder,
+                        builder.field(case, "name"),
+                        builder.string(": read "),
+                        builder.to_string(builder.field(builder.use("__data"), "len")),
+                        builder.string(" bytes"),
+                    ),
+                ),
+            ),
+        ),
+        (
+            "__error",
+            zip_reader_field("error", "type"),
+            log(
+                builder,
+                builder.field(case, "name"),
+                builder.string(": "),
+                builder.if_else(
+                    builder.match_of(
+                        builder.field(builder.use("__error"), "kind"),
+                        "__payload",
+                        # the damaged archives fail with every kind: the match has no fallback
+                        None,
+                        *[
+                            (kind, builder.equal(builder.field(case, "kind"), builder.string(kind)))
+                            for kind in sorted({kind for _, _, _, kind in damaged()})
+                        ],
+                    ),
+                    builder.string_constant("fails as expected"),
+                    builder.string_constant("fails with another kind"),
+                ),
+            ),
+        ),
+        None,
+    )
+    checks = [
+        builder.foreach(
+            case_list,
+            "__case",
+            builder.sequence(
+                # every hex text of the case as bytes, decoded once: the archive, then each expected entry's stored
+                # and decoded bytes
+                builder.let("__hex_texts", builder.list_new(string_type, builder.field(case, "data"))),
+                builder.foreach(
+                    builder.field(case, "entries"),
+                    "__expected",
+                    builder.sequence(
+                        builder.push(builder.use("__hex_texts"), builder.field(expected, "raw")),
+                        builder.push(builder.use("__hex_texts"), builder.field(expected, "decoded")),
+                    ),
+                ),
+                builder.let("__bytes", builder.list_new(builder.list_type(ubyte))),
+                builder.foreach(
+                    builder.use("__hex_texts"),
+                    "__hex",
+                    builder.push(builder.use("__bytes"), hex_text_bytes(builder, builder.use("__hex"))),
+                ),
+                builder.let("__archive", builder.call_method(builder.use("__bytes"), "get", builder.int_of(0))),
+                builder.let("__expected_index", builder.int_of(1)),
+                builder.if_else(
+                    builder.equal(builder.field(case, "kind"), builder.string("")), well_formed, damaged_check
+                ),
+            ),
         )
+    ]
     # a well-formed archive's failure leaves the block, which panics with its text
     body = [
         builder.let("zip_reader", builder.import_local("zip_reader", zip_reader.FILE)),
+        builder.let("__entry_type", builder.record(*[entry(field, string_type) for field in entry_fields])),
         builder.module_builder.try_catch_finally(
             builder.sequence(*checks),
             (

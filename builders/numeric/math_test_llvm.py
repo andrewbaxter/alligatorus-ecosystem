@@ -6,7 +6,7 @@ functions to about one ulp of Python's values); it prints `ok`, or the index of 
 from ..llvm.kit import Kit
 from ..editor.editor_math_test import MATH_CASES
 from . import math_llvm, text_llvm
-from .text_test_llvm import app_main, line, string_constant
+from .text_test_llvm import app_main, print_line, print_line_definitions, string_constant
 
 
 def module(builder):
@@ -48,7 +48,7 @@ def module(builder):
         body.append(
             kit.if_(
                 kit.not_(check),
-                line(
+                print_line(
                     builder,
                     kit,
                     kit.library_call(
@@ -61,11 +61,12 @@ def module(builder):
                 builder.module_builder.return_to("main", kit.number(1, "type_i32")),
             )
         )
-    body.append(line(builder, kit, string_constant(builder, kit, "ok_text")))
+    body.append(print_line(builder, kit, string_constant(builder, kit, "ok_text")))
     return app_main(
         builder,
         kit,
         top,
         [("text", text_llvm.FILE, text_llvm.TYPE_EXPORTS), ("math", math_llvm.FILE, [])],
         body,
+        print_line_definitions(builder, kit),
     )

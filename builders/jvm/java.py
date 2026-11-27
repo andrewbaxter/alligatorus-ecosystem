@@ -2691,7 +2691,13 @@ def module_methods(builder, statements, shorthands):
     )
 
 
-def module(builder):
+# The module of the target's types, hooks and host functions (`module(builder, "types")`): the target module imports it
+# as `inner_level` and builds the host-facing surface over it.
+TYPES_FILE = "java_types.atz"
+
+
+def module(builder, part="target"):
+    """The target module (`part` "target", java.atz), or the module of its types (`part` "types", `TYPES_FILE`)."""
     statements = []
     statements.append(builder.let("values", builder.import_local("values", values.FILE)))
     bind_value_aspects(builder, statements)
@@ -2766,10 +2772,12 @@ def module(builder):
     for name, path in JAR_ERROR:
         inner_exports.append(entry(name, builder.field(builder.use("zip_reader"), *path)))
     statements.append(builder.return_(builder.record(*inner_exports)))
+    if part == "types":
+        return statements
 
     # the host-facing level: the types instantiated, the module object
     host_statements = []
-    host_statements.append(builder.let("inner_level", builder.lower(builder.module_builder.sequence(statements))))
+    host_statements.append(builder.let("inner_level", builder.import_local("inner_level", TYPES_FILE)))
     exported = []
     for name, object_name in TYPE_EXPORTS:
         exported.append(name)

@@ -1138,7 +1138,13 @@ def _hook_name(builder, name, fail):
     ]
 
 
-def module(builder):
+# The module of the type objects and hooks (`module(builder, "types")`): the module imports it as `type_stage` and
+# builds the exported surface over it.
+TYPES_FILE = "webidl_llvm_types.atz"
+
+
+def module(builder, part="hooks"):
+    """The webidl llvm hooks module (`part` "hooks"), or the module of its types (`part` "types", `TYPES_FILE`)."""
     out = []
     out.extend(_target_imports(builder))
     out.append(builder.let("webidl", builder.import_local("webidl", "webidl.atz")))
@@ -2311,13 +2317,15 @@ def module(builder):
     definitions.append(entry("bytes_type", builder.use("bytes_type")))
     definitions.append(entry("release_type", builder.use("release_type")))
     out.append(builder.return_(builder.record(*definitions)))
+    if part == "types":
+        return out
 
     # The type objects and hooks are made at the stage above: lowered, their constructors (callable types) are the
     # functions this host-facing level calls (`lty`, `mk_arg`); at one level a constructor is a type, not callable.
     top = []
     top.extend(_target_imports(builder))
     top.append(builder.let("webidl", builder.import_local("webidl", "webidl.atz")))
-    top.append(builder.let("type_stage", builder.lower(builder.module_builder.sequence(out))))
+    top.append(builder.let("type_stage", builder.import_local("type_stage", TYPES_FILE)))
     exports = []
     exports.append(entry("module", builder.string(MODULE)))
     top.append(builder.let("definer_hooks", builder.define()))

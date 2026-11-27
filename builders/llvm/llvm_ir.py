@@ -4557,6 +4557,38 @@ def _reference_place(builder, return_inner):
     )
 
 
+def _reference_write_body(builder):
+    code_type_expression = builder.module_builder.types_code()
+    return body(
+        builder,
+        builder.let("__write_place", _reference_place(builder, code_type_expression)),
+        builder.let(
+            "__write_result",
+            unwrap_method(
+                builder,
+                as_eresult(
+                    builder,
+                    host_call_record(
+                        builder,
+                        "host_set",
+                        builder.entry("xx", xx(builder)),
+                        builder.entry("loc", loc(builder)),
+                        builder.entry("module", _current_module_in(builder, code_type_expression)),
+                        builder.entry("type", outer(builder)),
+                        builder.entry("self", builder.use("__write_place")),
+                        builder.entry("value", argument(builder, "value")),
+                    ),
+                    code_value_type(builder),
+                ),
+                code_type_expression,
+            ),
+        ),
+        builder.return_(
+            builder.eresult_ok(code_type_expression, code_value_code(builder, builder.use("__write_result")))
+        ),
+    )
+
+
 def _reference_implementation(builder, out, object_name):
     """The compiler's reference aspect for the type `object_name`, the pointer model: a reference of either kind to an
     `object_name` place is the pointer `ptr(object_name)` to it (`ref_type`); `is_place` whether the value has an
@@ -4564,7 +4596,6 @@ def _reference_implementation(builder, out, object_name):
     at the pointer, as an `object_name` value in memory; `write` the store through it (the
     place's own set, `host_set`); `materialize` the pointer as it is: every place is in memory, so a reference of any
     kind is kept, passed, returned and stored as the pointer."""
-    code_type_expression = builder.module_builder.types_code()
     out.append(
         builder.implement_interface(
             builder.use(object_name),
@@ -4572,49 +4603,54 @@ def _reference_implementation(builder, out, object_name):
             builder.entry("ref_type", _pointer_to(builder)),
             builder.entry(
                 "is_place",
-                builder.field(_value_place(builder, _llvm_value_of(builder, argument(builder, "cv"))), "is_some"),
+                target_builder.method_function(
+                    builder,
+                    "reference_is_place",
+                    ["cv"],
+                    functools.partial(bool_type, builder),
+                    lambda: body(
+                        builder,
+                        builder.return_(
+                            builder.field(
+                                _value_place(builder, _llvm_value_of(builder, argument(builder, "cv"))), "is_some"
+                            )
+                        ),
+                    ),
+                ),
             ),
-            builder.entry("make", _place_pointer(builder, _pointer_to(builder))),
+            builder.entry(
+                "make",
+                target_builder.method_function(
+                    builder,
+                    "reference_make",
+                    ["loc", "cv"],
+                    functools.partial(eresult_code_value_type, builder),
+                    lambda: body(builder, builder.return_(_place_pointer(builder, _pointer_to(builder)))),
+                ),
+            ),
             builder.entry(
                 "read",
-                body(
+                target_builder.method_function(
                     builder,
-                    builder.return_(
-                        ok_code_value(builder, _reference_place(builder, builder.module_builder.types_code_value()))
+                    "reference_read",
+                    ["xx", "loc", "cv"],
+                    functools.partial(eresult_code_value_type, builder),
+                    lambda: body(
+                        builder,
+                        builder.return_(
+                            ok_code_value(builder, _reference_place(builder, builder.module_builder.types_code_value()))
+                        ),
                     ),
                 ),
             ),
             builder.entry(
                 "write",
-                body(
+                target_builder.method_function(
                     builder,
-                    builder.let("__write_place", _reference_place(builder, code_type_expression)),
-                    builder.let(
-                        "__write_result",
-                        unwrap_method(
-                            builder,
-                            as_eresult(
-                                builder,
-                                host_call_record(
-                                    builder,
-                                    "host_set",
-                                    builder.entry("xx", xx(builder)),
-                                    builder.entry("loc", loc(builder)),
-                                    builder.entry("module", _current_module_in(builder, code_type_expression)),
-                                    builder.entry("type", outer(builder)),
-                                    builder.entry("self", builder.use("__write_place")),
-                                    builder.entry("value", argument(builder, "value")),
-                                ),
-                                code_value_type(builder),
-                            ),
-                            code_type_expression,
-                        ),
-                    ),
-                    builder.return_(
-                        builder.eresult_ok(
-                            code_type_expression, code_value_code(builder, builder.use("__write_result"))
-                        )
-                    ),
+                    "reference_write",
+                    ["xx", "loc", "cv", "value"],
+                    lambda: builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_code()),
+                    lambda: _reference_write_body(builder),
                 ),
             ),
             builder.entry("materialize", ok_code_value(builder, argument(builder, "cv"))),
@@ -7869,7 +7905,14 @@ def _function_pointer_dependency_functions(builder, statements):
     )
 
 
-def module(builder):
+# The module of the target's types, hooks and host functions (`module(builder, "types")`): the target module imports it
+# as `type_stage` and builds the exported surface over it.
+TYPES_FILE = "llvm_ir_22_types.atz"
+
+
+def module(builder, part="target"):
+    """The target module (`part` "target", llvm_ir_22.atz), or the module of its types (`part` "types",
+    `TYPES_FILE`)."""
     inner_statements = []
     inner_statements.append(builder.let("meta", builder.import_local("meta", meta.FILE)))
     inner_statements.append(builder.let("values", builder.import_local("values", values.FILE)))
@@ -17606,6 +17649,8 @@ def module(builder):
             builder.entry(name, builder.use(inner) if inner == name else builder.field(builder.use(inner), "new"))
         )
     inner_statements.append(builder.return_(builder.record(*definitions)))
+    if part == "types":
+        return inner_statements
 
     # The type objects and hooks are made at the stage above: lowered, their constructors (callable types) are the
     # functions this host-facing level calls (`lty`, `mk_arg`); at one level a constructor is a type, not callable.
@@ -17623,9 +17668,7 @@ def module(builder):
         ("coroutine_dependency", dependency_fields, coroutine.coroutine_result_type(builder)),
     ]
     middle_statements = []
-    middle_statements.append(
-        builder.let("type_stage", builder.lower(builder.module_builder.sequence(inner_statements)))
-    )
+    middle_statements.append(builder.let("type_stage", builder.import_local("type_stage", TYPES_FILE)))
     # the module's SipHash cell: its unit compiled now, once
     middle_statements.append(
         builder.let(

@@ -7805,7 +7805,16 @@ def _declaration_functions(builder, out):
     )
 
 
-def module(builder):
+# The target's layers as modules (`module(builder, part)`): "types" the type objects, hooks and host functions;
+# "host" the host-facing level over them (importing the types module as `type_stage`); the target module imports the
+# host module as `type_stage` and builds the exported surface.
+TYPES_FILE = "js_es2020_types.atz"
+HOST_FILE = "js_es2020_host.atz"
+
+
+def module(builder, part="target"):
+    """The target module (`part` "target"), or its layer module `part` ("types": `TYPES_FILE`, "host":
+    `HOST_FILE`)."""
     type_stage = []
     entries = []
     for byte in range(256):
@@ -9966,11 +9975,13 @@ def module(builder):
     for name in HOST_TYPE_FUNCTIONS:
         definitions.append(builder.entry(name, builder.use(name)))
     type_stage.append(builder.return_(builder.record(*definitions)))
+    if part == "types":
+        return type_stage
 
     # The type objects and hooks are made at the stage above: lowered, their constructors (callable types) are the
     # functions this host-facing level calls (`lty`, `mk_arg`); at one level a constructor is a type, not callable.
     host_stage = []
-    host_stage.append(builder.let("type_stage", builder.lower(builder.module_builder.sequence(type_stage))))
+    host_stage.append(builder.let("type_stage", builder.import_local("type_stage", TYPES_FILE)))
     exported = []
     for name, object_name in [
         ("number", "type_number"),
@@ -10105,9 +10116,11 @@ def module(builder):
     for name in exported:
         host_definitions.append(builder.entry(name, builder.use(name)))
     host_stage.append(builder.return_(builder.record(*host_definitions)))
+    if part == "host":
+        return host_stage
 
     top = []
-    top.append(builder.let("type_stage", builder.lower(builder.module_builder.sequence(host_stage))))
+    top.append(builder.let("type_stage", builder.import_local("type_stage", HOST_FILE)))
     for prefix, js_name in TYPED_ARRAY_EXPORTS.values():
         _typed_array(builder, top, prefix, js_name)
     exports = []

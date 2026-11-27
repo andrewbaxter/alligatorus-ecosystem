@@ -2323,46 +2323,56 @@ def _syntax_functions(builder, statements):
     )
 
     # A multiplier wraps a node that has one already (`<x>#?`): the outer one applies to the inner repetition.
+    node = builder.field(builder.use("arg"), "node")
+    minimum_argument = builder.field(builder.use("arg"), "min")
+    maximum_argument = builder.field(builder.use("arg"), "max")
+    _implement_function(
+        builder,
+        statements,
+        "syntax_rewrap",
+        builder.record(
+            entry("node", object_type(builder, "syntax_node")),
+            entry("min", int_type(builder)),
+            entry("max", int_type(builder)),
+        ),
+        object_type(builder, "syntax_node"),
+        builder.sequence(
+            builder.return_(
+                builder.if_else(
+                    and_bool(
+                        builder,
+                        builder.equal(_call_method_no_argument(builder, node, "min"), _integer(builder, 1)),
+                        and_bool(
+                            builder,
+                            builder.equal(_call_method_no_argument(builder, node, "max"), _integer(builder, 1)),
+                            builder.not_(_call_method_no_argument(builder, node, "hash")),
+                        ),
+                    ),
+                    syntax_node_with(node, min=minimum_argument, max=maximum_argument),
+                    syntax_node(
+                        builder.string_constant("sequence"),
+                        builder.string_constant(""),
+                        syntax_nodes(node),
+                        minimum_argument,
+                        maximum_argument,
+                    ),
+                )
+            )
+        ),
+    )
+
     def rewrap(minimum, maximum):
         return builder.call_method(
             builder.use("term"),
             "set",
             builder.tuple(
                 _integer(builder, 0),
-                builder.if_else(
-                    and_bool(
-                        builder,
-                        builder.equal(
-                            _call_method_no_argument(
-                                builder, _get(builder, builder.use("term"), _integer(builder, 0)), "min"
-                            ),
-                            _integer(builder, 1),
-                        ),
-                        and_bool(
-                            builder,
-                            builder.equal(
-                                _call_method_no_argument(
-                                    builder, _get(builder, builder.use("term"), _integer(builder, 0)), "max"
-                                ),
-                                _integer(builder, 1),
-                            ),
-                            builder.not_(
-                                _call_method_no_argument(
-                                    builder, _get(builder, builder.use("term"), _integer(builder, 0)), "hash"
-                                )
-                            ),
-                        ),
-                    ),
-                    syntax_node_with(
-                        _get(builder, builder.use("term"), _integer(builder, 0)), min=minimum, max=maximum
-                    ),
-                    syntax_node(
-                        builder.string_constant("sequence"),
-                        builder.string_constant(""),
-                        syntax_nodes(_get(builder, builder.use("term"), _integer(builder, 0))),
-                        minimum,
-                        maximum,
-                    ),
+                _call_record(
+                    builder,
+                    "syntax_rewrap",
+                    entry("node", _get(builder, builder.use("term"), _integer(builder, 0))),
+                    entry("min", minimum),
+                    entry("max", maximum),
                 ),
             ),
         )
@@ -5284,6 +5294,7 @@ FUNCTIONS = [
     "syntax_parse_sequence",
     "syntax_parse_integer",
     "syntax_parse_term",
+    "syntax_rewrap",
     "syntax_parse_atom",
     "number_of",
     "syntax_reference",
@@ -5358,9 +5369,17 @@ def _upper(builder):
     return statements
 
 
-def module(builder):
+# The module of the definitions (`module(builder, "definitions")`): the css module imports it as `definitions` and
+# exports its functions and the component types.
+DEFINITIONS_FILE = "css_definitions.atz"
+
+
+def module(builder, part="css"):
+    """The css module (`part` "css"), or the module of its definitions (`part` "definitions", `DEFINITIONS_FILE`)."""
+    if part == "definitions":
+        return _upper(builder)
     top = []
-    top.append(builder.let("definitions", builder.lower(builder.module_builder.sequence(_upper(builder)))))
+    top.append(builder.let("definitions", builder.import_local("definitions", DEFINITIONS_FILE)))
     exports = [
         entry(field, builder.field(builder.use("definitions"), field))
         for field in EXPORTED_FUNCTIONS + list(CONST_FUNCTIONS) + ["value", "declaration_type", "node_type"]

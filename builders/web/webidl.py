@@ -838,7 +838,15 @@ def _push_definition(builder, definition):
     return push(builder, argument(builder, "out"), definition)
 
 
-def module(builder):
+# The module's layers as modules (`module(builder, part)`): "types" the type objects and hooks; "host" the
+# host-facing level over them (importing the types module as `type_stage`); the module itself imports the host module
+# as `stage` and builds the exported surface.
+TYPES_FILE = "webidl_types.atz"
+HOST_FILE = "webidl_host.atz"
+
+
+def module(builder, part="webidl"):
+    """The webidl module (`part` "webidl"), or its layer module `part` ("types": `TYPES_FILE`, "host": `HOST_FILE`)."""
     out = []
     out.append(builder.let("definer", builder.define()))
     for union_name, names in [("type_kind", TYPE_KINDS), ("hook_kind", HOOK_KINDS_ALL)]:
@@ -4478,11 +4486,13 @@ def module(builder):
     for name in KIND_VARIANTS:
         definitions.append(builder.entry(name, builder.use(name)))
     out.append(builder.return_(builder.record(*definitions)))
+    if part == "types":
+        return out
 
     # The type objects and hooks are made at the stage above: lowered, their constructors (callable types) are the
     # functions this host-facing level calls (`lty`, `mk_arg`); at one level a constructor is a type, not callable.
     host_out = []
-    host_out.append(builder.let("type_stage", builder.lower(builder.module_builder.sequence(out))))
+    host_out.append(builder.let("type_stage", builder.import_local("type_stage", TYPES_FILE)))
     texts = []
     for file in SPEC_FILES:
         texts.append(
@@ -4551,9 +4561,11 @@ def module(builder):
     host_exports.append(builder.entry("spec_definitions", builder.use("spec_definitions")))
     host_exports.append(builder.entry("spec", builder.use("spec")))
     host_out.append(builder.return_(builder.record(*host_exports)))
+    if part == "host":
+        return host_out
 
     top = []
-    top.append(builder.let("stage", builder.lower(builder.module_builder.sequence(host_out))))
+    top.append(builder.let("stage", builder.import_local("stage", HOST_FILE)))
     exports = []
     for name in names:
         exports.append(builder.entry(name, builder.field(builder.use("stage"), name)))

@@ -10,7 +10,8 @@ import random
 import zlib
 
 from . import crc32, inflate
-from .test_utilities import Bits, hex_bytes, log, same_bytes
+from ..source_builder import entry
+from .test_utilities import Bits, hex_text_bytes, log, same_bytes
 
 WORDS = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet", "kilo", "lima"]
 
@@ -98,51 +99,86 @@ def malformed():
 
 def module(builder):
     inflate_field = lambda *fields: builder.field(builder.use("inflate_module"), *fields)  # noqa: E731
-    checks = []
-    for name, stream, expected in vectors():
-        checks.append(
+    string_type = builder.module_builder.types_string()
+    ubyte = builder.module_builder.builtin("types", "ubyte")
+    case = builder.use("__case")
+    fields = ["name", "stream", "expected", "kind"]
+    # the cases as data: a well-formed stream with its expected output (kind ""), a malformed one with the error kind
+    rows = [(name, stream.hex(), expected.hex(), "") for name, stream, expected in vectors()]
+    rows += [(name, stream.hex(), "", kind) for name, stream, kind in malformed()]
+    case_list = builder.list_new(
+        builder.record(*[entry(field, string_type) for field in fields]),
+        *[builder.record(*[entry(field, builder.string(value)) for field, value in zip(fields, row)]) for row in rows],
+    )
+    stream = builder.call_method(builder.use("__decoded"), "get", builder.int_of(0))
+    expected = builder.call_method(builder.use("__decoded"), "get", builder.int_of(1))
+    inflated = builder.call(inflate_field("inflate"), stream)
+    well_formed = builder.sequence(
+        builder.let("__out", inflated),
+        log(
+            builder,
+            builder.field(case, "name"),
+            builder.string(": "),
+            builder.to_string(builder.field(builder.use("__out"), "len")),
+            builder.string(" bytes "),
+            same_bytes(builder, builder.use("__out"), expected),
+            builder.string(" crc "),
+            builder.to_string(builder.call(builder.field(builder.use("crc"), "crc32"), builder.use("__out"))),
+        ),
+    )
+    malformed_check = builder.module_builder.try_catch_finally(
+        builder.sequence(
+            builder.let("__out", builder.call(inflate_field("inflate"), stream)),
+            log(
+                builder,
+                builder.field(case, "name"),
+                builder.string(": decoded "),
+                builder.to_string(builder.field(builder.use("__out"), "len")),
+                builder.string(" bytes"),
+            ),
+        ),
+        (
+            "__error",
+            inflate_field("error", "type"),
+            log(
+                builder,
+                builder.field(case, "name"),
+                builder.string(": "),
+                builder.if_else(
+                    builder.match_of(
+                        builder.field(builder.use("__error"), "kind"),
+                        "__payload",
+                        builder.module_builder.as_(builder.boolean(False), builder.module_builder.types_bool()),
+                        *[
+                            (kind, builder.equal(builder.field(case, "kind"), builder.string(kind)))
+                            for _, _, kind in malformed()
+                        ],
+                    ),
+                    builder.string_constant("fails as expected"),
+                    builder.string_constant("fails with another kind"),
+                ),
+            ),
+        ),
+        None,
+    )
+    checks = [
+        builder.foreach(
+            case_list,
+            "__case",
             builder.sequence(
-                builder.let("__out", builder.call(inflate_field("inflate"), hex_bytes(builder, stream))),
-                log(
-                    builder,
-                    builder.string(name + ": "),
-                    builder.to_string(builder.field(builder.use("__out"), "len")),
-                    builder.string(" bytes "),
-                    same_bytes(builder, builder.use("__out"), hex_bytes(builder, expected)),
-                    builder.string(" crc "),
-                    builder.to_string(builder.call(builder.field(builder.use("crc"), "crc32"), builder.use("__out"))),
+                # the case's stream and expected output as bytes
+                builder.let("__decoded", builder.list_new(builder.list_type(ubyte))),
+                builder.foreach(
+                    builder.list_new(string_type, builder.field(case, "stream"), builder.field(case, "expected")),
+                    "__hex",
+                    builder.push(builder.use("__decoded"), hex_text_bytes(builder, builder.use("__hex"))),
                 ),
-            )
+                builder.if_else(
+                    builder.equal(builder.field(case, "kind"), builder.string("")), well_formed, malformed_check
+                ),
+            ),
         )
-    for name, stream, kind in malformed():
-        checks.append(
-            builder.module_builder.try_catch_finally(
-                builder.sequence(
-                    builder.let("__out", builder.call(inflate_field("inflate"), hex_bytes(builder, stream))),
-                    log(
-                        builder,
-                        builder.string(name + ": decoded "),
-                        builder.to_string(builder.field(builder.use("__out"), "len")),
-                        builder.string(" bytes"),
-                    ),
-                ),
-                (
-                    "__error",
-                    inflate_field("error", "type"),
-                    log(
-                        builder,
-                        builder.string(name + ": "),
-                        builder.match_of(
-                            builder.field(builder.use("__error"), "kind"),
-                            "__payload",
-                            builder.string_constant("fails with another kind"),
-                            (kind, builder.string_constant("fails as expected")),
-                        ),
-                    ),
-                ),
-                None,
-            )
-        )
+    ]
     # a well-formed stream's failure leaves the block, which panics with its text
     body = [
         builder.let("inflate_module", builder.import_local("inflate_module", inflate.FILE)),

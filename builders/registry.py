@@ -190,6 +190,7 @@ FREE = {
         ("jvm_assembler_fail_limit.atz", "assembler_fail_test", ("limit",)),
         ("jvm_assembler_fail_unmarked.atz", "assembler_fail_test", ("unmarked",)),
         ("jvm_assembler_fail_dead.atz", "assembler_fail_test", ("dead",)),
+        ("java_types.atz", "java", ("types",)),
         ("java.atz", "java", ()),
         ("java_test.atz", "java_test", ()),
         ("java_jar_test.atz", "java_jar_test", ("run",)),
@@ -207,6 +208,8 @@ FREE = {
         ("good_ormning_mariadb_test.atz", "mariadb_test", ()),
     ],
     "javascript": [
+        ("js_es2020_types.atz", "js", ("types",)),
+        ("js_es2020_host.atz", "js", ("host",)),
         ("js_es2020.atz", "js", ()),
         ("js_source_map_test.atz", "js_source_map_test", ()),
         ("js_loop_test.atz", "js_loop_test", ()),
@@ -228,13 +231,18 @@ FREE = {
         ("js_const_app_test.atz", "js_const_test", (APP,)),
     ],
     "glsl": [
+        ("glsl_es_3_00_types.atz", "glsl", ("types",)),
+        ("glsl_es_3_00_host.atz", "glsl", ("host",)),
         ("glsl_es_3_00.atz", "glsl", ()),
     ],
     "web": [
+        ("webidl_types.atz", "webidl", ("types",)),
+        ("webidl_host.atz", "webidl", ("host",)),
         ("webidl.atz", "webidl", ()),
         ("webidl_js.atz", "webidl_js", ()),
     ],
     "css": [
+        ("css_definitions.atz", "css", ("definitions",)),
         ("css.atz", "css", ()),
         ("css_classes.atz", "css_classes", ()),
         ("css_test.atz", "css_test", (APP,)),
@@ -349,6 +357,7 @@ FREE = {
 LIBS = {
     "llvm": [
         ("llvm_ir_22.atz", "llvm_ir", (), (ARCH_X86_64, ARCH_WASM32)),
+        ("llvm_ir_22_types.atz", "llvm_ir", ("types",), (ARCH_X86_64, ARCH_WASM32)),
         ("llvm_arch.atz", "llvm_arch", (), (ARCH_X86_64, ARCH_WASM32)),
         ("llvm_x86_64.atz", "llvm_x86_64", (), (ARCH_X86_64,)),
         ("llvm_wasm32.atz", "llvm_wasm32", (), (ARCH_WASM32,)),
@@ -932,6 +941,7 @@ BROWSER = {
     "web": [
         ("crt_browser.atz", "crt_browser", ()),
         ("crt_browser_heap_check.atz", "crt_browser_heap_check", ()),
+        ("webidl_llvm_types.atz", "webidl_hooks", ("types",)),
         ("webidl_llvm.atz", "webidl_hooks", ()),
         ("webgl_uniforms.atz", "webgl_uniforms", ()),
         ("hello_web.atz", "hello_web", ()),

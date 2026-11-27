@@ -417,7 +417,21 @@ def module(builder):
             label("far"),
             local("iload", 0),
             jump("ifeq", "far"),
-            *[builder.sequence(opcode_instruction("iconst_0"), opcode_instruction("pop")) for _ in range(FAR)],
+            builder.let("far_filler", builder.int_of(0)),
+            builder.module_builder.labeled(
+                "far_filled",
+                builder.module_builder.loop(
+                    builder.sequence(
+                        builder.if_only(
+                            builder.module_builder.operator_ge(builder.use("far_filler"), builder.int_of(FAR)),
+                            builder.module_builder.return_label("far_filled"),
+                        ),
+                        opcode_instruction("iconst_0"),
+                        opcode_instruction("pop"),
+                        builder.increment(builder.use("far_filler")),
+                    )
+                ),
+            ),
             mark("far"),
             local("iload", 0),
             push(2),

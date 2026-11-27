@@ -29,6 +29,12 @@ class Bits:
 
 def hex_bytes(builder, data):
     """The bytes `data` (a Python bytes, embedded as its hex text) as a `list(ubyte)` built as the module
+    compiles (`hex_text_bytes`)."""
+    return hex_text_bytes(builder, builder.string(data.hex()))
+
+
+def hex_text_bytes(builder, text):
+    """The bytes of the lowercase hex text `text` (a string expression) as a `list(ubyte)` built as the module
     compiles: each pair of hex digits (the UTF-8 bytes of the text) one byte."""
     ubyte = builder.module_builder.builtin("types", "ubyte")
     int_type = builder.module_builder.types_int()
@@ -40,7 +46,7 @@ def hex_bytes(builder, data):
             builder.foreach(
                 builder.call(
                     builder.eval_builtin("bytes_to_list"),
-                    builder.call(builder.module_builder.eval_str_utf8(), builder.string(data.hex())),
+                    builder.call(builder.module_builder.eval_str_utf8(), text),
                 ),
                 "__character",
                 builder.sequence(
