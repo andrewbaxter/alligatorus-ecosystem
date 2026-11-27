@@ -259,13 +259,10 @@ def call_arguments_converted(builder):
     return target_builder.call_arguments_function(
         builder,
         "java",
-        lambda: target_builder.object_type(builder, "java_module"),
         lambda: builder.use("java_instruction_type"),
         functools.partial(code_value_type, builder),
         lambda out, code: append_code(builder, out, code),
-        lambda xx_, loc_, module, type_, code_value: target_builder.must_ok(
-            builder, target_builder.cast_value(builder, xx_, loc_, type_, code_value)
-        ),
+        target_builder.call_argument_cast(builder),
         lambda code_value: code_value,
         False,
     )

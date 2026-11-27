@@ -743,6 +743,24 @@ def _operator_argument_type(builder):
 def _unary_operator(builder, statements, shorthands, object_name, operator_name, operation, operation_statements=()):
     """`op_` on `obj` values: the operand converted to this type, its load then the instructions `operation` (made by
     `operation_statements`), the result stored into a fresh local of this type (the module function `java_unary`)."""
+    _operator_call(
+        builder,
+        statements,
+        object_name,
+        operator_name,
+        operation_statements,
+        _java_unary(builder, shorthands),
+        entry("xx", xx(builder)),
+        entry("loc", loc(builder)),
+        entry("outer", outer(builder)),
+        entry("base", argument(builder, "base")),
+        entry("operation", operation),
+    )
+
+
+def _operator_call(builder, statements, object_name, operator_name, prefix, function, *fields):
+    """The operator `operator_name` of `object_name`: the statements `prefix`, then the call of the module function
+    `function` with `fields`, its result."""
     statements.append(
         builder.implement_interface(
             builder.use(object_name),
@@ -750,19 +768,7 @@ def _unary_operator(builder, statements, shorthands, object_name, operator_name,
             entry(
                 operator_name,
                 body(
-                    builder,
-                    *operation_statements,
-                    builder.return_(
-                        target_builder.module_function_call(
-                            builder,
-                            _java_unary(builder, shorthands),
-                            entry("xx", xx(builder)),
-                            entry("loc", loc(builder)),
-                            entry("outer", outer(builder)),
-                            entry("base", argument(builder, "base")),
-                            entry("operation", operation),
-                        )
-                    ),
+                    builder, *prefix, builder.return_(target_builder.module_function_call(builder, function, *fields))
                 ),
             ),
         )
@@ -1816,29 +1822,19 @@ def _short_circuit_implementation(builder, statements, shorthands, operator_name
     """Short-circuiting `and`/`or`: the left operand decides (`skip_jump` taken: the result is the left operand's
     value), else the right operand's code runs and its value is the result (the module function
     `java_short_circuit`)."""
-    statements.append(
-        builder.implement_interface(
-            builder.use("type_bool"),
-            operator_interface(builder, operator_name),
-            entry(
-                operator_name,
-                body(
-                    builder,
-                    builder.return_(
-                        target_builder.module_function_call(
-                            builder,
-                            _java_short_circuit(builder, shorthands),
-                            entry("xx", xx(builder)),
-                            entry("loc", loc(builder)),
-                            entry("outer", outer(builder)),
-                            entry("base", argument(builder, "base")),
-                            entry("reference", argument(builder, "reference")),
-                            entry("skip", builder.int_of(OP[skip_jump])),
-                        )
-                    ),
-                ),
-            ),
-        )
+    _operator_call(
+        builder,
+        statements,
+        "type_bool",
+        operator_name,
+        (),
+        _java_short_circuit(builder, shorthands),
+        entry("xx", xx(builder)),
+        entry("loc", loc(builder)),
+        entry("outer", outer(builder)),
+        entry("base", argument(builder, "base")),
+        entry("reference", argument(builder, "reference")),
+        entry("skip", builder.int_of(OP[skip_jump])),
     )
 
 

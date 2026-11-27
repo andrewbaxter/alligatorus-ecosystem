@@ -1587,7 +1587,6 @@ def _call_arguments_converted(builder):
     return target_builder.call_arguments_function(
         builder,
         "llvm",
-        lambda: target_builder.object_type(builder, "llvm_module"),
         lambda: target_builder.object_type(builder, "instruction"),
         lambda: target_builder.object_type(builder, "llvm_value"),
         lambda out, code: append_code(builder, out, code),

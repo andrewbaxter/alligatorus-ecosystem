@@ -367,13 +367,10 @@ def _call_arguments_converted(builder):
     return target_builder.call_arguments_function(
         builder,
         "js",
-        lambda: target_builder.object_type(builder, "js_module"),
         lambda: target_builder.object_type(builder, "js_instruction"),
         functools.partial(string_type, builder),
         lambda out, code: _append_code(builder, out, code),
-        lambda xx_, loc_, module_, type_, code_value: target_builder.must_ok(
-            builder, cast_value(builder, xx_, loc_, type_, code_value)
-        ),
+        target_builder.call_argument_cast(builder),
         lambda code_value: _js_value_expr(builder, code_value),
         False,
     )

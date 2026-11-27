@@ -6108,11 +6108,20 @@ def function_result_check(builder, xx_, loc_, result, fail):
     )
 
 
+def call_argument_cast(builder):
+    """The conversion of a call's argument to its parameter type for `call_arguments_function` of a target whose
+    operand is the converted code value: `cast_value`, its errors the conversion's."""
+    return lambda xx_, loc_, module_, type_, code_value: must_ok(
+        builder, cast_value(builder, xx_, loc_, type_, code_value)
+    )
+
+
 def call_arguments_function(
-    builder, prefix, module_type, instruction_type, operand_type, append_code, operand, operand_value_of, foreign
+    builder, prefix, instruction_type, operand_type, append_code, operand, operand_value_of, foreign
 ):
     """The target's module function `<prefix>_call_arguments`: a call's argument converted to the parameter types
-    (`function_call_implementation`), over the record of `xx`, `loc`, the target's module `module` (a `module_type()`),
+    (`function_call_implementation`), over the record of `xx`, `loc`, the target's module `module` (its object
+    `<prefix>_module`),
     the call's instruction list `out` (of `instruction_type()`), its operand list `args` (of `operand_type()`), its
     expr_err list `errors`, the call's `argument`, the parameter types `parameters` and the bool `receiver` (a method
     reference's argument: always the flat tuple of the receiver and the arguments), with `foreign` (a target with
@@ -6321,7 +6330,7 @@ def call_arguments_function(
     fields = [
         ("xx", functools.partial(xx_type, builder)),
         ("loc", functools.partial(loc_type, builder)),
-        ("module", module_type),
+        ("module", lambda: object_type(builder, prefix + "_module")),
         ("out", lambda: builder.list_type(instruction_type())),
         ("args", lambda: builder.list_type(operand_type())),
         ("errors", lambda: builder.list_type(builder.module_builder.builtin("types", "expr_err"))),
