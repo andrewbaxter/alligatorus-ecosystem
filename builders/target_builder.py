@@ -5065,9 +5065,10 @@ def method_type(builder, out, object_name, description, fields=(), description_e
 def conversion_method(builder, out, object_name, label, register_of, operator_name, statements):
     """The bound method type `object_name` of a numeric conversion method `operator_name` on a register target (`label`
     names it in errors): its call takes the target type as the host local `to` (the module function
-    `<label>_conversion_to`), puts the receiver in a register (`register_of(code_value)`, an eresult(code value); the
-    host local `value`, of type `source_type`) and runs `statements`; a source and target kind none of them takes is
-    the error."""
+    `<label>_conversion_to`), puts the receiver in a register (`register_of(result_type, code_value)`, an
+    eresult(code value), a failed module read leaving with an eresult of `result_type`; the host local `value`, of type
+    `source_type`; both by the module function `<label>_conversion_operands`) and runs `statements`; a source and
+    target kind none of them takes is the error."""
     method_type(builder, out, object_name, label + " conversion " + operator_name)
     out.append(
         builder.implement_interface(
@@ -5077,54 +5078,23 @@ def conversion_method(builder, out, object_name, label, register_of, operator_na
                 "call",
                 body(
                     builder,
-                    gather_let(builder, "__conversion_method_errors"),
-                    part_option(
-                        builder,
-                        "__conversion_method_errors",
-                        "to",
-                        eval_type(builder),
-                        lambda fail: [
-                            builder.let(
-                                "to",
-                                unwrap_or(
-                                    builder,
-                                    module_function_call(
-                                        builder,
-                                        _conversion_to(builder, label),
-                                        entry("xx", xx(builder)),
-                                        entry("loc", loc(builder)),
-                                        entry("argument", argument(builder, "argument")),
-                                    ),
-                                    fail,
-                                ),
-                            )
-                        ],
+                    builder.let(
+                        "__conversion_operands",
+                        unwrap_code_value_method(
+                            builder,
+                            module_function_call(
+                                builder,
+                                _conversion_operands(builder, label, register_of),
+                                entry("xx", xx(builder)),
+                                entry("loc", loc(builder)),
+                                entry("argument", argument(builder, "argument")),
+                                entry("function", argument(builder, "function")),
+                                entry("receiver", receiver_of(builder)),
+                            ),
+                        ),
                     ),
-                    part_option(
-                        builder,
-                        "__conversion_method_errors",
-                        "value",
-                        code_value_type(builder),
-                        lambda fail: [
-                            builder.let(
-                                "value",
-                                unwrap_or(
-                                    builder,
-                                    register_of(
-                                        code_value_of(
-                                            builder,
-                                            code_value_code(builder, argument(builder, "function")),
-                                            code_value_value(builder, receiver_of(builder)),
-                                        )
-                                    ),
-                                    fail,
-                                ),
-                            )
-                        ],
-                    ),
-                    fail_gathered(builder, "__conversion_method_errors", fail_return(builder)),
-                    part_value(builder, "to"),
-                    part_value(builder, "value"),
+                    builder.let("to", builder.field(builder.use("__conversion_operands"), "to")),
+                    builder.let("value", builder.field(builder.use("__conversion_operands"), "value")),
                     builder.let("source_type", code_value_value_type(builder, builder.use("value"))),
                     *statements,
                     builder.return_(
@@ -5143,6 +5113,89 @@ def conversion_method(builder, out, object_name, label, register_of, operator_na
             ),
             entry("exception_type", builder.option_type_lowered_none()),
         )
+    )
+
+
+def _conversion_operands(builder, label, register_of):
+    """The module function `<label>_conversion_operands`: a conversion method call's target type `to` (the module
+    function `<label>_conversion_to`) and its receiver in a register (`register_of(result_type, code_value)`), their
+    errors gathered, as a record, or the errors."""
+
+    def operands_type():
+        return builder.record(entry("to", eval_type(builder)), entry("value", code_value_type(builder)))
+
+    def operands_body():
+        return body(
+            builder,
+            gather_let(builder, "__conversion_method_errors"),
+            part_option(
+                builder,
+                "__conversion_method_errors",
+                "to",
+                eval_type(builder),
+                lambda fail: [
+                    builder.let(
+                        "to",
+                        unwrap_or(
+                            builder,
+                            module_function_call(
+                                builder,
+                                _conversion_to(builder, label),
+                                entry("xx", xx(builder)),
+                                entry("loc", loc(builder)),
+                                entry("argument", argument(builder, "argument")),
+                            ),
+                            fail,
+                        ),
+                    )
+                ],
+            ),
+            part_option(
+                builder,
+                "__conversion_method_errors",
+                "value",
+                code_value_type(builder),
+                lambda fail: [
+                    builder.let(
+                        "value",
+                        unwrap_or(
+                            builder,
+                            register_of(
+                                operands_type(),
+                                code_value_of(
+                                    builder,
+                                    code_value_code(builder, argument(builder, "function")),
+                                    code_value_value(builder, argument(builder, "receiver")),
+                                ),
+                            ),
+                            fail,
+                        ),
+                    )
+                ],
+            ),
+            fail_gathered(builder, "__conversion_method_errors", fail_eresult(builder, operands_type(), loc(builder))),
+            part_value(builder, "to"),
+            part_value(builder, "value"),
+            builder.return_(
+                builder.eresult_ok(
+                    operands_type(),
+                    builder.record(entry("to", builder.use("to")), entry("value", builder.use("value"))),
+                )
+            ),
+        )
+
+    return module_function(
+        builder,
+        label + "_conversion_operands",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            ("argument", functools.partial(code_value_type, builder)),
+            ("function", functools.partial(code_value_type, builder)),
+            ("receiver", functools.partial(code_value_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), operands_type()),
+        operands_body,
     )
 
 

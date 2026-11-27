@@ -2100,12 +2100,12 @@ def _getelementptr_index_in(builder, key):
     )
 
 
-def _ssa_read(builder, code_value):
-    """`code_value` as a fresh ssa value of the current module, read here (a failed read leaves the method at once,
-    before the result is gathered): its code value, or the errors."""
+def _ssa_read(builder, result_type, code_value):
+    """`code_value` as a fresh ssa value of the current module, read here (a failed read leaves the function at once
+    with an eresult of `result_type`, before the result is gathered): its code value, or the errors."""
     return as_eresult(
         builder,
-        target_builder.ssa(builder, xx(builder), loc(builder), _current_module(builder), code_value),
+        target_builder.ssa(builder, xx(builder), loc(builder), _current_module_in(builder, result_type), code_value),
         code_value_type(builder),
     )
 
