@@ -27,7 +27,12 @@ SETUP_FILE = FORMATS.setup_file
 def crc32(node_functions, bytes_expr):
     """The crate's crc32 (crate_tests/src/lib.rs) of the borrowed bytes `bytes_expr`, as a valued block."""
     builder = node_functions.builder
-    crc_value, index, crc_bytes = builder.use("__crc_value"), builder.use("__crc_index"), builder.use("__crc_bytes")
+    crc_value, index, bit, crc_bytes = (
+        builder.use("__crc_value"),
+        builder.use("__crc_index"),
+        builder.use("__crc_bit"),
+        builder.use("__crc_bytes"),
+    )
 
     def u32(value):
         return node_functions.number(value, "u32")
@@ -47,6 +52,7 @@ def crc32(node_functions, bytes_expr):
         builder.let("__crc_bytes", bytes_expr),
         builder.let("__crc_value", u32(0xFFFFFFFF)),
         builder.let("__crc_index", node_functions.number(0, "usize")),
+        builder.let("__crc_bit", u32(0)),
         node_functions.while_(
             "__crc_loop",
             builder.module_builder.operator_lt(index, builder.field(crc_bytes, "len")),
@@ -56,7 +62,13 @@ def crc32(node_functions, bytes_expr):
                     crc_value, node_functions.wrap(builder.call(builder.field(crc_bytes, "at"), index), "u32")
                 ),
             ),
-            *[step] * 8,
+            builder.module_builder.set(bit, u32(0)),
+            node_functions.while_(
+                "__crc_bit_loop",
+                builder.module_builder.operator_lt(bit, u32(8)),
+                step,
+                builder.module_builder.set(bit, builder.module_builder.operator_add(bit, u32(1))),
+            ),
             builder.module_builder.set(
                 index, builder.module_builder.operator_add(index, node_functions.number(1, "usize"))
             ),
