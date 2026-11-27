@@ -311,8 +311,10 @@ FREE = {
         ("inarybay_test.atz", "inarybay_test", ()),
         ("inarybay_dynamic.atz", "inarybay_dynamic", ()),
         ("inarybay_dynamic_test.atz", "inarybay_dynamic_test", ()),
-        ("inarybay_formats_test.atz", "inarybay_formats_test", ()),
-        ("inarybay_network_test.atz", "inarybay_network_test", ()),
+        ("inarybay_formats_test_setup.atz", "inarybay_formats_test", ("setup",)),
+        ("inarybay_formats_test.atz", "inarybay_formats_test", ("test",)),
+        ("inarybay_network_test_setup.atz", "inarybay_network_test", ("setup",)),
+        ("inarybay_network_test.atz", "inarybay_network_test", ("test",)),
         ("inarybay_unit_ok.atz", "inarybay_unit", ("ok",)),
         ("inarybay_unit_type_mismatch.atz", "inarybay_unit", ("type_mismatch",)),
         ("inarybay_unit_constraint_mismatch.atz", "inarybay_unit", ("constraint_mismatch",)),
@@ -373,6 +375,7 @@ LIBS = {
         ("jiff_llvm.atz", "kit_native", (), (ARCH_X86_64, ARCH_WASM32)),
     ],
     "json": [
+        ("json_llvm_core.atz", "json_target", ("core",), (ARCH_X86_64, ARCH_WASM32)),
         ("json_llvm.atz", "json_target", (), (ARCH_X86_64, ARCH_WASM32)),
     ],
     "collections": [

@@ -119,6 +119,9 @@ from ..target_builder import (
     type_aspect,
     unwrap_code_value_method,
     xx,
+    xx_type,
+    module_function,
+    module_function_call,
 )
 from . import json
 
@@ -127,6 +130,7 @@ FILE = "json_llvm.atz"
 EVENTS = json.EVENTS
 SLICE_EVENTS = ["number", "string", "key"]
 INT_EVENTS = ["error", "bool"]
+BARE_EVENTS = [kind for kind in EVENTS if kind not in SLICE_EVENTS + INT_EVENTS]
 # What the event type carries: the target's i32, the byte pointer type, the target's unit (the payload type of the
 # bare variants), the tuple type `(i32 tag, ptr(u8) data, usize len, i32 value)` the event is a view of, and the
 # byte slice constructor (the payload of number, string and key is a slice).
@@ -202,10 +206,36 @@ def _event_objects(builder, statements, target):
     (one callable per variant)."""
     base_fields = [entry(field, eval_type(builder)) for field in EVENT_BASE]
     event_fields = [entry("kind", string_type(builder))] + base_fields
-    define_interface(builder, statements, "event_constructor_interface", *event_fields)
+    # the interfaces' methods of the base fields, each an eval type, declared by one loop per interface
+    statements.append(
+        builder.let(
+            "event_base_names",
+            builder.list_new(builder.module_builder.types_string(), *[builder.string(field) for field in EVENT_BASE]),
+        )
+    )
+
+    def base_methods(interface):
+        return builder.foreach(
+            builder.use("event_base_names"),
+            "field_name",
+            builder.call_method(
+                builder.use(interface),
+                "func",
+                builder.record(
+                    entry("name", builder.use("field_name")),
+                    entry("arg", builder.tuple()),
+                    entry("ret", builder.option_type_some(eval_type(builder))),
+                    entry("exception_type", builder.module_builder.option_none_type()),
+                ),
+            ),
+        )
+
+    define_interface(builder, statements, "event_constructor_interface", event_fields[0])
+    statements.append(base_methods("event_constructor_interface"))
     define_empty_binding(builder, statements, "json_event_binding", "json event constructor binding")
     define_object(builder, statements, "event_constructor", "json event constructor", builder.record(*event_fields))
-    define_interface(builder, statements, "json_event_interface", *base_fields)
+    define_interface(builder, statements, "json_event_interface")
+    statements.append(base_methods("json_event_interface"))
     define_object(builder, statements, "json_event", "json event type", builder.record(*base_fields))
     no_cast = no_cast_to(builder)
 
@@ -251,10 +281,13 @@ def _event_objects(builder, statements, target):
     )
 
     def result(tuple_code_value):
-        """Ends a constructor call: the tuple `tuple_code_value` viewed as the event type, after the callee's own
-        code."""
+        """Ends a constructor's branch: the code value of its event tuple, which the call (`finish`) yields as an
+        event."""
+        return builder.module_builder.return_to("constructed", tuple_code_value)
+
+    def finish():
+        """Ends a constructor call: the tuple `event_tuple` viewed as the event type, after the callee's own code."""
         return builder.sequence(
-            builder.let("event_tuple", tuple_code_value),
             builder.let(
                 "event",
                 retag_values(
@@ -379,49 +412,56 @@ def _event_objects(builder, statements, target):
                     )
                 ),
             )
-        return builder.sequence(
-            builder.let(
-                "bare",
-                staged_in(
-                    builder,
-                    as_pt(
-                        builder.tuple(
-                            tag(kind),
-                            target.null_pointer(builder, builder.lower(inner_field(builder, "pointer_u8"))),
-                            builder.number(0),
-                            builder.number(0),
-                        )
-                    ),
+        # a bare event: its tuple, which `bare` follows with the argument's code
+        return builder.module_builder.return_to(
+            "bare",
+            staged_in(
+                builder,
+                as_pt(
+                    builder.tuple(
+                        tag(kind),
+                        target.null_pointer(builder, builder.lower(inner_field(builder, "pointer_u8"))),
+                        builder.number(0),
+                        builder.number(0),
+                    )
                 ),
-            ),
-            result(
-                code_value_of(
-                    builder,
-                    codes(
-                        builder,
-                        code_value_code(builder, argument(builder, "argument")),
-                        code_value_code(builder, builder.use("bare")),
-                    ),
-                    code_value_value(builder, builder.use("bare")),
-                )
             ),
         )
 
     parts = []
     target.null_let(builder, parts, 1)
-    for kind in EVENTS:
-        parts.append(
-            builder.if_only(builder.equal(inner_field(builder, "kind"), builder.string(kind)), constructor(kind))
-        )
-    parts.append(
-        builder.return_(
+
+    def branch(kind):
+        return builder.if_only(builder.equal(inner_field(builder, "kind"), builder.string(kind)), constructor(kind))
+
+    bare_branches = [branch(kind) for kind in BARE_EVENTS]
+    bare_branches.append(
+        return_method(
+            builder,
             error_code_value(
                 builder,
                 loc(builder),
                 builder.concatenate(builder.string("json: unknown event "), inner_field(builder, "kind")),
+            ),
+        )
+    )
+    branches = [branch(kind) for kind in EVENTS if kind not in BARE_EVENTS]
+    branches.append(builder.let("bare", builder.module_builder.labeled("bare", builder.sequence(*bare_branches))))
+    branches.append(
+        result(
+            code_value_of(
+                builder,
+                codes(
+                    builder,
+                    code_value_code(builder, argument(builder, "argument")),
+                    code_value_code(builder, builder.use("bare")),
+                ),
+                code_value_value(builder, builder.use("bare")),
             )
         )
     )
+    parts.append(builder.let("event_tuple", builder.module_builder.labeled("constructed", builder.sequence(*branches))))
+    parts.append(finish())
     statements.append(
         builder.implement_interface(
             builder.use("event_constructor"),
@@ -515,6 +555,16 @@ def _event_objects(builder, statements, target):
     def tuple_of(base_code_value):
         return retag_values(builder, base_code_value, inner_field(builder, "event_tuple_type"))
 
+    def variant_in(kinds):
+        """Whether the variant asked (`variant_index`) is one of `kinds`."""
+        conditions = [
+            builder.equal(argument(builder, "variant_index"), builder.int_of(EVENTS.index(kind))) for kind in kinds
+        ]
+        condition = conditions[0]
+        for other in conditions[1:]:
+            condition = or_bool(builder, condition, other)
+        return condition
+
     def extract(kind):
         if kind in SLICE_EVENTS:
             payload = builder.module_builder.as_(
@@ -604,11 +654,10 @@ def _event_objects(builder, statements, target):
                 body(
                     builder,
                     builder.let("event_tuple", tuple_of(argument(builder, "base"))),
+                    # one extraction per payload category, for any of its variants
                     *[
-                        builder.if_only(
-                            builder.equal(argument(builder, "variant_index"), builder.int_of(i)), extract(kind)
-                        )
-                        for i, kind in enumerate(EVENTS)
+                        builder.if_only(variant_in(category), extract(category[0]))
+                        for category in [SLICE_EVENTS, ["bool"], ["error"], BARE_EVENTS]
                     ],
                     builder.return_(error_code_value(builder, loc(builder), "json: no such event variant")),
                 ),
@@ -968,25 +1017,44 @@ def _argument_fields(builder, label, shape):
 
 
 def _name_of(builder, prefix):
-    """Host statement binding `name` to `prefix` and the identifier of the constant string `name_code_value`."""
+    """Host statement binding `name` to `prefix` and the identifier of the constant string `name_code_value` (the module
+    function `name_identifier`)."""
+
+    def name_identifier():
+        return body(
+            builder,
+            builder.return_(
+                identifier_of(
+                    builder,
+                    interface_call(
+                        builder,
+                        builder.module_builder.eval_aspect_string_const(),
+                        "get",
+                        aspect_of_type(
+                            builder,
+                            xx(builder),
+                            code_value_value_type(builder, argument(builder, "name")),
+                            builder.module_builder.eval_aspect_string_const(),
+                        ),
+                        code_value_value(builder, argument(builder, "name")),
+                    ),
+                )
+            ),
+        )
+
+    function = module_function(
+        builder,
+        "name_identifier",
+        [("xx", lambda: xx_type(builder)), ("name", lambda: code_value_type(builder))],
+        lambda: string_type(builder),
+        name_identifier,
+    )
     return builder.let(
         "name",
         builder.concatenate(
             builder.string(prefix),
-            identifier_of(
-                builder,
-                interface_call(
-                    builder,
-                    builder.module_builder.eval_aspect_string_const(),
-                    "get",
-                    aspect_of_type(
-                        builder,
-                        xx(builder),
-                        code_value_value_type(builder, builder.use("name_code_value")),
-                        builder.module_builder.eval_aspect_string_const(),
-                    ),
-                    code_value_value(builder, builder.use("name_code_value")),
-                ),
+            module_function_call(
+                builder, function, entry("xx", xx(builder)), entry("name", builder.use("name_code_value"))
             ),
         ),
     )
@@ -1285,9 +1353,10 @@ def _writer_const_function(builder, statements, target):
 
 
 # What the inner module (the definitions) yields to the outer one.
-INNER_EXPORTS = [
-    "lib",
-    "lifetimes",
+CORE_FILE = "json_llvm_core.atz"
+
+# What json_llvm_core.atz exports to json_llvm.atz.
+CORE_EXPORTS = [
     "parser",
     "writer",
     "read_type",
@@ -1475,7 +1544,12 @@ def _over_bytes(builder, statements):
     )
 
 
-def module(builder):
+def module(builder, part=None):
+    """json_llvm.atz; with `part` "core", json_llvm_core.atz: the parser and writer const functions and the readers,
+    which json_llvm.atz imports and calls on its own readers and sinks, as an importer would."""
+    if part is None:
+        return _over_module(builder)
+    assert part == "core", part
     target = _Target()
     statements = []
     target.imports(builder, statements)
@@ -1537,15 +1611,22 @@ def module(builder):
     _readers(builder, statements)
     statements.append(builder.let("parser", builder.field(builder.use("parser_definition"), "func")))
     statements.append(builder.let("writer", builder.field(builder.use("writer_definition"), "func")))
-    statements.append(builder.return_(builder.record(*[entry(name, builder.use(name)) for name in INNER_EXPORTS])))
-    # The const functions are called on the module's own readers and sinks one stage later, as an importer would.
-    outer_statements = [builder.let("inner_module", builder.lower(builder.module_builder.sequence(statements)))]
-    for name in INNER_EXPORTS:
-        outer_statements.append(builder.let(name, builder.field(builder.use("inner_module"), name)))
-    _over_bytes(builder, outer_statements)
+    statements.append(builder.return_(builder.record(*[entry(name, builder.use(name)) for name in CORE_EXPORTS])))
+    return statements
+
+
+def _over_module(builder):
+    statements = [
+        builder.let("lib", builder.import_local("llvm", "llvm_ir_22.atz")),
+        builder.let("lifetimes", builder.import_local("lifetimes", lifetimes.FILE)),
+        builder.let("core", builder.import_local("json_llvm_core", CORE_FILE)),
+    ]
+    for name in CORE_EXPORTS:
+        statements.append(builder.let(name, builder.field(builder.use("core"), name)))
+    _over_bytes(builder, statements)
     # every dependency the module's own parsers and writers made compiles (llvm.atz's `dependencies_check`)
-    outer_statements.append(builder.call(builder.field(builder.use("lib"), "dependencies_check"), builder.tuple()))
-    outer_statements.append(
+    statements.append(builder.call(builder.field(builder.use("lib"), "dependencies_check"), builder.tuple()))
+    statements.append(
         builder.return_(
             builder.record(
                 *[
@@ -1555,4 +1636,4 @@ def module(builder):
             )
         )
     )
-    return outer_statements
+    return statements

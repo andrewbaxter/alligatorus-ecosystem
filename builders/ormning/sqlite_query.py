@@ -39,7 +39,7 @@ from .query_common import (
     update_build,
     where_clause,
 )
-from . import sqlite_expr
+from . import query_common, sqlite_expr
 
 JOIN_TYPES = ["cross", "full", "inner", "left", "right"]
 JOIN_SQL = {
@@ -942,36 +942,12 @@ def declare(library):
             ],
         )
 
-    def add_join_scope(scope, join_type, new_fields):
-        def put(binding_type):
-            return library.call(
-                "scope_put",
-                builder.tuple(scope, builder.field(binding_type, "binding"), builder.field(binding_type, "type")),
-            )
-
-        return library.match(
-            join_type,
-            "_",
-            [
-                ("inner", library.each(new_fields, "new_field", put(builder.use("new_field")))),
-                ("cross", library.each(new_fields, "new_field", put(builder.use("new_field")))),
-                ("left", library.each(new_fields, "new_field", put(optional_binding_type(builder.use("new_field"))))),
-                (
-                    "right",
-                    builder.sequence(
-                        library.call("scope_option_all", scope),
-                        library.each(new_fields, "new_field", put(builder.use("new_field"))),
-                    ),
-                ),
-                (
-                    "full",
-                    builder.sequence(
-                        library.call("scope_option_all", scope),
-                        library.each(new_fields, "new_field", put(optional_binding_type(builder.use("new_field")))),
-                    ),
-                ),
-            ],
-        )
+    library.function(
+        "join_scope_add",
+        ("tup", "scope", "join_type", ("list", "binding_type")),
+        None,
+        lambda: query_common.join_scope_add(builder, library, optional_binding_type),
+    )
 
     def join_sql(join_type):
         return library.match(join_type, "_", [(join_type, library.string(sql)) for join_type, sql in JOIN_SQL.items()])
@@ -1427,10 +1403,13 @@ def declare(library):
                     ),
                 ),
                 tokens_push(builder.use("join_tokens"), builder.field(builder.use("join_built"), "sql")),
-                add_join_scope(
-                    builder.use("scope"),
-                    builder.field(builder.use("join"), "type"),
-                    builder.field(builder.use("join_built"), "type"),
+                library.call(
+                    "join_scope_add",
+                    builder.tuple(
+                        builder.use("scope"),
+                        builder.field(builder.use("join"), "type"),
+                        builder.field(builder.use("join_built"), "type"),
+                    ),
                 ),
                 builder.match_of(
                     builder.field(builder.use("join"), "on"),
@@ -1784,10 +1763,13 @@ def declare(library):
                     ),
                 ),
                 tokens_push(builder.use("join_tokens"), builder.field(builder.use("join_built"), "sql")),
-                add_join_scope(
-                    builder.use("scope"),
-                    builder.field(builder.use("join"), "type"),
-                    builder.field(builder.use("join_built"), "type"),
+                library.call(
+                    "join_scope_add",
+                    builder.tuple(
+                        builder.use("scope"),
+                        builder.field(builder.use("join"), "type"),
+                        builder.field(builder.use("join_built"), "type"),
+                    ),
                 ),
                 builder.match_of(
                     builder.field(builder.use("join"), "on"),

@@ -727,7 +727,7 @@ def module(builder):
         builder,
         top,
         "model_json_dynamic",
-        builder.lower(builder.field(builder.use("themodel_dynamic"), "graph", "type")),
+        lambda: builder.field(builder.use("themodel_dynamic"), "graph", "type"),
         _operator_bodies(builder),
     )
     model_json.operators_record(builder, top, builder.use)

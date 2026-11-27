@@ -389,9 +389,17 @@ class Socket:
         )
 
 
-def _results(builder, io, arms):
-    """Statements reading a query's messages up to ReadyForQuery (with the dispatch `arms` besides the result's:
-    (backend message name, statements)) and returning the last statement's `result`."""
+def _results(builder, io):
+    """The body of `results(client_socket, extended)`: a query's messages read up to ReadyForQuery, returning the last
+    statement's `result`; `extended` (an i1): the extended query protocol's, whose ParseComplete, BindComplete and
+    NoData are passed over."""
+    extended_arms = [
+        (
+            builder.if_else(builder.use("extended"), _is_message(builder, "type_byte", name), _i1(builder, False)),
+            [builder.sequence()],
+        )
+        for name in ["parse_complete", "bind_complete", "no_data"]
+    ]
     return [
         builder.let("fields", _new_fields(builder)),
         builder.let("rows", _new_rows(builder)),
@@ -404,7 +412,7 @@ def _results(builder, io, arms):
             io,
             "__receive",
             [
-                *arms,
+                *extended_arms,
                 (
                     "row_description",
                     [
@@ -499,10 +507,12 @@ def _results(builder, io, arms):
 
 def _message_loop(builder, io, label, arms, otherwise):
     """A loop receiving messages into `received` (`{type, body}`), its type byte as `type_byte`, dispatching on it:
-    `arms` is (backend message name, statements) pairs, `otherwise` the statements for any other type."""
+    `arms` is (backend message name or i1 condition, statements) pairs, `otherwise` the statements for any other
+    type."""
     dispatch = otherwise
-    for name, statements in reversed(arms):
-        dispatch = builder.if_else(_is_message(builder, "type_byte", name), builder.sequence(*statements), dispatch)
+    for key, statements in reversed(arms):
+        condition = _is_message(builder, "type_byte", key) if isinstance(key, str) else key
+        dispatch = builder.if_else(condition, builder.sequence(*statements), dispatch)
     return builder.module_builder.labeled(
         label,
         builder.foreach(
@@ -763,6 +773,14 @@ def _functions(builder, io):
     )
     # query: the simple query protocol
     function(
+        "results",
+        True,
+        ["client_socket", "extended"],
+        ["connection_argument", "type_i1"],
+        "result",
+        *_results(builder, io),
+    )
+    function(
         "query",
         True,
         ["client_socket", "sql"],
@@ -776,7 +794,7 @@ def _functions(builder, io):
         ),
         builder.let("query_bytes", _write(builder, "query", builder.use("query_value"), _frontend(builder, "query"))),
         *_send(builder, io, ("query", builder.use("query_bytes"))),
-        *_results(builder, io, []),
+        builder.return_(io.call("results", builder.use("client_socket"), _i1(builder, False))),
     )
     # query_parameters: the extended query protocol, the unnamed statement and portal, binary parameters and results
     function(
@@ -840,9 +858,7 @@ def _functions(builder, io):
             ("execute", builder.use("execute_bytes")),
             ("sync", builder.use("sync")),
         ),
-        *_results(
-            builder, io, [(name, [builder.sequence()]) for name in ["parse_complete", "bind_complete", "no_data"]]
-        ),
+        builder.return_(io.call("results", builder.use("client_socket"), _i1(builder, True))),
     )
     # close
     function(

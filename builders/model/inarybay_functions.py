@@ -4,7 +4,7 @@ inarybay_network_test.py): the crate's `quote!` closures as target functions in 
 
 from ..source_builder import entry
 from ..target_builder import set_function
-from . import inarybay_dynamic_test
+from .inarybay_check import Vectors
 from .inarybay_shorthands import Library
 
 
@@ -107,25 +107,27 @@ class Functions:
         self.names[name] = builder.use("function_" + name)
 
 
-def test_module(builder, functions, setup, cases):
-    """A test module: the staged setup (`setup(builder, functions)` -> (statements, mirrors)), then each case's
-    statement."""
+def test_module(builder, functions, setup, cases, setup_file, part):
+    """A test module's two parts: `setup`, the module of the setup statements (`setup(builder, functions)` ->
+    (statements, mirrors)) at its top level, returning the record of what the tests use; `test`, which imports it
+    (`setup_file`), binds the cases' byte vectors (`Vectors`), then each case's statement."""
     block, mirrors = setup(builder, functions)
+    if part == "setup":
+        return block
     top = [
         builder.let("themodel_dynamic", builder.import_local("themodel_dynamic", "themodel_dynamic.atz")),
         builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", "inarybay_dynamic.atz")),
-        builder.let("setup", builder.lower(builder.sequence(*block))),
+        builder.let("setup", builder.import_local("setup", setup_file)),
     ]
-    inarybay_dynamic_test.hex_function(builder, top)
-    for case in cases(builder, builder.use("setup"), mirrors):
-        top.append(case.statement())
-    return top
+    vectors = Vectors(builder)
+    statements = [case.statement() for case in cases(builder, builder.use("setup"), mirrors, vectors)]
+    return top + vectors.statements + statements
 
 
 def expected_log(builder, functions, setup, cases):
     """The expected log of a test module: the lines the crate's assertions call for."""
     _, mirrors = setup(builder, functions)
     lines = []
-    for case in cases(builder, builder.use("setup"), mirrors):
+    for case in cases(builder, builder.use("setup"), mirrors, Vectors(builder)):
         lines += case.expected
     return "\n".join(lines) + "\n"

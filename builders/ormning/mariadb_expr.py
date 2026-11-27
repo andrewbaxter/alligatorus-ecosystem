@@ -36,7 +36,16 @@ from .expr_common import (
     window_spec_body,
 )
 from .schema_common import SEPARATOR
-from .mariadb_schema import INTEGERS, PRIMITIVES, TEMPORAL, camel, python_numeric_class, python_unify, table_two
+from .mariadb_schema import (
+    INTEGERS,
+    PRIMITIVES,
+    TEMPORAL,
+    camel,
+    python_numeric_class,
+    python_unify,
+    table_row,
+    table_two,
+)
 
 BINARY_OPERATORS = [
     "and",
@@ -944,24 +953,48 @@ def declare_checks(library):
             )
         ],
     )
+
+    def unified_option(unified):
+        return (
+            library.none("type_prim")
+            if unified is None
+            else library.call("unified_some", library.variant("type_prim", unified))
+        )
+
+    def python_widen(left, right):
+        """`general_unify` past `unify_types`: the numeric widening."""
+        return None if python_unify(left, right) is not None else python_general_unify(left, right)
+
+    # the widening of a float (`any_float` and `f64` widen alike)
+    library.function(
+        "widen_float",
+        "type_prim",
+        ("opt", "type_prim"),
+        lambda: [library.return_value(table_row(library, "f64", builder.use("arg"), python_widen, unified_option))],
+    )
     library.function(
         "general_unify",
         ("tup", "type_prim", "type_prim"),
         ("opt", "type_prim"),
         lambda: [
+            builder.let(
+                "unified",
+                library.call("unify_types", builder.tuple(library.argument_element(0), library.argument_element(1))),
+            ),
+            library.if_(library.is_some(builder.use("unified")), library.return_value(builder.use("unified"))),
             library.return_value(
                 table_two(
                     library,
                     library.argument_element(0),
                     library.argument_element(1),
-                    python_general_unify,
-                    lambda unified: (
-                        library.none("type_prim")
-                        if unified is None
-                        else library.some("type_prim", library.variant("type_prim", unified))
-                    ),
+                    python_widen,
+                    unified_option,
+                    {
+                        left_tag: library.call("widen_float", library.argument_element(1))
+                        for left_tag in ["any_float", "f64"]
+                    },
                 )
-            )
+            ),
         ],
     )
     # `unified_type((left, right, unified))`
@@ -6240,11 +6273,11 @@ def declare_equal(library):
         ),
         "bin_op": lambda: library.and_(
             expr_equal(builder.field(left, "left"), builder.field(right, "left")),
-            enum_equal(library, BINARY_OPERATORS, builder.field(left, "op"), builder.field(right, "op")),
+            library.call("bin_op_equal", builder.tuple(builder.field(left, "op"), builder.field(right, "op"))),
             expr_equal(builder.field(left, "right"), builder.field(right, "right")),
         ),
         "bin_op_chain": lambda: library.and_(
-            enum_equal(library, BINARY_OPERATORS, builder.field(left, "op"), builder.field(right, "op")),
+            library.call("bin_op_equal", builder.tuple(builder.field(left, "op"), builder.field(right, "op"))),
             library.call("exprs_equal", builder.tuple(builder.field(left, "exprs"), builder.field(right, "exprs"))),
         ),
         "cast": lambda: library.and_(
@@ -6266,9 +6299,7 @@ def declare_equal(library):
         ),
         "lit_array": lambda: library.call("exprs_equal", builder.tuple(left, right)),
         "prefix_op": lambda: library.and_(
-            enum_equal(
-                library, [tag for tag, _ in PREFIX_OPERATORS], builder.field(left, "op"), builder.field(right, "op")
-            ),
+            library.call("prefix_op_equal", builder.tuple(builder.field(left, "op"), builder.field(right, "op"))),
             expr_equal(builder.field(left, "right"), builder.field(right, "right")),
         ),
         "lit_null": lambda: library.call("type_simple_equal", builder.tuple(left, right)),
@@ -6281,6 +6312,17 @@ def declare_equal(library):
             library.accessor(library.argument_element(1), "view"), "right_payload", [(tag, equal())], library.false()
         )
 
+    for enum_name, tags in [("bin_op", BINARY_OPERATORS), ("prefix_op", [tag for tag, _ in PREFIX_OPERATORS])]:
+        library.function(
+            enum_name + "_equal",
+            ("tup", enum_name, enum_name),
+            "bool",
+            lambda tags=tags: [
+                library.return_value(
+                    enum_equal(library, tags, library.argument_element(0), library.argument_element(1))
+                )
+            ],
+        )
     serial = [tag for tag in SERIAL_TAGS]
     # SerialExpr's PartialEq. A field default is a `SerialExpr` in the crate; an expression without a serial form
     # can't be one, so it compares unequal to everything (the default counts as changed).

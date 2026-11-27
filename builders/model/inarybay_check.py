@@ -3,7 +3,8 @@ test module (a `try` when a step calls the codec outside an expected-error `try`
 the crate's assertions call for are recorded alongside (`expected`), so a test's expected log is written from the
 crate's assertions, not from a run.
 
-`Case(builder, setup, mirror, label)`, `setup` the staged setup record (`codec_<schema>`, types and variants):
+`Case(builder, setup, mirror, label, vectors)`, `setup` the setup record (`codec_<schema>`, types and variants),
+`vectors` the module's byte vectors (`Vectors`: each bound once at the module's top level, the cases use its name):
 - `read(var, bytes_, prefix="")`: binds `var` to the value read from `bytes_`;
 - `round_trip(var, bytes_, prefix="")`: `read`, then the value written again must be `bytes_` (`rt same`);
 - `check(var, path, expected)`: the value at `path` (field names, list indexes, `("variant", name)` a union's variant
@@ -47,10 +48,36 @@ def _path_text(path):
     return ".".join(out) or "value"
 
 
+class Vectors:
+    """The byte vectors of a test module's cases: each distinct one bound once (`statements`, at the module's top level
+    before the cases), `use(data)` its name."""
+
+    def __init__(self, builder):
+        self.builder = builder
+        self.names = {}
+        self.statements = []
+
+    def use(self, data):
+        builder = self.builder
+        key = bytes(data)
+        if key not in self.names:
+            name = f"bytes_vector_{len(self.names)}"
+            self.names[key] = name
+            ubyte = builder.module_builder.builtin("types", "ubyte")
+            self.statements.append(
+                builder.let(
+                    name,
+                    builder.list_new(ubyte, *[builder.module_builder.as_(builder.number(byte), ubyte) for byte in key]),
+                )
+            )
+        return builder.use(self.names[key])
+
+
 class Case:
-    def __init__(self, builder, setup, mirror, label):
+    def __init__(self, builder, setup, mirror, label, vectors):
         self.builder = builder
         self.setup = setup
+        self.vectors = vectors
         self.mirror = mirror
         self.label = label
         self.statements = []
@@ -74,11 +101,6 @@ class Case:
 
         return hex_(self.builder, expr)
 
-    def _bytes(self, data):
-        builder = self.builder
-        ubyte = builder.module_builder.builtin("types", "ubyte")
-        return builder.list_new(ubyte, *[builder.module_builder.as_(builder.number(byte), ubyte) for byte in data])
-
     def _call(self, operation, prefix, argument):
         """The codec's function `operation` ("read" or "write") of the scope with the prefix over `argument`."""
         builder = self.builder
@@ -100,7 +122,7 @@ class Case:
         self.types[var] = type_
 
     def read(self, var, data, prefix=""):
-        self._bind(var, "read", prefix, self._bytes(data), inarybay_mirror.root_type(self.mirror, prefix))
+        self._bind(var, "read", prefix, self.vectors.use(data), inarybay_mirror.root_type(self.mirror, prefix))
 
     def round_trip(self, var, data, prefix=""):
         builder = self.builder
@@ -239,7 +261,7 @@ class Case:
         self._fails("write", prefix, self.builder.use(var), code, node, None)
 
     def read_error(self, data, code, node, offset, prefix=""):
-        self._fails("read", prefix, self._bytes(data), code, node, offset)
+        self._fails("read", prefix, self.vectors.use(data), code, node, offset)
 
     def check_variant(self, var, path, expected):
         """The value at `path` (as `check`) is a union value of the variant named `expected`."""

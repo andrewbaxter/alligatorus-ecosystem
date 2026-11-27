@@ -49,9 +49,18 @@ declared type to compact JSON text and parse one back (`codec`, `ops` and `handl
 caller's code); a layer offers them without the ops.
 """
 
+import functools
+
 from ..source_builder import entry
 from ..target_builder import (
     argument,
+    code_value_type,
+    fail_eresult,
+    fail_return,
+    module_function,
+    module_function_call,
+    string_type,
+    unwrap_or,
     interface_call,
     body,
     cast_value,
@@ -64,14 +73,12 @@ from ..target_builder import (
     graft,
     is_wrapper,
     loc,
-    lowered_object_type,
     ok_code_value,
     record_target,
     return_method,
     set_function,
     staged_in,
     object_type,
-    tuple_elements,
     unwrap_code_value_method,
     unwrap_method,
     variant_is,
@@ -311,20 +318,80 @@ def _true(builder):
 # --- the host side of the constant functions ---
 
 
+def _code_values_type(builder):
+    return builder.list_type(code_value_type(builder))
+
+
+def _code_values_result(builder):
+    return builder.call(builder.module_builder.types_eresult(), _code_values_type(builder))
+
+
+def _object_type(builder, kind):
+    """The host type of a constant function's object argument of `kind` (`_object_specification`): the codec, or a
+    themodel.atz object (`handle`, `variant`, `ref`)."""
+    return object_type(builder, "codec") if kind == "codec" else _themodel(builder, kind, "type")
+
+
+OPERATORS = DYNAMIC_OPERATORS + list(CONSTANT_OPERATORS)
+
+
+def _operators_of(builder):
+    """The module function `operators_of{xx, loc, ops}`: the code values of the fields `OPERATORS` of the layer's ops
+    record `ops`, in order (every field is taken before a failure leaves)."""
+
+    def function_body():
+        out = []
+        json.take_fields(
+            builder,
+            out,
+            argument(builder, "ops"),
+            OPERATORS,
+            "operator_",
+            fail_eresult(builder, _code_values_type(builder), loc(builder)),
+        )
+        return body(
+            builder,
+            *out,
+            return_method(
+                builder,
+                builder.eresult_ok(
+                    _code_values_type(builder),
+                    builder.list_new(
+                        code_value_type(builder), *[builder.use("operator_" + name) for name in OPERATORS]
+                    ),
+                ),
+            ),
+        )
+
+    return module_function(
+        builder,
+        "operators_of",
+        [*gen.context_fields(builder), ("ops", functools.partial(code_value_type, builder))],
+        functools.partial(_code_values_result, builder),
+        function_body,
+    )
+
+
 def _arguments(builder, label, specs):
-    """Host statements binding the constant function's tuple argument: `specs` are (name, spec) pairs, a spec
-    `None` taking the code value as it is (a dynamic value), else a `const_arg` spec. A `codec` first is followed by
-    the layer's ops record (every constant function's second argument): it binds `target_graph` (the layer's graph) and
-    the codec's types, and every op as `operator_<name>`, for the snippets."""
+    """Host statements binding the constant function's tuple argument (`arguments_tuple`): `specs` are (name, spec)
+    pairs, a spec `None` taking the code value as it is (a dynamic value), else a `const_arg` spec. A `codec` first
+    (`codec_of`) is followed by the layer's ops record (every constant function's second argument): it binds
+    `target_graph` (the layer's graph) and the codec's types, and every op as `operator_<name>` (`operators_of`), for
+    the snippets."""
     if specs[0][0] == "codec":
         specs = [specs[0], ("ops", None), *specs[1:]]
-    out = tuple_elements(
-        builder, label + ": the argument has another shape", argument(builder, "argument"), "__tuple", len(specs)
-    )
+    context = [entry("xx", xx(builder)), entry("loc", loc(builder))]
+    out = [gen.arguments_of(builder, label + ": the argument has another shape", len(specs))]
     for i, (name, spec) in enumerate(specs):
         code_value = builder.call_method(builder.use("__tuple"), "get", builder.int_of(i))
         if spec is None:
             out.append(builder.let(name, code_value))
+        elif spec[0] == "model_object":
+            out.append(
+                gen.argument_let(
+                    builder, label, name, name, "object", code_value, lambda kind=spec[1]: _object_type(builder, kind)
+                )
+            )
         else:
             out += const_argument(builder, label, code_value, spec, name, name)
         if name == "codec":
@@ -333,9 +400,24 @@ def _arguments(builder, label, specs):
                 out.append(builder.let(type_name, builder.call_method_no_argument(builder.use("codec"), type_name)))
         if name == "ops":
             # the ops, code values of the record's fields (constants: grafted where they are called)
-            json.take_fields(
-                builder, out, builder.use("ops"), DYNAMIC_OPERATORS + list(CONSTANT_OPERATORS), "operator_"
+            out.append(
+                builder.let(
+                    "__operators",
+                    unwrap_or(
+                        builder,
+                        module_function_call(
+                            builder, _operators_of(builder), *context, entry("ops", builder.use("ops"))
+                        ),
+                        fail_return(builder),
+                    ),
+                )
             )
+            out += [
+                builder.let(
+                    "operator_" + operator, builder.call_method(builder.use("__operators"), "get", builder.int_of(j))
+                )
+                for j, operator in enumerate(OPERATORS)
+            ]
     return out
 
 
@@ -358,11 +440,12 @@ def _callee(builder, bind, value):
 
 
 def _codec_specification(builder):
-    return ("object", lowered_object_type(builder, "codec"))
+    """The codec argument's spec, an `_arguments` spec of its own: the constant object (`object_of_<name>`)."""
+    return ("model_object", "codec")
 
 
 def _themodel_specification(builder, kind):
-    return ("object", builder.lower(_themodel(builder, kind, "type")))
+    return ("model_object", kind)
 
 
 def _sequence_codes(builder, list_expr):
@@ -1977,39 +2060,42 @@ def _generate_skip(builder, top):
 
 def operator_arguments(builder, layer, name, graph_type):
     """Host statements binding a layer's constant op `name`'s arguments: `codec` (the core's, bound as `model_json` in
-    the layer), `graph` (the layer's graph, of the host type `graph_type`), then the op's own (model pieces as
-    constants, the rest as code values)."""
+    the layer), `graph` (the layer's graph, of the host type `graph_type()`, unlowered), then the op's own (model
+    pieces as constants, the rest as code values)."""
     specs = CONSTANT_OPERATORS[name]
     label = layer + "." + name
-    out = tuple_elements(
-        builder, label + ": the argument has another shape", argument(builder, "argument"), "__tuple", 2 + len(specs)
-    )
-    out += const_argument(
-        builder,
-        label,
-        builder.call_method(builder.use("__tuple"), "get", builder.int_of(0)),
-        ("object", builder.lower(builder.field(builder.use("model_json"), "codec", "type"))),
-        "codec",
-    )
-    out += const_argument(
-        builder,
-        label,
-        builder.call_method(builder.use("__tuple"), "get", builder.int_of(1)),
-        ("object", graph_type),
-        "graph",
-    )
+
+    def element(i):
+        return builder.call_method(builder.use("__tuple"), "get", builder.int_of(i))
+
+    out = [
+        gen.arguments_of(builder, label + ": the argument has another shape", 2 + len(specs)),
+        gen.argument_let(
+            builder,
+            label,
+            "codec",
+            "codec",
+            "object",
+            element(0),
+            lambda: builder.field(builder.use("model_json"), "codec", "type"),
+        ),
+        gen.argument_let(builder, label, "graph", "graph", "object", element(1), graph_type),
+    ]
     for i, argument_name in enumerate(specs):
-        code_value = builder.call_method(builder.use("__tuple"), "get", builder.int_of(2 + i))
         if argument_name in OPERATOR_PIECES:
-            out += const_argument(
-                builder,
-                label,
-                code_value,
-                ("object", builder.lower(_themodel(builder, OPERATOR_PIECES[argument_name], "type"))),
-                argument_name,
+            out.append(
+                gen.argument_let(
+                    builder,
+                    label,
+                    argument_name,
+                    argument_name,
+                    "object",
+                    element(2 + i),
+                    lambda argument_name=argument_name: _themodel(builder, OPERATOR_PIECES[argument_name], "type"),
+                )
             )
         else:
-            out.append(builder.let(argument_name, code_value))
+            out.append(builder.let(argument_name, element(2 + i)))
     return out
 
 
@@ -2067,9 +2153,47 @@ def generated_body(builder, name, *parameters):
     )
 
 
+def _layer_write_read(builder):
+    """The module function `layer_write_read{xx, loc, argument, function, label}`: the code value calling the core's
+    `write`/`read` (the code value `function`) over the codec, the layer's ops, the handle and the value or text (the
+    constant function argument `argument`, else the error `label`)."""
+
+    def element(i):
+        return graft(builder, builder.call_method(builder.use("__tuple"), "get", builder.int_of(i)))
+
+    def function_body():
+        return body(
+            builder,
+            gen.arguments_of(builder, argument(builder, "label"), 3),
+            _return_code(
+                builder,
+                staged_in(
+                    builder,
+                    builder.call(
+                        graft(builder, argument(builder, "function")),
+                        builder.tuple(element(0), operators_lowered(builder, SNIPPET), element(1), element(2)),
+                    ),
+                ),
+            ),
+        )
+
+    return module_function(
+        builder,
+        "layer_write_read",
+        [
+            *gen.context_fields(builder),
+            ("argument", functools.partial(code_value_type, builder)),
+            ("function", functools.partial(code_value_type, builder)),
+            ("label", functools.partial(string_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
+        function_body,
+    )
+
+
 def layer_write_read(builder, top, layer):
     """A layer's `write((codec, handle, value))` and `read((codec, handle, text))`: this module's, over the layer's
-    ops."""
+    ops (`layer_write_read`)."""
     for name in ["write", "read"]:
         top.append(
             builder.let(
@@ -2083,26 +2207,19 @@ def layer_write_read(builder, top, layer):
             name,
             body(
                 builder,
-                *tuple_elements(
+                return_method(
                     builder,
-                    layer + "." + name + ": the argument is (codec, handle, value)",
-                    argument(builder, "argument"),
-                    "__tuple",
-                    3,
-                ),
-                _return_code(
-                    builder,
-                    staged_in(
+                    module_function_call(
                         builder,
-                        builder.call(
-                            _up(builder, builder.field(builder.use("model_json"), name)),
-                            builder.tuple(
-                                graft(builder, builder.call_method(builder.use("__tuple"), "get", builder.int_of(0))),
-                                operators_lowered(builder, SNIPPET),
-                                graft(builder, builder.call_method(builder.use("__tuple"), "get", builder.int_of(1))),
-                                graft(builder, builder.call_method(builder.use("__tuple"), "get", builder.int_of(2))),
-                            ),
+                        _layer_write_read(builder),
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry("argument", argument(builder, "argument")),
+                        entry(
+                            "function",
+                            staged_in(builder, _up(builder, builder.field(builder.use("model_json"), name))),
                         ),
+                        entry("label", builder.string(layer + "." + name + ": the argument is (codec, handle, value)")),
                     ),
                 ),
             ),

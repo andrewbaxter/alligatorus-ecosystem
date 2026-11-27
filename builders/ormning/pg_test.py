@@ -11,6 +11,19 @@ class Case:
     library = test_common.library
     log = test_common.log
     field_use = test_common.field_use
+    schema_use = test_common.schema_use
+    alias = test_common.alias
+    text = test_common.text
+    string_type = test_common.string_type
+    list_new = test_common.list_new
+    option_some = test_common.option_some
+    option_none = test_common.option_none
+    option_type = test_common.option_type
+    module_aliases = test_common.module_aliases
+    schema_let = test_common.schema_let
+    query_case = test_common.query_case
+    report_functions = test_common.report_functions
+    report_migration_body = test_common.report_migration_body
     exprs = test_common.exprs
     option_expr = test_common.option_expr
     fields = test_common.fields
@@ -37,6 +50,8 @@ class Case:
     def __init__(self, builder):
         self.builder = builder
         self.module_builder = builder.module_builder
+        self.lowered = False
+        self.aliases = {}
 
     def expr(self, spec):
         builder, module_builder = self.builder, self.module_builder
@@ -61,7 +76,7 @@ class Case:
         if kind == "anyfloat":
             return expr_call("lit_any_float", module_builder.as_(builder.number(spec[1]), builder.types_double()))
         if kind == "str":
-            return expr_call("lit_string", builder.string_constant(spec[1]))
+            return expr_call("lit_string", self.text(spec[1]))
         if kind == "null":
             return expr_call("lit_null", builder.call(self.library("types", spec[1]), builder.tuple()))
         if kind == "bool":
@@ -70,9 +85,7 @@ class Case:
             ubyte_type = module_builder.builtin("types", "ubyte")
             return expr_call(
                 "lit_bytes",
-                builder.list_new(
-                    ubyte_type, *[module_builder.as_(builder.number(byte), ubyte_type) for byte in spec[1]]
-                ),
+                self.list_new(ubyte_type, *[module_builder.as_(builder.number(byte), ubyte_type) for byte in spec[1]]),
             )
         if kind == "utc":
             return expr_call("lit_utctime", module_builder.as_(builder.number(spec[1]), module_builder.types_long()))
@@ -97,7 +110,7 @@ class Case:
     def order_pairs(self, orders):
         builder = self.builder
         expr_type = self.library("expr", "type")
-        return builder.list_new(
+        return self.list_new(
             builder.tuple(expr_type, self.library("order_type")),
             *[
                 builder.tuple(self.expr(ordered), builder.call(self.library("order", direction), builder.tuple()))
@@ -118,11 +131,9 @@ class Case:
         if kind == "field":
             return expr_call("field", self.field_use(spec[1], spec[2]))
         if kind == "fref":
-            return expr_call(
-                "field_ref", builder.tuple(builder.string_constant(spec[1]), builder.string_constant(spec[2]))
-            )
+            return expr_call("field_ref", builder.tuple(self.text(spec[1]), self.text(spec[2])))
         if kind == "param":
-            return expr_call("param", builder.tuple(builder.string_constant(spec[1]), self.type_(spec[2])))
+            return expr_call("param", builder.tuple(self.text(spec[1]), self.type_(spec[2])))
         if kind == "bin":
             return expr_call(
                 "bin_op",
@@ -160,21 +171,19 @@ class Case:
         if kind == "is_json":
             json_kind_type = self.library("json_kind_type")
             json_kind = (
-                builder.option_none(json_kind_type)
+                self.option_none(json_kind_type)
                 if spec[3] is None
-                else builder.option_some(
-                    json_kind_type, builder.call(self.library("json_kind", spec[3]), builder.tuple())
-                )
+                else self.option_some(json_kind_type, builder.call(self.library("json_kind", spec[3]), builder.tuple()))
             )
             unique_keys = (
-                builder.option_none(module_builder.types_bool())
+                self.option_none(module_builder.types_bool())
                 if spec[4] is None
-                else builder.option_some(module_builder.types_bool(), boolean(spec[4]))
+                else self.option_some(module_builder.types_bool(), boolean(spec[4]))
             )
             return expr_call("is_json", builder.tuple(self.expr(spec[1]), boolean(spec[2]), json_kind, unique_keys))
         if kind == "case":
             expr_type = self.library("expr", "type")
-            conditions = builder.list_new(
+            conditions = self.list_new(
                 builder.tuple(expr_type, expr_type),
                 *[builder.tuple(self.expr(condition), self.expr(result)) for condition, result in spec[2]],
             )
@@ -182,7 +191,7 @@ class Case:
         if kind == "cast":
             return expr_call("cast", builder.tuple(self.expr(spec[1]), self.type_(spec[2])))
         if kind == "collate":
-            return expr_call("collate", builder.tuple(self.expr(spec[1]), builder.string_constant(spec[2])))
+            return expr_call("collate", builder.tuple(self.expr(spec[1]), self.text(spec[2])))
         if kind in ("exists", "subsel"):
             return expr_call("exists" if kind == "exists" else "select", self.select_value(spec[1]))
         if kind == "fn":
@@ -192,7 +201,7 @@ class Case:
             order_by_type = self.library("expr", "order_by_type")
             call = module_builder.as_(
                 builder.record(
-                    entry("func", builder.string_constant(function_name)),
+                    entry("func", self.text(function_name)),
                     entry("args", self.exprs(arguments)),
                     entry(
                         "compute_type", builder.call(self.library("fns", "compute_type_const"), self.type_(result_type))
@@ -201,7 +210,7 @@ class Case:
                     entry("distinct", boolean(distinct)),
                     entry(
                         "order_by",
-                        builder.list_new(
+                        self.list_new(
                             order_by_type,
                             *[
                                 module_builder.as_(
@@ -221,11 +230,11 @@ class Case:
             return expr_call("call", call)
         if kind == "window":
             if spec[4] is None:
-                frame = builder.option_none(self.library("window_frame_type"))
+                frame = self.option_none(self.library("window_frame_type"))
             else:
                 frame_type, start, end, exclude = spec[4]
                 bound_type = self.library("frame_bound_type")
-                frame = builder.option_some(
+                frame = self.option_some(
                     self.library("window_frame_type"),
                     builder.call(
                         self.library("expr", "window_frame"),
@@ -233,14 +242,14 @@ class Case:
                             builder.call(self.library("frame_type", frame_type), builder.tuple()),
                             self.bound(start),
                             (
-                                builder.option_none(bound_type)
+                                self.option_none(bound_type)
                                 if end is None
-                                else builder.option_some(bound_type, self.bound(end))
+                                else self.option_some(bound_type, self.bound(end))
                             ),
                             (
-                                builder.option_none(self.library("frame_exclude_type"))
+                                self.option_none(self.library("frame_exclude_type"))
                                 if exclude is None
-                                else builder.option_some(
+                                else self.option_some(
                                     self.library("frame_exclude_type"),
                                     builder.call(self.library("frame_exclude", exclude), builder.tuple()),
                                 )
@@ -259,32 +268,30 @@ class Case:
         builder = self.builder
         kind = source_spec[0]
         if kind == "table":
-            join_source = builder.call(self.library("source", "table"), builder.use("table_" + source_spec[1]))
+            join_source = builder.call(self.library("source", "table"), self.schema_use("table_" + source_spec[1]))
         elif kind == "table_id":
-            join_source = builder.call(self.library("source", "table_id"), builder.string_constant(source_spec[1]))
+            join_source = builder.call(self.library("source", "table_id"), self.text(source_spec[1]))
         elif kind == "empty":
             join_source = builder.call(self.library("source", "empty"), builder.tuple())
         elif kind in ("subsel", "lateral"):
             join_source = builder.call(self.library("source", kind), self.select_value(source_spec[1]))
         elif kind == "func":
             _, name, arguments, with_ordinality, columns = source_spec
-            string_type = self.module_builder.types_string()
+            string_type = self.string_type()
             join_source = builder.call(
                 self.library("source", "func"),
                 builder.tuple(
-                    builder.string_constant(name),
+                    self.text(name),
                     self.exprs(arguments),
                     self.module_builder.as_(builder.boolean(with_ordinality), self.module_builder.types_bool()),
-                    builder.list_new(string_type, *[builder.string_constant(column) for column in columns]),
+                    self.list_new(string_type, *[self.text(column) for column in columns]),
                 ),
             )
         else:
             raise ValueError(source_spec)
-        string_type = self.module_builder.types_string()
+        string_type = self.string_type()
         alias_option = (
-            builder.option_none(string_type)
-            if alias is None
-            else builder.option_some(string_type, builder.string_constant(alias))
+            self.option_none(string_type) if alias is None else self.option_some(string_type, self.text(alias))
         )
         return builder.call(self.library("source", "named"), builder.tuple(join_source, alias_option))
 
@@ -353,7 +360,7 @@ class Case:
         _, source_spec, clauses = spec
         query_name = self.fresh("query")
         if clauses.get("new"):
-            made = builder.call(self.library("select", "new"), builder.use("table_" + source_spec[1]))
+            made = builder.call(self.library("select", "new"), self.schema_use("table_" + source_spec[1]))
         else:
             made = builder.call(self.library("select", "new_from"), self.source(source_spec, clauses.get("alias")))
         statements = [builder.let(query_name, made)]
@@ -385,9 +392,9 @@ class Case:
                         self.library("select", "lock"),
                         builder.tuple(
                             builder.call(self.library("select", "lock_strength", strength), builder.tuple()),
-                            builder.list_new(
-                                module_builder.types_string(),
-                                *[builder.string_constant(ordered) for ordered in lock_tables],
+                            self.list_new(
+                                self.string_type(),
+                                *[self.text(ordered) for ordered in lock_tables],
                             ),
                             builder.call(self.library("select", "lock_wait", wait), builder.tuple()),
                         ),
@@ -406,7 +413,7 @@ class Case:
         builder = self.builder
         kind = spec[0]
         result_count = builder.call(self.library("res_count", spec[-1]), builder.tuple())
-        name = builder.string_constant("q")
+        name = self.text("q")
         if kind == "select":
             return builder.call(
                 self.library("select", "build_query"), builder.tuple(self.select_value(spec[:3]), name, result_count)
@@ -429,7 +436,7 @@ class Case:
                     query_name,
                     builder.call(
                         self.library("insert", "new"),
-                        builder.tuple(builder.use("table_" + table), self.set_values(table, values)),
+                        builder.tuple(self.schema_use("table_" + table), self.set_values(table, values)),
                     ),
                 )
             )
@@ -442,7 +449,7 @@ class Case:
                     query_name,
                     builder.call(
                         self.library("update", "new"),
-                        builder.tuple(builder.use("table_" + table), self.set_values(table, values)),
+                        builder.tuple(self.schema_use("table_" + table), self.set_values(table, values)),
                     ),
                 )
             )
@@ -450,7 +457,7 @@ class Case:
         elif kind == "delete":
             _, table, clauses = spec[:3]
             statements.append(
-                builder.let(query_name, builder.call(self.library("delete", "new"), builder.use("table_" + table)))
+                builder.let(query_name, builder.call(self.library("delete", "new"), self.schema_use("table_" + table)))
             )
             statements += test_common.alias_sources(self, query, clauses, "using")
             if "with_" in clauses:
@@ -467,59 +474,45 @@ class Case:
             label, builder.sequence(*statements, self.module_builder.return_to(label, query))
         )
 
-    def query_case(self, name, ops, spec):
+    def report_query_body(self, query_result):
+        """Logs the built query `query_result`'s parts, arguments and returns, or its errors."""
         builder = self.builder
-        out = [self.log(builder.string_constant("== " + name))]
-        out += self.version(ops, "version")
-        out.append(
-            builder.let(
-                "query_result",
-                builder.call(self.library("build_query"), builder.tuple(builder.use("version"), self.query(spec))),
-            )
-        )
 
         def typed(label, item):
             return self.log(
                 builder.concatenate(
-                    builder.string_constant(label),
+                    self.text(label),
                     builder.field(builder.use(item), "name"),
-                    builder.string_constant(": "),
+                    self.text(": "),
                     builder.call(self.library("type_debug"), builder.field(builder.use(item), "type")),
                 )
             )
 
-        out.append(
-            builder.match_of(
-                builder.use("query_result"),
-                "result",
-                None,
-                (
-                    "ok",
-                    builder.sequence(
-                        self.log(
-                            builder.concatenate(
-                                builder.string_constant("sql: "), builder.field(builder.use("result"), "sql")
-                            )
-                        ),
-                        builder.foreach(
-                            builder.field(builder.use("result"), "args"), "argument", typed("arg: ", "argument")
-                        ),
-                        builder.foreach(
-                            builder.field(builder.use("result"), "returns"), "returned", typed("ret: ", "returned")
-                        ),
-                    ),
-                ),
-                (
-                    "err",
+        return builder.match_of(
+            query_result,
+            "result",
+            None,
+            (
+                "ok",
+                builder.sequence(
+                    self.log(builder.concatenate(self.text("sql: "), builder.field(builder.use("result"), "sql"))),
                     builder.foreach(
-                        builder.use("result"),
-                        "error",
-                        self.log(builder.concatenate(builder.string_constant("err: "), builder.use("error"))),
+                        builder.field(builder.use("result"), "args"), "argument", typed("arg: ", "argument")
+                    ),
+                    builder.foreach(
+                        builder.field(builder.use("result"), "returns"), "returned", typed("ret: ", "returned")
                     ),
                 ),
-            )
+            ),
+            (
+                "err",
+                builder.foreach(
+                    builder.use("result"),
+                    "error",
+                    self.log(builder.concatenate(self.text("err: "), builder.use("error"))),
+                ),
+            ),
         )
-        return builder.sequence(*out)
 
 
 def module(builder):

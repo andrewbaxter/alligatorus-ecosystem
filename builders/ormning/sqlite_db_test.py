@@ -61,6 +61,106 @@ class Texts:
         return "text_" + self.case + "_" + str(i)
 
 
+def _query_texts_body(renderer, argument):
+    """The texts of a built query: its sql, then each parameter's placeholder (`?N`, N its position among the query's
+    arguments) of the parameter names `argument.names`; a failed build panics (`argument.label`: the case)."""
+    builder = renderer.builder
+    placeholders = builder.foreach(
+        builder.field(argument, "names"),
+        "parameter_name",
+        builder.push(
+            builder.use("texts"),
+            builder.module_builder.labeled(
+                "parameter_index",
+                builder.sequence(
+                    builder.let("parameter_counter", builder.record(builder.entry("value", builder.int_of(1)))),
+                    builder.foreach(
+                        builder.field(builder.use("result"), "args"),
+                        "argument",
+                        builder.sequence(
+                            builder.if_only(
+                                builder.equal(
+                                    builder.field(builder.use("argument"), "name"), builder.use("parameter_name")
+                                ),
+                                builder.module_builder.return_to(
+                                    "parameter_index",
+                                    builder.concatenate(
+                                        renderer.text("?"),
+                                        builder.to_string(builder.field(builder.use("parameter_counter"), "value")),
+                                    ),
+                                ),
+                            ),
+                            builder.increment(builder.field(builder.use("parameter_counter"), "value")),
+                        ),
+                    ),
+                    builder.module_builder.panic(
+                        builder.concatenate(
+                            builder.field(argument, "label"),
+                            renderer.text(": no parameter "),
+                            builder.use("parameter_name"),
+                        )
+                    ),
+                ),
+            ),
+        ),
+    )
+    return builder.sequence(
+        builder.let("texts", renderer.list_new(renderer.string_type())),
+        builder.match_of(
+            builder.field(argument, "result"),
+            "result",
+            None,
+            (
+                "ok",
+                builder.sequence(
+                    builder.push(builder.use("texts"), builder.field(builder.use("result"), "sql")), placeholders
+                ),
+            ),
+            (
+                "err",
+                builder.module_builder.panic(
+                    builder.concatenate(
+                        builder.field(argument, "label"), renderer.text(": "), builder.join(builder.use("result"), "\n")
+                    )
+                ),
+            ),
+        ),
+        builder.return_(builder.use("texts")),
+    )
+
+
+def _query_texts_function(builder, renderer):
+    """`query_texts{label, result, names}`: the texts of a built query (`_query_texts_body`), defined in a block one
+    stage up (a function is called one stage above its definition; the block imports the library itself)."""
+    string_type = builder.module_builder.types_string()
+    definition = test_common.functions(
+        renderer,
+        [
+            (
+                "query_texts",
+                builder.record(
+                    builder.entry("label", string_type),
+                    builder.entry("result", builder.field(builder.use("library"), "query_res", "type")),
+                    builder.entry("names", builder.list_type(builder.module_builder.types_string())),
+                ),
+                builder.list_type(builder.module_builder.types_string()),
+                None,
+                lambda argument: _query_texts_body(renderer, argument),
+            )
+        ],
+    )
+    return builder.let(
+        "query_texts",
+        builder.lower(
+            builder.sequence(
+                builder.let("library", builder.import_local("library", sqlite.FILE)),
+                *definition,
+                builder.return_(builder.use("query_texts")),
+            )
+        ),
+    )
+
+
 def _host(builder, renderer, case, texts):
     """Top-level statements building the case's versions and queries and filling `texts_<case>`; returns the per-step
     text indices: {("query", step index): (sql index, {param: index})} and the migration indices."""
@@ -69,10 +169,7 @@ def _host(builder, renderer, case, texts):
     versions_list = "versions_" + name
     out = [
         builder.let(texts_list, builder.list_new(builder.module_builder.types_string())),
-        builder.let(
-            versions_list,
-            builder.list_new(builder.tuple(builder.module_builder.types_long(), renderer.library("version", "type"))),
-        ),
+        builder.let(versions_list, builder.call_method(test_common.versions_type(renderer), "new", builder.tuple())),
     ]
     queries = {}
     for number, ops in case["versions"]:
@@ -95,67 +192,28 @@ def _host(builder, renderer, case, texts):
             parameter_indices = {parameter_name: texts.add() for parameter_name in names}
             queries[step_index] = (sql_index, parameter_indices)
             block.append(
-                builder.let(
-                    "query_result",
+                builder.foreach(
                     builder.call(
-                        renderer.library("build_query"), builder.tuple(builder.use("version"), renderer.query(step[2]))
-                    ),
-                )
-            )
-            ok_statements = [builder.push(builder.use(texts_list), builder.field(builder.use("result"), "sql"))]
-            for parameter_name in names:
-                ok_statements.append(
-                    builder.push(
-                        builder.use(texts_list),
-                        builder.module_builder.labeled(
-                            "parameter_index",
-                            builder.sequence(
-                                builder.let(
-                                    "parameter_counter", builder.record(builder.entry("value", builder.int_of(1)))
+                        builder.use("query_texts"),
+                        builder.record(
+                            builder.entry("label", renderer.text(name)),
+                            builder.entry(
+                                "result",
+                                builder.call(
+                                    renderer.library("build_query"),
+                                    builder.tuple(builder.use("version"), renderer.query(step[2])),
                                 ),
-                                builder.foreach(
-                                    builder.field(builder.use("result"), "args"),
-                                    "argument",
-                                    builder.sequence(
-                                        builder.if_only(
-                                            builder.equal(
-                                                builder.field(builder.use("argument"), "name"),
-                                                builder.string_constant(parameter_name),
-                                            ),
-                                            builder.module_builder.return_to(
-                                                "parameter_index",
-                                                builder.concatenate(
-                                                    builder.string_constant("?"),
-                                                    builder.to_string(
-                                                        builder.field(builder.use("parameter_counter"), "value")
-                                                    ),
-                                                ),
-                                            ),
-                                        ),
-                                        builder.increment(builder.field(builder.use("parameter_counter"), "value")),
-                                    ),
-                                ),
-                                builder.module_builder.panic(
-                                    builder.string_constant(name + ": no parameter " + parameter_name)
+                            ),
+                            builder.entry(
+                                "names",
+                                renderer.list_new(
+                                    renderer.string_type(), *[renderer.text(parameter_name) for parameter_name in names]
                                 ),
                             ),
                         ),
-                    )
-                )
-            block.append(
-                builder.match_of(
-                    builder.use("query_result"),
-                    "result",
-                    None,
-                    ("ok", builder.sequence(*ok_statements)),
-                    (
-                        "err",
-                        builder.module_builder.panic(
-                            builder.concatenate(
-                                builder.string_constant(name + ": "), builder.join(builder.use("result"), "\n")
-                            )
-                        ),
                     ),
+                    "query_text",
+                    builder.push(builder.use(texts_list), builder.use("query_text")),
                 )
             )
         out.append(builder.sequence(*block))
@@ -214,6 +272,8 @@ def module(builder, case_name):
     llvm_setup(builder, top)
     top.append(builder.let("sqlite", builder.import_local("sqlite", SQLITE_FILE)))
     top.append(builder.let("library", builder.import_local("library", sqlite.FILE)))
+    library_end = len(top)
+    top.append(_query_texts_function(builder, renderer))
     top.append(builder.let("rarray", builder.import_local("sqlite", RARRAY_FILE)))
     top.append(
         builder.let(
@@ -544,4 +604,4 @@ def module(builder, case_name):
     )
     top.append(main_function(builder, "llvm_module", "case_function_type", main_body))
     top.append(root_mode_finish(APP, builder, builder.use("platform"), builder.use("llvm_module")))
-    return top
+    return top[:library_end] + renderer.module_aliases(top[library_end:])

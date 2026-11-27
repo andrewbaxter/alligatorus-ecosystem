@@ -205,10 +205,15 @@ def module(builder, part="test"):
     top.append(builder.let("inarybay_llvm", builder.import_local("inarybay_llvm", inarybay_llvm.FILE)))
     top.append(builder.let("values", builder.import_local("values", values.FILE)))
     top.append(builder.let("test_setup", builder.import_local("test_setup", SETUP_FILE)))
-    top.append(builder.let("setup", builder.call(builder.field(builder.use("test_setup"), "setup"), builder.tuple())))
     mirrors = {name: mirror for name, (mirror, _) in _mirrors(builder, cases).items()}
-    setup = builder.use("setup")
     for name, mirror in mirrors.items():
+        top.append(
+            builder.let(
+                "setup_" + name,
+                builder.call(builder.field(builder.use("test_setup"), "setup_" + name), builder.tuple()),
+            )
+        )
+        setup = builder.use("setup_" + name)
         top.append(builder.let("graph_" + name, builder.field(setup, "graph_" + name)))
         top.append(builder.let("codec_" + name, builder.field(setup, "codec_" + name)))
         for type_name in [*mirror.records, *mirror.unions]:

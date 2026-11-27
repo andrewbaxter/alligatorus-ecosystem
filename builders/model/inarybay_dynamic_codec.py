@@ -29,8 +29,8 @@ from .inarybay_snippets import (
     inarybay_call,
     key,
     lower_use,
-    lower_key,
-    return_code,
+    code_snippet,
+    lower_bound_key,
     up,
 )
 
@@ -43,6 +43,7 @@ CONSTANT_FUNCTIONS = [
     "generate_read_node",
     "generate_write_node",
     "generate_stream_node",
+    "generate_scan_loop",
     "generate_arguments",
     "generate_results",
     "generate_parameters",
@@ -113,10 +114,6 @@ def throw(builder, library, kind, fields=(), offset=None):
             up(builder, builder.field(builder.use("error_record"), "type")),
         )
     )
-
-
-def codec_spec(builder):
-    return ("object", lowered_object_type(builder, "codec"))
 
 
 def codec_object(builder, library, top):
@@ -495,16 +492,13 @@ def values(builder, library, top):
                         ),
                     ),
                     builder.let("cell_key", slot("net", builder.field(builder.use("net"), "uid"))),
-                    return_code(
+                    code_snippet(
                         builder,
-                        snippet(
+                        _unwrap_slot(
                             builder,
-                            _unwrap_slot(
-                                builder,
-                                library,
-                                graft(builder, builder.use("owner_state")),
-                                lower_use(builder, "cell_key"),
-                            ),
+                            library,
+                            graft(builder, builder.use("owner_state")),
+                            lower_use(builder, "cell_key"),
                         ),
                     ),
                 ),
@@ -532,34 +526,28 @@ def values(builder, library, top):
                                 builder.use("length"), builder.field(builder.use("__store"), "segment_length")
                             ),
                         ),
-                        return_code(
+                        code_snippet(
                             builder,
-                            snippet(
+                            _unwrap_slot(
                                 builder,
+                                library,
+                                graft(builder, builder.use("owner_state")),
+                                lower_use(builder, "cell_key"),
+                            ),
+                        ),
+                        code_snippet(
+                            builder,
+                            dynamic_call(
+                                builder,
+                                "sublist",
                                 _unwrap_slot(
                                     builder,
                                     library,
                                     graft(builder, builder.use("owner_state")),
                                     lower_use(builder, "cell_key"),
                                 ),
-                            ),
-                        ),
-                        return_code(
-                            builder,
-                            snippet(
-                                builder,
-                                dynamic_call(
-                                    builder,
-                                    "sublist",
-                                    _unwrap_slot(
-                                        builder,
-                                        library,
-                                        graft(builder, builder.use("owner_state")),
-                                        lower_use(builder, "cell_key"),
-                                    ),
-                                    lower_use(builder, "start"),
-                                    lower_use(builder, "length"),
-                                ),
+                                lower_use(builder, "start"),
+                                lower_use(builder, "length"),
                             ),
                         ),
                     ),
@@ -585,27 +573,24 @@ def values(builder, library, top):
                         "most_significant_bit_first",
                         builder.field(builder.use("__store"), "most_significant_bit_first"),
                     ),
-                    return_code(
+                    code_snippet(
                         builder,
-                        snippet(
-                            builder,
-                            builder.call_method(
-                                dynamic_call(
+                        builder.call_method(
+                            dynamic_call(
+                                builder,
+                                "bits_get",
+                                _unwrap_slot(
                                     builder,
-                                    "bits_get",
-                                    _unwrap_slot(
-                                        builder,
-                                        library,
-                                        graft(builder, builder.use("owner_state")),
-                                        lower_use(builder, "cell_key"),
-                                    ),
-                                    lower_use(builder, "start_bit"),
-                                    lower_use(builder, "bit_count"),
-                                    lower_use(builder, "most_significant_bit_first"),
+                                    library,
+                                    graft(builder, builder.use("owner_state")),
+                                    lower_use(builder, "cell_key"),
                                 ),
-                                "wrap",
-                                lower_use(builder, "value_type"),
+                                lower_use(builder, "start_bit"),
+                                lower_use(builder, "bit_count"),
+                                lower_use(builder, "most_significant_bit_first"),
                             ),
+                            "wrap",
+                            lower_use(builder, "value_type"),
                         ),
                     ),
                 ),
@@ -621,7 +606,7 @@ def values(builder, library, top):
             *arguments(
                 builder,
                 "generate_value",
-                [("codec", codec_spec(builder)), ("scope", "scope"), ("port", "port"), ("state", None)],
+                [("codec", "codec"), ("scope", "scope"), ("port", "port"), ("state", None)],
             ),
             *prelude,
             value_body(),
@@ -641,13 +626,10 @@ def values(builder, library, top):
                     _state_of(builder, library, "scope", inarybay_call(builder, "owner", builder.use("net")), "state"),
                 ),
                 builder.let("cell_key", slot("net", builder.field(builder.use("net"), "uid"))),
-                return_code(
+                code_snippet(
                     builder,
-                    snippet(
-                        builder,
-                        cell_set(
-                            builder, graft(builder, builder.use("owner_state")), lower_use(builder, "cell_key"), value
-                        ),
+                    cell_set(
+                        builder, graft(builder, builder.use("owner_state")), lower_use(builder, "cell_key"), value
                     ),
                 ),
             ),
@@ -664,35 +646,32 @@ def values(builder, library, top):
                 builder.let("cell_key", slot("segment", builder.field(builder.use("__store"), "segment", "uid"))),
                 builder.let("start", builder.field(builder.use("__store"), "start")),
                 builder.let("length", builder.field(builder.use("__store"), "length")),
-                return_code(
+                code_snippet(
                     builder,
-                    snippet(
-                        builder,
-                        builder.sequence(
-                            builder.if_only(
-                                builder.not_(builder.equal(builder.field(value, "len"), lower_use(builder, "length"))),
-                                throw(
-                                    builder,
-                                    library,
-                                    "length",
-                                    [
-                                        ("length", builder.field(value, "len")),
-                                        ("expected", lower_use(builder, "length")),
-                                    ],
-                                ),
-                            ),
-                            dynamic_call(
+                    builder.sequence(
+                        builder.if_only(
+                            builder.not_(builder.equal(builder.field(value, "len"), lower_use(builder, "length"))),
+                            throw(
                                 builder,
-                                "copy_into",
-                                _unwrap_slot(
-                                    builder,
-                                    library,
-                                    graft(builder, builder.use("owner_state")),
-                                    lower_use(builder, "cell_key"),
-                                ),
-                                lower_use(builder, "start"),
-                                value,
+                                library,
+                                "length",
+                                [
+                                    ("length", builder.field(value, "len")),
+                                    ("expected", lower_use(builder, "length")),
+                                ],
                             ),
+                        ),
+                        dynamic_call(
+                            builder,
+                            "copy_into",
+                            _unwrap_slot(
+                                builder,
+                                library,
+                                graft(builder, builder.use("owner_state")),
+                                lower_use(builder, "cell_key"),
+                            ),
+                            lower_use(builder, "start"),
+                            value,
                         ),
                     ),
                 ),
@@ -713,24 +692,21 @@ def values(builder, library, top):
                 builder.let(
                     "most_significant_bit_first", builder.field(builder.use("__store"), "most_significant_bit_first")
                 ),
-                return_code(
+                code_snippet(
                     builder,
-                    snippet(
+                    dynamic_call(
                         builder,
-                        dynamic_call(
+                        "bits_set",
+                        _unwrap_slot(
                             builder,
-                            "bits_set",
-                            _unwrap_slot(
-                                builder,
-                                library,
-                                graft(builder, builder.use("owner_state")),
-                                lower_use(builder, "cell_key"),
-                            ),
-                            lower_use(builder, "start_bit"),
-                            lower_use(builder, "bit_count"),
-                            lower_use(builder, "most_significant_bit_first"),
-                            builder.call_method(value, "wrap", builder.module_builder.types_long()),
+                            library,
+                            graft(builder, builder.use("owner_state")),
+                            lower_use(builder, "cell_key"),
                         ),
+                        lower_use(builder, "start_bit"),
+                        lower_use(builder, "bit_count"),
+                        lower_use(builder, "most_significant_bit_first"),
+                        builder.call_method(value, "wrap", builder.module_builder.types_long()),
                     ),
                 ),
             ),
@@ -746,7 +722,7 @@ def values(builder, library, top):
                 builder,
                 "generate_assign",
                 [
-                    ("codec", codec_spec(builder)),
+                    ("codec", "codec"),
                     ("scope", "scope"),
                     ("port", "port"),
                     ("state", None),
@@ -758,7 +734,7 @@ def values(builder, library, top):
             builder.let("mode", inarybay_call(builder, "assign_mode", builder.use("port"), builder.use("write"))),
             builder.if_only(
                 builder.equal(builder.use("mode"), builder.int_of(0)),
-                return_code(builder, snippet(builder, builder.sequence())),
+                code_snippet(builder, builder.sequence()),
             ),
             builder.if_only(builder.equal(builder.use("mode"), builder.int_of(1)), assign),
             # a derived producer that lost: its value must agree with the stored one
@@ -770,8 +746,8 @@ def values(builder, library, top):
                         builder,
                         "generate_value",
                         lower_use(builder, "codec"),
-                        lower_key(builder, "scope"),
-                        lower_key(builder, "port"),
+                        lower_bound_key(builder, "scope"),
+                        lower_bound_key(builder, "port"),
                         state,
                     ),
                 ),
@@ -790,14 +766,11 @@ def values(builder, library, top):
                     ),
                 ),
             ),
-            return_code(
+            code_snippet(
                 builder,
-                snippet(
-                    builder,
-                    builder.if_only(
-                        builder.not_(graft(builder, builder.use("equal"))),
-                        throw(builder, library, "inconsistent"),
-                    ),
+                builder.if_only(
+                    builder.not_(graft(builder, builder.use("equal"))),
+                    throw(builder, library, "inconsistent"),
                 ),
             ),
         ),
@@ -814,7 +787,7 @@ def values(builder, library, top):
             *arguments(
                 builder,
                 "generate_equal",
-                [("codec", codec_spec(builder)), ("net_key", "key"), ("left", None), ("right", None)],
+                [("codec", "codec"), ("net_key", "key"), ("left", None), ("right", None)],
             ),
             builder.let("net", builder.call_method(builder.use("codec"), "net_by", builder.use("net_key"))),
             builder.let(
@@ -836,30 +809,22 @@ def values(builder, library, top):
                 ),
                 entry(
                     "bytes",
-                    return_code(
+                    code_snippet(
                         builder,
-                        snippet(
+                        dynamic_call(
                             builder,
-                            dynamic_call(
-                                builder,
-                                "bytes_equal",
-                                graft(builder, builder.use("left")),
-                                graft(builder, builder.use("right")),
-                            ),
+                            "bytes_equal",
+                            graft(builder, builder.use("left")),
+                            graft(builder, builder.use("right")),
                         ),
                     ),
                 ),
                 *[
                     entry(
                         tag,
-                        return_code(
+                        code_snippet(
                             builder,
-                            snippet(
-                                builder,
-                                builder.equal(
-                                    graft(builder, builder.use("left")), graft(builder, builder.use("right"))
-                                ),
-                            ),
+                            builder.equal(graft(builder, builder.use("left")), graft(builder, builder.use("right"))),
                         ),
                     )
                     for tag in ["int", "bool", "float", "string"]

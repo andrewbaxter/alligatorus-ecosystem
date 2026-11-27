@@ -181,18 +181,13 @@ def _queries(case):
     return out
 
 
-def build_block(builder, renderer, versions, queries):
+def build_block(builder, renderer, versions, queries, functions=()):
     """The block (one stage up) making `{query_<query>: query_res, ..., migration: migration_res}` (the build results)
     with the case renderer `renderer`: the `versions` (number, ops pairs) built in order and, after each, the `queries`
-    (name, version number, query triples) of that version; `migration` the migration of all the versions."""
+    (name, version number, query triples) of that version; `migration` the migration of all the versions; and the
+    module functions `functions` (`test_common.functions`' specs) the record carries."""
     use = builder.use
-    block = [builder.let("library", builder.import_local("library", pg.FILE))]
-    block.append(
-        builder.let(
-            "versions",
-            builder.list_new(builder.tuple(builder.module_builder.types_long(), renderer.library("version", "type"))),
-        )
-    )
+    block = [builder.let("versions", builder.call_method(test_common.versions_type(renderer), "new", builder.tuple()))]
     for number, ops in versions:
         block += renderer.version(ops, "version")
         block.append(
@@ -219,88 +214,171 @@ def build_block(builder, renderer, versions, queries):
         builder.return_(
             builder.record(
                 *[entry("query_" + name, use("query_" + name)) for name, _, _ in queries],
-                entry("migration", use("migration"))
+                entry("migration", use("migration")),
+                *[entry(function[0], use(function[0])) for function in functions],
             )
         )
     )
-    return builder.sequence(*block)
+    return builder.sequence(
+        builder.let("library", builder.import_local("library", pg.FILE)),
+        *renderer.module_aliases([*(test_common.functions(renderer, functions) if functions else []), *block]),
+    )
+
+
+def _output_type_check_body(renderer, argument):
+    """Asserts, as the app compiles, that the output `argument.index` of the built query `argument.result` is typed as
+    the spec says: its codec base `argument.base` (pg_uv.PRIMITIVE_BASES' value of the primitive), its custom type's
+    rust name `argument.custom` (none for a primitive) and its `opt`/`arr` flags; else the compile error
+    `<argument.what><the built type>, expected <argument.expected>` at `argument.loc`. A failed build has no outputs
+    (`queries` reports it)."""
+    builder = renderer.builder
+    use = builder.use
+    built_type = builder.field(use("built_type"), "type")
+    built_prim = builder.field(built_type, "type", "type")
+    built_custom = builder.field(built_type, "type", "custom")
+    has_custom = builder.field(built_custom, "is_some")
+    custom = builder.field(argument, "custom")
+    base = builder.match_of(
+        built_prim,
+        "__primitive",
+        None,
+        *[(primitive_name, renderer.text(codec_base)) for primitive_name, codec_base in pg_uv.PRIMITIVE_BASES.items()],
+    )
+    custom_fits = builder.if_else(
+        builder.field(custom, "is_some"),
+        target_builder.and_bool(
+            builder, has_custom, builder.equal(builder.field(built_custom, "value"), builder.field(custom, "value"))
+        ),
+        builder.not_(has_custom),
+    )
+
+    def flag(key):
+        return builder.if_else(
+            builder.field(argument, key), builder.field(built_type, key), builder.not_(builder.field(built_type, key))
+        )
+
+    fits = target_builder.and_bool(
+        builder,
+        builder.equal(base, builder.field(argument, "base")),
+        target_builder.and_bool(builder, custom_fits, target_builder.and_bool(builder, flag("opt"), flag("arr"))),
+    )
+    built = builder.concatenate(
+        builder.match_of(
+            built_prim,
+            "__primitive",
+            None,
+            *[(primitive_name, renderer.text(primitive_name)) for primitive_name in pg_uv.PRIMITIVE_BASES],
+        ),
+        builder.if_else(
+            has_custom,
+            builder.concatenate(renderer.text(" custom "), builder.field(built_custom, "value")),
+            renderer.text(""),
+        ),
+        builder.if_else(builder.field(built_type, "opt"), renderer.text(" opt"), renderer.text("")),
+        builder.if_else(builder.field(built_type, "arr"), renderer.text(" arr"), renderer.text("")),
+    )
+    message = builder.concatenate(
+        builder.field(argument, "what"), built, renderer.text(", expected "), builder.field(argument, "expected")
+    )
+    return builder.match_of(
+        builder.field(argument, "result"),
+        "built_query",
+        None,
+        (
+            "ok",
+            builder.sequence(
+                builder.let(
+                    "built_type",
+                    builder.call_method(
+                        builder.field(use("built_query"), "returns"), "get", builder.field(argument, "index")
+                    ),
+                ),
+                builder.if_only(
+                    builder.not_(fits), target_builder.module_fail(builder, builder.field(argument, "loc"), message)
+                ),
+            ),
+        ),
+        ("err", builder.sequence()),
+    )
+
+
+def _output_type_check_function(builder, renderer):
+    """The spec (`test_common.functions`) of `output_type_check{loc, result, index, base, custom, opt, arr, what,
+    expected}` (`_output_type_check_body`)."""
+    module_builder = builder.module_builder
+    string_type = renderer.string_type()
+    bool_type = module_builder.types_bool()
+    return [
+        (
+            "output_type_check",
+            builder.record(
+                entry("loc", builder.types_loc()),
+                entry("result", renderer.library("query_res", "type")),
+                entry("index", module_builder.types_int()),
+                entry("base", string_type),
+                entry("custom", renderer.option_type(string_type)),
+                entry("opt", bool_type),
+                entry("arr", bool_type),
+                entry("what", string_type),
+                entry("expected", string_type),
+            ),
+            None,
+            target_builder.errors_type(builder),
+            lambda argument: _output_type_check_body(renderer, argument),
+        )
+    ]
 
 
 def _type_checks(builder, case, step_index, name, output_names, types):
     """Top-level statements asserting, as the app compiles, that the built query `built.query_<name>` (step
     `step_index`) types the compared outputs `types` ({output index: spec type}) as the spec says (the docstring's
-    check: codec base, custom type, `opt`, `arr`); `output_names` the output names. The constant is matched as the host
-    value it is; a failed build has no outputs (`queries` reports it)."""
+    check: codec base, custom type, `opt`, `arr`: `built.output_type_check`); `output_names` the output names."""
     use = builder.use
     loc = builder.call(builder.eval_builtin("expr_loc"), builder.stage(builder.sequence()))
     checks = []
     for j, type_ in sorted(types.items()):
         primitive, custom = _spec_primitive(type_)
-        built_type = builder.field(
-            builder.call_method(builder.field(use("built_query"), "returns"), "get", builder.int_of(j)), "type"
-        )
-        built_prim = builder.field(built_type, "type", "type")
-        built_custom = builder.field(built_type, "type", "custom")
-        has_custom = builder.field(built_custom, "is_some")
-        base = builder.match_of(
-            built_prim,
-            "__primitive",
-            None,
-            *[
-                (primitive_name, builder.string_constant(codec_base))
-                for primitive_name, codec_base in pg_uv.PRIMITIVE_BASES.items()
-            ]
-        )
-        if custom is None:
-            custom_fits = builder.not_(has_custom)
-        else:
-            custom_fits = target_builder.and_bool(
-                builder,
-                has_custom,
-                builder.equal(builder.field(built_custom, "value"), builder.string_constant(custom)),
+        checks.append(
+            builder.call(
+                builder.field(use("built"), "output_type_check"),
+                builder.record(
+                    entry("loc", loc),
+                    entry("result", builder.field(use("built"), "query_" + name)),
+                    entry("index", builder.int_of(j)),
+                    entry("base", builder.string_constant(pg_uv.PRIMITIVE_BASES[primitive])),
+                    entry(
+                        "custom",
+                        (
+                            builder.option_none(builder.module_builder.types_string())
+                            if custom is None
+                            else builder.option_some(
+                                builder.module_builder.types_string(), builder.string_constant(custom)
+                            )
+                        ),
+                    ),
+                    entry(
+                        "opt",
+                        builder.module_builder.as_(
+                            builder.boolean("opt" in type_[1:]), builder.module_builder.types_bool()
+                        ),
+                    ),
+                    entry(
+                        "arr",
+                        builder.module_builder.as_(
+                            builder.boolean("arr" in type_[1:]), builder.module_builder.types_bool()
+                        ),
+                    ),
+                    entry(
+                        "what",
+                        builder.string_constant(
+                            case + ": step " + str(step_index) + " output " + output_names[j] + ": built type "
+                        ),
+                    ),
+                    entry("expected", builder.string_constant(_type_description(type_))),
+                ),
             )
-
-        def flag(key):
-            return builder.field(built_type, key) if key in type_[1:] else builder.not_(builder.field(built_type, key))
-
-        fits = target_builder.and_bool(
-            builder,
-            builder.equal(base, builder.string_constant(pg_uv.PRIMITIVE_BASES[primitive])),
-            target_builder.and_bool(builder, custom_fits, target_builder.and_bool(builder, flag("opt"), flag("arr"))),
         )
-        built = builder.concatenate(
-            builder.match_of(
-                built_prim,
-                "__primitive",
-                None,
-                *[(primitive_name, builder.string_constant(primitive_name)) for primitive_name in pg_uv.PRIMITIVE_BASES]
-            ),
-            builder.if_else(
-                has_custom,
-                builder.concatenate(builder.string_constant(" custom "), builder.field(built_custom, "value")),
-                builder.string_constant(""),
-            ),
-            builder.if_else(
-                builder.field(built_type, "opt"), builder.string_constant(" opt"), builder.string_constant("")
-            ),
-            builder.if_else(
-                builder.field(built_type, "arr"), builder.string_constant(" arr"), builder.string_constant("")
-            ),
-        )
-        what = case + ": step " + str(step_index) + " output " + output_names[j] + ": built type "
-        message = builder.concatenate(
-            builder.string(what), built, builder.string(", expected " + _type_description(type_))
-        )
-        checks.append(builder.if_only(builder.not_(fits), target_builder.module_fail(builder, loc, message)))
-    return [
-        builder.match_of(
-            builder.field(use("built"), "query_" + name),
-            "built_query",
-            None,
-            ("ok", builder.sequence(*checks)),
-            ("err", builder.sequence()),
-        )
-    ]
+    return checks
 
 
 class _Steps:
@@ -314,6 +392,7 @@ class _Steps:
         self.case = case
         self.statements = []
         self.texts = {}
+        self.fail_defined = False
         # the list `append` appends to
         self.into = self.statements
 
@@ -339,14 +418,21 @@ class _Steps:
         self.into.extend(statements)
 
     def failed(self, what):
-        """Prints `fail <case>: <what>` and counts it."""
+        """Prints `fail <case>: <what>` and counts it (the app's `fail(message)`, defined at its first use)."""
         kit = self.kit
-        message = self.text("fail " + self.case + ": " + what)
-        fails = kit.at(kit.global_pointer("fails"))
-        return self.builder.sequence(
-            kit.library_call("libc", "puts", kit.c_string(message)),
-            kit.set(fails, kit.add(fails, self.builder.number(1))),
-        )
+        if not self.fail_defined:
+            self.fail_defined = True
+            fails = kit.at(kit.global_pointer("fails"))
+            kit.dependency(
+                self.top,
+                "fail",
+                ["message"],
+                ["type_pointer_u8"],
+                "type_void",
+                kit.library_call("libc", "puts", self.builder.use("message")),
+                kit.set(fails, kit.add(fails, self.builder.number(1))),
+            )
+        return kit.call("fail", kit.c_string(self.text("fail " + self.case + ": " + what)))
 
     def check(self, condition, what):
         return self.kit.if_(self.builder.not_(condition), self.failed(what))
@@ -618,6 +704,7 @@ def module(builder, case_name):
     (case,) = [candidate for candidate in spec.CASES if candidate["name"] == case_name]
     name = case["name"]
     kit = Kit(builder)
+    renderer = CaseDb(builder)
     use = builder.use
     top = []
     kit.bind(top)
@@ -640,7 +727,13 @@ def module(builder, case_name):
         builder.let(
             "built",
             builder.lower(
-                build_block(builder, CaseDb(builder), case["versions"], [query_entry[:3] for query_entry in queries])
+                build_block(
+                    builder,
+                    renderer,
+                    case["versions"],
+                    [query_entry[:3] for query_entry in queries],
+                    _output_type_check_function(builder, renderer),
+                )
             ),
         )
     )

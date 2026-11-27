@@ -151,9 +151,10 @@ def error_lets(builder, out):
 
 
 def setup_module(builder, qualifier, cases, node_functions):
-    """The setup module: the constant function `setup(())` making the cases' models, schemas, graphs and codecs in its
-    body with the node functions `node_functions` (an inarybay_llvm_functions.LlvmFunctions, filled) and yielding the
-    graphs, codecs, type handles and variant handles (constants), as inarybay_llvm_test.setup_module."""
+    """The setup module: per case `<case>`, the constant function `setup_<case>(())` making the case's model, schema,
+    graph and codec in its body with the node functions `node_functions` (an inarybay_llvm_functions.LlvmFunctions,
+    filled) and yielding the graph, codec, type handles and variant handles (constants), as
+    inarybay_llvm_test.setup_module."""
     top = [
         builder.let("themodel", builder.import_local("themodel", themodel.FILE)),
         builder.let("inarybay", builder.import_local("inarybay", inarybay.FILE)),
@@ -169,111 +170,124 @@ def setup_module(builder, qualifier, cases, node_functions):
     top += [
         builder.let("definer", builder.define()),
         builder.option_type_let(),
-        builder.let(
-            "setup_definition",
-            builder.call_method(builder.use("definer"), "const_func", builder.string(qualifier + ".setup")),
-        ),
+        *[
+            builder.let(
+                f"setup_{name}_definition",
+                builder.call_method(builder.use("definer"), "const_func", builder.string(f"{qualifier}.setup_{name}")),
+            )
+            for name in cases
+        ],
         *node_functions.declarations,
     ]
+    for name, build in cases.items():
+        constant_function_implementation(
+            builder, top, "setup_" + name, _case_setup(builder, name, build, node_functions)
+        )
+    top.append(builder.finish(builder.use("definer")))
+    top.append(
+        builder.return_(
+            builder.record(
+                *[
+                    entry("setup_" + name, builder.field(builder.use(f"setup_{name}_definition"), "func"))
+                    for name in cases
+                ]
+            )
+        )
+    )
+    return top
+
+
+def _case_setup(builder, name, build, node_functions):
+    """The body of the case `name`'s setup function (`setup_module`)."""
     block = [
         builder.let("themodel", builder.lower(builder.use("themodel"))),
         builder.let("inarybay", builder.lower(builder.use("inarybay"))),
     ]
     xx_loc = [entry("xx", xx(builder)), entry("loc", loc(builder))]
-    exports = []
-    for name, build in cases.items():
-        mirror = inarybay_mirror.Mirror(builder, name, node_functions.names)
-        block += mirror.run(build)
-        for binding_prefix, function_name, fields in [
-            ("graph_", "themodel_llvm", [entry("model", builder.use(name + "_model"))]),
-            (
-                "codec_",
-                "inarybay_llvm",
-                [entry("schema", builder.use(name + "_schema")), entry("graph", builder.use("graph_" + name))],
+    mirror = inarybay_mirror.Mirror(builder, name, node_functions.names)
+    block += mirror.run(build)
+    for binding_prefix, function_name, fields in [
+        ("graph_", "themodel_llvm", [entry("model", builder.use(name + "_model"))]),
+        (
+            "codec_",
+            "inarybay_llvm",
+            [entry("schema", builder.use(name + "_schema")), entry("graph", builder.use("graph_" + name))],
+        ),
+    ]:
+        block.append(
+            builder.let(
+                binding_prefix + name,
+                unwrap_code_value_method(
+                    builder,
+                    builder.call(
+                        builder.lower(builder.field(builder.use(function_name), "build_host")),
+                        builder.record(*xx_loc, *fields),
+                    ),
+                ),
+            )
+        )
+    exports = [
+        entry("graph_" + name, builder.use("graph_" + name)),
+        entry("codec_" + name, builder.use("codec_" + name)),
+    ]
+    exports += [
+        entry(f"{name}_handle_{type_name}", mirror.handle(type_name)) for type_name in [*mirror.records, *mirror.unions]
+    ]
+    exports += [
+        entry(f"{name}_variant_{union}_{variant_name}", builder.use(f"{name}_variant_{union}_{variant_name}"))
+        for union, variants in mirror.unions.items()
+        for variant_name, _ in variants
+    ]
+    # one borrow type per union (types compare by identity: a match through a borrow made per use would not
+    # convert between uses), as inarybay_llvm lends a value (inarybay_llvm_gen.lend_of): lifetimes.atz's shared
+    # (`_shared_`) and mutable (`_mutable_`) borrow of a union that drops, the union itself (a copy) otherwise
+    for union in mirror.unions:
+        union_type = builder.call_method(builder.use("graph_" + name), "type", mirror.handle(union))
+        drops = builder.field(
+            builder.call(
+                builder.module_builder.eval_aspect_lookup(),
+                builder.tuple(union_type, builder.lower(builder.use("drop_aspect")), xx(builder)),
             ),
-        ]:
+            "is_some",
+        )
+        for part, function_name in [("shared", "ref"), ("mutable", "mut")]:
             block.append(
                 builder.let(
-                    binding_prefix + name,
-                    unwrap_code_value_method(
-                        builder,
+                    f"{name}_{part}_{union}",
+                    builder.if_else(
+                        drops,
                         builder.call(
-                            builder.lower(builder.field(builder.use(function_name), "build_host")),
-                            builder.record(*xx_loc, *fields),
+                            builder.lower(builder.field(builder.use("lifetimes"), function_name)),
+                            builder.record(*xx_loc, entry("type", union_type)),
                         ),
+                        union_type,
                     ),
                 )
             )
-        exports += [
-            entry("graph_" + name, builder.use("graph_" + name)),
-            entry("codec_" + name, builder.use("codec_" + name)),
-        ]
-        exports += [
-            entry(f"{name}_handle_{type_name}", mirror.handle(type_name))
-            for type_name in [*mirror.records, *mirror.unions]
-        ]
-        exports += [
-            entry(f"{name}_variant_{union}_{variant_name}", builder.use(f"{name}_variant_{union}_{variant_name}"))
-            for union, variants in mirror.unions.items()
-            for variant_name, _ in variants
-        ]
-        # one borrow type per union (types compare by identity: a match through a borrow made per use would not
-        # convert between uses), as inarybay_llvm lends a value (inarybay_llvm_gen.lend_of): lifetimes.atz's shared
-        # (`_shared_`) and mutable (`_mutable_`) borrow of a union that drops, the union itself (a copy) otherwise
-        for union in mirror.unions:
-            union_type = builder.call_method(builder.use("graph_" + name), "type", mirror.handle(union))
-            drops = builder.field(
-                builder.call(
-                    builder.module_builder.eval_aspect_lookup(),
-                    builder.tuple(union_type, builder.lower(builder.use("drop_aspect")), xx(builder)),
-                ),
-                "is_some",
-            )
-            for part, function_name in [("shared", "ref"), ("mutable", "mut")]:
-                block.append(
-                    builder.let(
-                        f"{name}_{part}_{union}",
-                        builder.if_else(
-                            drops,
-                            builder.call(
-                                builder.lower(builder.field(builder.use("lifetimes"), function_name)),
-                                builder.record(*xx_loc, entry("type", union_type)),
-                            ),
-                            union_type,
-                        ),
-                    )
-                )
-                exports.append(entry(f"{name}_{part}_{union}", builder.use(f"{name}_{part}_{union}")))
-    constant_function_implementation(
+            exports.append(entry(f"{name}_{part}_{union}", builder.use(f"{name}_{part}_{union}")))
+    return body(
         builder,
-        top,
-        "setup",
-        body(
+        *block,
+        return_method(
             builder,
-            *block,
-            return_method(
+            ok_code_value(
                 builder,
-                ok_code_value(
+                unwrap_code_value_method(
                     builder,
-                    unwrap_code_value_method(
-                        builder,
-                        const_eval_in(
-                            builder, xx(builder), loc(builder), builder.stage(builder.lower(builder.record(*exports)))
-                        ),
+                    const_eval_in(
+                        builder, xx(builder), loc(builder), builder.stage(builder.lower(builder.record(*exports)))
                     ),
                 ),
             ),
         ),
     )
-    top.append(builder.finish(builder.use("definer")))
-    top.append(builder.return_(builder.record(entry("setup", builder.field(builder.use("setup_definition"), "func")))))
-    return top
 
 
 class Suite:
-    """The test apps' common part: `setup_file`'s `setup` run at compile time (`setup`), each case's graph, codec,
-    types, variants and collection information objects bound; `finish_case(label)` is the app of one case, its statement
-    run by `main` (`current` is the case whose C strings and data constants are being made)."""
+    """The test apps' common part: `setup_file`'s `setup_<case>` of every case run at compile time (`setup_<case>`),
+    each case's graph, codec, types, variants and collection information objects bound; `finish_case(label)` is the app
+    of one case, its statement run by `main` (`current` is the case whose C strings and data constants are being
+    made)."""
 
     def __init__(self, builder, cases, function_names, setup_file):
         self.builder = builder
@@ -305,9 +319,6 @@ class Suite:
         top.append(builder.let("slice", builder.import_local("slice", "slice_llvm.atz")))
         top.append(builder.let("values", builder.import_local("values", values.FILE)))
         top.append(builder.let("test_setup", builder.import_local("test_setup", setup_file)))
-        top.append(
-            builder.let("setup", builder.call(builder.field(builder.use("test_setup"), "setup"), builder.tuple()))
-        )
         error_lets(builder, top)
         top.append(
             builder.let("slice_u8", builder.call(builder.field(builder.use("slice"), "type"), builder.use("type_u8")))
@@ -316,8 +327,14 @@ class Suite:
         dummies = {name: builder.tuple() for name in function_names}
         self.mirrors = {}
         self.boxed = {}
-        setup = builder.use("setup")
         for name, build in cases.items():
+            top.append(
+                builder.let(
+                    "setup_" + name,
+                    builder.call(builder.field(builder.use("test_setup"), "setup_" + name), builder.tuple()),
+                )
+            )
+            setup = builder.use("setup_" + name)
             mirror = inarybay_mirror.Mirror(builder, name, dummies)
             mirror.run(build)
             self.mirrors[name] = mirror

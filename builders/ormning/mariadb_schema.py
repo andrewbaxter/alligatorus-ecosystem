@@ -261,20 +261,31 @@ def python_numeric_assignable(left, right, computed):
     return left == right
 
 
-def table_two(library, left, right, value_of, emit):
+def table_row(library, left_tag, right, value_of, emit):
+    """The match over the primitive `right` giving `emit(value_of(left_tag, right_tag))`: the most common value is the
+    fallback and the others are listed."""
+    values = [(right_tag, value_of(left_tag, right_tag)) for right_tag in PRIMITIVES]
+    counts = {}
+    for _, value in values:
+        counts[repr(value)] = counts.get(repr(value), 0) + 1
+    common = max(counts, key=lambda key: counts[key])
+    common_value = next(value for _, value in values if repr(value) == common)
+    inner = [(right_tag, emit(value)) for right_tag, value in values if repr(value) != common]
+    return library.match(right, "_", inner, emit(common_value)) if inner else emit(common_value)
+
+
+def table_two(library, left, right, value_of, emit, rows=None):
     """A nested match over two primitives `left`, `right` giving `emit(value_of(left_tag, right_tag))`: per `left`,
-    the most common value is the fallback and the others are listed."""
-    cases = []
-    for left_tag in PRIMITIVES:
-        values = [(right_tag, value_of(left_tag, right_tag)) for right_tag in PRIMITIVES]
-        counts = {}
-        for _, value in values:
-            counts[repr(value)] = counts.get(repr(value), 0) + 1
-        common = max(counts, key=lambda key: counts[key])
-        common_value = next(value for _, value in values if repr(value) == common)
-        inner = [(right_tag, emit(value)) for right_tag, value in values if repr(value) != common]
-        cases.append((left_tag, library.match(right, "_", inner, emit(common_value)) if inner else emit(common_value)))
-    return library.match(left, "_", cases)
+    its `table_row`, or `rows[left_tag]` (an expression over `right`, a row several left tags share)."""
+    rows = rows or {}
+    return library.match(
+        left,
+        "_",
+        [
+            (left_tag, rows[left_tag] if left_tag in rows else table_row(library, left_tag, right, value_of, emit))
+            for left_tag in PRIMITIVES
+        ],
+    )
 
 
 def declare(library):
@@ -422,6 +433,13 @@ def declare(library):
             )
         ],
     )
+    # a unification's result: the primitive as an option (the unification tables' cells)
+    library.function(
+        "unified_some",
+        "type_prim",
+        ("opt", "type_prim"),
+        lambda: [library.return_value(library.some("type_prim", library.builder.use("arg")))],
+    )
     library.function(
         "unify_types",
         ("tup", "type_prim", "type_prim"),
@@ -436,7 +454,7 @@ def declare(library):
                     lambda primitive: (
                         library.none("type_prim")
                         if primitive is None
-                        else library.some("type_prim", library.variant("type_prim", primitive))
+                        else library.call("unified_some", library.variant("type_prim", primitive))
                     ),
                 )
             )

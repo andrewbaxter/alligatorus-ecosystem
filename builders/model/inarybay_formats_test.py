@@ -14,6 +14,7 @@ import zlib
 from ..source_builder import entry
 from ..target_builder import body, return_method
 from . import (
+    inarybay_dynamic_test,
     inarybay_functions,
     inarybay_mirror,
     inarybay,
@@ -319,11 +320,11 @@ def _connect(client_id):
     )
 
 
-def cases(builder, setup, mirrors):
+def cases(builder, setup, mirrors, vectors):
     out = []
 
     def case(schema, label):
-        test_case = Case(builder, setup, mirrors[schema], label)
+        test_case = Case(builder, setup, mirrors[schema], label, vectors)
         out.append(test_case)
         return test_case
 
@@ -819,6 +820,7 @@ def setup(builder, functions):
         builder.option_type_let(),
         *functions.declarations,
         *functions.statements,
+        *inarybay_dynamic_test.report_functions(builder),
     ]
     mirrors = {}
     for name, build in inarybay_formats.CASES.items():
@@ -835,7 +837,7 @@ def setup(builder, functions):
         block += schema
         mirrors[name] = mirror
     block.append(builder.finish(builder.use("definer")))
-    exports = []
+    exports = inarybay_dynamic_test.report_exports(builder)
     for name, mirror in mirrors.items():
         block.append(
             builder.let(
@@ -856,8 +858,11 @@ def setup(builder, functions):
     return block, mirrors
 
 
-def module(builder):
-    return inarybay_functions.test_module(builder, functions(builder), setup, cases)
+SETUP_FILE = "inarybay_formats_test_setup.atz"
+
+
+def module(builder, part="test"):
+    return inarybay_functions.test_module(builder, functions(builder), setup, cases, SETUP_FILE, part)
 
 
 def expected_text(builder):

@@ -311,6 +311,7 @@ FUNCTIONS = [
     "root_type",
     "port_type_text",
     "port_type_ref",
+    "net_type_ref",
     "port_type_width",
     "accepts",
     "role",
@@ -1090,6 +1091,21 @@ def _ports(builder, library, top):
                         ),
                     ),
                     entry("data", builder.field(builder.use("__port_type"), "ref")),
+                )
+            )
+        ),
+    )
+    # net_type_ref(net): the data type of the net's value (`port_type_ref` of its type)
+    library.define_function(
+        top,
+        "net_type_ref",
+        library.record_type("net"),
+        builder.field(builder.use("themodel"), "ref", "type"),
+        builder.sequence(
+            builder.return_(
+                library.call(
+                    "port_type_ref",
+                    builder.call_method(builder.field(builder.use("arg"), "type"), "get", builder.int_of(0)),
                 )
             )
         ),

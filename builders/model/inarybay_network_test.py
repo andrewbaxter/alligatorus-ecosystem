@@ -20,6 +20,7 @@ import os
 from ..source_builder import entry
 from ..target_builder import body, return_method
 from . import (
+    inarybay_dynamic_test,
     inarybay_functions,
     inarybay_mirror,
     inarybay,
@@ -1175,9 +1176,11 @@ def setup(builder, functions):
         builder.let("definer", builder.define()),
         builder.option_type_let(),
         *functions.statements,
+        *inarybay_dynamic_test.report_functions(builder),
         builder.finish(builder.use("definer")),
     ]
     exports = [
+        *inarybay_dynamic_test.report_exports(builder),
         entry("function_equal_ignore_ascii_case", builder.use("function_equal_ignore_ascii_case")),
         entry("function_utf8", builder.use("function_utf8")),
         entry("function_from_hex", builder.use("function_from_hex")),
@@ -1842,7 +1845,7 @@ def _element_type(type_):
 
 def shared(test_case, mirror, label):
     """A case over the mirror `mirror` sharing `test_case`'s statements, bindings and expected lines."""
-    shared_case = Case(test_case.builder, test_case.setup, mirror, label)
+    shared_case = Case(test_case.builder, test_case.setup, mirror, label, test_case.vectors)
     shared_case.statements, shared_case.expected, shared_case.types = (
         test_case.statements,
         test_case.expected,
@@ -2289,11 +2292,11 @@ def real_cases(mirrors, checks, case):
     handshake_case.check("handshake", ["messages", 1, ("variant", "Other"), "hs_type"], 16)
 
 
-def cases(builder, setup, mirrors):
+def cases(builder, setup, mirrors, vectors):
     out = []
 
     def case(schema, label):
-        test_case = Case(builder, setup, mirrors[schema], label)
+        test_case = Case(builder, setup, mirrors[schema], label, vectors)
         out.append(test_case)
         return test_case
 
@@ -2303,8 +2306,11 @@ def cases(builder, setup, mirrors):
     return out
 
 
-def module(builder):
-    return inarybay_functions.test_module(builder, functions(builder), setup, cases)
+SETUP_FILE = "inarybay_network_test_setup.atz"
+
+
+def module(builder, part="test"):
+    return inarybay_functions.test_module(builder, functions(builder), setup, cases, SETUP_FILE, part)
 
 
 def expected_text(builder):

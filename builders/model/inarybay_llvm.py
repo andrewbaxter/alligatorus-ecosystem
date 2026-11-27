@@ -108,6 +108,7 @@ def module(builder):
                 builder.call_method(builder.use("definer"), "const_func", builder.string("inarybay_llvm." + name)),
             )
         )
+        top.append(builder.let(name, builder.field(builder.use(name + "_definition"), "func")))
     # the host functions are declared before any body (bodies capture the functions they lower when defined)
     for name in ["collect", "slots_of", "build_host"]:
         top.append(

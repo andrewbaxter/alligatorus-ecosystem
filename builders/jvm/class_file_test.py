@@ -6,7 +6,7 @@ log (the expected text is JDK 21's javac output, which is what the test environm
 
 from ..source_builder import entry
 from ..model import inarybay_dynamic
-from ..model.inarybay_dynamic_test import hex_, hex_function
+from ..model.inarybay_dynamic_test import hex_, report_exports, report_functions
 from . import class_file, opcodes
 from .test_utilities import check, class_bytes, exec_
 
@@ -172,7 +172,14 @@ def module(builder):
         builder.let("class_file", builder.import_local("class_file", class_file.FILE)),
         builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
     ]
-    hex_function(builder, body)
+    # the report functions' `hex` (`hex_`), read from the record `setup` as the inarybay tests read it
+    body += [
+        builder.let("definer", builder.define()),
+        builder.option_type_let(),
+        *report_functions(builder),
+        builder.finish(builder.use("definer")),
+        builder.let("setup", builder.record(*report_exports(builder))),
+    ]
     body.append(
         builder.module_builder.try_catch_finally(
             builder.sequence(*checks),
