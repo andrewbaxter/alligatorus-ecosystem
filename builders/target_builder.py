@@ -2764,7 +2764,7 @@ def define_interface(builder, out, name, *methods, definer_name="definer", id_na
                     entry("name", builder.string(key)),
                     entry("arg", argument_type),
                     entry("ret", builder.option_type_some(result_type)),
-                    entry("exception_type", builder.module_builder.option_none_type()),
+                    entry("exception_type", builder.option_type_none()),
                 ),
             )
         )
@@ -2782,7 +2782,7 @@ def method(builder, out, object_name, name, argument_type, result_type, body_exp
             name,
             argument_type,
             builder.option_type_some(result_type),
-            builder.module_builder.option_none_type(),
+            builder.option_type_none(),
             builder.stage(body_expression),
         )
     )
@@ -3000,7 +3000,13 @@ def module_function(builder, name, fields, result_type, body_expression, argumen
 
     def make():
         module_builder = builder.module_builder
-        option_type = module_builder.call(module_builder.types_option(), module_builder.eval_type())
+
+        def option_type():
+            return module_builder.constant(
+                "type_option_eval_type",
+                lambda: module_builder.call(module_builder.types_option(), module_builder.eval_type()),
+            )
+
         result = result_type()
 
         def record_type():
@@ -3012,15 +3018,11 @@ def module_function(builder, name, fields, result_type, body_expression, argumen
                 builder.use(name + "_definition"),
                 _module_function_argument_type(builder, fields, record_type, argument_type),
                 (
-                    builder.call_method(option_type, "none", module_builder.tuple_of())
+                    builder.call_method(option_type(), "none", module_builder.tuple_of())
                     if result is None
-                    else builder.call_method(option_type, "some", result)
+                    else builder.call_method(option_type(), "some", result)
                 ),
-                builder.call_method(
-                    module_builder.call(module_builder.types_option(), module_builder.eval_type()),
-                    "none",
-                    module_builder.tuple_of(),
-                ),
+                builder.call_method(option_type(), "none", module_builder.tuple_of()),
                 builder.stage(body_expression()),
             ),
             builder.let(name, builder.field(builder.use(name + "_definition"), "func")),
