@@ -14,6 +14,7 @@ import zlib
 from ..source_builder import entry
 from ..target_builder import body, return_method
 from . import (
+    inarybay_dynamic_test,
     inarybay_functions,
     inarybay_mirror,
     inarybay,
@@ -819,6 +820,7 @@ def setup(builder, functions):
         builder.option_type_let(),
         *functions.declarations,
         *functions.statements,
+        *inarybay_dynamic_test.report_functions(builder),
     ]
     mirrors = {}
     for name, build in inarybay_formats.CASES.items():
@@ -835,7 +837,7 @@ def setup(builder, functions):
         block += schema
         mirrors[name] = mirror
     block.append(builder.finish(builder.use("definer")))
-    exports = []
+    exports = inarybay_dynamic_test.report_exports(builder)
     for name, mirror in mirrors.items():
         block.append(
             builder.let(

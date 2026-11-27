@@ -4,7 +4,6 @@ inarybay_network_test.py): the crate's `quote!` closures as target functions in 
 
 from ..source_builder import entry
 from ..target_builder import set_function
-from . import inarybay_dynamic_test
 from .inarybay_shorthands import Library
 
 
@@ -116,7 +115,6 @@ def test_module(builder, functions, setup, cases):
         builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", "inarybay_dynamic.atz")),
         builder.let("setup", builder.lower(builder.sequence(*block))),
     ]
-    inarybay_dynamic_test.hex_function(builder, top)
     for case in cases(builder, builder.use("setup"), mirrors):
         top.append(case.statement())
     return top

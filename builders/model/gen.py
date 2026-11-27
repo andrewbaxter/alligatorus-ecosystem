@@ -68,6 +68,23 @@ def constant_function_implementation(builder, out, name, body_):
     )
 
 
+def host_function(builder, top, name, fields, result_type, body_):
+    """Appends the host function `name` of the definition set `definer` (finished before the module calls it) to
+    `top`, bound as `name`: over a record argument of `fields` ((name, type expression) pairs), returning a
+    `result_type` (None: nothing) from the body `body_` (one stage below: it lowers the module's bindings)."""
+    top.append(builder.let(name + "_definition", builder.define_function(builder.use("definer"), "module." + name)))
+    top.append(
+        builder.function_implementation(
+            builder.use(name + "_definition"),
+            builder.record(*[entry(field_name, field_type) for field_name, field_type in fields]),
+            builder.option_type_none() if result_type is None else builder.option_type_some(result_type),
+            builder.option_type_none(),
+            builder.stage(body_),
+        )
+    )
+    top.append(builder.let(name, builder.field(builder.use(name + "_definition"), "func")))
+
+
 def parts_object(builder, top, object_name, description, parts):
     """An object `object_name` (described `description`) of the definition set `definer` holding `parts` ((name,
     `builder.module_builder` type builder method name) pairs), each read by an accessor method taking `()`: an object,

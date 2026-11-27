@@ -4,7 +4,8 @@ each value, the JSON of the value read back from it (the same), and the codes of
 raise."""
 
 from ..source_builder import entry
-from . import fixture, model_json_dynamic, themodel, themodel_dynamic
+from ..target_builder import argument
+from . import fixture, gen, model_json_dynamic, themodel, themodel_dynamic
 
 BAD = [
     '{"x": 1.5}',  # a missing field
@@ -14,6 +15,9 @@ BAD = [
     '{"x": 1.5, "y": 2.5} 7',  # trailing data
 ]
 
+
+# The catch arms' report functions: name, the error's fields logged.
+REPORTS = [("report_error", ["code"]), ("report_error_detail", ["code", "detail"])]
 
 UNIONS = True
 READS = True
@@ -73,6 +77,23 @@ def module(builder):
         )
     )
 
+    # report_error{error}, report_error_detail{error}: a catch arm's log of "error " and the error's code (and detail),
+    # host functions of the setup's definition set
+    block += [builder.let("definer", builder.define()), builder.option_type_let()]
+    for name, parts in REPORTS:
+        texts = [builder.string("error "), builder.field(argument(builder, "error"), parts[0])]
+        for part in parts[1:]:
+            texts += [builder.string(": "), builder.field(argument(builder, "error"), part)]
+        gen.host_function(
+            builder,
+            block,
+            name,
+            [("error", builder.field(builder.use("model_json"), "error", "type"))],
+            None,
+            builder.call(builder.module_builder.log(), builder.concatenate(*texts)),
+        )
+    block.append(builder.finish(builder.use("definer")))
+
     def graph_type(handle):
         return builder.call_method(builder.use("graph"), "type", builder.use(handle))
 
@@ -87,6 +108,7 @@ def module(builder):
                 entry("graph", builder.use("graph")),
                 entry("codec", builder.use("codec")),
                 entry("lenient", builder.use("lenient")),
+                *[entry(name, builder.use(name)) for name, _ in REPORTS],
                 *[
                     entry(handle, builder.use(handle))
                     for handle in ["point", "circle", "polygon", "node"] + (["shape"] if UNIONS else [])
@@ -151,14 +173,7 @@ def module(builder):
             (
                 "__error",
                 error_type,
-                log(
-                    builder.concatenate(
-                        builder.string("error "),
-                        builder.field(builder.use("__error"), "code"),
-                        builder.string(": "),
-                        builder.field(builder.use("__error"), "detail"),
-                    )
-                ),
+                builder.call(constant("report_error_detail"), builder.record(entry("error", builder.use("__error")))),
             ),
             None,
         )
@@ -172,7 +187,7 @@ def module(builder):
             (
                 "__error",
                 error_type,
-                log(builder.concatenate(builder.string("error "), builder.field(builder.use("__error"), "code"))),
+                builder.call(constant("report_error"), builder.record(entry("error", builder.use("__error")))),
             ),
             None,
         )

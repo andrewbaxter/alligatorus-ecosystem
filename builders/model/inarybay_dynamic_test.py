@@ -5,7 +5,8 @@ overflowing length or int, a read ending early, an unknown tag) logged with the 
 tests/model/inarybay_dynamic_test.att compares the log."""
 
 from ..source_builder import entry
-from . import inarybay_mirror, inarybay, inarybay_cases, inarybay_dynamic, themodel, themodel_dynamic
+from ..target_builder import argument, body, return_method
+from . import gen, inarybay_mirror, inarybay, inarybay_cases, inarybay_dynamic, themodel, themodel_dynamic
 from .inarybay_mirror import Record, Variant
 
 # (case, value, the bytes the crate states) per round trip
@@ -62,15 +63,15 @@ def setup(builder, cases, functions=None):
         builder.let("inarybay", builder.import_local("inarybay", inarybay.FILE)),
         builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
     ]
-    if functions is not None:
-        block += [
-            builder.let("definer", builder.define()),
-            builder.option_type_let(),
-            *functions.statements,
-            builder.finish(builder.use("definer")),
-        ]
+    block += [
+        builder.let("definer", builder.define()),
+        builder.option_type_let(),
+        *([] if functions is None else functions.statements),
+        *report_functions(builder),
+        builder.finish(builder.use("definer")),
+    ]
     mirrors = {}
-    exports = []
+    exports = report_exports(builder)
     for name, build in cases.items():
         mirror = inarybay_mirror.Mirror(builder, name, None if functions is None else functions.names)
         block += mirror.run(build)
@@ -100,71 +101,96 @@ def setup(builder, cases, functions=None):
     return block, mirrors
 
 
-def hex_function(builder, top):
-    """Binds `hex`, the hex digits of a byte list, as a host lambda over a digit table."""
-    top.append(
-        builder.let(
-            "digits",
-            builder.list_new(
-                builder.module_builder.types_string(), *[builder.string(digit) for digit in "0123456789abcdef"]
+def report_functions(builder):
+    """The setup's statements defining its report functions (host functions of its definition set `definer`, the
+    setup exports them): `hex{bytes}`, the hex digits of a byte list; `error_text{error}`, an error's kind, node and
+    offset (`-` for a write error)."""
+    top = []
+    gen.host_function(
+        builder,
+        top,
+        "hex",
+        [("bytes", builder.list_type(builder.module_builder.builtin("types", "ubyte")))],
+        builder.module_builder.types_string(),
+        body(
+            builder,
+            builder.let(
+                "__digits",
+                builder.list_new(
+                    builder.module_builder.types_string(), *[builder.string(digit) for digit in "0123456789abcdef"]
+                ),
             ),
-        )
-    )
-
-
-def hex_(builder, bytes_expr):
-    return builder.module_builder.labeled(
-        "__hex",
-        builder.sequence(
             builder.let("__parts", builder.list_new(builder.module_builder.types_string())),
             builder.foreach(
-                bytes_expr,
+                argument(builder, "bytes"),
                 "__byte",
                 builder.sequence(
                     builder.let(
                         "__number",
                         builder.module_builder.as_(builder.use("__byte"), builder.module_builder.types_int()),
                     ),
-                    builder.push(
-                        builder.use("__parts"),
-                        builder.call_method(
-                            builder.use("digits"),
-                            "get",
-                            builder.module_builder.operator_div(builder.use("__number"), builder.int_of(16)),
-                        ),
+                    *[
+                        builder.push(
+                            builder.use("__parts"),
+                            builder.call_method(
+                                builder.use("__digits"),
+                                "get",
+                                operator(builder.use("__number"), builder.int_of(16)),
+                            ),
+                        )
+                        for operator in [builder.module_builder.operator_div, builder.module_builder.operator_mod]
+                    ],
+                ),
+            ),
+            return_method(builder, builder.join(builder.use("__parts"), "")),
+        ),
+    )
+    error_ = argument(builder, "error")
+    gen.host_function(
+        builder,
+        top,
+        "error_text",
+        [("error", builder.field(builder.use("inarybay_dynamic"), "error", "type"))],
+        builder.module_builder.types_string(),
+        body(
+            builder,
+            return_method(
+                builder,
+                builder.concatenate(
+                    builder.call(
+                        builder.lower(builder.field(builder.use("inarybay_dynamic"), "error", "kind_name")),
+                        builder.field(error_, "kind"),
                     ),
-                    builder.push(
-                        builder.use("__parts"),
-                        builder.call_method(
-                            builder.use("digits"),
-                            "get",
-                            builder.module_builder.operator_mod(builder.use("__number"), builder.int_of(16)),
-                        ),
+                    builder.string(" at "),
+                    builder.field(error_, "node"),
+                    builder.string(" "),
+                    builder.match_of(
+                        builder.field(error_, "offset"),
+                        "__error_offset",
+                        None,
+                        entry("some", builder.to_string(builder.use("__error_offset"))),
+                        entry("none", builder.string_constant("-")),
                     ),
                 ),
             ),
-            builder.module_builder.return_to("__hex", builder.join(builder.use("__parts"), "")),
         ),
     )
+    return top
+
+
+def report_exports(builder):
+    """The setup record's entries of the report functions (`report_functions`)."""
+    return [entry(name, builder.use(name)) for name in ["hex", "error_text"]]
+
+
+def hex_(builder, bytes_expr):
+    """The hex digits of the byte list `bytes_expr` (`report_functions`'s `hex`)."""
+    return builder.call(builder.field(builder.use("setup"), "hex"), builder.record(entry("bytes", bytes_expr)))
 
 
 def error_text(builder, error):
-    """The error's kind, node and offset (`-` for a write error)."""
-    return builder.concatenate(
-        builder.call(
-            builder.field(builder.use("inarybay_dynamic"), "error", "kind_name"), builder.field(error, "kind")
-        ),
-        builder.string(" at "),
-        builder.field(error, "node"),
-        builder.string(" "),
-        builder.match_of(
-            builder.field(error, "offset"),
-            "__error_offset",
-            None,
-            entry("some", builder.to_string(builder.use("__error_offset"))),
-            entry("none", builder.string_constant("-")),
-        ),
-    )
+    """The error's kind, node and offset (`report_functions`'s `error_text`)."""
+    return builder.call(builder.field(builder.use("setup"), "error_text"), builder.record(entry("error", error)))
 
 
 def round_trip(builder, setup_record, label, case, value, prefix=""):
@@ -283,7 +309,6 @@ def module(builder):
         builder.let("inarybay_dynamic", builder.import_local("inarybay_dynamic", inarybay_dynamic.FILE)),
         builder.let("setup", builder.lower(builder.sequence(*block))),
     ]
-    hex_function(builder, top)
     setup_record = builder.use("setup")
     for case, value, _ in ROUND_TRIPS:
         mirror = mirrors[case]

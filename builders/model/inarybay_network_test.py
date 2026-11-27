@@ -20,6 +20,7 @@ import os
 from ..source_builder import entry
 from ..target_builder import body, return_method
 from . import (
+    inarybay_dynamic_test,
     inarybay_functions,
     inarybay_mirror,
     inarybay,
@@ -1175,9 +1176,11 @@ def setup(builder, functions):
         builder.let("definer", builder.define()),
         builder.option_type_let(),
         *functions.statements,
+        *inarybay_dynamic_test.report_functions(builder),
         builder.finish(builder.use("definer")),
     ]
     exports = [
+        *inarybay_dynamic_test.report_exports(builder),
         entry("function_equal_ignore_ascii_case", builder.use("function_equal_ignore_ascii_case")),
         entry("function_utf8", builder.use("function_utf8")),
         entry("function_from_hex", builder.use("function_from_hex")),

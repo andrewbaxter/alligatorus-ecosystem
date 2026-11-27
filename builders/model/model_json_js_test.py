@@ -170,25 +170,52 @@ def module(builder):
 
     error_type = builder.lower(builder.field(builder.use("model_json"), "error", "type"))
 
+    # report_error(error), report_error_detail(error): a catch arm's log of "error " and the error's code (and
+    # detail)
+    for name, parts in [("report_error", ["code"]), ("report_error_detail", ["code", "detail"])]:
+        text = module_builder.operator_add(js_string("error "), builder.field(builder.use("error"), parts[0]))
+        for part in parts[1:]:
+            text = module_builder.operator_add(
+                module_builder.operator_add(text, js_string(": ")), builder.field(builder.use("error"), part)
+            )
+        top.append(
+            builder.let(
+                name,
+                js_factory(
+                    "function_declare",
+                    entry("name", builder.string(name)),
+                    entry("parameters", builder.tuple(builder.string("error"))),
+                    entry(
+                        "type",
+                        js_factory(
+                            "function",
+                            entry(
+                                "parameters", builder.tuple(builder.field(builder.use("model_json"), "error", "type"))
+                            ),
+                            entry("return_type", js_field("void")),
+                        ),
+                    ),
+                ),
+            )
+        )
+        top.append(
+            builder.let(
+                name,
+                js_factory(
+                    "function_implementation",
+                    entry("dependency", builder.use(name)),
+                    entry("body", builder.stage(log(text))),
+                ),
+            )
+        )
+
     def caught(body_, detail):
         return module_builder.try_catch_finally(
             body_,
             (
                 "__error",
                 error_type,
-                log(
-                    module_builder.operator_add(js_string("error "), builder.field(builder.use("__error"), "code"))
-                    if not detail
-                    else module_builder.operator_add(
-                        module_builder.operator_add(
-                            module_builder.operator_add(
-                                js_string("error "), builder.field(builder.use("__error"), "code")
-                            ),
-                            js_string(": "),
-                        ),
-                        builder.field(builder.use("__error"), "detail"),
-                    )
-                ),
+                builder.call(lower_use("report_error_detail" if detail else "report_error"), builder.use("__error")),
             ),
             None,
         )
