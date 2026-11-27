@@ -34,8 +34,6 @@ from ..source_builder import entry
 from ..target_builder import (
     bind_value_aspects,
     drop_aspect,
-    drop_aspect_id,
-    element_aspect_id,
     Fail,
     deferred_method,
     fail_collect,
@@ -52,7 +50,6 @@ from ..target_builder import (
     argument,
     aspect_call,
     and_bool,
-    aspect_id,
     define_empty_binding,
     interface_call,
     body,
@@ -74,7 +71,6 @@ from ..target_builder import (
     define_interface,
     define_object,
     error_code_value,
-    fail_return,
     function_definition,
     function_implementation,
     function_fails,
@@ -98,7 +94,6 @@ from ..target_builder import (
     fail_error,
     eval_type,
     type_description,
-    type_aspect,
     unwrap_code_value_method,
     unwrap_method,
     xx,
@@ -257,37 +252,20 @@ def _variant(builder, key, type_):
 
 def _setup(builder):
     """Staged in the caller's context: the option type (`type`: the view, an owner for an owned element), its borrow
-    types and the constructor types for `element` (made in the host body, constants here), and the constructors'
-    function values."""
-    out = []
-    out.append(builder.let("type", builder.lower(builder.use("result_type"))))
-    out.append(builder.let("ref", builder.lower(builder.use("reference_type"))))
-    out.append(builder.let("mut", builder.lower(builder.use("mutable_type"))))
-    for kind in KINDS:
-        out.append(
-            builder.let(
-                kind + "_type",
-                builder.lower(
-                    builder.module_builder.as_(builder.use(kind + "_instance"), builder.module_builder.eval_type())
-                ),
-            )
-        )
-        out.append(builder.let(kind, builder.lower(builder.use(kind + "_wrapper"))))
-    out.append(
-        builder.return_(
-            builder.record(
-                entry("type", builder.use("type")),
-                entry("ref", builder.use("ref")),
-                entry("mut", builder.use("mut")),
-                *[entry(constructor_kind, builder.use(constructor_kind)) for constructor_kind in KINDS],
-                *[
-                    entry(constructor_kind + "_type", builder.use(constructor_kind + "_type"))
-                    for constructor_kind in KINDS
-                ],
-            )
-        )
+    types and the constructor types for `element` (`types`, made in the host body, constants here), and the
+    constructors' function values."""
+    return builder.module_builder.sequence(
+        [
+            builder.return_(
+                builder.record(
+                    *[
+                        entry(name, builder.lower(builder.field(builder.use("types"), name)))
+                        for name in ["type", "ref", "mut", *KINDS, *[kind + "_type" for kind in KINDS]]
+                    ]
+                )
+            ),
+        ]
     )
-    return builder.module_builder.sequence(out)
 
 
 def _tag_test_function(builder, statements):
@@ -314,9 +292,7 @@ def _tag_test_function(builder, statements):
 
     zero = builder.module_builder.as_(
         builder.number(0),
-        builder.lower(
-            aspect_call(builder, xx(builder), argument(builder, "option_type"), "option_type_interface", "i32")
-        ),
+        builder.lower(_option_info(builder, argument(builder, "option_type"), "i32")),
     )
     tag = argument(builder, "tag")
     target_builder.function_implementation(
@@ -339,19 +315,67 @@ def _tag_test_function(builder, statements):
 def _tag_test(builder, tag_code_value, option_type, index, return_type):
     """The staged test of the tag code value `tag_code_value` against the variant `index` (`option_tag_test`; errors
     leave as `return_type`)."""
-    return unwrap_method(
+    return tagged.call_unwrapped(
         builder,
+        "option_tag_test",
+        return_type,
+        entry("tag", tag_code_value),
+        entry("option_type", option_type),
+        entry("index", index),
+    )
+
+
+def _option_info(builder, option_type, field):
+    """The field `field` of the option type `option_type` (through its interface, `option_type_of`)."""
+    return target_builder.lowered_interface_call_no_argument(
+        builder,
+        "option_type_interface",
+        field,
         builder.call(
-            builder.lower(builder.use("option_tag_test")),
-            builder.record(
-                entry("xx", xx(builder)),
-                entry("loc", loc(builder)),
-                entry("tag", tag_code_value),
-                entry("option_type", option_type),
-                entry("index", index),
+            builder.lower(builder.use("option_type_of")),
+            builder.record(entry("xx", xx(builder)), entry("type", option_type)),
+        ),
+    )
+
+
+def _info_functions(builder, statements):
+    """The module's host functions over option types: `option_type_of({xx, type})`, an option type's interface, and
+    `option_names(())`, the variant names (`some`, `none`)."""
+    target_builder.function_definition(
+        builder,
+        statements,
+        "option",
+        "option_type_of",
+        builder.record(entry("xx", xx_type(builder)), entry("type", eval_type(builder))),
+        object_type(builder, "option_type_interface"),
+    )
+    target_builder.function_implementation(
+        builder,
+        statements,
+        "option_type_of",
+        body(
+            builder,
+            builder.return_(
+                target_builder.aspect_of(builder, xx(builder), argument(builder, "type"), "option_type_interface")
             ),
         ),
-        return_type,
+    )
+    names_type = builder.list_type(builder.module_builder.types_constkey())
+    target_builder.function_definition(builder, statements, "option", "option_names", builder.tuple(), names_type)
+    target_builder.function_implementation(
+        builder,
+        statements,
+        "option_names",
+        body(
+            builder,
+            builder.return_(
+                builder.list_new(
+                    builder.module_builder.types_constkey(),
+                    builder.module_builder.as_(builder.string("some"), builder.module_builder.types_constkey()),
+                    builder.module_builder.as_(builder.string("none"), builder.module_builder.types_constkey()),
+                )
+            ),
+        ),
     )
 
 
@@ -359,11 +383,7 @@ def _field(builder, read, field):
     """An option type's variant info as the union-shaped field `field` (`tagged.Shape`), over `read(name)`, its own
     fields: the variants `some` (the element, in every slot) and `none` (the unit, no storage)."""
     names = {
-        "names": lambda: builder.list_new(
-            builder.module_builder.types_constkey(),
-            builder.module_builder.as_(builder.string("some"), builder.module_builder.types_constkey()),
-            builder.module_builder.as_(builder.string("none"), builder.module_builder.types_constkey()),
-        ),
+        "names": lambda: builder.call(builder.lower(builder.use("option_names")), builder.tuple()),
         "pooled": lambda: builder.list_new(
             _spool_type(builder),
             read("element_pooled"),
@@ -386,7 +406,7 @@ def _shape():
         "option_type_object",
         lambda builder, option_type, field: _field(
             builder,
-            lambda field_name: aspect_call(builder, xx(builder), option_type, "option_type_interface", field_name),
+            lambda field_name: _option_info(builder, option_type, field_name),
             field,
         ),
         lambda builder, option_type, field: _field(
@@ -417,6 +437,7 @@ def _objects(builder, statements):
     ]
     define_interface(builder, statements, "option_type_interface", *base_fields)
     define_object(builder, statements, "option_type_object", "option type", builder.record(*base_fields))
+    _info_functions(builder, statements)
     _tag_test_function(builder, statements)
     tagged.bound(builder, shape, statements)
     no = no_cast_to(builder)
@@ -657,72 +678,11 @@ def _objects(builder, statements):
         builder.concatenate(
             builder.string("option("), type_description(builder, inner_field(builder, "element")), builder.string(")")
         ),
-        builder.module_builder.if_of(
-            [
-                (
-                    builder.equal(argument(builder, "key"), aspect_id(builder, "union")),
-                    builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
-                ),
-                (
-                    builder.equal(argument(builder, "key"), lower_use(builder, "option_type_interface_id")),
-                    builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
-                ),
-                (
-                    builder.equal(
-                        argument(builder, "key"),
-                        builder.lower(builder.field(builder.use("destructor"), "levels_interface_id")),
-                    ),
-                    builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
-                ),
-                # an option whose element drops is an owner over its pair (lifetimes' `owner_interface`): a borrow of it
-                # reads as the pair, matched through this type's union aspect
-                (
-                    builder.equal(
-                        argument(builder, "key"),
-                        builder.lower(builder.field(builder.use("destructor"), "owner_interface_id")),
-                    ),
-                    builder.if_else(
-                        inner_field(builder, "drops"),
-                        builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
-                        builder.option_none(builder.module_builder.types_aspect()),
-                    ),
-                ),
-                (
-                    builder.equal(argument(builder, "key"), aspect_id(builder, "field")),
-                    builder.option_none(builder.module_builder.types_aspect()),
-                ),
-                # an option whose element drops drops, binds and takes parameters per variant (`tagged.py`)
-                (
-                    builder.equal(argument(builder, "key"), drop_aspect_id(builder)),
-                    builder.if_else(
-                        inner_field(builder, "drops"),
-                        builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
-                        builder.option_none(builder.module_builder.types_aspect()),
-                    ),
-                ),
-                (
-                    builder.equal(argument(builder, "key"), element_aspect_id(builder)),
-                    builder.if_else(
-                        inner_field(builder, "drops"),
-                        builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
-                        builder.option_none(builder.module_builder.types_aspect()),
-                    ),
-                ),
-                *[
-                    (
-                        builder.equal(argument(builder, "key"), aspect_id(builder, constructor_kind)),
-                        builder.if_else(
-                            inner_field(builder, "drops"),
-                            builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
-                            type_aspect(
-                                builder, xx(builder), inner_field(builder, "pair_type"), argument(builder, "key")
-                            ),
-                        ),
-                    )
-                    for constructor_kind in ["bind", "initial_bind", "set"]
-                ],
-            ],
-            type_aspect(builder, xx(builder), inner_field(builder, "pair_type"), argument(builder, "key")),
+        tagged.type_dispatch(
+            builder,
+            lower_use(builder, "option_type_interface_id"),
+            lambda: inner_field(builder, "drops"),
+            lambda: inner_field(builder, "pair_type"),
         ),
         body(
             builder,
@@ -772,9 +732,7 @@ def _objects(builder, statements):
                         builder,
                         xx(builder),
                         inner_field(builder, "element"),
-                        aspect_call(
-                            builder, xx(builder), argument(builder, "other"), "option_type_interface", "element"
-                        ),
+                        _option_info(builder, argument(builder, "other"), "element"),
                     ),
                 )
             ),
@@ -832,7 +790,6 @@ def _objects(builder, statements):
                             code_value_type(builder),
                             tagged.payload_of(
                                 builder,
-                                shape,
                                 outer(builder),
                                 builder.use("pair"),
                                 argument(builder, "variant_index"),
@@ -846,7 +803,7 @@ def _objects(builder, statements):
     )
 
 
-def _type_parts(builder, fail, inner_return_type):
+def _type_parts(builder, fail):
     """Host statements over `element` (a constant element type) binding the option's types and constructors:
     `result_type` (`type`), `reference_type`, `mutable_type` (the borrow types), `view_type` (the view) and
     `<kind>_instance`; `fail` (a `Fail`) leaves with the errors."""
@@ -854,7 +811,7 @@ def _type_parts(builder, fail, inner_return_type):
     each = fail_collect(builder, "__type_checks", builder.sequence())
     return [
         refuse_borrow_part(builder, "option.type", builder.string("the element type"), builder.use("element"), fail),
-        builder.let("floor", floor_join(builder, floor_none(builder), builder.use("element"), inner_return_type)),
+        builder.let("floor", floor_join(builder, floor_none(builder), builder.use("element"), None)),
         # An element that drops makes the option drop (when some): the option's binding tracks it (`tagged.py`).
         builder.let("drops", has_aspect_type(builder, xx(builder), builder.use("element"), drop_aspect(builder))),
         gather_let(builder, "__type_checks"),
@@ -1008,37 +965,7 @@ def module(builder):
     statements.append(builder.let("unit", builder.field(builder.use("lib"), "unit")))
     statements.append(builder.let("void", builder.field(builder.use("lib"), "void")))
     _objects(builder, statements)
-    parts = [
-        builder.let("argument_value", argument(builder, "argument")),
-        builder.if_only(
-            builder.not_(code_value_has_value(builder, builder.use("argument_value"))),
-            return_method(builder, error_code_value(builder, loc(builder), "option.type: argument has no value")),
-        ),
-        *const_type_argument(builder, "option.type", builder.use("argument_value"), "element"),
-        *_type_parts(builder, fail_return(builder), code_value_type(builder)),
-        # The constructors' lowering wrappers, made here (host code) and lowered into the result.
-        *[builder.let(kind + "_wrapper", lower_wrapper(builder, builder.use(kind + "_instance"))) for kind in KINDS],
-        builder.return_(
-            builder.eresult_ok(
-                builder.module_builder.types_code_value(),
-                unwrap_code_value_method(
-                    builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(_setup(builder)))
-                ),
-            )
-        ),
-    ]
-    const_function(
-        builder,
-        statements,
-        "option_definition",
-        "option.type",
-        body(builder, *parts),
-        result=owner_result(
-            *[(constructor_kind, "wrapper") for constructor_kind in KINDS],
-            *[(constructor_kind + "_type", "type") for constructor_kind in KINDS],
-        ),
-        argument_spec="type",
-    )
+    statements.append(builder.let("types_record_type", _types_record_type(builder)))
     # `option.types({xx, loc, element})`: a host function (callable from another module's host code, like
     # destructor.owned_of) yielding the same types as plain types: `{type, ref, mut, some_type, none_type, of_type}`.
     function_definition(
@@ -1049,7 +976,7 @@ def module(builder):
         builder.record(
             entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("element", eval_type(builder))
         ),
-        _types_record_type(builder),
+        builder.use("types_record_type"),
     )
     function_fails(builder, "host_types")
     function_implementation(
@@ -1066,7 +993,6 @@ def module(builder):
                     lambda errors: fail_errors(builder, errors),
                     True,
                 ),
-                None,
             ),
             builder.return_(
                 builder.record(
@@ -1088,13 +1014,54 @@ def module(builder):
             ),
         ),
     )
+    parts = [
+        builder.let("argument_value", argument(builder, "argument")),
+        builder.if_only(
+            builder.not_(code_value_has_value(builder, builder.use("argument_value"))),
+            return_method(builder, error_code_value(builder, loc(builder), "option.type: argument has no value")),
+        ),
+        *const_type_argument(builder, "option.type", builder.use("argument_value"), "element"),
+        # the types and the constructors' lowering wrappers (`host_types`), lowered into the result
+        builder.let(
+            "types",
+            unwrap_code_value_method(
+                builder,
+                builder.call(
+                    builder.lower(builder.use("host_types")),
+                    builder.record(
+                        entry("xx", xx(builder)), entry("loc", loc(builder)), entry("element", builder.use("element"))
+                    ),
+                ),
+            ),
+        ),
+        builder.return_(
+            builder.eresult_ok(
+                builder.module_builder.types_code_value(),
+                unwrap_code_value_method(
+                    builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(_setup(builder)))
+                ),
+            )
+        ),
+    ]
+    const_function(
+        builder,
+        statements,
+        "option_definition",
+        "option.type",
+        body(builder, *parts),
+        result=owner_result(
+            *[(constructor_kind, "wrapper") for constructor_kind in KINDS],
+            *[(constructor_kind + "_type", "type") for constructor_kind in KINDS],
+        ),
+        argument_spec="type",
+    )
     statements.append(builder.finish(builder.use("definer")))
     statements.append(
         builder.return_(
             builder.record(
                 entry("type", builder.field(builder.use("option_definition"), "func")),
                 entry("types", builder.use("host_types")),
-                entry("types_record_type", _types_record_type(builder)),
+                entry("types_record_type", builder.use("types_record_type")),
             )
         )
     )
