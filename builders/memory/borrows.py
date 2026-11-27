@@ -61,6 +61,8 @@ from ..target_builder import (
     is_target_code,
     loc,
     aspect_lookup,
+    aspect_of,
+    lowered_interface_call_no_argument,
     lowered_object_type,
     aspect_of_type,
     lower_use,
@@ -1369,6 +1371,24 @@ def _reference_functions(builder, out):
             ),
         )
     xx_loc = [entry("xx", builder.types_expr_context()), entry("loc", builder.types_loc())]
+    # The borrow type aspect of `type` (`{xx, type}`), each field function reads its field of.
+    function_definition(
+        builder,
+        out,
+        TARGET,
+        "host_borrow_type",
+        builder.record(entry("xx", builder.types_expr_context()), entry("type", eval_type(builder))),
+        object_type(builder, "borrow_type_interface"),
+    )
+    function_implementation(
+        builder,
+        out,
+        "host_borrow_type",
+        body(
+            builder,
+            builder.return_(aspect_of(builder, xx(builder), argument(builder, "type"), "borrow_type_interface")),
+        ),
+    )
     for field, type_ in zip(BORROW_FIELDS, borrow_field_types(builder)):
         function_definition(
             builder,
@@ -1382,7 +1402,22 @@ def _reference_functions(builder, out):
             builder,
             out,
             "host_borrow_" + field,
-            body(builder, builder.return_(borrow_type_field(builder, argument(builder, "type"), field))),
+            body(
+                builder,
+                builder.return_(
+                    lowered_interface_call_no_argument(
+                        builder,
+                        "borrow_type_interface",
+                        field,
+                        host_call_record(
+                            builder,
+                            "host_borrow_type",
+                            entry("xx", xx(builder)),
+                            entry("type", argument(builder, "type")),
+                        ),
+                    )
+                ),
+            ),
         )
     for name, fields, statement in [
         (

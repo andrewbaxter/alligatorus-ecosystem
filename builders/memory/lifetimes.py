@@ -3599,6 +3599,8 @@ def module(builder, variant="public"):
                 builder.record(*[entry(name, builder.field(builder.use("sys"), name)) for name in PUBLIC_EXPORTS])
             ),
         ]
+    module_builder = builder.module_builder
+    set_reads_start = len(module_builder.definition_reads)
     set_statements = []
     set_statements.append(builder.let("values", builder.import_local("values", values.FILE)))
     set_statements.append(builder.let("elem_view", builder.import_local("elem_view", elem_view.FILE)))
@@ -3666,28 +3668,26 @@ def module(builder, variant="public"):
         ],
     )
     set_statements.append(builder.finish(builder.use("definer")))
-    set_statements.append(
-        builder.return_(
-            builder.record(
-                entry("set", builder.field(builder.use("set_definition"), "func")),
-                entry("host_set", builder.use("host_set")),
-                entry("host_common_path", builder.use("host_common_path")),
-                entry("level_type_interface", object_type(builder, "level_type_interface")),
-                entry("level_type_interface_id", builder.use("level_type_interface_id")),
-                entry("root_interface", object_type(builder, "root_interface")),
-                entry("holder_interface", object_type(builder, "holder_interface")),
-                entry("lifetime_set", object_type(builder, "lifetime_set")),
-            )
-        )
-    )
+    set_reads = set(module_builder.definition_reads[set_reads_start:])
+    set_exports = [
+        entry("set", builder.field(builder.use("set_definition"), "func")),
+        entry("host_set", builder.use("host_set")),
+        entry("host_common_path", builder.use("host_common_path")),
+        entry("level_type_interface", object_type(builder, "level_type_interface")),
+        entry("level_type_interface_id", builder.use("level_type_interface_id")),
+        entry("root_interface", object_type(builder, "root_interface")),
+        entry("holder_interface", object_type(builder, "holder_interface")),
+        entry("lifetime_set", object_type(builder, "lifetime_set")),
+    ]
     # The borrow checking, one level above the sets: the tracker every root and borrow binding registers with (a set
     # whose levels are unused: one) is made with the finished set constructor, and the borrow objects (borrows.py)
     # are defined over it.
+    top_reads_start = len(module_builder.definition_reads)
     out = []
     out.append(builder.let("values", builder.import_local("values", values.FILE)))
     out.append(builder.let("elem_view", builder.import_local("elem_view", elem_view.FILE)))
     bind_value_aspects(builder, out)
-    out.append(builder.let("sets_module", builder.lower(builder.module_builder.sequence(set_statements))))
+    sets_at = len(out)
     for name in ["set", "level_type_interface_id", "host_set", "host_common_path"]:
         out.append(builder.let(name, builder.field(builder.use("sets_module"), name)))
     # the level interface and the set type, as the sets' module names them (`t(e, name)`)
@@ -3780,5 +3780,22 @@ def module(builder, variant="public"):
             )
         )
     )
-
+    # The module definitions both the sets and the code above them use: the sets' module defines and returns them,
+    # this level binds what it returns.
+    shared_definitions = sorted(set_reads & set(module_builder.definition_reads[top_reads_start:]))
+    set_statements.append(
+        builder.return_(
+            builder.record(
+                *set_exports,
+                *[entry(name, module_builder.definition_read(name)) for name in shared_definitions],
+            )
+        )
+    )
+    out[sets_at:sets_at] = [
+        builder.let("sets_module", builder.lower(module_builder.sequence(set_statements))),
+        *[
+            module_builder.definition_provided(name, builder.field(builder.use("sets_module"), name))
+            for name in shared_definitions
+        ],
+    ]
     return out
