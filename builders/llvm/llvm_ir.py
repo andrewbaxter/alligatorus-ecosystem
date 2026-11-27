@@ -1140,7 +1140,7 @@ def _conversion_methods(builder, out):
             out,
             "conversion_" + operator_,
             "llvm",
-            functools.partial(_ssa_current, builder),
+            functools.partial(_ssa_read, builder),
             operator_,
             statements,
         )
@@ -2094,10 +2094,42 @@ def _operand_current(builder, type_, code_value):
     )
 
 
-def _getelementptr_index_current(builder, key):
-    """The index `key` of a getelementptr in the current module (`host_getelementptr_index`): its code value, or the
+def _ssa_in(builder, code_value):
+    """`code_value` as a fresh ssa value of the module bound to `current_module` (`host_ssa`): its code value, or the
     errors."""
-    return _host_current(builder, "host_getelementptr_index", ("key", functools.partial(code_value_type, builder), key))
+    return as_eresult(
+        builder,
+        target_builder.ssa(builder, xx(builder), loc(builder), builder.use("current_module"), code_value),
+        code_value_type(builder),
+    )
+
+
+def _getelementptr_index_in(builder, key):
+    """The index `key` of a getelementptr in the module bound to `current_module` (`host_getelementptr_index`): its
+    code value, or the errors."""
+    return target_builder.host_operator_code_value(
+        builder, "host_getelementptr_index", builder.use("current_module"), builder.entry("key", key)
+    )
+
+
+def _ssa_read(builder, code_value):
+    """`code_value` as a fresh ssa value of the current module, read here (a failed read leaves the method at once,
+    before the result is gathered): its code value, or the errors."""
+    return as_eresult(
+        builder,
+        target_builder.ssa(builder, xx(builder), loc(builder), _current_module(builder), code_value),
+        code_value_type(builder),
+    )
+
+
+def _operand_read(builder, type_, code_value):
+    """`code_value` as an operand of `type_` in the current module, read here (a failed read leaves the method at
+    once, before the result is gathered): its code value, or the errors."""
+    return as_eresult(
+        builder,
+        _operand(builder, xx(builder), loc(builder), _current_module(builder), type_, code_value),
+        code_value_type(builder),
+    )
 
 
 def _retag(builder, code_value, type_):
@@ -15329,7 +15361,9 @@ def module(builder, part="target"):
                 builder.module_builder.labeled(
                     "method",
                     builder.sequence(
-                        # the pointee check, the pointer and the key are all taken before any failure leaves
+                        # the module is read first (a failed read leaves alone); the pointee check, the pointer and
+                        # the key are all taken before any other failure leaves
+                        builder.let("current_module", _current_module(builder)),
                         *target_builder.deferred_method(
                             builder,
                             builder.module_builder.types_code_value(),
@@ -15338,12 +15372,12 @@ def module(builder, part="target"):
                                 builder.if_else(
                                     has_aspect(builder, xx(builder), inner_field(builder, "pointee"), "aspect_void"),
                                     error_code_value(builder, loc(builder), "cannot index a void pointer"),
-                                    _ssa_current(builder, argument(builder, "value")),
+                                    _ssa_in(builder, argument(builder, "value")),
                                 ),
                             ),
                             (
                                 "index_value",
-                                _getelementptr_index_current(builder, argument(builder, "key")),
+                                _getelementptr_index_in(builder, argument(builder, "key")),
                             ),
                         ),
                         builder.let("out", _instructions_new(builder)),
@@ -15357,7 +15391,7 @@ def module(builder, part="target"):
                                 builder,
                                 "host_getelementptr",
                                 builder.entry("loc", loc(builder)),
-                                builder.entry("module", _current_module(builder)),
+                                builder.entry("module", builder.use("current_module")),
                                 builder.entry("base", inner_field(builder, "pointee")),
                                 builder.entry(
                                     "ptr",
@@ -15448,13 +15482,15 @@ def module(builder, part="target"):
                 "add",
                 body(
                     builder,
-                    # the base and the offset (with its integer check) are both taken before any failure leaves
+                    # the module is read first (a failed read leaves alone); the base and the offset (with its
+                    # integer check) are both taken before any other failure leaves
+                    builder.let("current_module", _current_module(builder)),
                     *target_builder.deferred_method(
                         builder,
                         builder.module_builder.types_code_value(),
                         (
                             "base_pointer",
-                            _ssa_current(builder, argument(builder, "base")),
+                            _ssa_in(builder, argument(builder, "base")),
                         ),
                         (
                             "offset",
@@ -15481,7 +15517,7 @@ def module(builder, part="target"):
                                         builder.match_eresult(
                                             builder.if_else(
                                                 _is_llvm(builder, xx(builder), builder.use("offset_reference")),
-                                                _ssa_current(builder, builder.use("offset_reference")),
+                                                _ssa_in(builder, builder.use("offset_reference")),
                                                 cast_value(
                                                     builder,
                                                     xx(builder),
@@ -15676,7 +15712,7 @@ def module(builder, part="target"):
                                 "element_value",
                                 target_builder.unwrap_or(
                                     builder,
-                                    _operand_current(
+                                    _operand_read(
                                         builder, inner_field(builder, "element"), builder.use("element_code")
                                     ),
                                     array_failures,
@@ -15827,7 +15863,9 @@ def module(builder, part="target"):
                             code_value_value(builder, target_builder.receiver_of(builder)),
                         ),
                     ),
-                    # the array's addressability and the index are both checked before any failure leaves
+                    # the module is read first (a failed read leaves alone); the array's addressability and the
+                    # index are both checked before any other failure leaves
+                    builder.let("current_module", _current_module(builder)),
                     *target_builder.deferred_method(
                         builder,
                         builder.module_builder.types_code_value(),
@@ -15841,7 +15879,7 @@ def module(builder, part="target"):
                         ),
                         (
                             "index",
-                            _getelementptr_index_current(builder, argument(builder, "argument")),
+                            _getelementptr_index_in(builder, argument(builder, "argument")),
                         ),
                     ),
                     builder.let("pointer", _value_memory(builder, _llvm_value_of(builder, builder.use("addressable")))),
@@ -16006,7 +16044,7 @@ def module(builder, part="target"):
                             "operand",
                             target_builder.unwrap_or(
                                 builder,
-                                _operand_current(
+                                _operand_read(
                                     builder,
                                     builder.call_method(builder.use("struct_field"), "type", builder.tuple()),
                                     builder.use("field_code_value"),
