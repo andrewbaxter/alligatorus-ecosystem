@@ -9,6 +9,7 @@ import itertools
 from ..source_builder import entry
 from ..llvm.kit import Kit
 from ..root_mode import APP, platform_let, root_mode_finish
+from ..target_builder import library_function_dependency
 from ..uv import tasks
 from . import client_test, client_uv
 
@@ -35,15 +36,12 @@ class Awaiting:
         return self.kit.lower_field("llvm", "loop")
 
     def check(self, condition):
-        """A check (its index N from 0) printing `fail N` and counting in the global `fails` when `condition` fails."""
+        """A check (its index N from 0) calling `check_failed(N)` when `condition` fails."""
         kit = self.kit
+        builder = self.builder
         return kit.if_(
-            self.builder.not_(condition),
-            kit.library_call("libc", "printf", kit.c_string("string_fail"), kit.number(next(self.checks), "type_i32")),
-            kit.set(
-                kit.at(kit.global_pointer("fails")),
-                kit.add(kit.at(kit.global_pointer("fails")), self.builder.number(1)),
-            ),
+            builder.not_(condition),
+            builder.call(self.lower_use("check_failed"), kit.number(next(self.checks), "type_i32")),
         )
 
     def call(self, name, *arguments):
@@ -82,6 +80,22 @@ def module(builder):
         kit.text(top, name, text)
     kit.text(top, "string_fail", "fail %d\n")
     kit.global_zeroed(top, "fails", "type_i32")
+    # check_failed(index): a failed check printed as `fail <index>` and counted in the global `fails`
+    top.append(builder.let("check_failed_function_type", kit.function_type(["type_i32"], "type_void")))
+    library_function_dependency(
+        builder,
+        top,
+        "llvm",
+        "check_failed",
+        ["index"],
+        use("check_failed_function_type"),
+        builder.sequence(
+            kit.library_call("libc", "printf", kit.c_string("string_fail"), use("index")),
+            kit.set(
+                kit.at(kit.global_pointer("fails")), kit.add(kit.at(kit.global_pointer("fails")), builder.number(1))
+            ),
+        ),
+    )
     client_test.postgres_let(builder, top, client_uv.FILE)
     top.append(builder.let("type_loop", builder.field(builder.use("executor"), "loop")))
     top.append(builder.let("checks_function_type", kit.function_type(["type_loop"], "type_void")))
