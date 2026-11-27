@@ -1583,7 +1583,8 @@ def bound_type(builder, shape, statements):
 def raw_set_implementation(builder, shape, statements):
     """The union type's assignment (its dispatch routes `set` here when a payload drops): a place of the union type
     itself is a raw place (a bound union is assigned through its reference, `union_reference`; an element in its
-    container's storage through its view; a mutable borrow's place through the borrow): refused (`raw_place_refused`).
+    container's storage through its view; a mutable borrow's place through the borrow): refused (`raw_place_refused`),
+    as reading such a place whole is (the target's raw place refusal: `element_use`/`element_take` are the operations).
     """
     statements.append(
         builder.implement_interface(

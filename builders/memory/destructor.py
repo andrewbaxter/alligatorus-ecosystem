@@ -26,9 +26,13 @@ could outlive the binding; a host import's argument gets it through values.atz's
 field, capture or global typed as the raw pointer whose holder keeps the binding alive),
 and that moves when bound. Dropping, moving or reassigning the binding while a
 borrow of it is live is a compile error. Assigning through a mutable borrow of an owned place replaces the value
-there: the old value is destroyed first. A plain assignment to a raw place of the owned type (a pointer's element, a
-field of one) is refused: values.atz's `element_take`/`element_put` are the operations there. The owned type is an owner
-type (lifetimes' `owner_interface`: its `under`).
+there: the old value is destroyed first. A raw place of the owned type (a pointer's element, a global, or a part of
+one whose type drops) is not a binding: nothing tracks whether it holds a value. A plain assignment to it is refused
+(`raw_place_refused`), and so is reading it whole (binding it, discarding it, passing or returning it: the read would
+move the value out while the place still holds it; llvm's `host_ssa` refuses a raw place): values.atz's `element_use`
+(the value in place: an owned type's mutable borrow of it), `element_take` (the value out, the caller's) and
+`element_put` (a value into a place holding none) are the operations there. The owned type is an owner type
+(lifetimes' `owner_interface`: its `under`).
 An owned binding given a lifetime level (its reference converted to a level reference `L<i>`, lifetimes.atz; a
 leveled type's binding has its declared level from its bind) keeps that level until it is dropped, moved or
 reassigned, where it releases it: refused while a value of a higher level is alive (a reference to the owner
@@ -2122,9 +2126,10 @@ def _owned(builder, out):
             ),
         )
     )
-    # Assigning to a place of the owned type itself is assigning to a raw place (a pointer's element, a field of
-    # one): refused. An owned binding is assigned through its reference (`owned_reference`), an element in a container's
-    # storage or a place a mutable borrow points at through the borrow (lifetimes' `replace_in_place`).
+    # Assigning to a place of the owned type itself is assigning to a raw place (a pointer's element, a global, a
+    # part of one): refused, as reading one whole is (the target's raw place refusal: `element_use`/`element_take`
+    # are the operations). An owned binding is assigned through its reference (`owned_reference`), an element in a
+    # container's storage or a place a mutable borrow points at through the borrow (lifetimes' `replace_in_place`).
     out.append(
         builder.implement_interface(
             builder.use("owned"),
