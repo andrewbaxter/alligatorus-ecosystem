@@ -432,6 +432,8 @@ HEAP_BALANCE_APPS = [
 LLVM_TESTS = [
     ("struct_test.atz", "struct_test", ()),
     ("struct_declaration_test.atz", "struct_declaration_test", ()),
+    ("struct_tail_dynamic_library.atz", "struct_tail_dynamic_test", ("library",)),
+    ("struct_tail_dynamic_test.atz", "struct_tail_dynamic_test", ("app",)),
     ("llvm_record_test.atz", "llvm_record_test", ()),
     ("llvm_coroutine_test.atz", "llvm_coroutine_test", ()),
     ("llvm_coroutine_test_ir.atz", "llvm_coroutine_test", (IR,)),

@@ -17833,8 +17833,10 @@ def module(builder, part="target"):
             "llvm." + name,
             builder.use("c_" + name),
             specification,
-            result="type",
             # `tail` yields a struct tail (an object), every other factory a type
+            result=(
+                ("object", target_builder.lowered_object_type(builder, "struct_tail")) if name == "tail" else "type"
+            ),
             yields_type=name != "tail",
         )
     # `range(element)`: the range constructor's lowering wrapper (its function value in a body).
