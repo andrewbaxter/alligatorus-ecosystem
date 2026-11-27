@@ -69,15 +69,10 @@ class Awaiting:
         )
 
 
-def module(builder):
-    kit = Kit(builder)
+def check_failed_let(builder, kit, top):
+    """Binds in `top` the text `string_fail`, the global `fails` (the failed checks' count) and the function
+    `check_failed(index)` (`Awaiting.check`): a failed check printed as `fail <index>` and counted in `fails`."""
     use = builder.use
-    top = []
-    kit.bind(top)
-    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
-    tasks.bind_libraries(builder, kit, top)
-    for name, text in client_test.TEXTS:
-        kit.text(top, name, text)
     kit.text(top, "string_fail", "fail %d\n")
     kit.global_zeroed(top, "fails", "type_i32")
     # check_failed(index): a failed check printed as `fail <index>` and counted in the global `fails`
@@ -96,6 +91,18 @@ def module(builder):
             ),
         ),
     )
+
+
+def module(builder):
+    kit = Kit(builder)
+    use = builder.use
+    top = []
+    kit.bind(top)
+    top.append(builder.let("llvm_module", builder.call(kit.llvm("new"), builder.tuple())))
+    tasks.bind_libraries(builder, kit, top)
+    for name, text in client_test.TEXTS:
+        kit.text(top, name, text)
+    check_failed_let(builder, kit, top)
     client_test.postgres_let(builder, top, client_uv.FILE)
     top.append(builder.let("type_loop", builder.field(builder.use("executor"), "loop")))
     top.append(builder.let("checks_function_type", kit.function_type(["type_loop"], "type_void")))

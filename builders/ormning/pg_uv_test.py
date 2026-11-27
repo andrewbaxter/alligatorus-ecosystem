@@ -351,8 +351,7 @@ def module(builder):
         kit.text(top, name, text)
     for name, text in TEXTS:
         kit.text(top, name, text)
-    kit.text(top, "string_fail", "fail %d\n")
-    kit.global_zeroed(top, "fails", "type_i32")
+    client_uv_test.check_failed_let(builder, kit, top)
     client_test.postgres_let(builder, top, client_uv.FILE)
     # the versions, then every query built against the last one, and the migration
     queries = [(name, 1, spec) for name, spec, _ in QUERIES]
