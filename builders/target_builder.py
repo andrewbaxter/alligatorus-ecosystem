@@ -1101,9 +1101,10 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
     spec)` (a map from names to values of `spec`, bound as the host map: a record argument's fields by name, or a
     constant map's entries; the names are string keys), `("keyed", spec)` (the same keyed by the constkeys themselves:
     any kind of key), `("parsed", function, type)` (the value of `type` the host function `function` parses the code
-    value into: `function({xx, loc, argument})` -> eresult(`type`), a part several const functions take parsed once). A constant is recognised by the aspect the spec
-    asks for (a register's type, the dynamic form, has none of them); a missing value, or one of another shape, is
-    the const function's error (`fail(message)`, a statement leaving with it; the error result by default).
+    value into: `function({xx, loc, argument})` -> eresult(`type`), a part several const functions take parsed
+    once). A constant is recognised by the aspect the spec asks for (a register's type, the dynamic form, has none of
+    them); a missing value, or one of another shape, is the const function's error (`fail(message)`, a statement
+    leaving with it; the error result by default).
     """
     shown = shown or bind
     fail = fail or fail_return(builder)
@@ -1846,28 +1847,46 @@ def dynamic_xx(builder):
     """Host expression: an expression context for host code running dynamically (module-level code and the
     definition functions it calls, which are given none): the current evaluation context, an empty scope, the
     dynamic target. What such code asks of types (aspect lookups) needs one."""
+    return module_function_call(
+        builder,
+        module_function(
+            builder,
+            "context_dynamic",
+            [],
+            functools.partial(xx_type, builder),
+            functools.partial(_context_dynamic_body, builder),
+        ),
+    )
+
+
+def _context_dynamic_body(builder):
     evaluation_context = builder.call(builder.eval_builtin("eval_context"), builder.tuple())
-    return builder.call(
-        builder.eval_builtin("expr_context"),
-        builder.record(
-            entry(
-                "scope",
-                builder.call(
-                    builder.eval_builtin("scope"),
-                    builder.record(
-                        entry("vx", evaluation_context),
-                        entry(
-                            "entries",
-                            builder.map_new(
-                                builder.module_builder.types_constkey(), builder.module_builder.eval_binding()
+    return body(
+        builder,
+        builder.return_(
+            builder.call(
+                builder.eval_builtin("expr_context"),
+                builder.record(
+                    entry(
+                        "scope",
+                        builder.call(
+                            builder.eval_builtin("scope"),
+                            builder.record(
+                                entry("vx", evaluation_context),
+                                entry(
+                                    "entries",
+                                    builder.map_new(
+                                        builder.module_builder.types_constkey(), builder.module_builder.eval_binding()
+                                    ),
+                                ),
                             ),
                         ),
                     ),
+                    entry("target", builder.call(builder.eval_builtin("target_dynamic"), builder.tuple())),
+                    entry("vx", evaluation_context),
+                    entry("exception_type", builder.module_builder.option_none_type()),
                 ),
-            ),
-            entry("target", builder.call(builder.eval_builtin("target_dynamic"), builder.tuple())),
-            entry("vx", evaluation_context),
-            entry("exception_type", builder.module_builder.option_none_type()),
+            )
         ),
     )
 
@@ -2116,9 +2135,56 @@ def run_flush(builder, runs, state):
 def run_line(builder, lines, locations, runs, state, text, key, location_option):
     """The rendered line `text` onto `lines`, in the run keyed `key` (an instruction's location key, or -1 for a
     structural line) at the location `location_option` (an option, read when `key` is an instruction's): a new key
-    closes the open run (`run_flush`) and, for a location run, stores the location once onto `locations`."""
+    closes the open run (`run_flush`) and, for a location run, stores the location once onto `locations`. The module
+    function `run_line` appends to the lists and yields the run state `state` (a record, a value) becomes."""
+    function = module_function(
+        builder,
+        "run_line",
+        [
+            ("lines", lambda: builder.list_type(string_type(builder))),
+            ("locations", lambda: builder.list_type(loc_type(builder))),
+            ("runs", lambda: builder.list_type(int_type(builder))),
+            ("state", functools.partial(_run_state_type, builder)),
+            ("text", functools.partial(string_type, builder)),
+            ("key", functools.partial(int_type, builder)),
+            ("location", lambda: builder.call(builder.module_builder.types_option(), loc_type(builder))),
+        ],
+        functools.partial(_run_state_type, builder),
+        functools.partial(_run_line_body, builder),
+    )
+    return builder.module_builder.set(
+        state,
+        module_function_call(
+            builder,
+            function,
+            entry("lines", lines),
+            entry("locations", locations),
+            entry("runs", runs),
+            entry("state", state),
+            entry("text", text),
+            entry("key", key),
+            entry("location", location_option),
+        ),
+    )
+
+
+def _run_state_type(builder):
+    """The open run of a run-length encoding of lines' locations (`run_line`): `{key, run}`."""
+    return builder.record(entry("key", int_type(builder)), entry("run", int_type(builder)))
+
+
+def _run_line_body(builder):
+    lines = argument(builder, "lines")
+    locations = argument(builder, "locations")
+    runs = argument(builder, "runs")
+    state = builder.use("state")
+    text = argument(builder, "text")
+    key = argument(builder, "key")
+    location_option = argument(builder, "location")
     run = builder.field(state, "run")
-    return builder.sequence(
+    return body(
+        builder,
+        builder.let("state", argument(builder, "state")),
         push(builder, lines, text),
         builder.if_only(
             builder.not_(builder.equal(builder.field(state, "key"), key)),
@@ -2136,6 +2202,7 @@ def run_line(builder, lines, locations, runs, state, text, key, location_option)
             builder.increment(run),
             builder.module_builder.set(run, builder.module_builder.operator_sub(run, builder.int_of(1))),
         ),
+        builder.return_(state),
     )
 
 
@@ -5585,8 +5652,6 @@ def call_arguments(builder, parameters, variadic, receiver):
                 builder.increment(builder.field(builder.use("parameter_count"), "value")),
             ),
         ),
-        builder.let("argument_elements", builder.list_new(builder.module_builder.types_code_value())),
-        builder.let("call_argument_value", argument(builder, "argument")),
         builder.let(
             "single",
             (
@@ -5599,28 +5664,79 @@ def call_arguments(builder, parameters, variadic, receiver):
                 )
             ),
         ),
-        builder.if_only(
-            builder.use("single"), push(builder, builder.use("argument_elements"), builder.use("call_argument_value"))
-        ),
-        builder.if_only(
-            builder.not_(builder.use("single")),
-            builder.sequence(
-                builder.if_only(
-                    builder.not_(code_value_has_value(builder, builder.use("call_argument_value"))),
-                    return_method(builder, error_code_value(builder, loc(builder), "call argument has no value")),
-                ),
-                *tuple_elements_any(
-                    builder, "call arguments must be a tuple", builder.use("call_argument_value"), "tuple_arguments"
-                ),
-                builder.foreach(
-                    builder.use("tuple_arguments"),
-                    "tuple_element",
-                    push(builder, builder.use("argument_elements"), builder.use("tuple_element")),
+        builder.let(
+            "argument_elements",
+            unwrap_code_value_method(
+                builder,
+                module_function_call(
+                    builder,
+                    _call_argument_elements(builder),
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry("argument", argument(builder, "argument")),
+                    entry("single", builder.use("single")),
                 ),
             ),
         ),
         builder.let("call_argument_index", builder.record(entry("value", builder.int_of(0)))),
     ]
+
+
+def _call_argument_elements(builder):
+    """The module function: the call's argument split into its elements, the argument itself when `single`, else the
+    elements of the argument tuple (an eresult: an argument of no value, or no tuple, is the error)."""
+    elements_type = builder.call(builder.module_builder.types_list(), builder.module_builder.types_code_value())
+
+    def elements():
+        return body(
+            builder,
+            builder.let("argument_elements", builder.list_new(builder.module_builder.types_code_value())),
+            builder.let("call_argument_value", argument(builder, "argument")),
+            builder.if_only(
+                argument(builder, "single"),
+                push(builder, builder.use("argument_elements"), builder.use("call_argument_value")),
+            ),
+            builder.if_only(
+                builder.not_(argument(builder, "single")),
+                builder.sequence(
+                    builder.if_only(
+                        builder.not_(code_value_has_value(builder, builder.use("call_argument_value"))),
+                        return_method(
+                            builder,
+                            builder.eresult_error(
+                                builder.lower(elements_type), loc(builder), builder.string("call argument has no value")
+                            ),
+                        ),
+                    ),
+                    *tuple_elements_any(
+                        builder,
+                        "call arguments must be a tuple",
+                        builder.use("call_argument_value"),
+                        "tuple_arguments",
+                        fail=fail_eresult(builder, builder.lower(elements_type), loc(builder)),
+                    ),
+                    builder.foreach(
+                        builder.use("tuple_arguments"),
+                        "tuple_element",
+                        push(builder, builder.use("argument_elements"), builder.use("tuple_element")),
+                    ),
+                ),
+            ),
+            builder.return_(builder.eresult_ok(builder.lower(elements_type), builder.use("argument_elements"))),
+        )
+
+    return module_function(
+        builder,
+        "call_argument_elements",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            ("argument", functools.partial(code_value_type, builder)),
+            ("single", functools.partial(bool_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), elements_type),
+        elements,
+    )
 
 
 def function_call_implementation(
@@ -5710,7 +5826,7 @@ def function_call_implementation(
                     # argument arrives code-free, its code emitted by the call site), then each part's
                     builder.if_only(
                         builder.not_(builder.use("single")),
-                        append_code(builder.use("out"), code_value_code(builder, builder.use("call_argument_value"))),
+                        append_code(builder.use("out"), code_value_code(builder, argument(builder, "argument"))),
                     ),
                     builder.foreach(
                         builder.use("argument_elements"),
