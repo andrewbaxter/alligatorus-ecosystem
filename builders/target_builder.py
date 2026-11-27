@@ -9299,7 +9299,9 @@ def raw_place_refused(builder, type_):
     pointer's element, a field of one, a global) of the type `type_`, whose values drop: nothing tracks whether the
     place holds a value, so the assignment can neither drop the old one nor know there is none; values.atz's
     `element_take` (the old value out, the caller's to drop) and `element_put` (the new one into a place holding none)
-    are the operations."""
+    are the operations. Reading such a place whole (a pointer's element, a global, or a part of one whose type drops)
+    is refused likewise, by the target (llvm's `host_ssa` on a raw place, `host_memory_place`): the read would move the
+    value out while the place still holds it; `element_use` (in place) and `element_take` (out) are the operations."""
     return error_code_value(
         builder,
         loc(builder),
@@ -9318,7 +9320,8 @@ def composite_store_whole(builder, module):
     """The end of a composite type's `set` when the target is not a composite binding's use: the value is stored
     whole (the target's `host_set`, `module` its module). When a component drops, the target is a raw place (a dropping
     composite binds part by part; an element in its container's storage is its view and a mutable borrow's place is
-    replaced through the borrow, `replace_in_place`): the assignment is refused (`raw_place_refused`)."""
+    replaced through the borrow, `replace_in_place`): the assignment is refused (`raw_place_refused`), as reading such
+    a place whole is (the target's raw place refusal)."""
     return [
         builder.if_only(any_element_drops(builder), return_method(builder, raw_place_refused(builder, outer(builder)))),
         builder.return_(host_set_whole(builder, module)),

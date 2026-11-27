@@ -405,6 +405,7 @@ def host_definitions(builder, statements):
                     ),
                 ),
             ),
+            entry("raw_place", builder.call_method(value, "raw_place", builder.tuple())),
         )
 
     def substitute_option(value_option, variable):
