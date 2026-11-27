@@ -114,11 +114,13 @@ from ..target_builder import (
     and_bool,
     body,
     bound_type,
+    code_value_type,
     const_argument,
     const_eval_in,
     convert,
     error_code_value,
     errors_type,
+    fail_eresult,
     fail_module,
     graft,
     is_equal,
@@ -134,9 +136,11 @@ from ..target_builder import (
     spec_type,
     type_description,
     unwrap_code_value_method,
+    loc_type,
     lower_times,
     wrapper_data,
     xx,
+    xx_type,
 )
 from ..uv import tasks
 from . import pg
@@ -1305,6 +1309,24 @@ def _query_arguments(builder, order):
     ]
 
 
+def _dynamic_given_body(builder):
+    """`dynamic_given({xx, loc, argument})` (a host function `queries` parses its `dynamic` with): the eresult of the
+    dynamic record's members (`DYNAMIC_SPEC`)."""
+    result_type = builder.lower(builder.use("dynamic_given_type"))
+    statements = const_argument(
+        builder,
+        LABEL + ".queries",
+        argument(builder, "argument"),
+        ("record", DYNAMIC_SPEC),
+        "given_dynamic",
+        "dynamic",
+        fail_eresult(builder, result_type, loc(builder)),
+    )
+    return body(
+        builder, *statements, return_method(builder, builder.eresult_ok(result_type, builder.use("given_dynamic")))
+    )
+
+
 def _queries_body(builder):
     """`queries({dynamic, queries})`: the host statements and the staged record of the coroutines."""
     generator = _Generator(builder)
@@ -1319,7 +1341,9 @@ def _queries_body(builder):
         [("query", ("object", query_type)), ("order", ("tuple", "string", builder.module_builder.types_string()))],
     )
     statements = _lets(builder)
-    spec = ("record", [("dynamic", ("record", DYNAMIC_SPEC)), ("queries", ("map", query_spec))])
+    statements.append(builder.let("dynamic_given", builder.lower(use("dynamic_given"))))
+    dynamic_spec = ("parsed", use("dynamic_given"), builder.lower(use("dynamic_given_type")))
+    spec = ("record", [("dynamic", dynamic_spec), ("queries", ("map", query_spec))])
     statements += const_argument(builder, label, argument(builder, "argument"), spec, "given", "argument")
     statements += _dynamic_members(builder)
 
@@ -2081,6 +2105,18 @@ def module(builder):
         "dynamic",
         statements,
         builder.stage(builder.lower(builder.record(*[entry(member, builder.use(member)) for member in members]))),
+    )
+    top.append(builder.let("dynamic_given_type", bound_type(builder, ("record", DYNAMIC_SPEC))))
+    set_function(
+        builder,
+        top,
+        LABEL,
+        "dynamic_given",
+        builder.record(
+            entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("argument", code_value_type(builder))
+        ),
+        builder.call(builder.module_builder.types_eresult(), builder.use("dynamic_given_type")),
+        _dynamic_given_body(builder),
     )
     statements, staged = _queries_body(builder)
     const_function(builder, top, LABEL + ".queries", "queries", statements, staged)
