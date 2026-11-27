@@ -2,15 +2,19 @@
 
     python3 -m builders [--check | --dups] [FILE.atz ...]   (run from the ecosystem root)
 
-Writes each module whose JSON changed (unchanged files are left untouched). With `--check`, writes nothing and
-exits non-zero if any file's JSON differs from what the builders produce, if the sys gate admits a builder outside
-the sys layers to a sys-only module (`source_builder.sys_gate_check`), or if the builders hold duplicate functions
-(`duplicate_check`); `--dups` prints the duplicate report alone. FILE arguments restrict the run. A module
-whose builder package is not present (a project kept outside the repository) is skipped.
+Writes each module whose JSON changed (unchanged files are left untouched) and its provenance table `FILE.prov`
+(bind id -> the builder lines that made it; gitignored, read by `merman-tool errors`). With `--check`, writes
+nothing and exits non-zero if any file's JSON differs from what the builders produce, if the sys gate admits a
+builder outside the sys layers to a sys-only module (`source_builder.sys_gate_check`), if the builders hold
+duplicate functions (`duplicate_check`), or if an emitted module has duplicate or unassigned ids or is over the
+copied-subtree budget (`merman-tool check` / `dups --budget`, see `_emitted_check`); `--dups` prints the duplicate
+report alone. FILE arguments restrict the run. A module whose builder package is not present (a project kept
+outside the repository) is skipped.
 """
 
 import argparse
 import importlib
+import json
 import pathlib
 import subprocess
 import sys
@@ -37,7 +41,8 @@ def _compress(text):
 
 
 def build_text(file):
-    """The compact module JSON the builders produce for `file`, or None when its builder is absent."""
+    """The compact module JSON the builders produce for `file` and its provenance table (bind id -> builder lines,
+    written next to the module as `FILE.prov`), or None when its builder is absent."""
     for project, known_file, module_name, builder_args, build, registered in modules():
         if known_file == file:
             name = __package__ + "." + project + "." + module_name
@@ -49,7 +54,9 @@ def build_text(file):
                 return None
             builder = SourceBuilder(project, build, module_name, registered)
             exprs = builder_module.module(builder, *builder_args)
-            return module_json(fails.resolve(builder, exprs))
+            text = module_json(fails.resolve(builder, exprs))
+            provenance = builder.module_builder.provenance
+            return text, json.dumps({str(k): provenance[k] for k in sorted(provenance)}, separators=(",", ":"))
     raise KeyError(file)
 
 
@@ -71,11 +78,16 @@ def main():
     for project, file, _, _, _, _ in modules():
         if arguments.files and file not in arguments.files:
             continue
-        text = build_text(file)
+        built = build_text(file)
         path = code / project / file
-        if text is None:
+        if built is None:
             print(f"skipped (no builder): {file}", file=sys.stderr)
             continue
+        text, provenance = built
+        if not arguments.check:
+            provenance_path = path.with_name(path.name + ".prov")
+            if not provenance_path.exists() or provenance_path.read_text() != provenance:
+                provenance_path.write_text(provenance)
         if path.exists() and _decompress(path) == text:
             continue
         if arguments.check:
@@ -89,3 +101,31 @@ def main():
     if arguments.check:
         sys_gate_check()
         duplicate_check.main()
+        _emitted_check(
+            code,
+            [
+                code / project / file
+                for project, file, _, _, _, _ in modules()
+                if not arguments.files or file in arguments.files
+            ],
+        )
+
+
+def _emitted_check(code, paths):
+    """The emitted modules themselves: every id unique and assigned (`merman-tool check`), and the copied-subtree
+    budget (`merman-tool dups --budget`): a helper the builders expand at every use instead of emitting one function
+    and calls shows up here, not in the Python."""
+    tool = code.parent.parent / "tools" / "merman-tool"
+    paths = [str(p) for p in paths if p.exists()]
+    failed = False
+    for command in (["check"], ["dups", "--budget"]):
+        result = subprocess.run([str(tool), *command, *paths], capture_output=True, text=True)
+        for line in result.stdout.splitlines():
+            if command == ["check"] and '"ok":true' in line:
+                continue
+            print(line, file=sys.stderr)
+        if result.returncode != 0:
+            print(result.stderr, file=sys.stderr, end="")
+            failed = True
+    if failed:
+        sys.exit(1)

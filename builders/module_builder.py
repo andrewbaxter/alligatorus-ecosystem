@@ -5,7 +5,29 @@ variant fields inserted in codec order so the serialized module matches the Java
 """
 
 import math
+import os
 import re
+import sys
+
+_BUILDERS = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(_BUILDERS)
+# Builder infrastructure frames are skipped in provenance: they build every module and name no particular one.
+_INFRASTRUCTURE = {
+    os.path.join(_BUILDERS, name) for name in ("module_builder.py", "source_builder.py", "build.py", "__main__.py")
+}
+_PROVENANCE_DEPTH = 4
+
+
+def _provenance():
+    """The builder lines constructing the current node, innermost first (`file:line < caller:line ...`)."""
+    frames = []
+    frame = sys._getframe(2)
+    while frame is not None and len(frames) < _PROVENANCE_DEPTH:
+        path = frame.f_code.co_filename
+        if path.startswith(_BUILDERS) and path not in _INFRASTRUCTURE:
+            frames.append(os.path.relpath(path, _ROOT) + ":" + str(frame.f_lineno))
+        frame = frame.f_back
+    return " < ".join(frames)
 
 
 def _option(value):
@@ -15,6 +37,8 @@ def _option(value):
 class ModuleBuilder:
     def __init__(self):
         self._next_id = 0
+        # Bind node id -> the builder lines that constructed it (`merman-tool errors` names them).
+        self.provenance = {}
 
     def _fresh_id(self):
         node_id = self._next_id
@@ -38,6 +62,7 @@ class ModuleBuilder:
 
     def bind(self, name, value):
         node_id = self._fresh_id()
+        self.provenance[node_id] = _provenance()
         return {
             "id": node_id,
             "variant": {"bind": {"name": self.string(name), "value": value}},
@@ -45,7 +70,9 @@ class ModuleBuilder:
 
     def bind_key(self, key, value):
         """A binding named by the constant key expression `key` (any kind of key)."""
-        return self._node("bind", {"name": key, "value": value})
+        node = self._node("bind", {"name": key, "value": value})
+        self.provenance[node["id"]] = _provenance()
+        return node
 
     def scope_use_key(self, key):
         """The binding named by the constant key expression `key`."""
