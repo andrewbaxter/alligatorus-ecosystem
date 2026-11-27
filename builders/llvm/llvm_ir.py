@@ -5956,7 +5956,8 @@ def _define_atomic_type(builder, statements):
                 )
             )
             return out
-        value_type = return_type if value_at is None else parameter_at(value_at)
+        out.append(builder.let("atomic_value", return_type if value_at is None else parameter_at(value_at)))
+        value_type = builder.use("atomic_value")
         out.append(
             builder.module_builder.set(
                 builder.field(builder.use("atomic_value_type"), "value"),
@@ -5969,13 +5970,10 @@ def _define_atomic_type(builder, statements):
                 fail("llvm atomic_function " + kind + ": the value type must be an integer"),
             )
         )
+        out.append(builder.let("atomic_bits", aspect_call(builder, xx(builder), value_type, "aspect_integer", "bits")))
         out.append(
             builder.if_only(
-                builder.not_(
-                    is_one_of_numbers(
-                        aspect_call(builder, xx(builder), value_type, "aspect_integer", "bits"), ATOMIC_BITS
-                    )
-                ),
+                builder.not_(is_one_of_numbers(builder.use("atomic_bits"), ATOMIC_BITS)),
                 fail("llvm atomic_function " + kind + ": the value type must be an integer of 8, 16, 32 or 64 bits"),
             )
         )
