@@ -3096,6 +3096,17 @@ def target_module_current(builder, prefix, result_type):
     )
 
 
+def target_module_current_must(builder, prefix):
+    """The module the target `xx` compiles for, as `target_module_current`, in a failing host function: its errors
+    leave the host function (`must_ok`)."""
+    return must_ok(
+        builder,
+        module_function_call(
+            builder, _target_module_current(builder, prefix), entry("xx", xx(builder)), entry("loc", loc(builder))
+        ),
+    )
+
+
 def _target_module_current(builder, prefix):
     def current():
         module_type = lowered_object_type(builder, prefix + "_module")

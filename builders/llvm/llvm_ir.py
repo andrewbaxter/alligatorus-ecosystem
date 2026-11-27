@@ -1053,19 +1053,7 @@ def _compare_body(builder, operator_name):
 
 def _current_module_must(builder):
     """The current llvm module from `arg.xx`, in a host function that throws its errors."""
-    return builder.call_method(
-        must_ok(
-            builder,
-            builder.call(
-                builder.module_builder.reinterpret(),
-                builder.tuple(
-                    loc(builder), builder.field(xx(builder), "target"), lowered_object_type(builder, "llvm_target")
-                ),
-            ),
-        ),
-        "module",
-        builder.tuple(),
-    )
+    return target_builder.target_module_current_must(builder, "llvm")
 
 
 def _current_module_in(builder, result_type):
