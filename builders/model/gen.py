@@ -1,20 +1,35 @@
 """Pieces shared by the model generators (themodel_dynamic, themodel_js, themodel_llvm, model_json, inarybay_dynamic,
 inarybay_llvm)."""
 
+import functools
+
 from ..source_builder import entry
 from ..target_builder import (
     argument,
     body,
     cast_value,
+    const_argument,
     const_eval_in,
     const_function,
+    code_value_type,
     code_value_value_type,
+    count_let,
+    count_loop,
+    fail_eresult,
+    fail_return,
     loc,
+    loc_type,
+    module_function,
+    module_function_call,
     ok_code_value,
     record_target,
     return_method,
+    string_type,
+    tuple_elements_any,
     unwrap_code_value_method,
+    unwrap_or,
     xx,
+    xx_type,
 )
 
 
@@ -194,3 +209,140 @@ def typeof_function(builder, top, qualifier):
         definer_name="typeof_definitions",
     )
     top.append(builder.finish(builder.use("typeof_definitions")))
+
+
+def _code_values_type(builder):
+    return builder.list_type(code_value_type(builder))
+
+
+def context_fields(builder):
+    """The fields `xx` and `loc` of a module function a constant function's host body calls."""
+    return [("xx", functools.partial(xx_type, builder)), ("loc", functools.partial(loc_type, builder))]
+
+
+def _context_entries(builder):
+    return [entry("xx", xx(builder)), entry("loc", loc(builder))]
+
+
+def _arguments_tuple(builder):
+    """The module function `arguments_tuple{xx, loc, argument, count, label}`: the element code values of the tuple
+    code value `argument` of exactly `count` elements, else the error `label`."""
+
+    def function_body():
+        fail = fail_eresult(builder, _code_values_type(builder), loc(builder))
+        return body(
+            builder,
+            *tuple_elements_any(builder, argument(builder, "label"), argument(builder, "argument"), "__tuple", fail),
+            count_let(builder, "__tuple_count"),
+            count_loop(builder, "__tuple_count", builder.use("__tuple")),
+            builder.if_only(
+                builder.not_(
+                    builder.equal(builder.field(builder.use("__tuple_count"), "value"), argument(builder, "count"))
+                ),
+                fail(argument(builder, "label")),
+            ),
+            return_method(builder, builder.eresult_ok(_code_values_type(builder), builder.use("__tuple"))),
+        )
+
+    return module_function(
+        builder,
+        "arguments_tuple",
+        [
+            *context_fields(builder),
+            ("argument", functools.partial(code_value_type, builder)),
+            ("count", builder.module_builder.types_int),
+            ("label", functools.partial(string_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), _code_values_type(builder)),
+        function_body,
+    )
+
+
+def arguments_of(builder, label, count):
+    """Host statement binding `__tuple` to the element code values of the constant function's tuple argument of
+    `count` elements (`arguments_tuple`), else leaving with the error `label` (a string or a string expression)."""
+    return builder.let(
+        "__tuple",
+        unwrap_or(
+            builder,
+            module_function_call(
+                builder,
+                _arguments_tuple(builder),
+                *_context_entries(builder),
+                entry("argument", argument(builder, "argument")),
+                entry("count", builder.int_of(count)),
+                entry("label", builder.string(label) if isinstance(label, str) else label),
+            ),
+            fail_return(builder),
+        ),
+    )
+
+
+# The host types of the scalar `const_argument` specs `argument_let` takes (an eresult holds no unboxed primitive:
+# `bool` and `int` arguments stay `const_argument` statements).
+_SCALAR_TYPES = {
+    "string": string_type,
+    "key": lambda builder: builder.module_builder.types_constkey(),
+}
+
+
+def _argument_of(builder, kind, shown, host_type):
+    """The module function `argument_<kind>_<shown>{xx, loc, argument, label}`: the host value of the constant code
+    value `argument` as the `const_argument` spec `kind` (a scalar spec, or "object": a constant object of the host
+    type `host_type()`, unlowered) takes it, its errors naming it `shown` after `label`."""
+
+    def value_type():
+        return builder.lower(host_type()) if kind == "object" else host_type()
+
+    def function_body():
+        fail = fail_eresult(builder, value_type(), loc(builder))
+        return body(
+            builder,
+            *const_argument(
+                builder,
+                argument(builder, "label"),
+                argument(builder, "argument"),
+                ("object", value_type()) if kind == "object" else kind,
+                shown,
+                shown,
+                fail,
+            ),
+            return_method(builder, builder.eresult_ok(value_type(), builder.use(shown))),
+        )
+
+    return module_function(
+        builder,
+        "argument_" + kind + "_" + shown,
+        [
+            *context_fields(builder),
+            ("argument", functools.partial(code_value_type, builder)),
+            ("label", functools.partial(string_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), host_type()),
+        function_body,
+    )
+
+
+def argument_let(builder, label, bind, shown, kind, code_value, host_type=None):
+    """Host statement binding `bind` to the host value of the constant function argument `code_value` as the
+    `const_argument` spec `kind` takes it (`argument_<kind>_<shown>`; `host_type()` the unlowered host type of an
+    "object"), else leaving with its error (after `label`)."""
+    return builder.let(
+        bind,
+        unwrap_or(
+            builder,
+            module_function_call(
+                builder,
+                _argument_of(
+                    builder,
+                    kind,
+                    shown,
+                    host_type if kind == "object" else functools.partial(_SCALAR_TYPES[kind], builder),
+                ),
+                *_context_entries(builder),
+                entry("argument", code_value),
+                entry("label", builder.string(label)),
+            ),
+            fail_return(builder),
+        ),
+    )

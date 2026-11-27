@@ -4,7 +4,7 @@
 from ..source_builder import entry
 from ..target_builder import body, code_none, code_type, code_value_of, errors_type, graft, loc, object_type
 from .inarybay_dynamic_code import _new_writer, _offset
-from .inarybay_dynamic_codec import cell_set, codec_spec
+from .inarybay_dynamic_codec import cell_set
 from .gen import constant_function_implementation
 from .inarybay_snippets import (
     constant_call,
@@ -66,7 +66,7 @@ def tops(builder, library, top):
             *arguments(
                 builder,
                 "generate_read_top",
-                [("codec", codec_spec(builder)), ("scope", "scope"), ("reader_code", None)],
+                [("codec", "codec"), ("scope", "scope"), ("reader_code", None)],
             ),
             *_root_lets(builder, library),
             return_code(
@@ -114,7 +114,7 @@ def tops(builder, library, top):
             *arguments(
                 builder,
                 "generate_write_top",
-                [("codec", codec_spec(builder)), ("scope", "scope"), ("writer_code", None), ("value_code", None)],
+                [("codec", "codec"), ("scope", "scope"), ("writer_code", None), ("value_code", None)],
             ),
             *_root_lets(builder, library),
             return_code(
@@ -156,7 +156,7 @@ def tops(builder, library, top):
             *arguments(
                 builder,
                 "generate_parameters",
-                [("codec", codec_spec(builder)), ("scope", "scope"), ("state", None), ("argument_code", None)],
+                [("codec", "codec"), ("scope", "scope"), ("state", None), ("argument_code", None)],
             ),
             builder.let("codes", library.new_list(code_type(builder))),
             builder.foreach(
@@ -204,7 +204,7 @@ def tops(builder, library, top):
             *arguments(
                 builder,
                 "generate_procedure_read",
-                [("codec", codec_spec(builder)), ("scope", "scope"), ("argument_code", None)],
+                [("codec", "codec"), ("scope", "scope"), ("argument_code", None)],
             ),
             *_root_lets(builder, library),
             builder.let(
@@ -287,7 +287,7 @@ def tops(builder, library, top):
             *arguments(
                 builder,
                 "generate_procedure_write",
-                [("codec", codec_spec(builder)), ("scope", "scope"), ("argument_code", None)],
+                [("codec", "codec"), ("scope", "scope"), ("argument_code", None)],
             ),
             *_root_lets(builder, library),
             builder.let(
@@ -985,7 +985,7 @@ def read_write(builder, library, top):
             *arguments(
                 builder,
                 "inarybay_dynamic.read",
-                [("codec", codec_spec(builder)), ("prefix", "string"), ("bytes", None)],
+                [("codec", "codec"), ("prefix", "string"), ("bytes", None)],
             ),
             builder.let(
                 "reader_function",
@@ -1023,7 +1023,7 @@ def read_write(builder, library, top):
             *arguments(
                 builder,
                 "inarybay_dynamic.write",
-                [("codec", codec_spec(builder)), ("prefix", "string"), ("value_code", None)],
+                [("codec", "codec"), ("prefix", "string"), ("value_code", None)],
             ),
             builder.let(
                 "writer_function",

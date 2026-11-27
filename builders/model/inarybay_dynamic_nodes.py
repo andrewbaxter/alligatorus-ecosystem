@@ -4,7 +4,17 @@
 inarybay_dynamic.py."""
 
 from ..source_builder import entry
-from ..target_builder import body, cast_value, code_type, graft, loc, record_target, unwrap_code_value_method, xx
+from ..target_builder import (
+    body,
+    cast_value,
+    code_type,
+    graft,
+    loc,
+    or_bool,
+    record_target,
+    unwrap_code_value_method,
+    xx,
+)
 from .inarybay_dynamic_code import (
     NodeGenerator,
     _bump,
@@ -23,7 +33,7 @@ from .inarybay_dynamic_code import (
     node_prelude,
     tuple_code_value,
 )
-from .inarybay_dynamic_codec import dynamic_call, cell_get, cell_set, codec_spec, throw
+from .inarybay_dynamic_codec import dynamic_call, cell_get, cell_set, throw
 from .gen import by_constant_value, constant_function_implementation
 from .inarybay_snippets import (
     constant_call,
@@ -42,6 +52,17 @@ from .inarybay_snippets import (
 )
 
 # generate_arguments modes: what the function of the node is called for
+# The argument modes with a node context and contexts (`check` takes its contexts as its inputs).
+CONTEXT_MODES = (
+    "serial_read",
+    "serial_write",
+    "custom_read",
+    "custom_write",
+    "derive",
+    "computed_check",
+    "computed_compute",
+    "check",
+)
 ARGUMENT_MODES = {
     "call_read": 0,
     "call_write": 1,
@@ -2408,6 +2429,13 @@ def function_arguments(builder, library, top):
             builder.equal(builder.use("mode"), builder.int_of(ARGUMENT_MODES[mode_name])), builder.sequence(*statements)
         )
 
+    def modes_any(*mode_names):
+        """Host: whether `mode` is one of `mode_names`."""
+        test = builder.equal(builder.use("mode"), builder.int_of(ARGUMENT_MODES[mode_names[-1]]))
+        for mode_name in reversed(mode_names[:-1]):
+            test = or_bool(builder, builder.equal(builder.use("mode"), builder.int_of(ARGUMENT_MODES[mode_name])), test)
+        return test
+
     record_value = record_target(builder, builder.use("record_fields"))
     parameters = (
         builder.let(
@@ -2474,7 +2502,7 @@ def function_arguments(builder, library, top):
                 builder,
                 "generate_arguments",
                 [
-                    ("codec", codec_spec(builder)),
+                    ("codec", "codec"),
                     ("scope", "scope"),
                     ("node", "node"),
                     ("state", None),
@@ -2542,39 +2570,34 @@ def function_arguments(builder, library, top):
                     ),
                 ),
             ),
-            mode(
-                "serial_read",
-                put("node_context", context(False)),
-                put("reader", snippet(builder, io)),
-                put("inputs", inputs),
-                put("context", contexts),
-            ),
-            mode(
-                "serial_write",
-                put("node_context", context(True)),
-                put("writer", snippet(builder, io)),
-                builder.let(
-                    "port_output", inarybay_call(builder, "port_named", builder.use("node"), builder.string("output"))
+            # the other modes' fields, in one order (a mode puts a subset of them)
+            builder.let("__write", modes_any("serial_write", "custom_write", "computed_compute")),
+            builder.if_only(
+                modes_any(*CONTEXT_MODES),
+                builder.sequence(
+                    put("node_context", builder.if_else(builder.use("__write"), context(True), context(False))),
+                    builder.if_only(modes_any("serial_read"), put("reader", snippet(builder, io))),
+                    builder.if_only(modes_any("serial_write"), put("writer", snippet(builder, io))),
+                    builder.if_only(
+                        modes_any("serial_write", "custom_write"),
+                        builder.sequence(
+                            builder.let(
+                                "port_output",
+                                inarybay_call(builder, "port_named", builder.use("node"), builder.string("output")),
+                            ),
+                            put("value", output_value),
+                        ),
+                    ),
+                    builder.if_only(modes_any("serial_read", "custom_read", "computed_check"), put("inputs", inputs)),
+                    # `check` takes its contexts as its inputs
+                    builder.let("__contexts", contexts),
+                    builder.if_else(
+                        modes_any("check"),
+                        put("inputs", builder.use("__contexts")),
+                        put("context", builder.use("__contexts")),
+                    ),
                 ),
-                put("value", output_value),
-                put("context", contexts),
             ),
-            mode("custom_read", put("node_context", context(False)), put("inputs", inputs), put("context", contexts)),
-            mode(
-                "custom_write",
-                put("node_context", context(True)),
-                builder.let(
-                    "port_output", inarybay_call(builder, "port_named", builder.use("node"), builder.string("output"))
-                ),
-                put("value", output_value),
-                put("context", contexts),
-            ),
-            mode("derive", put("node_context", context(False)), put("context", contexts)),
-            mode("check", put("node_context", context(False)), put("inputs", contexts)),
-            mode(
-                "computed_check", put("node_context", context(False)), put("inputs", inputs), put("context", contexts)
-            ),
-            mode("computed_compute", put("node_context", context(True)), put("context", contexts)),
             return_code(builder, record_value),
         ),
     )
@@ -2590,7 +2613,7 @@ def function_arguments(builder, library, top):
                 builder,
                 "generate_results",
                 [
-                    ("codec", codec_spec(builder)),
+                    ("codec", "codec"),
                     ("scope", "scope"),
                     ("node", "node"),
                     ("state", None),

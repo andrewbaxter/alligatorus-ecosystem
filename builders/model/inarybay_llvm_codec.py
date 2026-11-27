@@ -174,10 +174,6 @@ def copy_bytes(builder, bind, pointer_expr, length_expr):
     ]
 
 
-def codec_spec(builder):
-    return ("object", builder.lower(builder.field(builder.use("codec"), "type")))
-
-
 # --- the codec ---
 
 NET_PARTS = [
@@ -1251,9 +1247,7 @@ def scopes(builder, top):
         "generate_init",
         body(
             builder,
-            *arguments(
-                builder, "generate_init", [("codec", codec_spec(builder)), ("scope", "scope"), ("write", "bool")]
-            ),
+            *arguments(builder, "generate_init", [("codec", "codec"), ("scope", "scope"), ("write", "bool")]),
             builder.let(
                 "field_code_values",
                 builder.map_new(
@@ -1350,9 +1344,7 @@ def scopes(builder, top):
         "generate_nodes",
         body(
             builder,
-            *arguments(
-                builder, "generate_nodes", [("codec", codec_spec(builder)), ("scope", "scope"), ("pass", "int")]
-            ),
+            *arguments(builder, "generate_nodes", [("codec", "codec"), ("scope", "scope"), ("pass", "int")]),
             builder.let("codes", builder.list_new(target_builder.code_type(builder))),
             builder.let(
                 "ordered_nodes",
@@ -1548,14 +1540,25 @@ def _scope_functions(builder, top):
         return builder.sequence(
             init(True),
             builder.let("root_port", inarybay_call(builder, "root_port", builder.use("scope"))),
-            builder.match_of(
-                builder.field(inarybay_call(builder, "net_of", builder.use("root_port")), "store"),
-                "__root_store",
-                None,
-                entry("var", code([])),
-                entry("slice", code(root_assign)),
-                entry("bits", code(root_assign)),
+            # a range-held root (`slice`, `bits`) is assigned before the nodes write
+            builder.let(
+                "__root_ranged",
+                builder.match_of(
+                    builder.field(inarybay_call(builder, "net_of", builder.use("root_port")), "store"),
+                    "__root_store",
+                    None,
+                    entry(
+                        "var", builder.module_builder.as_(builder.boolean(False), builder.module_builder.types_bool())
+                    ),
+                    entry(
+                        "slice", builder.module_builder.as_(builder.boolean(True), builder.module_builder.types_bool())
+                    ),
+                    entry(
+                        "bits", builder.module_builder.as_(builder.boolean(True), builder.module_builder.types_bool())
+                    ),
+                ),
             ),
+            builder.if_else(builder.use("__root_ranged"), code(root_assign), code([])),
         )
 
     constant_function_implementation(
@@ -1564,9 +1567,7 @@ def _scope_functions(builder, top):
         "generate_scope",
         body(
             builder,
-            *arguments(
-                builder, "generate_scope", [("codec", codec_spec(builder)), ("scope", "scope"), ("write", "bool")]
-            ),
+            *arguments(builder, "generate_scope", [("codec", "codec"), ("scope", "scope"), ("write", "bool")]),
             *lets,
             builder.if_else(builder.use("write"), writing([]), builder.sequence(*read_code([]))),
         ),
@@ -1577,9 +1578,7 @@ def _scope_functions(builder, top):
         "generate_scope_stop",
         body(
             builder,
-            *arguments(
-                builder, "generate_scope_stop", [("codec", codec_spec(builder)), ("scope", "scope"), ("port", "port")]
-            ),
+            *arguments(builder, "generate_scope_stop", [("codec", "codec"), ("scope", "scope"), ("port", "port")]),
             *lets,
             builder.let("stop_key", stop_key(builder, builder.field(builder.use("port"), "uid"))),
             *read_code(
@@ -1629,7 +1628,7 @@ def _scope_functions(builder, top):
                 builder,
                 "generate_scope_tag",
                 [
-                    ("codec", codec_spec(builder)),
+                    ("codec", "codec"),
                     ("scope", "scope"),
                     ("port", "port"),
                     ("outer", "scope"),
@@ -2249,7 +2248,7 @@ def values(builder, top):
             *arguments(
                 builder,
                 "generate_value",
-                [("codec", codec_spec(builder)), ("scope", "scope"), ("port", "port"), ("write", "bool")],
+                [("codec", "codec"), ("scope", "scope"), ("port", "port"), ("write", "bool")],
             ),
             *prelude,
             *information,
@@ -2262,9 +2261,7 @@ def values(builder, top):
         "generate_named",
         body(
             builder,
-            *arguments(
-                builder, "generate_named", [("codec", codec_spec(builder)), ("scope", "scope"), ("port", "port")]
-            ),
+            *arguments(builder, "generate_named", [("codec", "codec"), ("scope", "scope"), ("port", "port")]),
             *prelude,
             *named_value(),
         ),
@@ -2275,9 +2272,7 @@ def values(builder, top):
         "generate_take",
         body(
             builder,
-            *arguments(
-                builder, "generate_take", [("codec", codec_spec(builder)), ("scope", "scope"), ("port", "port")]
-            ),
+            *arguments(builder, "generate_take", [("codec", "codec"), ("scope", "scope"), ("port", "port")]),
             *prelude,
             *information,
             builder.match_of(
@@ -2525,7 +2520,7 @@ def values(builder, top):
                 builder,
                 "generate_assign",
                 [
-                    ("codec", codec_spec(builder)),
+                    ("codec", "codec"),
                     ("scope", "scope"),
                     ("port", "port"),
                     ("value", None),
@@ -2582,7 +2577,7 @@ def values(builder, top):
             *arguments(
                 builder,
                 "generate_equal",
-                [("codec", codec_spec(builder)), ("net", "net"), ("left", None), ("right", None)],
+                [("codec", "codec"), ("net", "net"), ("left", None), ("right", None)],
             ),
             builder.let(
                 "ref",
@@ -2664,7 +2659,7 @@ def tops(builder, top):
         "generate_procedure_read",
         body(
             builder,
-            *arguments(builder, "generate_procedure_read", [("codec", codec_spec(builder)), ("scope", "scope")]),
+            *arguments(builder, "generate_procedure_read", [("codec", "codec"), ("scope", "scope")]),
             builder.let("type_result", builder.call_method(builder.use("codec"), "result", builder.use("scope"))),
             return_code(
                 builder,
@@ -2706,9 +2701,7 @@ def tops(builder, top):
         "generate_read_top",
         body(
             builder,
-            *arguments(
-                builder, "generate_read_top", [("codec", codec_spec(builder)), ("scope", "scope"), ("input", None)]
-            ),
+            *arguments(builder, "generate_read_top", [("codec", "codec"), ("scope", "scope"), ("input", None)]),
             builder.let("type_result", builder.call_method(builder.use("codec"), "result", builder.use("scope"))),
             return_code(
                 builder,
@@ -2759,7 +2752,7 @@ def tops(builder, top):
             *arguments(
                 builder,
                 "generate_write_top",
-                [("codec", codec_spec(builder)), ("scope", "scope"), ("written_value", None)],
+                [("codec", "codec"), ("scope", "scope"), ("written_value", None)],
             ),
             builder.let(
                 "root_key",
@@ -2814,9 +2807,7 @@ def sugar(builder, top):
         "read",
         body(
             builder,
-            *arguments(
-                builder, "inarybay_llvm.read", [("codec", codec_spec(builder)), ("prefix", "string"), ("input", None)]
-            ),
+            *arguments(builder, "inarybay_llvm.read", [("codec", "codec"), ("prefix", "string"), ("input", None)]),
             builder.let("function", builder.call_method(builder.use("codec"), "reader", builder.use("prefix"))),
             return_code(
                 builder,
@@ -2841,7 +2832,7 @@ def sugar(builder, top):
             *arguments(
                 builder,
                 "inarybay_llvm.write",
-                [("codec", codec_spec(builder)), ("prefix", "string"), ("written_value", None)],
+                [("codec", "codec"), ("prefix", "string"), ("written_value", None)],
             ),
             builder.let("function", builder.call_method(builder.use("codec"), "writer", builder.use("prefix"))),
             builder.let(

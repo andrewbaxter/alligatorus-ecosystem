@@ -115,10 +115,6 @@ def throw(builder, library, kind, fields=(), offset=None):
     )
 
 
-def codec_spec(builder):
-    return ("object", lowered_object_type(builder, "codec"))
-
-
 def codec_object(builder, library, top):
     """The codec: the schema, the graph, the state types and slots per scope, the graph values by key and the
     generated functions."""
@@ -621,7 +617,7 @@ def values(builder, library, top):
             *arguments(
                 builder,
                 "generate_value",
-                [("codec", codec_spec(builder)), ("scope", "scope"), ("port", "port"), ("state", None)],
+                [("codec", "codec"), ("scope", "scope"), ("port", "port"), ("state", None)],
             ),
             *prelude,
             value_body(),
@@ -746,7 +742,7 @@ def values(builder, library, top):
                 builder,
                 "generate_assign",
                 [
-                    ("codec", codec_spec(builder)),
+                    ("codec", "codec"),
                     ("scope", "scope"),
                     ("port", "port"),
                     ("state", None),
@@ -814,7 +810,7 @@ def values(builder, library, top):
             *arguments(
                 builder,
                 "generate_equal",
-                [("codec", codec_spec(builder)), ("net_key", "key"), ("left", None), ("right", None)],
+                [("codec", "codec"), ("net_key", "key"), ("left", None), ("right", None)],
             ),
             builder.let("net", builder.call_method(builder.use("codec"), "net_by", builder.use("net_key"))),
             builder.let(

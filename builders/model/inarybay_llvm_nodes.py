@@ -13,6 +13,7 @@ element is not bindable.
 
 from ..source_builder import entry
 from ..target_builder import (
+    or_bool,
     and_bool,
     aspect_interface,
     is_equal,
@@ -71,7 +72,6 @@ from .inarybay_llvm_codec import (
     assign_does,
     bytes_lets,
     bytes_new,
-    codec_spec,
     copy_bytes,
     field,
     i32,
@@ -93,6 +93,20 @@ from .inarybay_llvm_codec import (
 from .inarybay_llvm_helpers import FIXUP_HEADER_SIZE
 
 # generate_arguments modes: what the node's function is called for
+# The argument modes whose fields are lent (`__write`), and those with a node context and contexts (`check` takes
+# its contexts as its inputs).
+WRITE_MODES = ("serial_write", "custom_write", "derive_write", "computed_compute")
+CONTEXT_MODES = (
+    "serial_read",
+    "serial_write",
+    "custom_read",
+    "custom_write",
+    "derive",
+    "derive_write",
+    "computed_check",
+    "computed_compute",
+    "check",
+)
 ARGUMENT_MODES = {
     "call_read": 0,
     "call_write": 1,
@@ -1033,7 +1047,7 @@ def node(builder, top):
             *arguments(
                 builder,
                 label,
-                [("codec", codec_spec(builder)), ("scope", "scope"), ("node", "node"), ("pass", "int")],
+                [("codec", "codec"), ("scope", "scope"), ("node", "node"), ("pass", "int")],
             ),
             builder.let(
                 "node_id",
@@ -3231,27 +3245,34 @@ def function_arguments(builder, top):
             ),
         )
 
-    def context_value(writing):
-        return snippet(
-            builder,
-            builder.module_builder.as_(
-                builder.record(
-                    entry(
-                        "node",
-                        builder.module_builder.field(
-                            builder.call(lower_use(builder, "node_id"), builder.tuple()), builder.number(0)
+    def context_value():
+        """Host: the code value of the node context (writing, `__write`, at the pass's position, else at
+        `__position`)."""
+
+        def at(writing):
+            return snippet(
+                builder,
+                builder.module_builder.as_(
+                    builder.record(
+                        entry(
+                            "node",
+                            builder.module_builder.field(
+                                builder.call(lower_use(builder, "node_id"), builder.tuple()), builder.number(0)
+                            ),
                         ),
+                        entry("offset", position(builder, None if writing else builder.use("__position"))),
                     ),
-                    entry("offset", position(builder, None if writing else builder.use("__position"))),
+                    module_binding(builder, "type_context"),
                 ),
-                module_binding(builder, "type_context"),
-            ),
-        )
+            )
+
+        return builder.if_else(builder.use("__write"), at(True), at(False))
 
     def tuple_code_value(ports_expr, write, take=False):
         """Host: the code value of the ports' values: the value itself for one port, a tuple for several, `()` for none.
-        Writing, each value is lent as its net's `lent` type (`_port_value_lent`: a dropping value read in place, an
-        array's element say, is a borrow the function binds; a plain one a copy); reading, the stored value is already a
+        With `write`, in a writing mode (`__write`), each value is lent as its net's `lent` type (`_port_value_lent`: a
+        dropping value read in place, an array's element say, is a borrow the function binds; a plain one a copy);
+        reading, the stored value is already a
         reference or a copy (generate_value's `held`), or with `take` (a custom node's inputs: the raw form the function
         presents, which nothing reads after it) a dropping value is the function's own (`generate_take`: moved out of
         its slot, so the function moves its parts into what it yields), a plain one a copy."""
@@ -3285,26 +3306,31 @@ def function_arguments(builder, top):
                         ),
                     ),
                 )
-            if not write:
-                return snippet(
+            read = snippet(
+                builder,
+                constant_call(
                     builder,
-                    constant_call(
-                        builder,
-                        "generate_value",
-                        lower_use(builder, "codec"),
-                        lower_key(builder, "scope"),
-                        lower_key(builder, port_binding),
-                        builder.boolean(False),
-                    ),
-                )
-            return builder.module_builder.labeled(
-                "__lent_view",
-                builder.sequence(
-                    *_lend_lets(builder, port_binding, "port_lent"),
-                    builder.module_builder.return_to(
-                        "__lent_view", snippet(builder, _port_value_lent(builder, port_binding, "port_lent_lent"))
+                    "generate_value",
+                    lower_use(builder, "codec"),
+                    lower_key(builder, "scope"),
+                    lower_key(builder, port_binding),
+                    builder.boolean(False),
+                ),
+            )
+            if not write:
+                return read
+            return builder.if_else(
+                builder.use("__write"),
+                builder.module_builder.labeled(
+                    "__lent_view",
+                    builder.sequence(
+                        *_lend_lets(builder, port_binding, "port_lent"),
+                        builder.module_builder.return_to(
+                            "__lent_view", snippet(builder, _port_value_lent(builder, port_binding, "port_lent_lent"))
+                        ),
                     ),
                 ),
+                read,
             )
 
         return builder.module_builder.labeled(
@@ -3490,6 +3516,13 @@ def function_arguments(builder, top):
             builder.equal(builder.use("mode"), builder.int_of(ARGUMENT_MODES[mode_name])), builder.sequence(*statements)
         )
 
+    def modes_any(*mode_names):
+        """Host: whether `mode` is one of `mode_names`."""
+        test = builder.equal(builder.use("mode"), builder.int_of(ARGUMENT_MODES[mode_names[-1]]))
+        for mode_name in reversed(mode_names[:-1]):
+            test = or_bool(builder, builder.equal(builder.use("mode"), builder.int_of(ARGUMENT_MODES[mode_name])), test)
+        return test
+
     record_value = record_target(builder, builder.use("result_fields"))
 
     def parameters(first, write):
@@ -3555,7 +3588,7 @@ def function_arguments(builder, top):
             *arguments(
                 builder,
                 "generate_arguments",
-                [("codec", codec_spec(builder)), ("scope", "scope"), ("node", "node"), ("mode", "int")],
+                [("codec", "codec"), ("scope", "scope"), ("node", "node"), ("mode", "int")],
             ),
             builder.let(
                 "node_id",
@@ -3604,52 +3637,41 @@ def function_arguments(builder, top):
                 ),
                 put_index(builder.int_of(0), value),
             ),
-            mode(
-                "serial_read",
-                put("node_context", context_value(False)),
-                put("data", snippet(builder, _here(builder))),
-                put(
-                    "length",
-                    snippet(
-                        builder, builder.module_builder.operator_sub(builder.use("__end"), builder.use("__position"))
+            # the other modes' fields, in one order (a mode puts a subset of them); writing modes lend the values
+            builder.let("__write", modes_any(*WRITE_MODES)),
+            builder.if_only(modes_any(*CONTEXT_MODES), put("node_context", context_value())),
+            builder.if_only(
+                modes_any("serial_read"),
+                builder.sequence(
+                    put("data", snippet(builder, _here(builder))),
+                    put(
+                        "length",
+                        snippet(
+                            builder,
+                            builder.module_builder.operator_sub(builder.use("__end"), builder.use("__position")),
+                        ),
                     ),
                 ),
-                put("inputs", inputs(False)),
-                put("context", contexts(False)),
             ),
-            mode(
-                "serial_write",
-                *value_lets,
-                put("node_context", context_value(True)),
-                put("out", output_mutable),
-                put("value", value),
-                put("context", contexts(True)),
+            builder.if_only(modes_any("serial_write"), put("out", output_mutable)),
+            builder.if_only(
+                modes_any("serial_write", "custom_write"), builder.sequence(*value_lets, put("value", value))
             ),
-            mode(
-                "custom_read",
-                put("node_context", context_value(False)),
-                put("inputs", inputs(False, True)),
-                put("context", contexts(False)),
-                *model_code_values(),
+            builder.if_only(modes_any("serial_read", "computed_check"), put("inputs", inputs(False))),
+            builder.if_only(modes_any("custom_read"), put("inputs", inputs(False, True))),
+            # `check` takes its contexts as its inputs
+            builder.if_only(
+                modes_any(*CONTEXT_MODES),
+                builder.sequence(
+                    builder.let("__contexts", contexts(True)),
+                    builder.if_else(
+                        modes_any("check"),
+                        put("inputs", builder.use("__contexts")),
+                        put("context", builder.use("__contexts")),
+                    ),
+                ),
             ),
-            mode(
-                "custom_write",
-                *value_lets,
-                put("node_context", context_value(True)),
-                put("value", value),
-                put("context", contexts(True)),
-                *model_code_values(),
-            ),
-            mode("derive", put("node_context", context_value(False)), put("context", contexts(False))),
-            mode("derive_write", put("node_context", context_value(True)), put("context", contexts(True))),
-            mode("check", put("node_context", context_value(False)), put("inputs", contexts(False))),
-            mode(
-                "computed_check",
-                put("node_context", context_value(False)),
-                put("inputs", inputs(False)),
-                put("context", contexts(False)),
-            ),
-            mode("computed_compute", put("node_context", context_value(True)), put("context", contexts(True))),
+            builder.if_only(modes_any("custom_read", "custom_write"), builder.sequence(*model_code_values())),
             return_code(builder, record_value),
         ),
     )
@@ -3663,7 +3685,7 @@ def function_arguments(builder, top):
             *arguments(
                 builder,
                 "generate_results",
-                [("codec", codec_spec(builder)), ("scope", "scope"), ("node", "node"), ("result", None)],
+                [("codec", "codec"), ("scope", "scope"), ("node", "node"), ("result", None)],
             ),
             builder.let("inputs_list", inarybay_call(builder, "inputs_of", builder.use("node"))),
             builder.if_only(
@@ -3717,7 +3739,7 @@ def function_arguments(builder, top):
             *arguments(
                 builder,
                 "generate_spread",
-                [("codec", codec_spec(builder)), ("scope", "scope"), ("node", "node"), ("scope_result", None)],
+                [("codec", "codec"), ("scope", "scope"), ("node", "node"), ("scope_result", None)],
             ),
             builder.let("codes", builder.list_new(code_type(builder))),
             builder.let("i", builder.int_of(0)),

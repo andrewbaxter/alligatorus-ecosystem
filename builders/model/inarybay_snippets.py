@@ -5,20 +5,20 @@ and pass graph values by their uid keys (`lower_key`)."""
 
 from ..source_builder import entry
 from ..target_builder import (
-    argument,
     const_argument,
     code_value_no_value,
     code_value_code,
     graft,
     loc,
+    object_type,
     ok_code_value,
     return_method,
     staged_in,
-    tuple_elements,
     unwrap_method,
     xx,
 )
 
+from . import gen
 from .gen import object_lets
 
 SNIPPET = 2
@@ -88,20 +88,27 @@ def inarybay_call(builder, name, *args):
 
 
 def arguments(builder, label, specs):
-    """Host statements binding the constant function's tuple argument: `specs` (name, spec) pairs; spec None takes
-    the code value as it is, "scope"/"node"/"port"/"net" a graph value by its key (the codec bound first), else a
-    `const_argument` spec."""
-    out = tuple_elements(
-        builder, label + ": the argument has another shape", argument(builder, "argument"), "__tuple", len(specs)
-    )
+    """Host statements binding the constant function's tuple argument (`gen.arguments_of`): `specs` (name, spec)
+    pairs; spec None takes the code value as it is, "scope"/"node"/"port"/"net" a graph value by its key (the codec
+    bound first), "string", "key" or "codec" (the module's codec object) the value of a module function
+    (`gen.argument_let`), else a `const_argument` spec."""
+    out = [gen.arguments_of(builder, label + ": the argument has another shape", len(specs))]
     for i, (name, spec) in enumerate(specs):
         code_value = builder.call_method(builder.use("__tuple"), "get", builder.int_of(i))
         if spec is None:
             out.append(builder.let(name, code_value))
         elif spec in ("scope", "node", "port", "net"):
-            out += const_argument(builder, label, code_value, "key", name + "_key", name)
+            out.append(gen.argument_let(builder, label, name + "_key", name, "key", code_value))
             out.append(
                 builder.let(name, builder.call_method(builder.use("codec"), spec + "_by", builder.use(name + "_key")))
+            )
+        elif spec in ("string", "key"):
+            out.append(gen.argument_let(builder, label, name, name, spec, code_value))
+        elif spec == "codec":
+            out.append(
+                gen.argument_let(
+                    builder, label, name, name, "object", code_value, lambda: object_type(builder, "codec")
+                )
             )
         else:
             out += const_argument(builder, label, code_value, spec, name, name)

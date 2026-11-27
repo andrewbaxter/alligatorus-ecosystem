@@ -8,7 +8,7 @@ after; those are its optimizations, and give the same bytes as the buffered form
 
 from ..source_builder import entry
 from ..target_builder import body, cast_value, code_type, graft, loc, record_target, unwrap_code_value_method, xx
-from .inarybay_dynamic_codec import dynamic_call, cell_get, cell_set, codec_spec, throw
+from .inarybay_dynamic_codec import dynamic_call, cell_get, cell_set, throw
 from .gen import constant_function_implementation
 from .inarybay_snippets import (
     constant_call,
@@ -108,7 +108,7 @@ def scopes(builder, library, top):
         "generate_init",
         body(
             builder,
-            *arguments(builder, "generate_init", [("codec", codec_spec(builder)), ("scope", "scope")]),
+            *arguments(builder, "generate_init", [("codec", "codec"), ("scope", "scope")]),
             builder.let(
                 "field_code_values",
                 builder.map_new(
@@ -235,7 +235,7 @@ def scopes(builder, library, top):
             *arguments(
                 builder,
                 "generate_scope",
-                [("codec", codec_spec(builder)), ("scope", "scope"), ("io", None), ("state", None), ("write", "bool")],
+                [("codec", "codec"), ("scope", "scope"), ("io", None), ("state", None), ("write", "bool")],
             ),
             builder.let("codes", library.new_list(code_type(builder))),
             builder.if_else(
@@ -389,7 +389,7 @@ def node_prelude(builder, library, label):
         *arguments(
             builder,
             label,
-            [("codec", codec_spec(builder)), ("scope", "scope"), ("node", "node"), ("io", None), ("state", None)],
+            [("codec", "codec"), ("scope", "scope"), ("node", "node"), ("io", None), ("state", None)],
         ),
         builder.let("node_id", builder.field(builder.use("node"), "id")),
         builder.let("port_name", builder.field(builder.use("node"), "id")),
