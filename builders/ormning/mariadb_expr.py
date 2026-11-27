@@ -43,6 +43,7 @@ from .mariadb_schema import (
     camel,
     python_numeric_class,
     python_unify,
+    table_row,
     table_two,
 )
 
@@ -957,9 +958,20 @@ def declare_checks(library):
         return (
             library.none("type_prim")
             if unified is None
-            else library.some("type_prim", library.variant("type_prim", unified))
+            else library.call("unified_some", library.variant("type_prim", unified))
         )
 
+    def python_widen(left, right):
+        """`general_unify` past `unify_types`: the numeric widening."""
+        return None if python_unify(left, right) is not None else python_general_unify(left, right)
+
+    # the widening of a float (`any_float` and `f64` widen alike)
+    library.function(
+        "widen_float",
+        "type_prim",
+        ("opt", "type_prim"),
+        lambda: [library.return_value(table_row(library, "f64", builder.use("arg"), python_widen, unified_option))],
+    )
     library.function(
         "general_unify",
         ("tup", "type_prim", "type_prim"),
@@ -975,10 +987,12 @@ def declare_checks(library):
                     library,
                     library.argument_element(0),
                     library.argument_element(1),
-                    lambda left, right: (
-                        None if python_unify(left, right) is not None else python_general_unify(left, right)
-                    ),
+                    python_widen,
                     unified_option,
+                    {
+                        left_tag: library.call("widen_float", library.argument_element(1))
+                        for left_tag in ["any_float", "f64"]
+                    },
                 )
             ),
         ],
