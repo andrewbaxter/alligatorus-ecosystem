@@ -101,28 +101,10 @@ def _arm_statements(builder, shorthands, code_value_name, fail):
 
 def _arms_layout(builder, shorthands, *prefix, cast_conditions):
     """A structured `if`/`match` over `arms` (`{condition, body}`) and `else_arm` the statements `prefix` bind (the
-    module function `java_arms`; `cast_conditions`: the conditions are converted to bool first)."""
-    return body(
-        builder,
-        builder.let("module", current_module(builder)),
-        builder.let("out", instructions_new(builder)),
-        *prefix,
-        builder.return_(
-            target_builder.module_function_call(
-                builder,
-                _java_arms(builder, shorthands),
-                entry("xx", xx(builder)),
-                entry("loc", loc(builder)),
-                entry("module", builder.use("module")),
-                entry("out", builder.use("out")),
-                entry("arms", builder.use("arms")),
-                entry("else_arm", builder.use("else_arm")),
-                entry(
-                    "cast", target_builder.bool_true(builder) if cast_conditions else target_builder.bool_false(builder)
-                ),
-            )
-        ),
-    )
+    module function `java_arms`, `target_builder.arms_layout`)."""
+    return target_builder.arms_layout(
+        current_module, instructions_new, lambda builder: _java_arms(builder, shorthands)
+    )(builder, *prefix, cast_conditions=cast_conditions)
 
 
 def _arm_type(builder):

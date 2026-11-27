@@ -242,27 +242,14 @@ def _java_type(
 
 def _bind_implementation(builder, statements, shorthands, object_name):
     """`let` of an `obj` value (the module function `java_bind`)."""
-    statements.append(
-        builder.implement_interface(
-            builder.use(object_name),
-            builder.module_builder.eval_aspect_bind(),
-            entry(
-                "bind",
-                body(
-                    builder,
-                    builder.return_(
-                        target_builder.module_function_call(
-                            builder,
-                            _java_bind(builder, shorthands),
-                            entry("xx", xx(builder)),
-                            entry("loc", loc(builder)),
-                            entry("outer", outer(builder)),
-                            entry("cv", argument(builder, "cv")),
-                        )
-                    ),
-                ),
-            ),
-        )
+    target_builder.module_function_implementation(
+        builder,
+        statements,
+        object_name,
+        builder.module_builder.eval_aspect_bind(),
+        "bind",
+        _java_bind(builder, shorthands),
+        ["cv"],
     )
 
 
@@ -343,28 +330,14 @@ def _java_bind(builder, shorthands):
 
 def _set_implementation(builder, statements, shorthands, object_name):
     """Assignment to an `object_name` place (the module function `java_set`)."""
-    statements.append(
-        builder.implement_interface(
-            builder.use(object_name),
-            builder.module_builder.eval_aspect_set(),
-            entry(
-                "set",
-                body(
-                    builder,
-                    builder.return_(
-                        target_builder.module_function_call(
-                            builder,
-                            _java_set(builder, shorthands),
-                            entry("xx", xx(builder)),
-                            entry("loc", loc(builder)),
-                            entry("outer", outer(builder)),
-                            entry("target", argument(builder, "target")),
-                            entry("value", argument(builder, "value")),
-                        )
-                    ),
-                ),
-            ),
-        )
+    target_builder.module_function_implementation(
+        builder,
+        statements,
+        object_name,
+        builder.module_builder.eval_aspect_set(),
+        "set",
+        _java_set(builder, shorthands),
+        ["target", "value"],
     )
 
 
@@ -376,62 +349,19 @@ def _java_set(builder, shorthands):
         return body(
             builder,
             builder.let("outer", argument(builder, "outer")),
-            *target_builder.deferred_method(
-                builder,
-                code_value_type(builder),
-                (
-                    "destination",
-                    target_builder.as_eresult(
-                        builder,
-                        builder.module_builder.labeled(
-                            "__set_type",
-                            builder.sequence(
-                                builder.let(
-                                    "__first_type",
-                                    target_builder.must_ok(
-                                        builder,
-                                        cast_value(
-                                            builder,
-                                            xx(builder),
-                                            loc(builder),
-                                            outer(builder),
-                                            argument(builder, "target"),
-                                        ),
-                                    ),
-                                ),
-                                builder.if_only(
-                                    builder.not_(
-                                        builder.call_method(
-                                            java_value_of(builder, builder.use("__first_type")),
-                                            "place",
-                                            builder.tuple(),
-                                        )
-                                    ),
-                                    target_builder.fail_error(
-                                        builder, loc(builder), "java: this value is not a variable or field"
-                                    ),
-                                ),
-                                builder.module_builder.return_to("__set_type", builder.use("__first_type")),
-                            ),
-                        ),
-                        code_value_type(builder),
-                    ),
-                ),
-                (
-                    "code_value",
-                    cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "value")),
-                ),
+            *target_builder.set_operands(
+                builder, functools.partial(java_value_of, builder), "java: this value is not a variable or field"
             ),
             builder.let("out", instructions_new(builder)),
-            append_code(builder, builder.use("out"), code_value_code(builder, builder.use("destination"))),
-            append_code(builder, builder.use("out"), code_value_code(builder, builder.use("code_value"))),
+            append_code(builder, builder.use("out"), code_value_code(builder, builder.use("place"))),
+            append_code(builder, builder.use("out"), code_value_code(builder, builder.use("value"))),
             builder.foreach(
                 host_call_record(
                     builder,
                     "host_store_to",
                     entry("xx", xx(builder)),
-                    entry("place", java_value_of(builder, builder.use("destination"))),
-                    entry("value", java_value_of(builder, builder.use("code_value"))),
+                    entry("place", java_value_of(builder, builder.use("place"))),
+                    entry("value", java_value_of(builder, builder.use("value"))),
                 ),
                 "__set_instruction",
                 target_builder.push(builder, builder.use("out"), builder.use("__set_instruction")),
