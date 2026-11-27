@@ -6466,13 +6466,7 @@ def tuple_parts(builder, xx_, loc_, code_value):
     """Host expression: an option of the list of the parts of the code value `code_value` keyed 0..n-1 (eresults of code
     values, in key order); none when `code_value` has no record aspect or lacks one of those keys (the module function
     `tuple_parts`)."""
-    return module_function_call(
-        builder, _tuple_parts_function(builder), entry("xx", xx_), entry("loc", loc_), entry("argument", code_value)
-    )
-
-
-def _tuple_parts_function(builder):
-    return module_function(
+    function = module_function(
         builder,
         "tuple_parts",
         [
@@ -6485,6 +6479,7 @@ def _tuple_parts_function(builder):
         ),
         lambda: body(builder, builder.return_(_tuple_parts_value(builder))),
     )
+    return module_function_call(builder, function, entry("xx", xx_), entry("loc", loc_), entry("argument", code_value))
 
 
 def _tuple_parts_value(builder):
@@ -6555,17 +6550,14 @@ def _tuple_parts_value(builder):
 def tuple_types(builder, xx_, type_):
     """Host expression: an option of the list of the part types of the type `type_` keyed 0..n-1 (in key order); none
     when `type_` has no record aspect or lacks one of those keys (the module function `tuple_types`)."""
-    return module_function_call(builder, _tuple_types_function(builder), entry("xx", xx_), entry("type", type_))
-
-
-def _tuple_types_function(builder):
-    return module_function(
+    function = module_function(
         builder,
         "tuple_types",
         [("xx", functools.partial(xx_type, builder)), ("type", functools.partial(eval_type, builder))],
         lambda: builder.call(builder.module_builder.types_option(), builder.list_type(eval_type(builder))),
         lambda: body(builder, builder.return_(_tuple_types_value(builder))),
     )
+    return module_function_call(builder, function, entry("xx", xx_), entry("type", type_))
 
 
 def _tuple_types_value(builder):
