@@ -240,8 +240,7 @@ def _java_type(
 
 
 def _bind_implementation(builder, statements, shorthands, object_name):
-    """`let` of an `obj` value: a temp (a fresh local of its own) is the binding; anything else is stored into one."""
-    bind_result_type = builder.module_builder.types_bind_result()
+    """`let` of an `obj` value (the module function `java_bind`)."""
     statements.append(
         builder.implement_interface(
             builder.use(object_name),
@@ -250,54 +249,14 @@ def _bind_implementation(builder, statements, shorthands, object_name):
                 "bind",
                 body(
                     builder,
-                    builder.let(
-                        "code_value",
-                        target_builder.unwrap_method(
-                            builder,
-                            cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "cv")),
-                            bind_result_type,
-                        ),
-                    ),
-                    builder.let("out", instructions_new(builder)),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("code_value"))),
-                    builder.let("value_object", java_value_of(builder, builder.use("code_value"))),
-                    builder.let(
-                        "local_index",
-                        builder.if_else(
-                            builder.call_method(builder.use("value_object"), "temp", builder.tuple()),
-                            host_call(
-                                builder,
-                                "host_local_index",
-                                builder.call_method(builder.use("value_object"), "src", builder.tuple()),
-                            ),
-                            fresh_local(builder, current_module_in(builder, bind_result_type), outer(builder)),
-                        ),
-                    ),
-                    builder.if_only(
-                        builder.not_(builder.call_method(builder.use("value_object"), "temp", builder.tuple())),
-                        builder.sequence(
-                            load(builder, builder.use("out"), builder.use("code_value")),
-                            store_into(builder, builder.use("out"), builder.use("local_index"), outer(builder)),
-                        ),
-                    ),
                     builder.return_(
-                        builder.eresult_ok(
-                            bind_result_type,
-                            builder.call(
-                                builder.module_builder.eval_bind_result(),
-                                builder.record(
-                                    entry("code", code_of(builder, builder.use("out"))),
-                                    entry(
-                                        "binding",
-                                        target_builder.construct(
-                                            builder,
-                                            "java_binding",
-                                            entry("index", builder.use("local_index")),
-                                            entry("type", outer(builder)),
-                                        ),
-                                    ),
-                                ),
-                            ),
+                        target_builder.module_function_call(
+                            builder,
+                            _java_bind(builder, shorthands),
+                            entry("xx", xx(builder)),
+                            entry("loc", loc(builder)),
+                            entry("outer", outer(builder)),
+                            entry("cv", argument(builder, "cv")),
                         )
                     ),
                 ),
@@ -306,8 +265,83 @@ def _bind_implementation(builder, statements, shorthands, object_name):
     )
 
 
+def _java_bind(builder, shorthands):
+    """The module function: `let` of an `outer` value `cv`: a temp (a fresh local of its own) is the binding; anything
+    else is stored into one."""
+
+    def implementation():
+        bind_result_type = builder.module_builder.types_bind_result()
+        return body(
+            builder,
+            builder.let("outer", argument(builder, "outer")),
+            builder.let(
+                "code_value",
+                target_builder.unwrap_method(
+                    builder,
+                    cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "cv")),
+                    bind_result_type,
+                ),
+            ),
+            builder.let("out", instructions_new(builder)),
+            append_code(builder, builder.use("out"), code_value_code(builder, builder.use("code_value"))),
+            builder.let("value_object", java_value_of(builder, builder.use("code_value"))),
+            builder.let(
+                "local_index",
+                builder.if_else(
+                    builder.call_method(builder.use("value_object"), "temp", builder.tuple()),
+                    host_call(
+                        builder,
+                        "host_local_index",
+                        builder.call_method(builder.use("value_object"), "src", builder.tuple()),
+                    ),
+                    fresh_local(builder, current_module_in(builder, bind_result_type), outer(builder)),
+                ),
+            ),
+            builder.if_only(
+                builder.not_(builder.call_method(builder.use("value_object"), "temp", builder.tuple())),
+                builder.sequence(
+                    load(builder, builder.use("out"), builder.use("code_value")),
+                    store_into(builder, builder.use("out"), builder.use("local_index"), outer(builder)),
+                ),
+            ),
+            builder.return_(
+                builder.eresult_ok(
+                    bind_result_type,
+                    builder.call(
+                        builder.module_builder.eval_bind_result(),
+                        builder.record(
+                            entry("code", code_of(builder, builder.use("out"))),
+                            entry(
+                                "binding",
+                                target_builder.construct(
+                                    builder,
+                                    "java_binding",
+                                    entry("index", builder.use("local_index")),
+                                    entry("type", outer(builder)),
+                                ),
+                            ),
+                        ),
+                    ),
+                )
+            ),
+        )
+
+    return target_builder.module_function(
+        builder,
+        "java_bind",
+        [
+            ("xx", functools.partial(target_builder.xx_type, builder)),
+            ("loc", functools.partial(target_builder.loc_type, builder)),
+            ("outer", functools.partial(eval_type, builder)),
+            ("cv", functools.partial(code_value_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_bind_result()),
+        implementation,
+    )
+
+
 def _set_implementation(builder, statements, shorthands, object_name):
-    """Assignment to an `object_name` place (a local, a static field, an instance field)."""
+    """Assignment to an `object_name` place (the module function `java_set`)."""
     statements.append(
         builder.implement_interface(
             builder.use(object_name),
@@ -316,74 +350,110 @@ def _set_implementation(builder, statements, shorthands, object_name):
                 "set",
                 body(
                     builder,
-                    *target_builder.deferred_method(
-                        builder,
-                        code_value_type(builder),
-                        (
-                            "destination",
-                            target_builder.as_eresult(
-                                builder,
-                                builder.module_builder.labeled(
-                                    "__set_type",
-                                    builder.sequence(
-                                        builder.let(
-                                            "__first_type",
-                                            target_builder.must_ok(
-                                                builder,
-                                                cast_value(
-                                                    builder,
-                                                    xx(builder),
-                                                    loc(builder),
-                                                    outer(builder),
-                                                    argument(builder, "target"),
-                                                ),
-                                            ),
-                                        ),
-                                        builder.if_only(
-                                            builder.not_(
-                                                builder.call_method(
-                                                    java_value_of(builder, builder.use("__first_type")),
-                                                    "place",
-                                                    builder.tuple(),
-                                                )
-                                            ),
-                                            target_builder.fail_error(
-                                                builder, loc(builder), "java: this value is not a variable or field"
-                                            ),
-                                        ),
-                                        builder.module_builder.return_to("__set_type", builder.use("__first_type")),
-                                    ),
-                                ),
-                                code_value_type(builder),
-                            ),
-                        ),
-                        (
-                            "code_value",
-                            cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "value")),
-                        ),
-                    ),
-                    builder.let("out", instructions_new(builder)),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("destination"))),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("code_value"))),
-                    builder.foreach(
-                        host_call_record(
-                            builder,
-                            "host_store_to",
-                            entry("xx", xx(builder)),
-                            entry("place", java_value_of(builder, builder.use("destination"))),
-                            entry("value", java_value_of(builder, builder.use("code_value"))),
-                        ),
-                        "__set_instruction",
-                        target_builder.push(builder, builder.use("out"), builder.use("__set_instruction")),
-                    ),
                     builder.return_(
-                        ok_code_value(
-                            builder, target_builder.code_value_no_value(builder, code_of(builder, builder.use("out")))
+                        target_builder.module_function_call(
+                            builder,
+                            _java_set(builder, shorthands),
+                            entry("xx", xx(builder)),
+                            entry("loc", loc(builder)),
+                            entry("outer", outer(builder)),
+                            entry("target", argument(builder, "target")),
+                            entry("value", argument(builder, "value")),
                         )
                     ),
                 ),
             ),
         )
+    )
+
+
+def _java_set(builder, shorthands):
+    """The module function: assignment of `value` to the `outer` place `target` (a local, a static field, an instance
+    field)."""
+
+    def implementation():
+        return body(
+            builder,
+            builder.let("outer", argument(builder, "outer")),
+            *target_builder.deferred_method(
+                builder,
+                code_value_type(builder),
+                (
+                    "destination",
+                    target_builder.as_eresult(
+                        builder,
+                        builder.module_builder.labeled(
+                            "__set_type",
+                            builder.sequence(
+                                builder.let(
+                                    "__first_type",
+                                    target_builder.must_ok(
+                                        builder,
+                                        cast_value(
+                                            builder,
+                                            xx(builder),
+                                            loc(builder),
+                                            outer(builder),
+                                            argument(builder, "target"),
+                                        ),
+                                    ),
+                                ),
+                                builder.if_only(
+                                    builder.not_(
+                                        builder.call_method(
+                                            java_value_of(builder, builder.use("__first_type")),
+                                            "place",
+                                            builder.tuple(),
+                                        )
+                                    ),
+                                    target_builder.fail_error(
+                                        builder, loc(builder), "java: this value is not a variable or field"
+                                    ),
+                                ),
+                                builder.module_builder.return_to("__set_type", builder.use("__first_type")),
+                            ),
+                        ),
+                        code_value_type(builder),
+                    ),
+                ),
+                (
+                    "code_value",
+                    cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "value")),
+                ),
+            ),
+            builder.let("out", instructions_new(builder)),
+            append_code(builder, builder.use("out"), code_value_code(builder, builder.use("destination"))),
+            append_code(builder, builder.use("out"), code_value_code(builder, builder.use("code_value"))),
+            builder.foreach(
+                host_call_record(
+                    builder,
+                    "host_store_to",
+                    entry("xx", xx(builder)),
+                    entry("place", java_value_of(builder, builder.use("destination"))),
+                    entry("value", java_value_of(builder, builder.use("code_value"))),
+                ),
+                "__set_instruction",
+                target_builder.push(builder, builder.use("out"), builder.use("__set_instruction")),
+            ),
+            builder.return_(
+                ok_code_value(
+                    builder, target_builder.code_value_no_value(builder, code_of(builder, builder.use("out")))
+                )
+            ),
+        )
+
+    return target_builder.module_function(
+        builder,
+        "java_set",
+        [
+            ("xx", functools.partial(target_builder.xx_type, builder)),
+            ("loc", functools.partial(target_builder.loc_type, builder)),
+            ("outer", functools.partial(eval_type, builder)),
+            ("target", functools.partial(code_value_type, builder)),
+            ("value", functools.partial(code_value_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
+        implementation,
     )
 
 
@@ -396,14 +466,66 @@ def stand_in_dispatch(builder, own_marker, held):
 # --- operations ---
 
 
-def _binary_operator(builder, statements, shorthands, object_name, operator_name, result_type, emit, numeric=False):
+def _binary_operator(
+    builder, statements, shorthands, object_name, operator_name, result_type, emit, numeric=False, jump=None
+):
     """`op_` on `obj` values: both operands converted to this type, their loads then `emit(out)` (statements appending
-    the operation), the result stored into a fresh local of type `rty`. `numeric`: an operand of a wider java
-    numeric type (one this type widens into losslessly) makes it the wider type's operation."""
-    widen = []
-    if numeric:
+    the operation) and, with a `jump` (an opcode name), the bool that jump takes, the result stored into a fresh
+    local of type `rty` (the module function `java_binary`). `numeric`: an operand of a wider java numeric type (one
+    this type widens into losslessly) makes it the wider type's operation (the module function
+    `java_numeric_<operator_name>`)."""
+    function = _java_numeric(builder, shorthands, operator_name) if numeric else _java_binary(builder, shorthands)
+    statements.append(
+        builder.implement_interface(
+            builder.use(object_name),
+            operator_interface(builder, operator_name),
+            entry(
+                operator_name,
+                body(
+                    builder,
+                    builder.let("operation", instructions_new(builder)),
+                    *emit(builder.use("operation")),
+                    builder.return_(
+                        target_builder.module_function_call(
+                            builder,
+                            function,
+                            entry("arg", builder.use("arg")),
+                            entry("outer", outer(builder)),
+                            entry("operation", builder.use("operation")),
+                            entry("result_type", result_type),
+                            entry("jump", _jump_option(builder, jump)),
+                        )
+                    ),
+                ),
+            ),
+        )
+    )
+
+
+def _binary_fields(builder):
+    """The argument fields of `java_binary` and `java_numeric_<operator>`."""
+    return [
+        ("arg", functools.partial(_operator_argument_type, builder)),
+        ("outer", functools.partial(eval_type, builder)),
+        ("operation", functools.partial(_instructions_type, builder)),
+        ("result_type", functools.partial(eval_type, builder)),
+        ("jump", functools.partial(_jump_type, builder)),
+    ]
+
+
+def _java_numeric(builder, shorthands, operator_name):
+    """The module function: the operation `operator_name` on `outer` (a java numeric type) as `java_binary`, or, when
+    the operand `reference` is of a wider java numeric type (`java_widens`), as that type's operation."""
+
+    def numeric():
         reference_type = code_value_value_type(builder, argument(builder, "reference"))
-        widen = [
+        return body(
+            builder,
+            builder.let("outer", argument(builder, "outer")),
+            builder.let("operation", argument(builder, "operation")),
+            builder.let("result_type", argument(builder, "result_type")),
+            builder.let("jump", argument(builder, "jump")),
+            builder.let("arg", argument(builder, "arg")),
             builder.if_only(
                 target_builder.module_function_call(
                     builder,
@@ -422,41 +544,29 @@ def _binary_operator(builder, statements, shorthands, object_name, operator_name
                         aspect_of_type(
                             builder, xx(builder), reference_type, operator_interface(builder, operator_name)
                         ),
-                        builder.record(
-                            entry("xx", xx(builder)),
-                            entry("loc", loc(builder)),
-                            entry("base", argument(builder, "base")),
-                            entry("reference", argument(builder, "reference")),
-                        ),
-                    ),
-                ),
-            )
-        ]
-    statements.append(
-        builder.implement_interface(
-            builder.use(object_name),
-            operator_interface(builder, operator_name),
-            entry(
-                operator_name,
-                body(
-                    builder,
-                    *widen,
-                    builder.let("module", current_module(builder)),
-                    builder.let("operation", instructions_new(builder)),
-                    *emit(builder.use("operation")),
-                    builder.return_(
-                        target_builder.module_function_call(
-                            builder,
-                            _java_binary(builder, shorthands),
-                            entry("arg", builder.use("arg")),
-                            entry("outer", outer(builder)),
-                            entry("operation", builder.use("operation")),
-                            entry("result_type", result_type),
-                        )
+                        builder.use("arg"),
                     ),
                 ),
             ),
+            builder.return_(
+                target_builder.module_function_call(
+                    builder,
+                    _java_binary(builder, shorthands),
+                    entry("arg", builder.use("arg")),
+                    entry("outer", outer(builder)),
+                    entry("operation", builder.use("operation")),
+                    entry("result_type", builder.use("result_type")),
+                    entry("jump", builder.use("jump")),
+                )
+            ),
         )
+
+    return target_builder.module_function(
+        builder,
+        "java_numeric_" + operator_name,
+        _binary_fields(builder),
+        lambda: builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
+        numeric,
     )
 
 
@@ -514,18 +624,27 @@ def _java_widens(builder):
     )
 
 
+def _jump_option(builder, jump):
+    """The `jump` argument of `java_operation`: the opcode of the jump named `jump` (taken: true), none without."""
+    int_type = target_builder.int_type(builder)
+    if jump is None:
+        return builder.option_none(int_type)
+    return builder.option_some(int_type, builder.int_of(OP[jump]))
+
+
 def _java_binary(builder, shorthands):
-    """The module function: a binary operation on `outer` (its instructions `operation`) over the operands `base` and
-    `reference`, both converted to `outer` (the conversions' errors gathered): their code, their loads, the operation,
-    its result stored into a fresh local of `result_type`, as the code value of that local."""
+    """The module function: a binary operation on `outer` (its instructions `operation`, then the bool of `jump`) over
+    the operands `base` and `reference`, both converted to `outer` (the conversions' errors gathered), as
+    `java_operation` over them."""
 
     def binary():
         return body(
             builder,
-            # The operator method's own argument and the operation's parts, as the body reads them.
+            # The operator method's own argument, as the body reads it.
             builder.let("outer", argument(builder, "outer")),
             builder.let("operation", argument(builder, "operation")),
             builder.let("result_type", argument(builder, "result_type")),
+            builder.let("jump", argument(builder, "jump")),
             builder.let("arg", argument(builder, "arg")),
             *target_builder.deferred_method(
                 builder,
@@ -539,26 +658,89 @@ def _java_binary(builder, shorthands):
                     cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "reference")),
                 ),
             ),
+            builder.return_(
+                java_operation(
+                    builder,
+                    shorthands,
+                    [builder.use("first_operand"), builder.use("second_operand")],
+                    builder.use("operation"),
+                    builder.use("result_type"),
+                    builder.use("jump"),
+                )
+            ),
+        )
+
+    return target_builder.module_function(
+        builder,
+        "java_binary",
+        _binary_fields(builder),
+        lambda: builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
+        binary,
+    )
+
+
+def _jump_type(builder):
+    return builder.call(builder.module_builder.types_option(), target_builder.int_type(builder))
+
+
+def java_operation(builder, shorthands, operands, operation, result_type, jump=None):
+    """The code value of the operation `operation` (instructions, then the bool of the jump opcode `jump`, an option;
+    none: `jump` absent) over the code values `operands` (a list of them) stored into a fresh local of `result_type`
+    (the module function `java_operation`, at the current module), an eresult."""
+    return target_builder.module_function_call(
+        builder,
+        _java_operation(builder, shorthands),
+        entry("xx", xx(builder)),
+        entry("loc", loc(builder)),
+        entry("operands", builder.list_new(code_value_type(builder), *operands)),
+        entry("operation", operation),
+        entry("result_type", result_type),
+        entry("jump", _jump_option(builder, None) if jump is None else jump),
+    )
+
+
+def _java_operation(builder, shorthands):
+    """The module function: the operands' code, a fresh local of `result_type`, the operands' loads, `operation`, the
+    bool of `jump` (when some), the store into the local, as the code value of that local."""
+
+    def operation():
+        result_type = argument(builder, "result_type")
+        return body(
+            builder,
             builder.let("module", current_module(builder)),
             builder.let("out", instructions_new(builder)),
-            append_code(builder, builder.use("out"), code_value_code(builder, builder.use("first_operand"))),
-            append_code(builder, builder.use("out"), code_value_code(builder, builder.use("second_operand"))),
-            builder.let("__result_local", fresh_local(builder, builder.use("module"), builder.use("result_type"))),
-            load(builder, builder.use("out"), builder.use("first_operand")),
-            load(builder, builder.use("out"), builder.use("second_operand")),
             builder.foreach(
-                builder.use("operation"),
-                "__instruction",
-                target_builder.push(builder, builder.use("out"), builder.use("__instruction")),
+                argument(builder, "operands"),
+                "__operand",
+                append_code(builder, builder.use("out"), code_value_code(builder, builder.use("__operand"))),
             ),
-            store_into(builder, builder.use("out"), builder.use("__result_local"), builder.use("result_type")),
+            builder.let("__result_local", fresh_local(builder, builder.use("module"), result_type)),
+            builder.foreach(
+                argument(builder, "operands"), "__operand", load(builder, builder.use("out"), builder.use("__operand"))
+            ),
+            builder.foreach(
+                argument(builder, "operation"),
+                "__operation_instruction",
+                target_builder.push(builder, builder.use("out"), builder.use("__operation_instruction")),
+            ),
+            builder.if_only(
+                builder.field(argument(builder, "jump"), "is_some"),
+                target_builder.module_function_call(
+                    builder,
+                    _java_bool_of_jump(builder, shorthands),
+                    entry("out", builder.use("out")),
+                    entry("module", builder.use("module")),
+                    entry("opcode", builder.field(argument(builder, "jump"), "value")),
+                ),
+            ),
+            store_into(builder, builder.use("out"), builder.use("__result_local"), result_type),
             builder.return_(
                 ok_code_value(
                     builder,
                     java_code_value(
                         builder,
                         code_of(builder, builder.use("out")),
-                        builder.use("result_type"),
+                        result_type,
                         shorthands.operand("local", index=builder.use("__result_local")),
                         True,
                     ),
@@ -568,15 +750,17 @@ def _java_binary(builder, shorthands):
 
     return target_builder.module_function(
         builder,
-        "java_binary",
+        "java_operation",
         [
-            ("arg", functools.partial(_operator_argument_type, builder)),
-            ("outer", functools.partial(eval_type, builder)),
+            ("xx", functools.partial(target_builder.xx_type, builder)),
+            ("loc", functools.partial(target_builder.loc_type, builder)),
+            ("operands", lambda: builder.list_type(code_value_type(builder))),
             ("operation", functools.partial(_instructions_type, builder)),
             ("result_type", functools.partial(eval_type, builder)),
+            ("jump", functools.partial(_jump_type, builder)),
         ],
         lambda: builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
-        binary,
+        operation,
     )
 
 
@@ -591,6 +775,8 @@ def _operator_argument_type(builder):
 
 
 def _unary_operator(builder, statements, shorthands, object_name, operator_name, result_type, emit):
+    """`op_` on `obj` values: the operand converted to this type, its load then `emit(out)` (statements appending the
+    operation), the result stored into a fresh local of type `rty` (the module function `java_unary`)."""
     statements.append(
         builder.implement_interface(
             builder.use(object_name),
@@ -599,31 +785,18 @@ def _unary_operator(builder, statements, shorthands, object_name, operator_name,
                 operator_name,
                 body(
                     builder,
-                    *target_builder.deferred_method(
-                        builder,
-                        code_value_type(builder),
-                        (
-                            "first_operand",
-                            cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "base")),
-                        ),
-                    ),
-                    builder.let("module", current_module(builder)),
-                    builder.let("out", instructions_new(builder)),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("first_operand"))),
-                    builder.let("__result_local", fresh_local(builder, builder.use("module"), result_type)),
-                    load(builder, builder.use("out"), builder.use("first_operand")),
-                    *emit(builder.use("out")),
-                    store_into(builder, builder.use("out"), builder.use("__result_local"), result_type),
+                    builder.let("operation", instructions_new(builder)),
+                    *emit(builder.use("operation")),
                     builder.return_(
-                        ok_code_value(
+                        target_builder.module_function_call(
                             builder,
-                            java_code_value(
-                                builder,
-                                code_of(builder, builder.use("out")),
-                                result_type,
-                                shorthands.operand("local", index=builder.use("__result_local")),
-                                True,
-                            ),
+                            _java_unary(builder, shorthands),
+                            entry("xx", xx(builder)),
+                            entry("loc", loc(builder)),
+                            entry("outer", outer(builder)),
+                            entry("base", argument(builder, "base")),
+                            entry("operation", builder.use("operation")),
+                            entry("result_type", result_type),
                         )
                     ),
                 ),
@@ -632,19 +805,87 @@ def _unary_operator(builder, statements, shorthands, object_name, operator_name,
     )
 
 
-def _bool_of_jump(builder, shorthands, out, jump_name):
-    """Instructions turning a comparison into a bool on the stack: `jump_name` (taken: true) over the operands on
-    the stack."""
-    return [
-        builder.let("__label_true", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
-        builder.let("__label_end", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
-        target_builder.push(builder, out, shorthands.jump(jump_name, builder.use("__label_true"))),
-        target_builder.push(builder, out, shorthands.opcode("iconst_0")),
-        target_builder.push(builder, out, shorthands.jump("goto", builder.use("__label_end"))),
-        target_builder.push(builder, out, shorthands.mark(builder.use("__label_true"))),
-        target_builder.push(builder, out, shorthands.opcode("iconst_1")),
-        target_builder.push(builder, out, shorthands.mark(builder.use("__label_end"))),
-    ]
+def _java_unary(builder, shorthands):
+    """The module function: a unary operation on `outer` (its instructions `operation`) over the operand `base`
+    converted to `outer`, as `java_operation` over it."""
+
+    def unary():
+        return body(
+            builder,
+            builder.let("outer", argument(builder, "outer")),
+            builder.let("operation", argument(builder, "operation")),
+            builder.let("result_type", argument(builder, "result_type")),
+            *target_builder.deferred_method(
+                builder,
+                code_value_type(builder),
+                (
+                    "first_operand",
+                    cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "base")),
+                ),
+            ),
+            builder.return_(
+                java_operation(
+                    builder,
+                    shorthands,
+                    [builder.use("first_operand")],
+                    builder.use("operation"),
+                    builder.use("result_type"),
+                )
+            ),
+        )
+
+    return target_builder.module_function(
+        builder,
+        "java_unary",
+        [
+            ("xx", functools.partial(target_builder.xx_type, builder)),
+            ("loc", functools.partial(target_builder.loc_type, builder)),
+            ("outer", functools.partial(eval_type, builder)),
+            ("base", functools.partial(code_value_type, builder)),
+            ("operation", functools.partial(_instructions_type, builder)),
+            ("result_type", functools.partial(eval_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
+        unary,
+    )
+
+
+def _java_bool_of_jump(builder, shorthands):
+    """The module function: onto `out`, the jump `opcode` (taken: true) over the operands on the stack, then the bool
+    it took on the stack, at fresh labels of `module`."""
+
+    def bool_of_jump():
+        out = argument(builder, "out")
+        module_ = argument(builder, "module")
+        return body(
+            builder,
+            builder.let("__label_true", builder.call_method(module_, "label_fresh", builder.tuple())),
+            builder.let("__label_end", builder.call_method(module_, "label_fresh", builder.tuple())),
+            target_builder.push(
+                builder,
+                out,
+                shorthands.symbolic_instruction(
+                    "jump", opcode=argument(builder, "opcode"), label=builder.use("__label_true")
+                ),
+            ),
+            target_builder.push(builder, out, shorthands.opcode("iconst_0")),
+            target_builder.push(builder, out, shorthands.jump("goto", builder.use("__label_end"))),
+            target_builder.push(builder, out, shorthands.mark(builder.use("__label_true"))),
+            target_builder.push(builder, out, shorthands.opcode("iconst_1")),
+            target_builder.push(builder, out, shorthands.mark(builder.use("__label_end"))),
+        )
+
+    return target_builder.module_function(
+        builder,
+        "java_bool_of_jump",
+        [
+            ("out", functools.partial(_instructions_type, builder)),
+            ("module", functools.partial(target_builder.object_type, builder, "java_module")),
+            ("opcode", functools.partial(target_builder.int_type, builder)),
+        ],
+        lambda: None,
+        bool_of_jump,
+    )
 
 
 def _number_literal(builder, shorthands, object_name, sort):
@@ -833,33 +1074,19 @@ def numeric_types(builder, statements, shorthands):
         # the cast: itself, a constant's literal, or a narrower java value widened
         widen_arms = []
         for wider_marker, conversion in widen.items():
-            method_statements = [
-                builder.let("module", current_module(builder)),
-                builder.let("out", instructions_new(builder)),
-                append_code(builder, builder.use("out"), code_value_code(builder, argument(builder, "cv"))),
-                builder.let("__result_local", fresh_local(builder, builder.use("module"), outer(builder))),
-                load(builder, builder.use("out"), argument(builder, "cv")),
-            ]
+            method_statements = [builder.let("operation", instructions_new(builder))]
             if conversion is not None:
                 method_statements.append(
-                    target_builder.push(builder, builder.use("out"), shorthands.opcode(conversion))
+                    target_builder.push(builder, builder.use("operation"), shorthands.opcode(conversion))
                 )
-            method_statements += [
-                store_into(builder, builder.use("out"), builder.use("__result_local"), outer(builder)),
+            method_statements.append(
                 return_method(
                     builder,
-                    ok_code_value(
-                        builder,
-                        java_code_value(
-                            builder,
-                            code_of(builder, builder.use("out")),
-                            outer(builder),
-                            shorthands.operand("local", index=builder.use("__result_local")),
-                            True,
-                        ),
+                    java_operation(
+                        builder, shorthands, [argument(builder, "cv")], builder.use("operation"), outer(builder)
                     ),
-                ),
-            ]
+                )
+            )
             widen_arms.append(
                 builder.if_only(
                     has_aspect(
@@ -912,16 +1139,11 @@ def numeric_types(builder, statements, shorthands):
 
             return emit
 
-        def compare(condition, compare_instruction):
+        def compare(compare_instruction):
             def emit(out):
-                prefix = (
-                    []
-                    if compare_instruction is None
-                    else [target_builder.push(builder, out, shorthands.opcode(compare_instruction))]
-                )
-                return prefix + _bool_of_jump(
-                    builder, shorthands, out, ("if_icmp" if compare_instruction is None else "if") + condition
-                )
+                if compare_instruction is None:
+                    return []
+                return [target_builder.push(builder, out, shorthands.opcode(compare_instruction))]
 
             return emit
 
@@ -995,8 +1217,9 @@ def numeric_types(builder, statements, shorthands):
                 object_name,
                 operator_name,
                 java_bool_type(builder),
-                compare(condition, compare_instruction),
+                compare(compare_instruction),
                 numeric=True,
+                jump=("if_icmp" if compare_instruction is None else "if") + condition,
             )
         conversions = ["wrap", "to_float"] if category == "int" else ["to_float", "trunc"]
         target_builder.method_fields(
@@ -1046,11 +1269,7 @@ def conversion_methods(builder, statements, shorthands):
             builder.module_builder.types_int(),
         )
         return [
-            builder.let("module", current_module(builder)),
-            builder.let("out", instructions_new(builder)),
-            append_code(builder, builder.use("out"), code_value_code(builder, result_code_value)),
-            builder.let("__result_local", fresh_local(builder, builder.use("module"), builder.use("to"))),
-            load(builder, builder.use("out"), result_code_value),
+            builder.let("operation", instructions_new(builder)),
             builder.let(
                 "__converted",
                 builder.module_builder.as_(
@@ -1080,28 +1299,18 @@ def conversion_methods(builder, statements, shorthands):
                 builder.module_builder.operator_ge(builder.use("__converted"), builder.int_of(0)),
                 target_builder.push(
                     builder,
-                    builder.use("out"),
+                    builder.use("operation"),
                     shorthands.symbolic_instruction("no_operand", opcode=builder.use("__converted")),
                 ),
             ),
             builder.if_only(
                 builder.module_builder.operator_ge(narrow_to, builder.int_of(0)),
                 target_builder.push(
-                    builder, builder.use("out"), shorthands.symbolic_instruction("no_operand", opcode=narrow_to)
+                    builder, builder.use("operation"), shorthands.symbolic_instruction("no_operand", opcode=narrow_to)
                 ),
             ),
-            store_into(builder, builder.use("out"), builder.use("__result_local"), builder.use("to")),
             builder.return_(
-                ok_code_value(
-                    builder,
-                    java_code_value(
-                        builder,
-                        code_of(builder, builder.use("out")),
-                        builder.use("to"),
-                        shorthands.operand("local", index=builder.use("__result_local")),
-                        True,
-                    ),
-                )
+                java_operation(builder, shorthands, [result_code_value], builder.use("operation"), builder.use("to"))
             ),
         ]
 
@@ -1287,7 +1496,8 @@ def scalar_types(builder, statements, shorthands):
         "type_bool",
         "eq",
         outer(builder),
-        lambda out: _bool_of_jump(builder, shorthands, out, "if_icmpeq"),
+        lambda out: [],
+        jump="if_icmpeq",
     )
     _binary_operator(
         builder,
@@ -1296,7 +1506,8 @@ def scalar_types(builder, statements, shorthands):
         "type_bool",
         "ne",
         outer(builder),
-        lambda out: _bool_of_jump(builder, shorthands, out, "if_icmpne"),
+        lambda out: [],
+        jump="if_icmpne",
     )
     _unary_operator(
         builder,
@@ -1436,8 +1647,8 @@ def scalar_types(builder, statements, shorthands):
                         "invokevirtual", STRING, builder.string("compareTo"), builder.string("(Ljava/lang/String;)I")
                     ),
                 )
-            ]
-            + _bool_of_jump(builder, shorthands, out, "if" + operator_name),
+            ],
+            jump="if" + operator_name,
         )
     statements.append(
         builder.implement_interface(
@@ -1461,28 +1672,19 @@ def scalar_types(builder, statements, shorthands):
                         "code_value",
                         target_builder.unwrap_code_value_method(builder, builder.use("code_value__result")),
                     ),
-                    builder.let("module", current_module(builder)),
-                    builder.let("out", instructions_new(builder)),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("code_value"))),
-                    builder.let("int_type", target_builder.construct_with(builder, "type_int", builder.tuple())),
-                    builder.let("__result_local", fresh_local(builder, builder.use("module"), builder.use("int_type"))),
-                    load(builder, builder.use("out"), builder.use("code_value")),
+                    builder.let("operation", instructions_new(builder)),
                     target_builder.push(
                         builder,
-                        builder.use("out"),
+                        builder.use("operation"),
                         shorthands.invoke("invokevirtual", STRING, builder.string("length"), builder.string("()I")),
                     ),
-                    store_into(builder, builder.use("out"), builder.use("__result_local"), builder.use("int_type")),
                     builder.return_(
-                        ok_code_value(
+                        java_operation(
                             builder,
-                            java_code_value(
-                                builder,
-                                code_of(builder, builder.use("out")),
-                                builder.use("int_type"),
-                                shorthands.operand("local", index=builder.use("__result_local")),
-                                True,
-                            ),
+                            shorthands,
+                            [builder.use("code_value")],
+                            builder.use("operation"),
+                            target_builder.construct_with(builder, "type_int", builder.tuple()),
                         )
                     ),
                 ),
@@ -1546,7 +1748,8 @@ def scalar_types(builder, statements, shorthands):
         "type_unit",
         "eq",
         java_bool_type(builder),
-        lambda out: _bool_of_jump(builder, shorthands, out, "if_icmpeq"),
+        lambda out: [],
+        jump="if_icmpeq",
     )
     _binary_operator(
         builder,
@@ -1555,7 +1758,8 @@ def scalar_types(builder, statements, shorthands):
         "type_unit",
         "ne",
         java_bool_type(builder),
-        lambda out: _bool_of_jump(builder, shorthands, out, "if_icmpne"),
+        lambda out: [],
+        jump="if_icmpne",
     )
     self_type(
         builder,
@@ -1583,7 +1787,8 @@ def scalar_types(builder, statements, shorthands):
 
 def _short_circuit_implementation(builder, statements, shorthands, operator_name, skip_jump):
     """Short-circuiting `and`/`or`: the left operand decides (`skip_jump` taken: the result is the left operand's
-    value), else the right operand's code runs and its value is the result."""
+    value), else the right operand's code runs and its value is the result (the module function
+    `java_short_circuit`)."""
     statements.append(
         builder.implement_interface(
             builder.use("type_bool"),
@@ -1592,49 +1797,16 @@ def _short_circuit_implementation(builder, statements, shorthands, operator_name
                 operator_name,
                 body(
                     builder,
-                    *target_builder.deferred_method(
-                        builder,
-                        code_value_type(builder),
-                        (
-                            "first_operand",
-                            cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "base")),
-                        ),
-                        (
-                            "second_operand",
-                            cast_value(
-                                builder, xx(builder), loc(builder), outer(builder), argument(builder, "reference")
-                            ),
-                        ),
-                    ),
-                    builder.let("module", current_module(builder)),
-                    builder.let("out", instructions_new(builder)),
-                    builder.let("__result_local", fresh_local(builder, builder.use("module"), outer(builder))),
-                    builder.let(
-                        "__label_short", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())
-                    ),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("first_operand"))),
-                    load(builder, builder.use("out"), builder.use("first_operand")),
-                    store_into(builder, builder.use("out"), builder.use("__result_local"), outer(builder)),
-                    target_builder.push(
-                        builder, builder.use("out"), shorthands.local("iload", builder.use("__result_local"))
-                    ),
-                    target_builder.push(
-                        builder, builder.use("out"), shorthands.jump(skip_jump, builder.use("__label_short"))
-                    ),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("second_operand"))),
-                    load(builder, builder.use("out"), builder.use("second_operand")),
-                    store_into(builder, builder.use("out"), builder.use("__result_local"), outer(builder)),
-                    target_builder.push(builder, builder.use("out"), shorthands.mark(builder.use("__label_short"))),
                     builder.return_(
-                        ok_code_value(
+                        target_builder.module_function_call(
                             builder,
-                            java_code_value(
-                                builder,
-                                code_of(builder, builder.use("out")),
-                                outer(builder),
-                                shorthands.operand("local", index=builder.use("__result_local")),
-                                True,
-                            ),
+                            _java_short_circuit(builder, shorthands),
+                            entry("xx", xx(builder)),
+                            entry("loc", loc(builder)),
+                            entry("outer", outer(builder)),
+                            entry("base", argument(builder, "base")),
+                            entry("reference", argument(builder, "reference")),
+                            entry("skip", builder.int_of(OP[skip_jump])),
                         )
                     ),
                 ),
@@ -1643,7 +1815,73 @@ def _short_circuit_implementation(builder, statements, shorthands, operator_name
     )
 
 
-# --- the function type ---
+def _java_short_circuit(builder, shorthands):
+    """The module function: `base` decides (the jump `skip` taken: the result is `base`'s value), else `reference`'s
+    code runs and its value is the result; both converted to `outer`."""
+
+    def short_circuit():
+        return body(
+            builder,
+            builder.let("outer", argument(builder, "outer")),
+            *target_builder.deferred_method(
+                builder,
+                code_value_type(builder),
+                (
+                    "first_operand",
+                    cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "base")),
+                ),
+                (
+                    "second_operand",
+                    cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "reference")),
+                ),
+            ),
+            builder.let("module", current_module(builder)),
+            builder.let("out", instructions_new(builder)),
+            builder.let("__result_local", fresh_local(builder, builder.use("module"), outer(builder))),
+            builder.let("__label_short", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
+            append_code(builder, builder.use("out"), code_value_code(builder, builder.use("first_operand"))),
+            load(builder, builder.use("out"), builder.use("first_operand")),
+            store_into(builder, builder.use("out"), builder.use("__result_local"), outer(builder)),
+            target_builder.push(builder, builder.use("out"), shorthands.local("iload", builder.use("__result_local"))),
+            target_builder.push(
+                builder,
+                builder.use("out"),
+                shorthands.symbolic_instruction(
+                    "jump", opcode=argument(builder, "skip"), label=builder.use("__label_short")
+                ),
+            ),
+            append_code(builder, builder.use("out"), code_value_code(builder, builder.use("second_operand"))),
+            load(builder, builder.use("out"), builder.use("second_operand")),
+            store_into(builder, builder.use("out"), builder.use("__result_local"), outer(builder)),
+            target_builder.push(builder, builder.use("out"), shorthands.mark(builder.use("__label_short"))),
+            builder.return_(
+                ok_code_value(
+                    builder,
+                    java_code_value(
+                        builder,
+                        code_of(builder, builder.use("out")),
+                        outer(builder),
+                        shorthands.operand("local", index=builder.use("__result_local")),
+                        True,
+                    ),
+                )
+            ),
+        )
+
+    return target_builder.module_function(
+        builder,
+        "java_short_circuit",
+        [
+            ("xx", functools.partial(target_builder.xx_type, builder)),
+            ("loc", functools.partial(target_builder.loc_type, builder)),
+            ("outer", functools.partial(eval_type, builder)),
+            ("base", functools.partial(code_value_type, builder)),
+            ("reference", functools.partial(code_value_type, builder)),
+            ("skip", functools.partial(target_builder.int_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
+        short_circuit,
+    )
 
 
 def function_type(builder, statements, shorthands):

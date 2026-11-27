@@ -92,7 +92,6 @@ from .java_core import (
 )
 from .java_types import (
     _binary_operator,
-    _bool_of_jump,
     _java_type,
     java_bool_type,
     empty_callable,
@@ -1526,7 +1525,8 @@ def declared_object_type(builder, statements, shorthands):
             "type_object",
             operator_name,
             java_bool_type(builder),
-            lambda out, jump=jump: _bool_of_jump(builder, shorthands, out, jump),
+            lambda out: [],
+            jump=jump,
         )
     accessor(builder, statements, "type_object", "id", target_builder.unique_type(builder))
     accessor(builder, statements, "type_object", "name", string_type(builder))
