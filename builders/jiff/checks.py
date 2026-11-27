@@ -30,19 +30,10 @@ import itertools
 import json
 
 from .. import target_builder
-from . import spec
+from . import kit, spec
 
 # The size (expression nodes) from which a constant value a root's cases build more than once is made once (`Values`).
-VALUE_NODES = 20
-
-
-def _nodes(expression):
-    """The expression nodes of `expression` (a node is a dict with an `id`)."""
-    if isinstance(expression, dict):
-        return ("id" in expression) + sum(_nodes(value) for value in expression.values())
-    if isinstance(expression, list):
-        return sum(_nodes(value) for value in expression)
-    return 0
+VALUE_NODES = 15
 
 
 class Repeats:
@@ -100,7 +91,7 @@ class Repeats:
             out = make()
             self._stack.pop()
             if first:
-                self._sizes[key] = _nodes(out)
+                self._sizes[key] = kit.nodes(out)
             return out
         if key not in self._names:
             return make()

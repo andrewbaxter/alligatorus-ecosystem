@@ -18,6 +18,15 @@ from ..source_builder import entry
 from . import core, spec, table
 
 
+def nodes(expression):
+    """The expression nodes of `expression` (a node is a dict with an `id`)."""
+    if isinstance(expression, dict):
+        return ("id" in expression) + sum(nodes(value) for value in expression.values())
+    if isinstance(expression, list):
+        return sum(nodes(value) for value in expression)
+    return 0
+
+
 def exported(function):
     """Whether a kit exports the function `f`: all but its own sink functions."""
     return not (spec.is_kit_function(function) and spec.is_printer(function))
