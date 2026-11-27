@@ -5,16 +5,21 @@ and pass graph values by their uid keys (`lower_key`)."""
 
 from ..source_builder import entry
 from ..target_builder import (
+    argument,
+    body,
     const_argument,
     const_eval_in,
     code_value_no_value,
     code_value_code,
     graft,
     loc,
+    module_function,
+    module_function_call,
     object_type,
     ok_code_value,
     return_method,
     staged_in,
+    unwrap_code_value_method,
     unwrap_method,
     xx,
 )
@@ -54,8 +59,34 @@ def return_code(builder, code_value):
 
 
 def code_snippet(builder, expr):
-    """Returns the code of the snippet `expr` (const-evaluated in the caller's context) as the method's result."""
-    return return_method(builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(expr)))
+    """Returns the code of the snippet `expr` (const-evaluated in the caller's context) as the method's result: the
+    module function `snippet_result{result}` over the const_eval result, its value when it has no errors, else its
+    errors alone."""
+
+    def function_body():
+        return body(
+            builder,
+            return_method(
+                builder, ok_code_value(builder, unwrap_code_value_method(builder, argument(builder, "result")))
+            ),
+        )
+
+    def code_value_result_type():
+        return builder.module_builder.call(
+            builder.module_builder.types_eresult(), builder.module_builder.types_code_value()
+        )
+
+    function = module_function(
+        builder, "snippet_result", [("result", code_value_result_type)], code_value_result_type, function_body
+    )
+    return return_method(
+        builder,
+        module_function_call(
+            builder,
+            function,
+            entry("result", const_eval_in(builder, xx(builder), loc(builder), builder.stage(expr))),
+        ),
+    )
 
 
 def snippet(builder, expr):
