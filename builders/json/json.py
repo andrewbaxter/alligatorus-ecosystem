@@ -78,7 +78,6 @@ from ..target_builder import (
     part_option,
     part_value,
     unwrap_or,
-    error_code_value,
     graft,
     loc,
     aspect_lookup,
@@ -149,8 +148,10 @@ def _statement(builder, call):
     return builder.sequence(call, builder.sequence())
 
 
-def take_fields(builder, out, code_value, names, prefix):
-    """Binds `<prefix><name>` to the code value of each named field of the record code value `code_value`."""
+def take_fields(builder, out, code_value, names, prefix, fail=None):
+    """Binds `<prefix><name>` to the code value of each named field of the record code value `code_value`; a failure
+    leaves by `fail` (`fail_return`, the const function's error result, by default)."""
+    fail = fail_return(builder) if fail is None else fail
     out.append(
         builder.let(
             prefix + "_record_aspect",
@@ -162,14 +163,7 @@ def take_fields(builder, out, code_value, names, prefix):
     out.append(
         builder.if_only(
             builder.not_(builder.field(builder.use(prefix + "_record_aspect"), "is_some")),
-            return_method(
-                builder,
-                error_code_value(
-                    builder,
-                    loc(builder),
-                    "json: the " + prefix.rstrip("_") + " argument must be a record",
-                ),
-            ),
+            fail("json: the " + prefix.rstrip("_") + " argument must be a record"),
         )
     )
     out.append(
@@ -210,7 +204,7 @@ def take_fields(builder, out, code_value, names, prefix):
                 ],
             )
         )
-    out.append(fail_gathered(builder, errors_name, fail_return(builder)))
+    out.append(fail_gathered(builder, errors_name, fail))
     out.extend(part_value(builder, prefix + name) for name in names)
 
 
