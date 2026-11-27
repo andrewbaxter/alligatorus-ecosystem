@@ -111,13 +111,16 @@ MAVEN_REPOSITORY = "https://repo1.maven.org/maven2/"
 
 def static_member_type(builder):
     """A static member: `is_field` for a static field (a method otherwise), `is_interface` for a method of an
-    interface."""
-    return builder.record(
-        entry("key", builder.module_builder.types_constkey()),
-        entry("name", string_type(builder)),
-        entry("type", eval_type(builder)),
-        entry("is_field", target_builder.bool_type(builder)),
-        entry("is_interface", target_builder.bool_type(builder)),
+    interface (the module constant `type_java_static_member`)."""
+    return builder.module_builder.constant(
+        "type_java_static_member",
+        lambda: builder.record(
+            entry("key", builder.module_builder.types_constkey()),
+            entry("name", string_type(builder)),
+            entry("type", eval_type(builder)),
+            entry("is_field", target_builder.bool_type(builder)),
+            entry("is_interface", target_builder.bool_type(builder)),
+        ),
     )
 
 

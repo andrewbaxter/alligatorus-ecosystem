@@ -174,6 +174,12 @@ def type_name(node):
     kind, payload = _kind(node)
     if kind == CONSTANT:
         return payload[len("type_") :] if payload.startswith("type_") else None
+    if kind == "lower":
+        # a builtin is the same at every stage: a lowered one names the constant the builtin itself does
+        path = builtin_path(payload)
+        if path is None or len(path) != 2 or path[0] not in _NAMESPACES:
+            return None
+        return type_name(payload)
     if kind == "tuple":
         names = [type_name(element) for element in payload]
         if None in names:
@@ -183,6 +189,19 @@ def type_name(node):
     if path is None or len(path) != 2 or path[0] not in _NAMESPACES:
         return None
     return path[1] if path[0] == "types" else "eval_" + path[1]
+
+
+def stage_free(node):
+    """The builtin type expression `node` (one `type_name` names) with each lowered builtin read as the builtin
+    itself: a builtin is the same at every stage, so the constant's expression is that of the module's top level."""
+    if not _is_node(node):
+        return node
+    kind, payload = _kind(node)
+    if kind == "lower":
+        return payload
+    if kind == "tuple":
+        return {"id": node["id"], "variant": {"tuple": [stage_free(element) for element in payload]}}
+    return node
 
 
 def constructor_name(function, argument):

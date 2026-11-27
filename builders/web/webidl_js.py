@@ -120,13 +120,17 @@ def member_type(builder):
 
 
 def members_of(builder, pairs):
-    """A host list of `{name, type}` from `(name, type)` pairs (names are host strings)."""
-    return builder.list_new(
-        member_type(builder),
-        *[
-            builder.record(builder.entry("name", builder.string(name)), builder.entry("type", type_))
-            for name, type_ in pairs
-        ],
+    """A host list of `{name, type}` from `(name, type)` pairs (names are host strings); its list type the module
+    constant `member_list_type`."""
+    return builder.call_method(
+        builder.module_builder.constant("member_list_type", lambda: builder.list_type(member_type(builder))),
+        "new",
+        builder.module_builder.tuple_of(
+            *[
+                builder.record(builder.entry("name", builder.string(name)), builder.entry("type", type_))
+                for name, type_ in pairs
+            ]
+        ),
     )
 
 
@@ -174,10 +178,13 @@ def _function(builder, name, parameters, type_, body_):
 
 def _dynamic_type(builder):
     """What `dynamic` yields: the dynamic's declared values (lowering wrappers) and the nominal types other modules
-    extend (`exports_type`: platform_browser.atz declares `_start` on it) or use."""
-    return builder.record(
-        *[builder.entry(name, builder.module_builder.eval_value()) for name in DYNAMIC_VALUES],
-        *[builder.entry(name, eval_type(builder)) for name in DYNAMIC_TYPES],
+    extend (`exports_type`: platform_browser.atz declares `_start` on it) or use. A module constant."""
+    return builder.module_builder.constant(
+        "dynamic_type",
+        lambda: builder.record(
+            *[builder.entry(name, builder.module_builder.eval_value()) for name in DYNAMIC_VALUES],
+            *[builder.entry(name, eval_type(builder)) for name in DYNAMIC_TYPES],
+        ),
     )
 
 
@@ -1008,17 +1015,7 @@ def _argument_conversions(builder, argument_list, items):
             builder.module_builder.set(
                 builder.field(builder.use("parameter_index"), "value"),
                 builder.module_builder.operator_add(
-                    builder.use("parameter_index_start"),
-                    builder.module_builder.operator_add(
-                        builder.module_builder.operator_add(
-                            flag(builder.use("optional")), flag(builder.use("nullable"))
-                        ),
-                        builder.if_else(
-                            variant_is(builder, builder.use("argument_kind"), "str", "buf"),
-                            builder.int_of(2),
-                            builder.int_of(1),
-                        ),
-                    ),
+                    builder.use("parameter_index_start"), builder.use("argument_count")
                 ),
             ),
             builder.module_builder.return_label("__argument_label"),
@@ -1046,9 +1043,41 @@ def _argument_conversions(builder, argument_list, items):
                     "nullable", builder.call_method(builder.use("signature_argument"), "nullable", builder.tuple())
                 ),
                 builder.let("parameter_index_start", builder.field(builder.use("parameter_index"), "value")),
+                # its parameters: the presence flags, then two for a string or buffer, else one
+                builder.let(
+                    "value_at",
+                    builder.module_builder.operator_add(flag(builder.use("optional")), flag(builder.use("nullable"))),
+                ),
+                builder.let(
+                    "argument_count",
+                    builder.module_builder.operator_add(
+                        builder.use("value_at"),
+                        builder.if_else(
+                            variant_is(builder, builder.use("argument_kind"), "str", "buf"),
+                            builder.int_of(2),
+                            builder.int_of(1),
+                        ),
+                    ),
+                ),
                 builder.module_builder.labeled(
                     "__argument_label",
                     builder.sequence(
+                        builder.let("taken", builder.list_new(builder.module_builder.types_code_value())),
+                        builder.module_builder.labeled(
+                            "__take_label",
+                            builder.module_builder.loop(
+                                builder.sequence(
+                                    builder.if_only(
+                                        builder.equal(
+                                            builder.field(builder.use("taken"), "len"), builder.use("argument_count")
+                                        ),
+                                        builder.module_builder.return_label("__take_label"),
+                                    ),
+                                    *_take(builder, "taken_parameter", fail),
+                                    builder.push(builder.use("taken"), builder.use("taken_parameter")),
+                                )
+                            ),
+                        ),
                         builder.let(
                             "optional_cell",
                             builder.record(
@@ -1064,11 +1093,11 @@ def _argument_conversions(builder, argument_list, items):
                         builder.if_only(
                             builder.use("optional"),
                             builder.sequence(
-                                *_take(builder, "optional_flag", fail),
                                 builder.module_builder.set(
                                     builder.field(builder.use("optional_cell"), "value"),
                                     builder.option_some(
-                                        builder.module_builder.types_code_value(), builder.use("optional_flag")
+                                        builder.module_builder.types_code_value(),
+                                        builder.call_method(builder.use("taken"), "get", builder.int_of(0)),
                                     ),
                                 ),
                             ),
@@ -1076,11 +1105,11 @@ def _argument_conversions(builder, argument_list, items):
                         builder.if_only(
                             builder.use("nullable"),
                             builder.sequence(
-                                *_take(builder, "nullable_flag", fail),
                                 builder.module_builder.set(
                                     builder.field(builder.use("nullable_cell"), "value"),
                                     builder.option_some(
-                                        builder.module_builder.types_code_value(), builder.use("nullable_flag")
+                                        builder.module_builder.types_code_value(),
+                                        builder.call_method(builder.use("taken"), "get", flag(builder.use("optional"))),
                                     ),
                                 ),
                             ),
@@ -1092,8 +1121,20 @@ def _argument_conversions(builder, argument_list, items):
                                 _block(
                                     builder,
                                     [
-                                        *_take(builder, "argument_pointer", fail),
-                                        *_take(builder, "argument_length", fail),
+                                        builder.let(
+                                            "argument_pointer",
+                                            builder.call_method(builder.use("taken"), "get", builder.use("value_at")),
+                                        ),
+                                        builder.let(
+                                            "argument_length",
+                                            builder.call_method(
+                                                builder.use("taken"),
+                                                "get",
+                                                builder.module_builder.operator_add(
+                                                    builder.use("value_at"), builder.int_of(1)
+                                                ),
+                                            ),
+                                        ),
                                     ],
                                     builder.if_else(
                                         variant_is(builder, builder.use("argument_kind"), "str"),
@@ -1125,7 +1166,12 @@ def _argument_conversions(builder, argument_list, items):
                                 ),
                                 _block(
                                     builder,
-                                    _take(builder, "argument_value", fail),
+                                    [
+                                        builder.let(
+                                            "argument_value",
+                                            builder.call_method(builder.use("taken"), "get", builder.use("value_at")),
+                                        )
+                                    ],
                                     builder.if_else(
                                         variant_is(builder, builder.use("argument_kind"), "handle"),
                                         staged(
@@ -1140,7 +1186,8 @@ def _argument_conversions(builder, argument_list, items):
                                                 _as_any(
                                                     builder,
                                                     builder.module_builder.operator_ne(
-                                                        graft(builder, builder.use("argument_value")), builder.number(0)
+                                                        graft(builder, builder.use("argument_value")),
+                                                        builder.number(0),
                                                     ),
                                                 ),
                                             ),

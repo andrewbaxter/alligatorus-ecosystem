@@ -19,7 +19,7 @@ def module(builder):
     use = builder.use
 
     def line(text):
-        return text_test_llvm.line(builder, kit, text)
+        return text_test_llvm.print_line(builder, kit, text)
 
     def string_constant(name):
         return text_test_llvm.string_constant(builder, kit, name)
@@ -58,4 +58,6 @@ def module(builder):
         )
     )
     imports = [("text", text_llvm.FILE, text_llvm.TYPE_EXPORTS), ("random", random.FILE, [])]
-    return text_test_llvm.app_main(builder, kit, top, imports, body)
+    return text_test_llvm.app_main(
+        builder, kit, top, imports, body, text_test_llvm.print_line_definitions(builder, kit)
+    )

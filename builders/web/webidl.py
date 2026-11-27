@@ -16,6 +16,7 @@ wasm: webidl_js.atz)."""
 
 from .. import target_builder
 from ..core import values
+from . import source_reads
 from ..target_builder import (
     argument,
     accessor,
@@ -374,6 +375,16 @@ def _byte_is(builder, value, character):
     return builder.equal(value, number(builder, ord(character)))
 
 
+def _signature_leave(builder):
+    """In `host_signature`'s checks (`_signature_checks`): leaves them; the signature of `state` is the result."""
+    return builder.module_builder.return_to("__signature", builder.tuple())
+
+
+def _signature_checks(builder, *checks):
+    """`host_signature`'s checks, in the block each leaves (`_signature_leave`) before the signature is made once."""
+    return builder.module_builder.labeled("__signature", builder.sequence(*checks, _signature_leave(builder)))
+
+
 def _signature_of(builder):
     return construct(
         builder,
@@ -423,7 +434,7 @@ def _intrinsic_signatures(builder):
                     builder.module_builder.set(
                         builder.field(builder.use("state"), "return_kind"), lowered_type_kind(builder, result)
                     ),
-                    return_method(builder, _signature_of(builder)),
+                    _signature_leave(builder),
                 ),
             )
         )
@@ -437,7 +448,7 @@ def _signature_error(builder, message):
     return builder.sequence(
         builder.module_builder.set(builder.field(builder.use("state"), "ok"), builder.boolean(False)),
         builder.module_builder.set(builder.field(builder.use("state"), "error"), message),
-        return_method(builder, _signature_of(builder)),
+        _signature_leave(builder),
     )
 
 
@@ -580,13 +591,7 @@ def _event_interface_body(builder):
 def _event_reads(builder):
     """The bytes of every file of the spec's event data (`SPEC_EVENT_FILES`), in order: `host_events`'s argument."""
     byte_list = builder.list_type(builder.module_builder.types_byte())
-    reads = []
-    for file in SPEC_EVENT_FILES:
-        reads.append(
-            builder.module_builder.as_(
-                builder.file_bytes(builder.open_git(SPEC_REPO, SPEC_COMMIT, "ed/events/" + file)), byte_list
-            )
-        )
+    reads = [source_reads.read(builder, "spec", builder.string("ed/events/" + file)) for file in SPEC_EVENT_FILES]
     return builder.list_new(byte_list, *reads)
 
 
@@ -838,7 +843,15 @@ def _push_definition(builder, definition):
     return push(builder, argument(builder, "out"), definition)
 
 
-def module(builder):
+# The module's layers as modules (`module(builder, part)`): "types" the type objects and hooks; "host" the
+# host-facing level over them (importing the types module as `type_stage`); the module itself imports the host module
+# as `stage` and builds the exported surface.
+TYPES_FILE = "webidl_types.atz"
+HOST_FILE = "webidl_host.atz"
+
+
+def module(builder, part="webidl"):
+    """The webidl module (`part` "webidl"), or its layer module `part` ("types": `TYPES_FILE`, "host": `HOST_FILE`)."""
     out = []
     out.append(builder.let("definer", builder.define()))
     for union_name, names in [("type_kind", TYPE_KINDS), ("hook_kind", HOOK_KINDS_ALL)]:
@@ -3369,64 +3382,143 @@ def module(builder):
                     builder.entry("callback_return", type_kind_slot(builder, "void")),
                 ),
             ),
-            builder.if_only(
-                variant_is(builder, argument(builder, "kind"), "global"),
-                builder.sequence(
-                    builder.module_builder.set(
-                        builder.field(builder.use("state"), "return_kind"), lowered_type_kind(builder, "handle")
-                    ),
-                    builder.module_builder.set(
-                        builder.field(builder.use("state"), "return_interface"),
-                        builder.option_some(string_type(builder), builder.string_constant("Window")),
-                    ),
-                    return_method(builder, _signature_of(builder)),
-                ),
-            ),
-            # A cast: `interface` names an interface (not a mixin: one with an interface object JS tests objects
-            # against); the hook takes any handle and returns a new handle of the interface when the handle's object
-            # implements it (the JS side's prototype chain test), none otherwise. A borrow cast (`cast_ref`) takes the
-            # same and returns whether the object implements it (the wasm side borrows the same handle as the
-            # interface's).
-            *[
+            _signature_checks(
+                builder,
                 builder.if_only(
-                    variant_is(builder, argument(builder, "kind"), cast_kind),
+                    variant_is(builder, argument(builder, "kind"), "global"),
                     builder.sequence(
-                        push(
-                            builder,
-                            builder.use("args"),
-                            construct(
+                        builder.module_builder.set(
+                            builder.field(builder.use("state"), "return_kind"), lowered_type_kind(builder, "handle")
+                        ),
+                        builder.module_builder.set(
+                            builder.field(builder.use("state"), "return_interface"),
+                            builder.option_some(string_type(builder), builder.string_constant("Window")),
+                        ),
+                        _signature_leave(builder),
+                    ),
+                ),
+                # A cast: `interface` names an interface (not a mixin: one with an interface object JS tests objects
+                # against); the hook takes any handle and returns a new handle of the interface when the handle's object
+                # implements it (the JS side's prototype chain test), none otherwise. A borrow cast (`cast_ref`) takes
+                # the same and returns whether the object implements it (the wasm side borrows the same handle as the
+                # interface's).
+                *[
+                    builder.if_only(
+                        variant_is(builder, argument(builder, "kind"), cast_kind),
+                        builder.sequence(
+                            push(
                                 builder,
-                                "idl_parameter",
-                                builder.entry("optional", builder.boolean(False)),
-                                builder.entry("nullable", builder.boolean(False)),
-                                builder.entry("kind", lowered_type_kind(builder, "handle")),
-                                builder.entry("interface", builder.option_none(string_type(builder))),
+                                builder.use("args"),
+                                construct(
+                                    builder,
+                                    "idl_parameter",
+                                    builder.entry("optional", builder.boolean(False)),
+                                    builder.entry("nullable", builder.boolean(False)),
+                                    builder.entry("kind", lowered_type_kind(builder, "handle")),
+                                    builder.entry("interface", builder.option_none(string_type(builder))),
+                                ),
                             ),
+                            *(
+                                [
+                                    builder.module_builder.set(
+                                        builder.field(builder.use("state"), "return_kind"),
+                                        lowered_type_kind(builder, "handle"),
+                                    ),
+                                    builder.module_builder.set(
+                                        builder.field(builder.use("state"), "return_interface"),
+                                        builder.option_some(string_type(builder), argument(builder, "interface")),
+                                    ),
+                                    builder.module_builder.set(
+                                        builder.field(builder.use("state"), "return_out"), builder.boolean(True)
+                                    ),
+                                ]
+                                if cast_kind == "cast"
+                                else [
+                                    builder.module_builder.set(
+                                        builder.field(builder.use("state"), "return_kind"),
+                                        lowered_type_kind(builder, "bool"),
+                                    )
+                                ]
+                            ),
+                            builder.let(
+                                "cast_definitions",
+                                builder.call_method(argument(builder, "table"), "definitions", builder.tuple()),
+                            ),
+                            builder.if_only(
+                                builder.not_(
+                                    host_call(
+                                        builder,
+                                        "host_has",
+                                        builder.record(
+                                            builder.entry("definitions", builder.use("cast_definitions")),
+                                            builder.entry("name", argument(builder, "interface")),
+                                        ),
+                                    )
+                                ),
+                                _signature_error(
+                                    builder,
+                                    builder.concatenate(
+                                        builder.string("no interface "), argument(builder, "interface")
+                                    ),
+                                ),
+                            ),
+                            builder.if_only(
+                                builder.not_(
+                                    builder.equal(
+                                        builder.call_method(
+                                            builder.call_method(
+                                                builder.use("cast_definitions"), "get", argument(builder, "interface")
+                                            ),
+                                            "kind",
+                                            builder.tuple(),
+                                        ),
+                                        builder.string("interface"),
+                                    )
+                                ),
+                                _signature_error(
+                                    builder,
+                                    builder.concatenate(
+                                        argument(builder, "interface"), builder.string(" is not an interface")
+                                    ),
+                                ),
+                            ),
+                            _signature_leave(builder),
                         ),
-                        *(
-                            [
-                                builder.module_builder.set(
-                                    builder.field(builder.use("state"), "return_kind"),
-                                    lowered_type_kind(builder, "handle"),
-                                ),
-                                builder.module_builder.set(
-                                    builder.field(builder.use("state"), "return_interface"),
-                                    builder.option_some(string_type(builder), argument(builder, "interface")),
-                                ),
-                                builder.module_builder.set(
-                                    builder.field(builder.use("state"), "return_out"), builder.boolean(True)
-                                ),
-                            ]
-                            if cast_kind == "cast"
-                            else [
-                                builder.module_builder.set(
-                                    builder.field(builder.use("state"), "return_kind"),
-                                    lowered_type_kind(builder, "bool"),
-                                )
-                            ]
+                    )
+                    for cast_kind in ["cast", "cast_ref"]
+                ],
+                # A callback: `interface` names a callback function or a single-operation callback interface; the hook
+                # takes an owned callback (closure_llvm.atz: the reference to its `call` function, its object pointer
+                # and the reference to its destroy, three i32s at the boundary) and returns the function's handle, typed
+                # as the callback; the function's parameters after the object and its result are the callback's
+                # (`callback_arguments`, `callback_return`).
+                builder.if_only(
+                    variant_is(builder, argument(builder, "kind"), "callback"),
+                    builder.sequence(
+                        builder.module_builder.set(
+                            builder.field(builder.use("state"), "return_kind"), lowered_type_kind(builder, "handle")
                         ),
+                        builder.module_builder.set(
+                            builder.field(builder.use("state"), "return_interface"),
+                            builder.option_some(string_type(builder), argument(builder, "interface")),
+                        ),
+                        *[
+                            push(
+                                builder,
+                                builder.use("args"),
+                                construct(
+                                    builder,
+                                    "idl_parameter",
+                                    builder.entry("optional", builder.boolean(False)),
+                                    builder.entry("nullable", builder.boolean(False)),
+                                    builder.entry("kind", lowered_type_kind(builder, kind)),
+                                    builder.entry("interface", builder.option_none(string_type(builder))),
+                                ),
+                            )
+                            for kind in CALLBACK_BOUNDARY
+                        ],
                         builder.let(
-                            "cast_definitions",
+                            "callback_definitions",
                             builder.call_method(argument(builder, "table"), "definitions", builder.tuple()),
                         ),
                         builder.if_only(
@@ -3435,207 +3527,418 @@ def module(builder):
                                     builder,
                                     "host_has",
                                     builder.record(
-                                        builder.entry("definitions", builder.use("cast_definitions")),
+                                        builder.entry("definitions", builder.use("callback_definitions")),
                                         builder.entry("name", argument(builder, "interface")),
                                     ),
                                 )
                             ),
                             _signature_error(
                                 builder,
-                                builder.concatenate(builder.string("no interface "), argument(builder, "interface")),
+                                builder.concatenate(builder.string("no callback "), argument(builder, "interface")),
                             ),
+                        ),
+                        builder.let(
+                            "callback_definition",
+                            builder.call_method(
+                                builder.use("callback_definitions"), "get", argument(builder, "interface")
+                            ),
+                        ),
+                        builder.let(
+                            "callback_kind",
+                            builder.call_method(builder.use("callback_definition"), "kind", builder.tuple()),
                         ),
                         builder.if_only(
                             builder.not_(
-                                builder.equal(
-                                    builder.call_method(
-                                        builder.call_method(
-                                            builder.use("cast_definitions"), "get", argument(builder, "interface")
-                                        ),
-                                        "kind",
-                                        builder.tuple(),
-                                    ),
-                                    builder.string("interface"),
+                                or_bool(
+                                    builder,
+                                    builder.equal(builder.use("callback_kind"), builder.string("callback")),
+                                    builder.equal(builder.use("callback_kind"), builder.string("callback_interface")),
                                 )
                             ),
                             _signature_error(
                                 builder,
                                 builder.concatenate(
-                                    argument(builder, "interface"), builder.string(" is not an interface")
+                                    argument(builder, "interface"), builder.string(" is not a callback")
                                 ),
                             ),
                         ),
-                        return_method(builder, _signature_of(builder)),
-                    ),
-                )
-                for cast_kind in ["cast", "cast_ref"]
-            ],
-            # A callback: `interface` names a callback function or a single-operation callback interface; the hook takes
-            # an owned callback (closure_llvm.atz: the reference to its `call` function, its object pointer and the
-            # reference to its destroy, three i32s at the boundary) and returns the function's handle, typed as the
-            # callback; the function's parameters after the object and its result are the callback's
-            # (`callback_arguments`, `callback_return`).
-            builder.if_only(
-                variant_is(builder, argument(builder, "kind"), "callback"),
-                builder.sequence(
-                    builder.module_builder.set(
-                        builder.field(builder.use("state"), "return_kind"), lowered_type_kind(builder, "handle")
-                    ),
-                    builder.module_builder.set(
-                        builder.field(builder.use("state"), "return_interface"),
-                        builder.option_some(string_type(builder), argument(builder, "interface")),
-                    ),
-                    *[
-                        push(
-                            builder,
-                            builder.use("args"),
-                            construct(
-                                builder,
-                                "idl_parameter",
-                                builder.entry("optional", builder.boolean(False)),
-                                builder.entry("nullable", builder.boolean(False)),
-                                builder.entry("kind", lowered_type_kind(builder, kind)),
-                                builder.entry("interface", builder.option_none(string_type(builder))),
-                            ),
-                        )
-                        for kind in CALLBACK_BOUNDARY
-                    ],
-                    builder.let(
-                        "callback_definitions",
-                        builder.call_method(argument(builder, "table"), "definitions", builder.tuple()),
-                    ),
-                    builder.if_only(
-                        builder.not_(
-                            host_call(
-                                builder,
-                                "host_has",
-                                builder.record(
-                                    builder.entry("definitions", builder.use("callback_definitions")),
-                                    builder.entry("name", argument(builder, "interface")),
+                        builder.let(
+                            "callback_operations", builder.list_new(lowered_object_type(builder, "idl_member"))
+                        ),
+                        builder.foreach(
+                            builder.call_method(builder.use("callback_definition"), "members", builder.tuple()),
+                            "callback_member",
+                            builder.if_only(
+                                builder.equal(
+                                    builder.call_method(builder.use("callback_member"), "kind", builder.tuple()),
+                                    builder.string("op"),
                                 ),
-                            )
+                                push(builder, builder.use("callback_operations"), builder.use("callback_member")),
+                            ),
                         ),
-                        _signature_error(
-                            builder, builder.concatenate(builder.string("no callback "), argument(builder, "interface"))
-                        ),
-                    ),
-                    builder.let(
-                        "callback_definition",
-                        builder.call_method(builder.use("callback_definitions"), "get", argument(builder, "interface")),
-                    ),
-                    builder.let(
-                        "callback_kind",
-                        builder.call_method(builder.use("callback_definition"), "kind", builder.tuple()),
-                    ),
-                    builder.if_only(
-                        builder.not_(
-                            or_bool(
-                                builder,
-                                builder.equal(builder.use("callback_kind"), builder.string("callback")),
-                                builder.equal(builder.use("callback_kind"), builder.string("callback_interface")),
-                            )
-                        ),
-                        _signature_error(
-                            builder,
-                            builder.concatenate(argument(builder, "interface"), builder.string(" is not a callback")),
-                        ),
-                    ),
-                    builder.let("callback_operations", builder.list_new(lowered_object_type(builder, "idl_member"))),
-                    builder.foreach(
-                        builder.call_method(builder.use("callback_definition"), "members", builder.tuple()),
-                        "callback_member",
                         builder.if_only(
-                            builder.equal(
-                                builder.call_method(builder.use("callback_member"), "kind", builder.tuple()),
-                                builder.string("op"),
+                            builder.not_(
+                                builder.equal(
+                                    builder.field(builder.use("callback_operations"), "len"), number(builder, 1)
+                                )
                             ),
-                            push(builder, builder.use("callback_operations"), builder.use("callback_member")),
-                        ),
-                    ),
-                    builder.if_only(
-                        builder.not_(
-                            builder.equal(builder.field(builder.use("callback_operations"), "len"), number(builder, 1))
-                        ),
-                        _signature_error(
-                            builder,
-                            builder.concatenate(
-                                builder.string("callback "),
-                                argument(builder, "interface"),
-                                builder.string(" must have exactly one operation"),
-                            ),
-                        ),
-                    ),
-                    builder.let(
-                        "callback_operation",
-                        builder.call_method(builder.use("callback_operations"), "get", builder.int_of(0)),
-                    ),
-                    # A listener for one event type (`member`, the event's type): its first argument is that event,
-                    # typed as the event's static interface (the spec's event data, met: `idl_table.events`).
-                    builder.let(
-                        "event",
-                        builder.record(
-                            builder.entry("on", bool_false(builder)),
-                            builder.entry("interface", builder.string_constant("")),
-                            builder.entry("index", builder.int_of(0)),
-                        ),
-                    ),
-                    builder.match_of(
-                        argument(builder, "member"),
-                        "event_name",
-                        None,
-                        builder.entry(
-                            "some",
-                            builder.sequence(
-                                builder.let(
-                                    "events", builder.call_method(argument(builder, "table"), "events", builder.tuple())
+                            _signature_error(
+                                builder,
+                                builder.concatenate(
+                                    builder.string("callback "),
+                                    argument(builder, "interface"),
+                                    builder.string(" must have exactly one operation"),
                                 ),
-                                builder.if_only(
-                                    builder.not_(
-                                        builder.call_method(builder.use("events"), "has", builder.use("event_name"))
+                            ),
+                        ),
+                        builder.let(
+                            "callback_operation",
+                            builder.call_method(builder.use("callback_operations"), "get", builder.int_of(0)),
+                        ),
+                        # A listener for one event type (`member`, the event's type): its first argument is that event,
+                        # typed as the event's static interface (the spec's event data, met: `idl_table.events`).
+                        builder.let(
+                            "event",
+                            builder.record(
+                                builder.entry("on", bool_false(builder)),
+                                builder.entry("interface", builder.string_constant("")),
+                                builder.entry("index", builder.int_of(0)),
+                            ),
+                        ),
+                        builder.match_of(
+                            argument(builder, "member"),
+                            "event_name",
+                            None,
+                            builder.entry(
+                                "some",
+                                builder.sequence(
+                                    builder.let(
+                                        "events",
+                                        builder.call_method(argument(builder, "table"), "events", builder.tuple()),
                                     ),
+                                    builder.if_only(
+                                        builder.not_(
+                                            builder.call_method(builder.use("events"), "has", builder.use("event_name"))
+                                        ),
+                                        _signature_error(
+                                            builder,
+                                            builder.concatenate(
+                                                builder.string("no event type "),
+                                                builder.use("event_name"),
+                                                builder.string(" in the spec's event data"),
+                                            ),
+                                        ),
+                                    ),
+                                    builder.let(
+                                        "event_interface",
+                                        host_call(
+                                            builder,
+                                            "host_event_interface",
+                                            builder.record(
+                                                builder.entry("table", argument(builder, "table")),
+                                                builder.entry("event", builder.use("event_name")),
+                                            ),
+                                        ),
+                                    ),
+                                    builder.if_only(
+                                        builder.equal(builder.use("event_interface"), builder.string("")),
+                                        _signature_error(
+                                            builder,
+                                            builder.concatenate(
+                                                builder.string("the interfaces declared for event type "),
+                                                builder.use("event_name"),
+                                                builder.string(" meet nowhere"),
+                                            ),
+                                        ),
+                                    ),
+                                    builder.module_builder.set(
+                                        builder.field(builder.use("event"), "on"), target_builder.bool_true(builder)
+                                    ),
+                                    builder.module_builder.set(
+                                        builder.field(builder.use("event"), "interface"), builder.use("event_interface")
+                                    ),
+                                ),
+                            ),
+                            builder.entry("none", builder.sequence()),
+                        ),
+                        builder.foreach(
+                            builder.call_method(builder.use("callback_operation"), "args", builder.tuple()),
+                            "argument",
+                            builder.sequence(
+                                builder.if_only(
+                                    builder.call_method(builder.use("argument"), "variadic", builder.tuple()),
                                     _signature_error(
                                         builder,
                                         builder.concatenate(
-                                            builder.string("no event type "),
-                                            builder.use("event_name"),
-                                            builder.string(" in the spec's event data"),
+                                            builder.string("variadic callback argument "),
+                                            builder.call_method(builder.use("argument"), "name", builder.tuple()),
+                                            builder.string(" is not supported"),
                                         ),
                                     ),
                                 ),
                                 builder.let(
-                                    "event_interface",
+                                    "callback_parameter",
                                     host_call(
                                         builder,
-                                        "host_event_interface",
+                                        "host_parameter",
                                         builder.record(
                                             builder.entry("table", argument(builder, "table")),
-                                            builder.entry("event", builder.use("event_name")),
+                                            builder.entry(
+                                                "type",
+                                                builder.call_method(builder.use("argument"), "type", builder.tuple()),
+                                            ),
+                                            builder.entry(
+                                                "optional",
+                                                builder.call_method(
+                                                    builder.use("argument"), "optional", builder.tuple()
+                                                ),
+                                            ),
                                         ),
                                     ),
                                 ),
-                                builder.if_only(
-                                    builder.equal(builder.use("event_interface"), builder.string("")),
-                                    _signature_error(
+                                builder.if_else(
+                                    and_bool(
                                         builder,
-                                        builder.concatenate(
-                                            builder.string("the interfaces declared for event type "),
-                                            builder.use("event_name"),
-                                            builder.string(" meet nowhere"),
+                                        builder.field(builder.use("event"), "on"),
+                                        builder.equal(builder.field(builder.use("event"), "index"), builder.int_of(0)),
+                                    ),
+                                    builder.sequence(
+                                        builder.if_only(
+                                            builder.not_(
+                                                and_bool(
+                                                    builder,
+                                                    variant_is(
+                                                        builder,
+                                                        builder.call_method(
+                                                            builder.use("callback_parameter"), "kind", builder.tuple()
+                                                        ),
+                                                        "handle",
+                                                    ),
+                                                    host_call(
+                                                        builder,
+                                                        "host_ancestor",
+                                                        builder.record(
+                                                            builder.entry("table", argument(builder, "table")),
+                                                            builder.entry(
+                                                                "interface",
+                                                                builder.field(builder.use("event"), "interface"),
+                                                            ),
+                                                            builder.entry(
+                                                                "of",
+                                                                builder.call_method(
+                                                                    builder.use("callback_parameter"),
+                                                                    "interface",
+                                                                    builder.tuple(),
+                                                                ),
+                                                            ),
+                                                        ),
+                                                    ),
+                                                )
+                                            ),
+                                            _signature_error(
+                                                builder,
+                                                builder.concatenate(
+                                                    builder.string("callback "),
+                                                    argument(builder, "interface"),
+                                                    builder.string(" does not take the event's interface "),
+                                                    builder.field(builder.use("event"), "interface"),
+                                                ),
+                                            ),
+                                        ),
+                                        push(
+                                            builder,
+                                            builder.use("callback_arguments"),
+                                            construct(
+                                                builder,
+                                                "idl_parameter",
+                                                builder.entry(
+                                                    "optional",
+                                                    builder.call_method(
+                                                        builder.use("callback_parameter"), "optional", builder.tuple()
+                                                    ),
+                                                ),
+                                                builder.entry(
+                                                    "nullable",
+                                                    builder.call_method(
+                                                        builder.use("callback_parameter"), "nullable", builder.tuple()
+                                                    ),
+                                                ),
+                                                builder.entry(
+                                                    "kind",
+                                                    builder.call_method(
+                                                        builder.use("callback_parameter"), "kind", builder.tuple()
+                                                    ),
+                                                ),
+                                                builder.entry(
+                                                    "interface",
+                                                    builder.option_some(
+                                                        string_type(builder),
+                                                        builder.field(builder.use("event"), "interface"),
+                                                    ),
+                                                ),
+                                            ),
                                         ),
                                     ),
+                                    push(builder, builder.use("callback_arguments"), builder.use("callback_parameter")),
                                 ),
-                                builder.module_builder.set(
-                                    builder.field(builder.use("event"), "on"), target_builder.bool_true(builder)
-                                ),
-                                builder.module_builder.set(
-                                    builder.field(builder.use("event"), "interface"), builder.use("event_interface")
+                                builder.increment(builder.field(builder.use("event"), "index")),
+                            ),
+                        ),
+                        builder.if_only(
+                            and_bool(
+                                builder,
+                                builder.field(builder.use("event"), "on"),
+                                builder.equal(builder.field(builder.use("event"), "index"), builder.int_of(0)),
+                            ),
+                            _signature_error(
+                                builder,
+                                builder.concatenate(
+                                    builder.string("callback "),
+                                    argument(builder, "interface"),
+                                    builder.string(" takes no event"),
                                 ),
                             ),
                         ),
-                        builder.entry("none", builder.sequence()),
+                        builder.let(
+                            "callback_abi_return",
+                            host_call(
+                                builder,
+                                "host_abi_return",
+                                builder.record(
+                                    builder.entry("table", argument(builder, "table")),
+                                    builder.entry(
+                                        "type",
+                                        builder.call_method(builder.use("callback_operation"), "type", builder.tuple()),
+                                    ),
+                                ),
+                            ),
+                        ),
+                        builder.module_builder.set(
+                            builder.field(builder.use("state"), "callback_return"),
+                            builder.field(builder.use("callback_abi_return"), "kind"),
+                        ),
+                        _signature_leave(builder),
                     ),
+                ),
+                # The member kinds: the member's name (its overload index split off), `constructor` for a constructor.
+                builder.let(
+                    "member_name", _some_string(builder, argument(builder, "member"), "member hook without a member")
+                ),
+                builder.if_only(
+                    variant_is(builder, argument(builder, "kind"), "intrinsic"),
+                    builder.sequence(*_intrinsic_signatures(builder)),
+                ),
+                builder.let("split", host_call(builder, "host_split_overload", builder.use("member_name"))),
+                builder.let(
+                    "base_name", builder.record(builder.entry("value", builder.field(builder.use("split"), "base")))
+                ),
+                builder.if_only(
+                    variant_is(builder, argument(builder, "kind"), "ctor"),
+                    builder.sequence(
+                        builder.module_builder.set(
+                            builder.field(builder.use("state"), "member"),
+                            builder.option_some(string_type(builder), builder.string_constant("constructor")),
+                        ),
+                        builder.module_builder.set(
+                            builder.field(builder.use("base_name"), "value"), builder.string_constant("constructor")
+                        ),
+                    ),
+                ),
+                builder.module_builder.set(
+                    builder.field(builder.use("state"), "base"),
+                    builder.option_some(string_type(builder), builder.field(builder.use("base_name"), "value")),
+                ),
+                builder.let(
+                    "member_kind",
+                    builder.if_else(
+                        variant_is(builder, argument(builder, "kind"), "op"),
+                        builder.string_constant("op"),
+                        builder.if_else(
+                            variant_is(builder, argument(builder, "kind"), "ctor"),
+                            builder.string_constant("ctor"),
+                            builder.string_constant("attr"),
+                        ),
+                    ),
+                ),
+                builder.let(
+                    "found",
+                    host_call(
+                        builder,
+                        "host_find",
+                        builder.record(
+                            builder.entry("table", argument(builder, "table")),
+                            builder.entry("interface", argument(builder, "interface")),
+                            builder.entry("member", builder.field(builder.use("base_name"), "value")),
+                            builder.entry("kind", builder.use("member_kind")),
+                            builder.entry("index", builder.field(builder.use("split"), "index")),
+                        ),
+                    ),
+                ),
+                builder.if_only(
+                    and_bool(
+                        builder,
+                        builder.not_(builder.call_method(builder.use("found"), "found", builder.tuple())),
+                        builder.module_builder.operator_gt(
+                            builder.call_method(builder.use("found"), "count", builder.tuple()), number(builder, 1)
+                        ),
+                    ),
+                    _signature_error(
+                        builder,
+                        builder.concatenate(
+                            to_string(builder, builder.call_method(builder.use("found"), "count", builder.tuple())),
+                            builder.string(" overloads of "),
+                            builder.field(builder.use("base_name"), "value"),
+                            builder.string(" on "),
+                            builder.call_method(builder.use("found"), "interface", builder.tuple()),
+                            builder.string("; select one as "),
+                            builder.field(builder.use("base_name"), "value"),
+                            builder.string("#<index> (declaration order from 0)"),
+                        ),
+                    ),
+                ),
+                builder.if_only(
+                    builder.not_(builder.call_method(builder.use("found"), "found", builder.tuple())),
+                    _signature_error(
+                        builder,
+                        builder.concatenate(
+                            builder.string("no "),
+                            builder.use("member_kind"),
+                            builder.string(" "),
+                            builder.use("member_name"),
+                            builder.string(" on "),
+                            argument(builder, "interface"),
+                        ),
+                    ),
+                ),
+                builder.module_builder.set(
+                    builder.field(builder.use("state"), "interface"),
+                    builder.call_method(builder.use("found"), "interface", builder.tuple()),
+                ),
+                builder.let("member", builder.call_method(builder.use("found"), "member", builder.tuple())),
+                builder.if_only(
+                    and_bool(
+                        builder,
+                        variant_is(builder, argument(builder, "kind"), "set"),
+                        builder.call_method(builder.use("member"), "readonly", builder.tuple()),
+                    ),
+                    _signature_error(
+                        builder, builder.concatenate(builder.string("readonly attribute "), builder.use("member_name"))
+                    ),
+                ),
+                builder.if_only(
+                    builder.not_(
+                        or_bool(
+                            builder,
+                            variant_is(builder, argument(builder, "kind"), "ctor"),
+                            builder.call_method(builder.use("member"), "static_", builder.tuple()),
+                        )
+                    ),
+                    builder.module_builder.set(builder.field(builder.use("state"), "self"), builder.boolean(True)),
+                ),
+                builder.if_only(
+                    variant_is(builder, argument(builder, "kind"), "op", "ctor"),
                     builder.foreach(
-                        builder.call_method(builder.use("callback_operation"), "args", builder.tuple()),
+                        builder.call_method(builder.use("member"), "args", builder.tuple()),
                         "argument",
                         builder.sequence(
                             builder.if_only(
@@ -3643,14 +3946,15 @@ def module(builder):
                                 _signature_error(
                                     builder,
                                     builder.concatenate(
-                                        builder.string("variadic callback argument "),
+                                        builder.string("variadic argument "),
                                         builder.call_method(builder.use("argument"), "name", builder.tuple()),
                                         builder.string(" is not supported"),
                                     ),
                                 ),
                             ),
-                            builder.let(
-                                "callback_parameter",
+                            push(
+                                builder,
+                                builder.use("args"),
                                 host_call(
                                     builder,
                                     "host_parameter",
@@ -3667,349 +3971,78 @@ def module(builder):
                                     ),
                                 ),
                             ),
-                            builder.if_else(
-                                and_bool(
-                                    builder,
-                                    builder.field(builder.use("event"), "on"),
-                                    builder.equal(builder.field(builder.use("event"), "index"), builder.int_of(0)),
-                                ),
-                                builder.sequence(
-                                    builder.if_only(
-                                        builder.not_(
-                                            and_bool(
-                                                builder,
-                                                variant_is(
-                                                    builder,
-                                                    builder.call_method(
-                                                        builder.use("callback_parameter"), "kind", builder.tuple()
-                                                    ),
-                                                    "handle",
-                                                ),
-                                                host_call(
-                                                    builder,
-                                                    "host_ancestor",
-                                                    builder.record(
-                                                        builder.entry("table", argument(builder, "table")),
-                                                        builder.entry(
-                                                            "interface",
-                                                            builder.field(builder.use("event"), "interface"),
-                                                        ),
-                                                        builder.entry(
-                                                            "of",
-                                                            builder.call_method(
-                                                                builder.use("callback_parameter"),
-                                                                "interface",
-                                                                builder.tuple(),
-                                                            ),
-                                                        ),
-                                                    ),
-                                                ),
-                                            )
-                                        ),
-                                        _signature_error(
-                                            builder,
-                                            builder.concatenate(
-                                                builder.string("callback "),
-                                                argument(builder, "interface"),
-                                                builder.string(" does not take the event's interface "),
-                                                builder.field(builder.use("event"), "interface"),
-                                            ),
-                                        ),
-                                    ),
-                                    push(
-                                        builder,
-                                        builder.use("callback_arguments"),
-                                        construct(
-                                            builder,
-                                            "idl_parameter",
-                                            builder.entry(
-                                                "optional",
-                                                builder.call_method(
-                                                    builder.use("callback_parameter"), "optional", builder.tuple()
-                                                ),
-                                            ),
-                                            builder.entry(
-                                                "nullable",
-                                                builder.call_method(
-                                                    builder.use("callback_parameter"), "nullable", builder.tuple()
-                                                ),
-                                            ),
-                                            builder.entry(
-                                                "kind",
-                                                builder.call_method(
-                                                    builder.use("callback_parameter"), "kind", builder.tuple()
-                                                ),
-                                            ),
-                                            builder.entry(
-                                                "interface",
-                                                builder.option_some(
-                                                    string_type(builder),
-                                                    builder.field(builder.use("event"), "interface"),
-                                                ),
-                                            ),
-                                        ),
-                                    ),
-                                ),
-                                push(builder, builder.use("callback_arguments"), builder.use("callback_parameter")),
-                            ),
-                            builder.increment(builder.field(builder.use("event"), "index")),
                         ),
                     ),
-                    builder.if_only(
-                        and_bool(
-                            builder,
-                            builder.field(builder.use("event"), "on"),
-                            builder.equal(builder.field(builder.use("event"), "index"), builder.int_of(0)),
-                        ),
-                        _signature_error(
-                            builder,
-                            builder.concatenate(
-                                builder.string("callback "),
-                                argument(builder, "interface"),
-                                builder.string(" takes no event"),
-                            ),
-                        ),
-                    ),
-                    builder.let(
-                        "callback_abi_return",
-                        host_call(
-                            builder,
-                            "host_abi_return",
-                            builder.record(
-                                builder.entry("table", argument(builder, "table")),
-                                builder.entry(
-                                    "type",
-                                    builder.call_method(builder.use("callback_operation"), "type", builder.tuple()),
-                                ),
-                            ),
-                        ),
-                    ),
-                    builder.module_builder.set(
-                        builder.field(builder.use("state"), "callback_return"),
-                        builder.field(builder.use("callback_abi_return"), "kind"),
-                    ),
-                    return_method(builder, _signature_of(builder)),
                 ),
-            ),
-            # The member kinds: the member's name (its overload index split off), `constructor` for a constructor.
-            builder.let(
-                "member_name", _some_string(builder, argument(builder, "member"), "member hook without a member")
-            ),
-            builder.if_only(
-                variant_is(builder, argument(builder, "kind"), "intrinsic"),
-                builder.sequence(*_intrinsic_signatures(builder)),
-            ),
-            builder.let("split", host_call(builder, "host_split_overload", builder.use("member_name"))),
-            builder.let(
-                "base_name", builder.record(builder.entry("value", builder.field(builder.use("split"), "base")))
-            ),
-            builder.if_only(
-                variant_is(builder, argument(builder, "kind"), "ctor"),
-                builder.sequence(
-                    builder.module_builder.set(
-                        builder.field(builder.use("state"), "member"),
-                        builder.option_some(string_type(builder), builder.string_constant("constructor")),
-                    ),
-                    builder.module_builder.set(
-                        builder.field(builder.use("base_name"), "value"), builder.string_constant("constructor")
-                    ),
-                ),
-            ),
-            builder.module_builder.set(
-                builder.field(builder.use("state"), "base"),
-                builder.option_some(string_type(builder), builder.field(builder.use("base_name"), "value")),
-            ),
-            builder.let(
-                "member_kind",
-                builder.if_else(
-                    variant_is(builder, argument(builder, "kind"), "op"),
-                    builder.string_constant("op"),
-                    builder.if_else(
-                        variant_is(builder, argument(builder, "kind"), "ctor"),
-                        builder.string_constant("ctor"),
-                        builder.string_constant("attr"),
-                    ),
-                ),
-            ),
-            builder.let(
-                "found",
-                host_call(
-                    builder,
-                    "host_find",
-                    builder.record(
-                        builder.entry("table", argument(builder, "table")),
-                        builder.entry("interface", argument(builder, "interface")),
-                        builder.entry("member", builder.field(builder.use("base_name"), "value")),
-                        builder.entry("kind", builder.use("member_kind")),
-                        builder.entry("index", builder.field(builder.use("split"), "index")),
-                    ),
-                ),
-            ),
-            builder.if_only(
-                and_bool(
-                    builder,
-                    builder.not_(builder.call_method(builder.use("found"), "found", builder.tuple())),
-                    builder.module_builder.operator_gt(
-                        builder.call_method(builder.use("found"), "count", builder.tuple()), number(builder, 1)
-                    ),
-                ),
-                _signature_error(
-                    builder,
-                    builder.concatenate(
-                        to_string(builder, builder.call_method(builder.use("found"), "count", builder.tuple())),
-                        builder.string(" overloads of "),
-                        builder.field(builder.use("base_name"), "value"),
-                        builder.string(" on "),
-                        builder.call_method(builder.use("found"), "interface", builder.tuple()),
-                        builder.string("; select one as "),
-                        builder.field(builder.use("base_name"), "value"),
-                        builder.string("#<index> (declaration order from 0)"),
-                    ),
-                ),
-            ),
-            builder.if_only(
-                builder.not_(builder.call_method(builder.use("found"), "found", builder.tuple())),
-                _signature_error(
-                    builder,
-                    builder.concatenate(
-                        builder.string("no "),
-                        builder.use("member_kind"),
-                        builder.string(" "),
-                        builder.use("member_name"),
-                        builder.string(" on "),
-                        argument(builder, "interface"),
-                    ),
-                ),
-            ),
-            builder.module_builder.set(
-                builder.field(builder.use("state"), "interface"),
-                builder.call_method(builder.use("found"), "interface", builder.tuple()),
-            ),
-            builder.let("member", builder.call_method(builder.use("found"), "member", builder.tuple())),
-            builder.if_only(
-                and_bool(
-                    builder,
+                builder.if_only(
                     variant_is(builder, argument(builder, "kind"), "set"),
-                    builder.call_method(builder.use("member"), "readonly", builder.tuple()),
-                ),
-                _signature_error(
-                    builder, builder.concatenate(builder.string("readonly attribute "), builder.use("member_name"))
-                ),
-            ),
-            builder.if_only(
-                builder.not_(
-                    or_bool(
+                    push(
                         builder,
-                        variant_is(builder, argument(builder, "kind"), "ctor"),
-                        builder.call_method(builder.use("member"), "static_", builder.tuple()),
-                    )
-                ),
-                builder.module_builder.set(builder.field(builder.use("state"), "self"), builder.boolean(True)),
-            ),
-            builder.if_only(
-                variant_is(builder, argument(builder, "kind"), "op", "ctor"),
-                builder.foreach(
-                    builder.call_method(builder.use("member"), "args", builder.tuple()),
-                    "argument",
-                    builder.sequence(
-                        builder.if_only(
-                            builder.call_method(builder.use("argument"), "variadic", builder.tuple()),
-                            _signature_error(
-                                builder,
-                                builder.concatenate(
-                                    builder.string("variadic argument "),
-                                    builder.call_method(builder.use("argument"), "name", builder.tuple()),
-                                    builder.string(" is not supported"),
-                                ),
-                            ),
-                        ),
-                        push(
-                            builder,
-                            builder.use("args"),
-                            host_call(
-                                builder,
-                                "host_parameter",
-                                builder.record(
-                                    builder.entry("table", argument(builder, "table")),
-                                    builder.entry(
-                                        "type", builder.call_method(builder.use("argument"), "type", builder.tuple())
-                                    ),
-                                    builder.entry(
-                                        "optional",
-                                        builder.call_method(builder.use("argument"), "optional", builder.tuple()),
-                                    ),
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-            builder.if_only(
-                variant_is(builder, argument(builder, "kind"), "set"),
-                push(
-                    builder,
-                    builder.use("args"),
-                    host_call(
-                        builder,
-                        "host_parameter",
-                        builder.record(
-                            builder.entry("table", argument(builder, "table")),
-                            builder.entry("type", builder.call_method(builder.use("member"), "type", builder.tuple())),
-                            builder.entry("optional", builder.boolean(False)),
-                        ),
-                    ),
-                ),
-            ),
-            builder.if_only(
-                variant_is(builder, argument(builder, "kind"), "ctor"),
-                builder.sequence(
-                    builder.module_builder.set(
-                        builder.field(builder.use("state"), "return_kind"), lowered_type_kind(builder, "handle")
-                    ),
-                    builder.module_builder.set(
-                        builder.field(builder.use("state"), "return_interface"),
-                        builder.option_some(string_type(builder), argument(builder, "interface")),
-                    ),
-                ),
-            ),
-            builder.if_only(
-                variant_is(builder, argument(builder, "kind"), "op", "get"),
-                builder.sequence(
-                    builder.let(
-                        "abi_return",
+                        builder.use("args"),
                         host_call(
                             builder,
-                            "host_abi_return",
+                            "host_parameter",
                             builder.record(
                                 builder.entry("table", argument(builder, "table")),
                                 builder.entry(
                                     "type", builder.call_method(builder.use("member"), "type", builder.tuple())
                                 ),
+                                builder.entry("optional", builder.boolean(False)),
                             ),
                         ),
                     ),
-                    builder.if_only(
-                        builder.field(builder.use("abi_return"), "out"),
+                ),
+                builder.if_only(
+                    variant_is(builder, argument(builder, "kind"), "ctor"),
+                    builder.sequence(
                         builder.module_builder.set(
-                            builder.field(builder.use("state"), "return_out"), builder.boolean(True)
+                            builder.field(builder.use("state"), "return_kind"), lowered_type_kind(builder, "handle")
+                        ),
+                        builder.module_builder.set(
+                            builder.field(builder.use("state"), "return_interface"),
+                            builder.option_some(string_type(builder), argument(builder, "interface")),
                         ),
                     ),
-                    builder.module_builder.set(
-                        builder.field(builder.use("state"), "return_kind"),
-                        builder.field(builder.use("abi_return"), "kind"),
-                    ),
-                    builder.module_builder.set(
-                        builder.field(builder.use("state"), "return_interface"),
-                        builder.field(builder.use("abi_return"), "interface"),
+                ),
+                builder.if_only(
+                    variant_is(builder, argument(builder, "kind"), "op", "get"),
+                    builder.sequence(
+                        builder.let(
+                            "abi_return",
+                            host_call(
+                                builder,
+                                "host_abi_return",
+                                builder.record(
+                                    builder.entry("table", argument(builder, "table")),
+                                    builder.entry(
+                                        "type", builder.call_method(builder.use("member"), "type", builder.tuple())
+                                    ),
+                                ),
+                            ),
+                        ),
+                        builder.if_only(
+                            builder.field(builder.use("abi_return"), "out"),
+                            builder.module_builder.set(
+                                builder.field(builder.use("state"), "return_out"), builder.boolean(True)
+                            ),
+                        ),
+                        builder.module_builder.set(
+                            builder.field(builder.use("state"), "return_kind"),
+                            builder.field(builder.use("abi_return"), "kind"),
+                        ),
+                        builder.module_builder.set(
+                            builder.field(builder.use("state"), "return_interface"),
+                            builder.field(builder.use("abi_return"), "interface"),
+                        ),
                     ),
                 ),
-            ),
-            builder.if_only(
-                variant_is(builder, builder.field(builder.use("state"), "return_kind"), "buf"),
-                _signature_error(
-                    builder,
-                    builder.concatenate(
-                        builder.string("buffer-typed return of "), builder.field(builder.use("base_name"), "value")
+                builder.if_only(
+                    variant_is(builder, builder.field(builder.use("state"), "return_kind"), "buf"),
+                    _signature_error(
+                        builder,
+                        builder.concatenate(
+                            builder.string("buffer-typed return of "), builder.field(builder.use("base_name"), "value")
+                        ),
                     ),
                 ),
             ),
@@ -4478,22 +4511,29 @@ def module(builder):
     for name in KIND_VARIANTS:
         definitions.append(builder.entry(name, builder.use(name)))
     out.append(builder.return_(builder.record(*definitions)))
+    if part == "types":
+        return out
 
     # The type objects and hooks are made at the stage above: lowered, their constructors (callable types) are the
     # functions this host-facing level calls (`lty`, `mk_arg`); at one level a constructor is a type, not callable.
     host_out = []
-    host_out.append(builder.let("type_stage", builder.lower(builder.module_builder.sequence(out))))
-    texts = []
-    for file in SPEC_FILES:
-        texts.append(
-            _utf8(
-                builder,
-                builder.module_builder.as_(
-                    builder.file_bytes(builder.open_git(SPEC_REPO, SPEC_COMMIT, "ed/idl/" + file)),
-                    builder.list_type(builder.module_builder.types_byte()),
+    host_out.append(builder.let("type_stage", builder.import_local("type_stage", TYPES_FILE)))
+    # Every spec file is read by one const function, called per file.
+    source_reads.block(
+        builder,
+        host_out,
+        [
+            (
+                "spec",
+                source_reads.git(
+                    builder, SPEC_REPO, SPEC_COMMIT, lambda: builder.list_type(builder.module_builder.types_byte())
                 ),
             )
-        )
+        ],
+    )
+    texts = []
+    for file in SPEC_FILES:
+        texts.append(_utf8(builder, source_reads.read(builder, "spec", builder.string("ed/idl/" + file))))
         texts.append(builder.string("\n"))
     host_out.append(builder.let("text", builder.concatenate(*texts)))
     host_out.append(
@@ -4551,9 +4591,11 @@ def module(builder):
     host_exports.append(builder.entry("spec_definitions", builder.use("spec_definitions")))
     host_exports.append(builder.entry("spec", builder.use("spec")))
     host_out.append(builder.return_(builder.record(*host_exports)))
+    if part == "host":
+        return host_out
 
     top = []
-    top.append(builder.let("stage", builder.lower(builder.module_builder.sequence(host_out))))
+    top.append(builder.let("stage", builder.import_local("stage", HOST_FILE)))
     exports = []
     for name in names:
         exports.append(builder.entry(name, builder.field(builder.use("stage"), name)))

@@ -11,6 +11,8 @@ the interface over an `inner` field, each method an instance method, made by `im
 params}` its constructor. Every declared class is a unit built when its members are given; a body using the type
 records the unit among its needs."""
 
+import functools
+
 from .. import target_builder
 from ..source_builder import entry
 from ..target_builder import (
@@ -58,6 +60,8 @@ from ..target_builder import (
 )
 from .assembler_tables import ACCESS, HANDLE_KINDS
 from .java_core import (
+    call_arguments_converted,
+    push_opcode,
     DEPENDENCY,
     ERROR,
     OBJECT,
@@ -92,7 +96,6 @@ from .java_core import (
 )
 from .java_types import (
     _binary_operator,
-    _bool_of_jump,
     _java_type,
     java_bool_type,
     empty_callable,
@@ -104,10 +107,14 @@ PUBLIC = ACCESS["public"]
 
 
 def member_type(builder):
-    return builder.record(
-        entry("key", builder.module_builder.types_constkey()),
-        entry("name", string_type(builder)),
-        entry("type", eval_type(builder)),
+    """A member of a declared class: its key, name and type (the module constant `type_java_member`)."""
+    return builder.module_builder.constant(
+        "type_java_member",
+        lambda: builder.record(
+            entry("key", builder.module_builder.types_constkey()),
+            entry("name", string_type(builder)),
+            entry("type", eval_type(builder)),
+        ),
     )
 
 
@@ -499,7 +506,7 @@ def record_type(builder, statements, shorthands):
             target_builder.push(
                 builder, builder.use("out"), shorthands.type_instruction("new", inner_field(builder, "symbol"))
             ),
-            target_builder.push(builder, builder.use("out"), shorthands.opcode("dup")),
+            push_opcode(builder, shorthands, builder.use("out"), "dup"),
             builder.foreach(
                 builder.use("field_values"),
                 "field_value",
@@ -795,17 +802,54 @@ def push_bool_negation(builder, shorthands, out):
     """The instruction negating the bool (an int 0/1) on the stack, pushed to `out`: `iconst_1; ixor` as two pushes
     would be; one statement."""
     return builder.sequence(
-        target_builder.push(builder, out, shorthands.opcode("iconst_1")),
-        target_builder.push(builder, out, shorthands.opcode("ixor")),
+        push_opcode(builder, shorthands, out, "iconst_1"),
+        push_opcode(builder, shorthands, out, "ixor"),
     )
 
 
 def record_unit(builder, shorthands, symbol, super_name, names, elements, descriptors):
-    """The class unit of a record `symbol` extending `super_name`: a public field per member (`names`, the descriptors
-    `descriptors`), the canonical constructor `<init>(descriptors)V`, and `equals`/`hashCode`/`toString` bootstrapped by
-    `java/lang/runtime/ObjectMethods` over the fields' getter handles."""
-    self_descriptor = builder.concatenate(builder.string("L"), symbol, builder.string(";"))
-    bootstrap_method = pool_constant(
+    """The class unit of a record `symbol` extending `super_name` (a class name): a public field per member (`names`,
+    the descriptors `descriptors`), the canonical constructor `<init>(descriptors)V`, and `equals`/`hashCode`/`toString`
+    bootstrapped by `java/lang/runtime/ObjectMethods` over the fields' getter handles (the module function
+    `java_record_unit`)."""
+    string_list = lambda: builder.list_type(string_type(builder))  # noqa: E731
+    return target_builder.module_function_call(
+        builder,
+        target_builder.module_function(
+            builder,
+            "java_record_unit",
+            [
+                ("xx", functools.partial(target_builder.xx_type, builder)),
+                ("loc", functools.partial(target_builder.loc_type, builder)),
+                ("symbol", functools.partial(string_type, builder)),
+                ("super_name", functools.partial(string_type, builder)),
+                ("names", string_list),
+                ("elements", lambda: builder.list_type(eval_type(builder))),
+                ("descriptors", string_list),
+            ],
+            lambda: target_builder.object_type(builder, "java_unit"),
+            lambda: body(builder, builder.return_(_record_unit_value(builder, shorthands))),
+        ),
+        entry("xx", xx(builder)),
+        entry("loc", loc(builder)),
+        entry("symbol", symbol),
+        entry("super_name", builder.string(super_name) if isinstance(super_name, str) else super_name),
+        entry("names", names),
+        entry("elements", elements),
+        entry("descriptors", descriptors),
+    )
+
+
+def _record_unit_value(builder, shorthands):
+    """The module function `java_record_unit`'s result."""
+    symbol = argument(builder, "symbol")
+    super_name = argument(builder, "super_name")
+    names = argument(builder, "names")
+    elements = argument(builder, "elements")
+    descriptors = argument(builder, "descriptors")
+    self_descriptor = builder.use("__self_descriptor")
+    bootstrap_method = builder.use("__bootstrap_method")
+    bootstrap_method_value = pool_constant(
         shorthands,
         "handle",
         kind=shorthands.int_of(HANDLE_KINDS["invoke_static"]),
@@ -906,6 +950,8 @@ def record_unit(builder, shorthands, symbol, super_name, names, elements, descri
                         builder.increment(builder.field(builder.use("__field_index"), "value")),
                     ),
                 ),
+                builder.let("__self_descriptor", builder.concatenate(builder.string("L"), symbol, builder.string(";"))),
+                builder.let("__bootstrap_method", bootstrap_method_value),
                 builder.let(
                     "__bootstrap_arguments",
                     builder.list_new(
@@ -926,7 +972,7 @@ def record_unit(builder, shorthands, symbol, super_name, names, elements, descri
                     java_class_record(
                         builder,
                         symbol,
-                        builder.string(super_name) if isinstance(super_name, str) else super_name,
+                        super_name,
                         builder.list_new(string_type(builder)),
                         builder.int_of(PUBLIC | ACCESS["final"] | ACCESS["super"]),
                         builder.use("__fields"),
@@ -942,7 +988,7 @@ def record_unit(builder, shorthands, symbol, super_name, names, elements, descri
                                     shorthands,
                                     xx(builder),
                                     symbol,
-                                    builder.string(super_name) if isinstance(super_name, str) else super_name,
+                                    super_name,
                                     names,
                                     elements,
                                 ),
@@ -1422,7 +1468,7 @@ def variant_type(builder, statements, shorthands):
             target_builder.push(
                 builder, builder.use("out"), shorthands.type_instruction("new", builder.use("variant_class"))
             ),
-            target_builder.push(builder, builder.use("out"), shorthands.opcode("dup")),
+            push_opcode(builder, shorthands, builder.use("out"), "dup"),
             builder.if_else(
                 is_unit(builder, inner_field(builder, "payload")),
                 target_builder.push(
@@ -1526,7 +1572,8 @@ def declared_object_type(builder, statements, shorthands):
             "type_object",
             operator_name,
             java_bool_type(builder),
-            lambda out, jump=jump: _bool_of_jump(builder, shorthands, out, jump),
+            lambda out: [],
+            jump=jump,
         )
     accessor(builder, statements, "type_object", "id", target_builder.unique_type(builder))
     accessor(builder, statements, "type_object", "name", string_type(builder))
@@ -1724,8 +1771,7 @@ def _method_call(
         return_type,
         [
             builder.let("__signature", inner_field(builder, "sig")),
-            builder.let("module", current_module(builder)),
-            use_unit_option(builder, builder.use("module"), unit_option),
+            use_unit_option(builder, builder.use("call_module"), unit_option),
         ]
         + (
             [
@@ -1743,31 +1789,27 @@ def _method_call(
         ),
         False,
         instructions_new=lambda: instructions_new(builder),
-        append_code=lambda out, code: append_code(builder, out, code),
         code_of=lambda instructions: code_of(builder, instructions),
         current_module=lambda: current_module(builder),
+        call_arguments_converted=lambda: call_arguments_converted(builder),
         operand_value_type=code_value_type(builder),
-        operand_value_of=lambda code_value: code_value,
-        operand=lambda xx_, loc_, module, type_, code_value: target_builder.must_ok(
-            builder, cast_value(builder, xx_, loc_, type_, code_value)
-        ),
         variadic=None,
         is_void=lambda type_: has_aspect(builder, xx(builder), type_, "aspect_void"),
-        call_void=lambda: (
-            [] if receiver_parameters else [load(builder, builder.use("out"), target_builder.receiver_of(builder))]
-        )
-        + [call_insns()],
+        call_void=lambda: [],
         call_valued=lambda: (
-            ([] if receiver_parameters else [load(builder, builder.use("out"), target_builder.receiver_of(builder))])
-            + [
-                builder.let("__result_local", fresh_local(builder, current_module(builder), return_type)),
-                call_insns(),
+            [
+                builder.let("__result_local", fresh_local(builder, builder.use("call_module"), return_type)),
                 store_into(builder, builder.use("out"), builder.use("__result_local"), return_type),
             ],
             java_value(builder, return_type, shorthands.operand("local", index=builder.use("__result_local")), True),
         ),
         exception_type=aspect_call(builder, xx(builder), inner_field(builder, "sig"), "aspect_function", "throws"),
         receiver=receiver_parameters,
+        # the call's instructions, once: a valued call stores the result after them
+        callee_bind=(
+            [] if receiver_parameters else [load(builder, builder.use("out"), target_builder.receiver_of(builder))]
+        )
+        + [call_insns()],
     )
 
 
@@ -2009,7 +2051,7 @@ def implementation_new_type(builder, statements, shorthands):
             append_code(builder, builder.use("out"), code_value_code(builder, builder.use("code_value"))),
             builder.let("__result_local", fresh_local(builder, builder.use("module"), implementation)),
             target_builder.push(builder, builder.use("out"), shorthands.type_instruction("new", builder.use("symbol"))),
-            target_builder.push(builder, builder.use("out"), shorthands.opcode("dup")),
+            push_opcode(builder, shorthands, builder.use("out"), "dup"),
             load(builder, builder.use("out"), builder.use("code_value")),
             target_builder.push(
                 builder,
@@ -2130,7 +2172,7 @@ def raise_types(builder, statements, shorthands):
         builder.let("out", instructions_new(builder)),
         append_code(builder, builder.use("out"), code_value_code(builder, builder.use("code_value"))),
         target_builder.push(builder, builder.use("out"), shorthands.type_instruction("new", builder.string(ERROR))),
-        target_builder.push(builder, builder.use("out"), shorthands.opcode("dup")),
+        push_opcode(builder, shorthands, builder.use("out"), "dup"),
         load(builder, builder.use("out"), builder.use("code_value")),
         target_builder.push(
             builder,
@@ -2142,7 +2184,7 @@ def raise_types(builder, statements, shorthands):
                 builder.string("(Ljava/lang/String;)V"),
             ),
         ),
-        target_builder.push(builder, builder.use("out"), shorthands.opcode("athrow")),
+        push_opcode(builder, shorthands, builder.use("out"), "athrow"),
         builder.return_(
             ok_code_value(
                 builder,
@@ -2166,7 +2208,7 @@ def exception_transfer(builder, shorthands, out, next_option, module):
                 shorthands.jump("goto", builder.call_method(module, "label_of", builder.field(next_option, "value"))),
             ),
         ),
-        target_builder.push(builder, out, shorthands.opcode("athrow")),
+        push_opcode(builder, shorthands, out, "athrow"),
     )
 
 
@@ -2225,34 +2267,29 @@ def host_new_type(builder, statements, shorthands):
         inner_field(builder, "parameters"),
         class_name,
         [
-            builder.let("module", current_module(builder)),
             use_unit_option(
                 builder,
-                builder.use("module"),
+                builder.use("call_module"),
                 builder.call_method(reinterpret(builder, class_name, "type_object"), "unit", builder.tuple()),
             ),
             builder.let("__class_name", class_of(builder, xx(builder), class_name)),
         ],
         False,
         instructions_new=lambda: instructions_new(builder),
-        append_code=lambda out, code: append_code(builder, out, code),
         code_of=lambda instructions: code_of(builder, instructions),
         current_module=lambda: current_module(builder),
+        call_arguments_converted=lambda: call_arguments_converted(builder),
         operand_value_type=code_value_type(builder),
-        operand_value_of=lambda code_value: code_value,
-        operand=lambda xx_, loc_, module, type_, code_value: target_builder.must_ok(
-            builder, cast_value(builder, xx_, loc_, type_, code_value)
-        ),
         variadic=None,
         is_void=lambda type_: bool_false(builder),
         call_void=lambda: [],
         call_valued=lambda: (
             [
-                builder.let("__result_local", fresh_local(builder, current_module(builder), class_name)),
+                builder.let("__result_local", fresh_local(builder, builder.use("call_module"), class_name)),
                 target_builder.push(
                     builder, builder.use("out"), shorthands.type_instruction("new", builder.use("__class_name"))
                 ),
-                target_builder.push(builder, builder.use("out"), shorthands.opcode("dup")),
+                push_opcode(builder, shorthands, builder.use("out"), "dup"),
                 builder.foreach(
                     builder.use("args"), "__argument", load(builder, builder.use("out"), builder.use("__argument"))
                 ),

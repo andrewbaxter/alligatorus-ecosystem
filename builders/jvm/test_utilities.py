@@ -37,16 +37,15 @@ def check(builder, run, what):
     )
 
 
-def class_bytes(builder, run, name):
-    """The bytes (`list(ubyte)`) of the class file `<name>.class` in the directory of `run` (an exec)."""
+def class_bytes(builder, run, file_name):
+    """The bytes (`list(ubyte)`) of the class file named `file_name` (a string expression) in the directory of `run`
+    (an exec)."""
     return builder.module_builder.labeled(
         "class_bytes",
         builder.sequence(
             builder.let(
                 "__file",
-                builder.call_method(
-                    builder.call_method_no_argument(run, "dir"), "open", builder.string(name + ".class")
-                ),
+                builder.call_method(builder.call_method_no_argument(run, "dir"), "open", file_name),
             ),
             builder.module_builder.return_to(
                 "class_bytes",

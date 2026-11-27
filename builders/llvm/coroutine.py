@@ -55,6 +55,8 @@ awaiter's: destroying the awaiter drops the awaiter's bindings, not that frame, 
 whatever it awaits in place in turn, before the caller's own bindings (which it may borrow) drop.
 """
 
+import functools
+
 from .. import target_builder
 from ..source_builder import entry
 from ..target_builder import (
@@ -186,6 +188,16 @@ def host_definitions(builder, statements):
             entry("mapping", builder.map_type(string_type(builder), string_type(builder))),
         ),
         instruction_type,
+    )
+    llvm_ir._function_definition(
+        builder,
+        statements,
+        "host_coroutine_substitute_value",
+        builder.record(
+            entry("value", object_type(builder, "llvm_value")),
+            entry("mapping", builder.map_type(string_type(builder), string_type(builder))),
+        ),
+        object_type(builder, "llvm_value"),
     )
     out = builder.use("out")
 
@@ -378,6 +390,11 @@ def host_definitions(builder, statements):
         )
 
     def substitute_value(value):
+        return host_call_record(
+            builder, "host_coroutine_substitute_value", entry("value", value), entry("mapping", mapping)
+        )
+
+    def substituted_value(value):
         return construct(
             builder,
             "llvm_value",
@@ -422,6 +439,12 @@ def host_definitions(builder, statements):
             builder, builder.call_method(argument(builder, "instruction"), "loc", builder.tuple()), tag, *fields
         )
 
+    function_implementation(
+        builder,
+        statements,
+        "host_coroutine_substitute_value",
+        body(builder, builder.return_(substituted_value(argument(builder, "value")))),
+    )
     function_implementation(
         builder,
         statements,
@@ -993,23 +1016,15 @@ def type_definitions(builder, statements):
         exception_type=throws_of(inner_field(builder, "resume")),
     )
 
-    def frame_argument_statements(callee, single_count):
-        """Host statements binding `parameter_types` (the parameters of the callable type `callee`, a host expression)
-        and `elements` (the call's arguments as code values: the argument itself when the callee takes `single_count`
-        parameters, else its tuple's parts)."""
-        return [
-            builder.let(
-                "parameter_types",
-                lowered_interface_call_no_argument(
-                    builder,
-                    "aspect_function",
-                    "parameters",
-                    aspect_of(builder, xx(builder), callee_function_type(builder, callee), "aspect_function"),
-                ),
-            ),
+    def frame_arguments_body():
+        """The module function `coroutine_frame_arguments`: the call's arguments as code values: the argument itself
+        when the callee takes `single_count` parameters (`parameter_types`), else its tuple's parts."""
+        return body(
+            builder,
+            builder.let("parameter_types", argument(builder, "parameter_types")),
             builder.let("elements", builder.list_new(target_builder.code_value_type(builder))),
             builder.if_else(
-                builder.equal(builder.field(builder.use("parameter_types"), "len"), builder.int_of(single_count)),
+                builder.equal(builder.field(builder.use("parameter_types"), "len"), argument(builder, "single_count")),
                 builder.push(builder.use("elements"), argument(builder, "argument")),
                 builder.sequence(
                     builder.let(
@@ -1031,19 +1046,55 @@ def type_definitions(builder, statements):
                     ),
                 ),
             ),
+            builder.return_(builder.use("elements")),
+        )
+
+    def frame_argument_statements(callee, single_count):
+        """Host statements binding `parameter_types` (the parameters of the callable type `callee`, a host expression)
+        and `elements` (the call's arguments as code values: the argument itself when the callee takes `single_count`
+        parameters, else its tuple's parts)."""
+        return [
+            builder.let(
+                "parameter_types",
+                lowered_interface_call_no_argument(
+                    builder,
+                    "aspect_function",
+                    "parameters",
+                    aspect_of(builder, xx(builder), callee_function_type(builder, callee), "aspect_function"),
+                ),
+            ),
+            builder.let(
+                "elements",
+                target_builder.module_function_call(
+                    builder,
+                    target_builder.module_function(
+                        builder,
+                        "coroutine_frame_arguments",
+                        [
+                            ("xx", functools.partial(target_builder.xx_type, builder)),
+                            ("loc", functools.partial(target_builder.loc_type, builder)),
+                            ("argument", functools.partial(target_builder.code_value_type, builder)),
+                            ("parameter_types", lambda: builder.list_type(target_builder.eval_type(builder))),
+                            ("single_count", functools.partial(target_builder.int_type, builder)),
+                        ],
+                        lambda: builder.list_type(target_builder.code_value_type(builder)),
+                        frame_arguments_body,
+                    ),
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry("argument", argument(builder, "argument")),
+                    entry("parameter_types", builder.use("parameter_types")),
+                    entry("single_count", builder.int_of(single_count)),
+                ),
+            ),
         ]
 
-    def escape_check_statements(offset):
-        """Host statements refusing (the gathered errors `__escape_errors`) an argument in `elements` that a reference
-        parameter of `parameter_types` (one with values.atz's `under_aspect`: a borrow type; element `i` converts to
-        parameter `i + offset`) would keep in the frame while it refers to the caller's places: (a) a reference the
-        borrow checker tracks (values.atz's `escape_aspect` refuses: nothing bounds how long the frame holds its root),
-        or (b) an argument that is no reference (no `under_aspect`: an owned binding, which the call's conversion to the
-        parameter borrows; a plain value converts to no borrow type at all), whose address the frame would hold. A
-        reference without a root (a raw handle as a borrow: lifetimes_sys's `unchecked`) is kept as it is, and a raw
-        pointer parameter (`pointer(T)`, no `under_aspect`) is not a reference the check sees: a pointer is the unsafe
-        hatch of the sys layers, for `new` and `init` as for every other call."""
-        return [
+    def escape_errors_body():
+        """The module function `coroutine_escape_errors`: the errors of `escape_check_statements`."""
+        return body(
+            builder,
+            builder.let("elements", argument(builder, "elements")),
+            builder.let("parameter_types", argument(builder, "parameter_types")),
             target_builder.gather_let(builder, "__escape_errors"),
             count_let(builder, "element_index"),
             builder.foreach(
@@ -1053,7 +1104,7 @@ def type_definitions(builder, statements):
                     builder.let(
                         "parameter_index",
                         builder.module_builder.operator_add(
-                            builder.field(builder.use("element_index"), "value"), builder.int_of(offset)
+                            builder.field(builder.use("element_index"), "value"), argument(builder, "offset")
                         ),
                     ),
                     builder.if_only(
@@ -1138,23 +1189,66 @@ def type_definitions(builder, statements):
                     builder.increment(builder.field(builder.use("element_index"), "value")),
                 ),
             ),
+            builder.return_(builder.use("__escape_errors")),
+        )
+
+    def escape_check_statements(offset):
+        """Host statements refusing (the gathered errors `__escape_errors`) an argument in `elements` that a reference
+        parameter of `parameter_types` (one with values.atz's `under_aspect`: a borrow type; element `i` converts to
+        parameter `i + offset`) would keep in the frame while it refers to the caller's places: (a) a reference the
+        borrow checker tracks (values.atz's `escape_aspect` refuses: nothing bounds how long the frame holds its root),
+        or (b) an argument that is no reference (no `under_aspect`: an owned binding, which the call's conversion to the
+        parameter borrows; a plain value converts to no borrow type at all), whose address the frame would hold. A
+        reference without a root (a raw handle as a borrow: lifetimes_sys's `unchecked`) is kept as it is, and a raw
+        pointer parameter (`pointer(T)`, no `under_aspect`) is not a reference the check sees: a pointer is the unsafe
+        hatch of the sys layers, for `new` and `init` as for every other call."""
+        return [
+            builder.let(
+                "__escape_errors",
+                target_builder.module_function_call(
+                    builder,
+                    target_builder.module_function(
+                        builder,
+                        "coroutine_escape_errors",
+                        [
+                            ("xx", functools.partial(target_builder.xx_type, builder)),
+                            ("loc", functools.partial(target_builder.loc_type, builder)),
+                            ("elements", lambda: builder.list_type(target_builder.code_value_type(builder))),
+                            ("parameter_types", lambda: builder.list_type(eval_type(builder))),
+                            ("offset", functools.partial(target_builder.int_type, builder)),
+                        ],
+                        functools.partial(target_builder.errors_type, builder),
+                        escape_errors_body,
+                    ),
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry("elements", builder.use("elements")),
+                    entry("parameter_types", builder.use("parameter_types")),
+                    entry("offset", builder.int_of(offset)),
+                ),
+            ),
             target_builder.fail_gathered(builder, "__escape_errors", target_builder.fail_return(builder)),
         ]
 
-    def new_frame_statements(init_type):
-        """Host statements (after `frame_argument_statements(_, 2)`: `parameter_types` are `init`'s parameters,
-        `elements` the coroutine's arguments) binding `__new_frame` to the frame made: a fresh slot of the frame type
-        (the pointee of `init`'s first parameter) in the current function, `init` (the callable type `init_type`) called
-        on its address and the arguments (a tuple the call converts to the parameters as any call does: a borrow passed
-        is reborrowed, the argument borrows held for the call), and the value that slot (unbound: a binding adopts it,
-        `addr_of` is its address; a frame is never a register value, see the module docstring). Inside a coroutine body
-        the slot's address escapes into the call, so the split keeps it in the parent frame."""
+    def made_type():
+        """The record `coroutine_new_frame` yields: the frame made, its pointer type and its slot."""
+        return builder.record(
+            entry("frame", target_builder.code_value_type(builder)),
+            entry("frame_pointer_type", eval_type(builder)),
+            entry("slot", target_builder.string_type(builder)),
+        )
+
+    def new_frame_body():
+        """The body of `coroutine_new_frame` (`new_frame_statements`)."""
         tuple_code = builder.if_else(
             builder.equal(builder.field(builder.use("parameter_types"), "len"), builder.int_of(2)),
             code_none(builder, loc(builder)),
             code_value_code(builder, argument(builder, "argument")),
         )
-        return [
+        return body(
+            builder,
+            builder.let("parameter_types", argument(builder, "parameter_types")),
+            builder.let("elements", argument(builder, "elements")),
             builder.let(
                 "frame_pointer_type", builder.call_method(builder.use("parameter_types"), "get", builder.int_of(0))
             ),
@@ -1163,7 +1257,10 @@ def type_definitions(builder, statements):
                 aspect_call(builder, xx(builder), builder.use("frame_pointer_type"), "aspect_pointer", "pointee"),
             ),
             builder.let(
-                "slot", builder.call_method(llvm_ir._current_module(builder), "slot", builder.use("frame_type"))
+                "slot",
+                builder.call_method(
+                    llvm_ir._current_module_in(builder, made_type()), "slot", builder.use("frame_type")
+                ),
             ),
             builder.let(
                 "init_elements",
@@ -1207,9 +1304,9 @@ def type_definitions(builder, statements):
                     llvm_ir._held_new(builder),
                 ),
             ),
-            builder.let("init_value", empty(init_type)),
-            # a callee of one parameter takes its argument itself (a coroutine without parameters: the pointer alone,
-            # carrying the argument's code), any other the tuple
+            builder.let("init_value", empty(argument(builder, "init"))),
+            # a callee of one parameter takes its argument itself (a coroutine without parameters: the pointer
+            # alone, carrying the argument's code), any other the tuple
             builder.let(
                 "init_tuple",
                 builder.if_else(
@@ -1230,7 +1327,7 @@ def type_definitions(builder, statements):
             ),
             builder.let(
                 "init_call",
-                unwrap_code_value_method(
+                target_builder.unwrap_method(
                     builder,
                     const_eval_in(
                         builder,
@@ -1240,6 +1337,7 @@ def type_definitions(builder, statements):
                             builder.call(grafted_value("init_value"), graft(builder, builder.use("init_tuple")))
                         ),
                     ),
+                    made_type(),
                 ),
             ),
             builder.let(
@@ -1250,6 +1348,61 @@ def type_definitions(builder, statements):
                     llvm_ir._llvm_value_slot(builder, builder.use("frame_type"), builder.use("slot")),
                 ),
             ),
+            builder.return_(
+                builder.eresult_ok(
+                    made_type(),
+                    builder.record(
+                        entry("frame", builder.use("__new_frame")),
+                        entry("frame_pointer_type", builder.use("frame_pointer_type")),
+                        entry("slot", builder.use("slot")),
+                    ),
+                )
+            ),
+        )
+
+    def new_frame_statements(init_type):
+        """Host statements (after `frame_argument_statements(_, 2)`: `parameter_types` are `init`'s parameters,
+        `elements` the coroutine's arguments) binding `__new_frame` to the frame made: a fresh slot of the frame type
+        (the pointee of `init`'s first parameter) in the current function, `init` (the callable type `init_type`) called
+        on its address and the arguments (a tuple the call converts to the parameters as any call does: a borrow passed
+        is reborrowed, the argument borrows held for the call), and the value that slot (unbound: a binding adopts it,
+        `addr_of` is its address; a frame is never a register value, see the module docstring). Inside a coroutine body
+        the slot's address escapes into the call, so the split keeps it in the parent frame. Made by the module function
+        `coroutine_new_frame`, which also yields the frame's pointer type and slot (bound as `frame_pointer_type`,
+        `slot`)."""
+        return [
+            builder.let(
+                "__new_frame_made",
+                target_builder.unwrap_code_value_method(
+                    builder,
+                    target_builder.module_function_call(
+                        builder,
+                        target_builder.module_function(
+                            builder,
+                            "coroutine_new_frame",
+                            [
+                                ("xx", functools.partial(target_builder.xx_type, builder)),
+                                ("loc", functools.partial(target_builder.loc_type, builder)),
+                                ("argument", functools.partial(target_builder.code_value_type, builder)),
+                                ("parameter_types", lambda: builder.list_type(eval_type(builder))),
+                                ("elements", lambda: builder.list_type(target_builder.code_value_type(builder))),
+                                ("init", functools.partial(eval_type, builder)),
+                            ],
+                            lambda: builder.call(builder.module_builder.types_eresult(), made_type()),
+                            new_frame_body,
+                        ),
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry("argument", argument(builder, "argument")),
+                        entry("parameter_types", builder.use("parameter_types")),
+                        entry("elements", builder.use("elements")),
+                        entry("init", init_type),
+                    ),
+                ),
+            ),
+            builder.let("__new_frame", builder.field(builder.use("__new_frame_made"), "frame")),
+            builder.let("frame_pointer_type", builder.field(builder.use("__new_frame_made"), "frame_pointer_type")),
+            builder.let("slot", builder.field(builder.use("__new_frame_made"), "slot")),
         ]
 
     # `type_call{init, resume, result, destroy}`: a coroutine's `call`, the coroutine awaited in place on the call's
@@ -3064,8 +3217,9 @@ def dependency_definitions(builder, statements):
         body(
             builder,
             builder.let("function_identity", target_builder.fresh_unique(builder)),
-            *llvm_ir._llvm_module_new_statements(
-                builder, builder.use("function_identity"), argument(builder, "siphash_cell")
+            builder.let(
+                "new_module",
+                llvm_ir._llvm_module_new(builder, builder.use("function_identity"), argument(builder, "siphash_cell")),
             ),
             builder.let(
                 "symbol", target_builder.symbol_of(builder, argument(builder, "name"), builder.use("function_identity"))

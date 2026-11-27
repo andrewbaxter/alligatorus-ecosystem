@@ -101,7 +101,7 @@ def _js_function_type(builder, parameters, return_type):
     )
 
 
-def _declare(builder, body, start_parameters):
+def _declare(builder, body, start_type):
     """The browser API the loader uses, declared: `fetch`, `WebAssembly.instantiateStreaming` and what its promise
     yields (the instance, the webidl dynamic support's type, and its exports the loader uses, declared here on the
     webidl dynamic support's exports type: `_start`, the function table, and the static constructors
@@ -127,7 +127,7 @@ def _declare(builder, body, start_parameters):
             "exports_type",
             [(TABLE, builder.lower(builder.field(builder.use("js"), "any")))],
             [
-                ("_start", _js_function_type(builder, start_parameters, void)),
+                ("_start", start_type),
                 ("__wasm_call_ctors", _js_function_type(builder, [], void)),
             ],
         ),
@@ -436,6 +436,21 @@ def _glue(builder, body):
     )
 
 
+def _render(builder):
+    """Binds `out` to the js module rendered (its frames file named for `_dir`)."""
+    return builder.let(
+        "out",
+        target_builder.module_must(
+            builder,
+            builder.call_method(
+                builder.use("js_module"),
+                "render",
+                builder.record(builder.entry("frames", builder.string("main.js.frames.json"))),
+            ),
+        ),
+    )
+
+
 def _dir(builder, html):
     """The output dir: the js module (`out`, rendered), the wasm module and their maps, and `index.html` when `html`."""
     entries = []
@@ -553,14 +568,31 @@ def layer(builder, triple, crt_file, app_compile):
             ),
         ),
     )
-    top.append(builder.let("build_definition", builder.define_function(builder.use("definer"), "build")))
+    # `build` and `module_build` are `browser_build` (`host_module`: some for `module_build`)
+    top.append(
+        builder.let("browser_build_definition", builder.define_function(builder.use("definer"), "browser_build"))
+    )
     body = []
     _module(builder, body)
-    _declare(builder, body, [])
+    body.append(builder.let("is_module", builder.field(builder.use("arg"), "host_module", "is_some")))
+    _declare(
+        builder,
+        body,
+        builder.if_else(
+            builder.use("is_module"),
+            _js_function_type(
+                builder,
+                [builder.lower(builder.field(builder.use("js"), "number"))],
+                builder.lower(builder.field(builder.use("js"), "void")),
+            ),
+            _js_function_type(builder, [], builder.lower(builder.field(builder.use("js"), "void"))),
+        ),
+    )
     _assemble(builder, body, triple, app_compile)
     _glue(builder, body)
-    body.append(builder.let("ready", _ready(builder, "ready", ["source"], [], [], builder.tuple())))
-    body.append(
+    build_tail = []
+    build_tail.append(builder.let("ready", _ready(builder, "ready", ["source"], [], [], builder.tuple())))
+    build_tail.append(
         target_builder.module_must(
             builder,
             builder.call_method(
@@ -584,48 +616,21 @@ def layer(builder, triple, crt_file, app_compile):
             ),
         )
     )
-    body.append(
-        builder.let(
-            "out",
-            target_builder.module_must(
-                builder,
-                builder.call_method(
-                    builder.use("js_module"),
-                    "render",
-                    builder.record(builder.entry("frames", builder.string("main.js.frames.json"))),
-                ),
-            ),
-        )
-    )
-    body.append(builder.return_(_dir(builder, True)))
-    top.append(
-        builder.function_implementation(
-            builder.use("build_definition"),
-            _argument_type(builder),
-            builder.option_type_some(builder.module_builder.builtin("types", "dir")),
-            # a definition function: the js module's compile errors are thrown to the module's top level
-            builder.option_type_some(errors_type(builder)),
-            builder.stage(builder.module_builder.sequence(body)),
-        )
-    )
-    top.append(builder.let("module_build_definition", builder.define_function(builder.use("definer"), "module_build")))
-    module_body = []
-    _module(builder, module_body)
-    _declare(builder, module_body, [builder.lower(builder.field(builder.use("js"), "number"))])
-    _assemble(builder, module_body, triple, app_compile)
-    _glue(builder, module_body)
+    build_tail.append(_render(builder))
+    build_tail.append(builder.return_(_dir(builder, True)))
+    module_tail = []
     # `start({root, host, wasm})`: `host.imports` become the imports of the module `host_module`, the wasm at the
     # URL `wasm` is instantiated, then `ready` (bound to the options: `host.attach(instance)`, then `_start` with an
     # owned handle of `root`) runs; the promise settles once `_start` returns.
     string = builder.lower(builder.field(builder.use("js"), "string"))
     void = builder.lower(builder.field(builder.use("js"), "void"))
-    module_body.append(builder.let("null_type", builder.lower(builder.field(builder.use("js"), "null"))))
-    module_body.append(
+    module_tail.append(builder.let("null_type", builder.lower(builder.field(builder.use("js"), "null"))))
+    module_tail.append(
         builder.let(
             "host_type", js_constant_call(builder, "object", builder.entry("name", builder.string("StartHost")))
         )
     )
-    module_body.append(
+    module_tail.append(
         builder.let(
             "options_type", js_constant_call(builder, "object", builder.entry("name", builder.string("StartOptions")))
         )
@@ -642,9 +647,9 @@ def layer(builder, triple, crt_file, app_compile):
             [],
         ),
     ]:
-        module_body.append(host_members(builder, builder.use(object_name), fields, methods))
+        module_tail.append(host_members(builder, builder.use(object_name), fields, methods))
     instance = builder.lower(builder.field(builder.use("webidl_dynamic"), "instance"))
-    module_body.append(
+    module_tail.append(
         builder.let(
             "ready",
             _ready(
@@ -665,13 +670,13 @@ def layer(builder, triple, crt_file, app_compile):
             ),
         )
     )
-    module_body.append(
+    module_tail.append(
         builder.let(
             "ready_type",
             _js_function_type(builder, [builder.use("options_type"), builder.use("source_type")], void),
         )
     )
-    module_body.append(
+    module_tail.append(
         builder.let(
             "bind_call",
             js_constant_call(
@@ -693,7 +698,7 @@ def layer(builder, triple, crt_file, app_compile):
             ),
         )
     )
-    module_body.append(
+    module_tail.append(
         builder.let(
             "start_name",
             module_must(
@@ -729,6 +734,7 @@ def layer(builder, triple, crt_file, app_compile):
                                                             builder.field(
                                                                 builder.use("arg"),
                                                                 "host_module",
+                                                                "value",
                                                             )
                                                         ),
                                                         builder.lower(builder.use("string")),
@@ -776,7 +782,7 @@ def layer(builder, triple, crt_file, app_compile):
             ),
         )
     )
-    module_body.append(
+    module_tail.append(
         builder.call_method(
             builder.use("js_module"),
             "export",
@@ -785,30 +791,68 @@ def layer(builder, triple, crt_file, app_compile):
             ),
         )
     )
-    module_body.append(
-        builder.let(
-            "out",
-            target_builder.module_must(
-                builder,
-                builder.call_method(
-                    builder.use("js_module"),
-                    "render",
-                    builder.record(builder.entry("frames", builder.string("main.js.frames.json"))),
-                ),
-            ),
+    module_tail.append(_render(builder))
+    module_tail.append(builder.return_(_dir(builder, False)))
+    body.append(
+        builder.return_(
+            builder.if_else(
+                builder.use("is_module"),
+                builder.module_builder.sequence(module_tail),
+                builder.module_builder.sequence(build_tail),
+            )
         )
     )
-    module_body.append(builder.return_(_dir(builder, False)))
     top.append(
         builder.function_implementation(
-            builder.use("module_build_definition"),
-            _argument_type(builder, builder.entry("host_module", builder.module_builder.types_string())),
+            builder.use("browser_build_definition"),
+            _argument_type(
+                builder,
+                builder.entry(
+                    "host_module",
+                    builder.call(builder.module_builder.types_option(), builder.module_builder.types_string()),
+                ),
+            ),
             builder.option_type_some(builder.module_builder.builtin("types", "dir")),
-            # the js module's compile errors (the `start` function's) are thrown to the module's top level
+            # a definition function: the js module's compile errors are thrown to the module's top level
             builder.option_type_some(errors_type(builder)),
-            builder.stage(builder.module_builder.sequence(module_body)),
+            builder.stage(builder.module_builder.sequence(body)),
         )
     )
+    for name, extra, host_module in [
+        ("build", [], builder.option_none(builder.module_builder.types_string())),
+        (
+            "module_build",
+            [builder.entry("host_module", builder.module_builder.types_string())],
+            builder.option_some(
+                builder.module_builder.types_string(), builder.field(builder.use("arg"), "host_module")
+            ),
+        ),
+    ]:
+        top.append(builder.let(name + "_definition", builder.define_function(builder.use("definer"), name)))
+        top.append(
+            builder.function_implementation(
+                builder.use(name + "_definition"),
+                _argument_type(builder, *extra),
+                builder.option_type_some(builder.module_builder.builtin("types", "dir")),
+                builder.option_type_some(errors_type(builder)),
+                builder.stage(
+                    builder.sequence(
+                        builder.return_(
+                            builder.call(
+                                builder.lower(builder.field(builder.use("browser_build_definition"), "func")),
+                                builder.record(
+                                    *[
+                                        builder.entry(field, builder.field(builder.use("arg"), field))
+                                        for field in ["ir", "libraries", "meta", "frames"]
+                                    ],
+                                    builder.entry("host_module", host_module),
+                                ),
+                            )
+                        )
+                    )
+                ),
+            )
+        )
     top.append(builder.finish(builder.use("definer")))
     top.append(
         builder.return_(

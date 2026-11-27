@@ -7,7 +7,7 @@ JVM root method holds."""
 from ..source_builder import entry
 from ..llvm.kit import Kit
 from . import text_llvm
-from .text_test_llvm import app_main, line, string_constant
+from .text_test_llvm import app_main, print_line, print_line_definitions, string_constant
 
 # The doubles printed (shortest round-trip text, ECMAScript layout), each parsed back and printed again.
 FLOATS = [
@@ -77,14 +77,14 @@ def module(builder):
             kit.library_call("text", "f64_parse", text),
             "parsed",
             None,
-            entry("some", line(builder, kit, f64_text(use("parsed")))),
-            entry("none", line(builder, kit, string_constant(builder, kit, "none_text"))),
+            entry("some", print_line(builder, kit, f64_text(use("parsed")))),
+            entry("none", print_line(builder, kit, string_constant(builder, kit, "none_text"))),
         )
 
     # `show(x)` prints the double's text and the text parsed back; `show_parse(s)` prints what the text parses to;
     # `show_fields(x)` prints a str made of the projections of two unbound call results (each into a buffer of its
     # own: the second's growth would move the first's text)
-    extra = []
+    extra = print_line_definitions(builder, kit)
     kit.dependency(
         extra,
         "show",
@@ -93,7 +93,7 @@ def module(builder):
         "type_void",
         fresh(),
         builder.let("text", f64_text(use("value"))),
-        line(builder, kit, use("text")),
+        print_line(builder, kit, use("text")),
         parsed_line(use("text")),
     )
     kit.dependency(extra, "show_parse", ["text"], ["string_type"], "type_void", fresh(), parsed_line(use("text")))
@@ -105,7 +105,7 @@ def module(builder):
         "type_void",
         fresh(),
         fresh("out_second"),
-        line(
+        print_line(
             builder,
             kit,
             builder.module_builder.as_(

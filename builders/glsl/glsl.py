@@ -5431,7 +5431,16 @@ def _define_builtins(builder, out):
     )
 
 
-def module(builder):
+# The target's layers as modules (`module(builder, part)`): "types" the type objects, hooks and host functions;
+# "host" the host-facing level over them (importing the types module as `type_stage`); the target module imports the
+# host module as `type_stage` and builds the exported surface.
+TYPES_FILE = "glsl_es_3_00_types.atz"
+HOST_FILE = "glsl_es_3_00_host.atz"
+
+
+def module(builder, part="target"):
+    """The target module (`part` "target"), or its layer module `part` ("types": `TYPES_FILE`, "host":
+    `HOST_FILE`)."""
     core_statements = []
     core_statements.append(builder.let("values", builder.import_local("values", values.FILE)))
     bind_value_aspects(builder, core_statements)
@@ -5638,11 +5647,13 @@ def module(builder):
     for kind in DECLARATION_KINDS:
         definitions.append(builder.entry("core_" + kind, builder.use("core_" + kind)))
     core_statements.append(builder.return_(builder.record(*definitions)))
+    if part == "types":
+        return core_statements
 
     # The type objects and hooks are made at the stage above: lowered, their constructors (callable types) are the
     # functions this host-facing level calls (`lty`, `mk_arg`); at one level a constructor is a type, not callable.
     host_statements = []
-    host_statements.append(builder.let("type_stage", builder.lower(builder.module_builder.sequence(core_statements))))
+    host_statements.append(builder.let("type_stage", builder.import_local("type_stage", TYPES_FILE)))
     exported = []
     for kind in KINDS:
         exported.append(kind)
@@ -5767,9 +5778,11 @@ def module(builder):
         host_definitions.append(builder.entry(name, builder.use(name)))
     host_definitions.append(builder.entry("builtins", builder.use("builtin_values")))
     host_statements.append(builder.return_(builder.record(*host_definitions)))
+    if part == "host":
+        return host_statements
 
     top = []
-    top.append(builder.let("type_stage", builder.lower(builder.module_builder.sequence(host_statements))))
+    top.append(builder.let("type_stage", builder.import_local("type_stage", HOST_FILE)))
     exports = []
     for name in [
         "new",

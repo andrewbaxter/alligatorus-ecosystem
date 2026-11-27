@@ -31,7 +31,7 @@ def module(builder):
             ),
         ),
         check(builder, builder.use("javac_run"), "javac"),
-        builder.let("bytes", class_bytes(builder, builder.use("javac_run"), CLASS)),
+        builder.let("bytes", class_bytes(builder, builder.use("javac_run"), builder.string(CLASS + ".class"))),
         builder.let(
             "arguments",
             builder.module_builder.as_(

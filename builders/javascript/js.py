@@ -48,6 +48,8 @@ text with no source location), two primitive lists (a unit of any size exports a
 resolves the locations' frames, joins the lines and writes the source map (one segment per framed line) as JSON.
 """
 
+import functools
+
 from .. import target_builder
 from ..core import errs, source_map, values
 from ..target_builder import (
@@ -242,12 +244,29 @@ def _instructions_new(builder):
 
 
 def _instruction(builder, text, loc_):
-    return construct(
+    """The statement `text` at `loc_` (the module function `js_instruction_text`)."""
+    return target_builder.module_function_call(
         builder,
-        "js_instruction",
+        target_builder.module_function(
+            builder,
+            "js_instruction_text",
+            [("text", functools.partial(string_type, builder)), ("loc", functools.partial(loc_type, builder))],
+            lambda: object_type(builder, "js_instruction"),
+            lambda: body(
+                builder,
+                builder.return_(
+                    construct(
+                        builder,
+                        "js_instruction",
+                        builder.entry("text", argument(builder, "text")),
+                        builder.entry("loc", argument(builder, "loc")),
+                        builder.entry("label", builder.option_none(string_type(builder))),
+                    )
+                ),
+            ),
+        ),
         builder.entry("text", text),
         builder.entry("loc", loc_),
-        builder.entry("label", builder.option_none(string_type(builder))),
     )
 
 
@@ -323,7 +342,38 @@ def _js_value_of(builder, code_value):
 
 
 def _js_value_expr(builder, code_value):
-    return builder.call_method(_js_value_of(builder, code_value), "expr", builder.tuple())
+    """The js expression of the js value `code_value` holds (the module function `js_value_expr`)."""
+    return target_builder.module_function_call(
+        builder,
+        target_builder.module_function(
+            builder,
+            "js_value_expr",
+            [("cv", functools.partial(code_value_type, builder))],
+            functools.partial(string_type, builder),
+            lambda: body(
+                builder,
+                builder.return_(
+                    builder.call_method(_js_value_of(builder, argument(builder, "cv")), "expr", builder.tuple())
+                ),
+            ),
+        ),
+        builder.entry("cv", code_value),
+    )
+
+
+def _call_arguments_converted(builder):
+    """The module function `js_call_arguments`: a call's argument converted to its parameters
+    (`target_builder.call_arguments_function`), each operand the converted value's expression text."""
+    return target_builder.call_arguments_function(
+        builder,
+        "js",
+        lambda: target_builder.object_type(builder, "js_instruction"),
+        functools.partial(string_type, builder),
+        lambda out, code: _append_code(builder, out, code),
+        target_builder.call_argument_cast(builder),
+        lambda code_value: _js_value_expr(builder, code_value),
+        False,
+    )
 
 
 def _append_code(builder, out, code):
@@ -343,20 +393,7 @@ def _current_module(builder):
 
 
 def _current_module_in(builder, return_inner):
-    return builder.call_method(
-        unwrap_method(
-            builder,
-            builder.call(
-                builder.module_builder.reinterpret(),
-                builder.tuple(
-                    loc(builder), builder.field(xx(builder), "target"), lowered_object_type(builder, "js_target")
-                ),
-            ),
-            return_inner,
-        ),
-        "module",
-        builder.tuple(),
-    )
+    return target_builder.target_module_current(builder, "js", return_inner)
 
 
 def _convert_to(builder, type_, code_value):
@@ -484,240 +521,321 @@ def _push_indented(builder, instructions, indentation, extra_indentation):
 
 def _arms_layout(builder, *preceding, cast_conditions):
     """A structured `if`/`match` over `arms` (a list of `{condition, body}`) and `else_arm` (the optional else body),
-    after the statements `preceding` (which also append to `out`, e.g. a match's base code); `cast_conditions`: whether
-    each condition is converted to `bool` here (a match's tests) or arrived as one (an if's, by the `condition` hook):
-    each later condition nests in the previous `else` (its statements run only there); a valued result is a variable
-    assigned in every arm, typed by the first valued arm (`target_builder.arms_first_valued`; the compiler converted
-    every arm to the landing's join). Every condition and every arm runs before any failure leaves: their errors leave
-    together (an arm whose first value fails types no result, so a later arm is the first valued one)."""
-    return body(
-        builder,
-        builder.let("module", _current_module(builder)),
-        builder.let("out", _instructions_new(builder)),
-        *preceding,
-        target_builder.arms_state(builder, builder.entry("result", _fresh(builder, builder.use("module")))),
-        count_let(builder, "arm_count"),
-        count_loop(builder, "arm_count", builder.use("arms")),
-        builder.let("arm_index", builder.record(builder.entry("value", builder.int_of(0)))),
-        target_builder.gather_let(builder, "__arm_collector"),
-        builder.foreach(
-            builder.use("arms"),
-            "arm",
-            builder.sequence(
-                builder.let(
-                    "indentation",
-                    indent_of(builder, builder.use("arms"), builder.field(builder.use("arm_index"), "value")),
+    after the statements `preceding` (which also append to `out`, e.g. a match's base code): the module function
+    `js_arms` (`target_builder.arms_layout`)."""
+    return target_builder.arms_layout(_current_module, _instructions_new, _js_arms)(
+        builder, *preceding, cast_conditions=cast_conditions
+    )
+
+
+def _branch_type(builder):
+    """One branch of a structured `if`/`match`: its condition (none for the else arm) and its body."""
+    return builder.record(
+        builder.entry("condition", builder.call(builder.module_builder.types_option(), code_value_type(builder))),
+        builder.entry("body", code_value_type(builder)),
+    )
+
+
+def _js_arms(builder):
+    """The module function: the structured arms `arms` and `else_arm` after the statements already in `out` (`cast`:
+    each condition is converted to `bool` first): each later condition nests in the previous `else` (its statements
+    run only there); a valued result is a variable assigned in every arm, typed by the first valued arm
+    (`target_builder.arms_first_valued`; the compiler converted every arm to the landing's join). Every condition and
+    every arm runs before any failure leaves: their errors leave together (an arm whose first value fails types no
+    result, so a later arm is the first valued one)."""
+
+    def arms():
+        return body(
+            builder,
+            builder.let("module", argument(builder, "module")),
+            builder.let("out", argument(builder, "out")),
+            builder.let("arms", argument(builder, "arms")),
+            builder.let("else_arm", argument(builder, "else_arm")),
+            target_builder.arms_state(builder, builder.entry("result", _fresh(builder, builder.use("module")))),
+            count_let(builder, "arm_count"),
+            count_loop(builder, "arm_count", builder.use("arms")),
+            builder.let("arm_index", builder.record(builder.entry("value", builder.int_of(0)))),
+            target_builder.gather_let(builder, "__arm_collector"),
+            # the else arm is the last branch, without a condition
+            builder.let("branches", builder.list_new(_branch_type(builder))),
+            builder.foreach(
+                builder.use("arms"),
+                "arm",
+                push(
+                    builder,
+                    builder.use("branches"),
+                    builder.record(
+                        builder.entry(
+                            "condition",
+                            builder.option_some(
+                                code_value_type(builder), builder.field(builder.use("arm"), "condition")
+                            ),
+                        ),
+                        builder.entry("body", builder.field(builder.use("arm"), "body")),
+                    ),
                 ),
-                builder.module_builder.labeled(
-                    "__arm_condition",
-                    builder.sequence(
-                        (
-                            builder.let(
-                                "condition",
-                                target_builder.unwrap_or(
-                                    builder,
-                                    cast_value(
-                                        builder,
-                                        xx(builder),
-                                        loc(builder),
-                                        _bool_type(builder),
-                                        builder.field(builder.use("arm"), "condition"),
+            ),
+            builder.if_only(
+                builder.field(builder.use("else_arm"), "is_some"),
+                push(
+                    builder,
+                    builder.use("branches"),
+                    builder.record(
+                        builder.entry("condition", builder.option_none(code_value_type(builder))),
+                        builder.entry("body", builder.field(builder.use("else_arm"), "value")),
+                    ),
+                ),
+            ),
+            builder.foreach(
+                builder.use("branches"),
+                "branch",
+                builder.sequence(
+                    builder.let(
+                        "indentation",
+                        indent_of(builder, builder.use("arms"), builder.field(builder.use("arm_index"), "value")),
+                    ),
+                    builder.if_only(
+                        builder.field(builder.use("branch"), "condition", "is_some"),
+                        builder.sequence(
+                            builder.module_builder.labeled(
+                                "__arm_condition",
+                                builder.sequence(
+                                    builder.let(
+                                        "condition",
+                                        builder.if_else(
+                                            argument(builder, "cast"),
+                                            target_builder.unwrap_or(
+                                                builder,
+                                                cast_value(
+                                                    builder,
+                                                    xx(builder),
+                                                    loc(builder),
+                                                    _bool_type(builder),
+                                                    builder.field(builder.use("branch"), "condition", "value"),
+                                                ),
+                                                target_builder.fail_collect(
+                                                    builder,
+                                                    "__arm_collector",
+                                                    builder.module_builder.return_label("__arm_condition"),
+                                                ),
+                                            ),
+                                            builder.field(builder.use("branch"), "condition", "value"),
+                                        ),
                                     ),
-                                    target_builder.fail_collect(
+                                    builder.let("condition_out", _instructions_new(builder)),
+                                    _append_code(
                                         builder,
-                                        "__arm_collector",
-                                        builder.module_builder.return_label("__arm_condition"),
+                                        builder.use("condition_out"),
+                                        code_value_code(builder, builder.use("condition")),
+                                    ),
+                                    _push_indented(
+                                        builder, builder.use("condition_out"), builder.use("indentation"), ""
+                                    ),
+                                    push(
+                                        builder,
+                                        builder.use("out"),
+                                        _instruction(
+                                            builder,
+                                            builder.concatenate(
+                                                builder.use("indentation"),
+                                                builder.string("if ("),
+                                                _js_value_expr(builder, builder.use("condition")),
+                                                builder.string(") {"),
+                                            ),
+                                            loc(builder),
+                                        ),
                                     ),
                                 ),
-                            )
-                            if cast_conditions
-                            else builder.let("condition", builder.field(builder.use("arm"), "condition"))
+                            ),
                         ),
-                        builder.let("condition_out", _instructions_new(builder)),
-                        _append_code(
-                            builder, builder.use("condition_out"), code_value_code(builder, builder.use("condition"))
+                    ),
+                    builder.module_builder.labeled(
+                        "__arm_body",
+                        builder.sequence(
+                            builder.let("arm_out", _instructions_new(builder)),
+                            builder.let("arm_body", builder.field(builder.use("branch"), "body")),
+                            _arm_statements(
+                                builder,
+                                "arm_body",
+                                target_builder.fail_collect(
+                                    builder, "__arm_collector", builder.module_builder.return_label("__arm_body")
+                                ),
+                            ),
+                            # an arm's body nests one level in; the else body sits at the last arm's (bounded) level
+                            _push_indented(
+                                builder,
+                                builder.use("arm_out"),
+                                indent_of(
+                                    builder,
+                                    builder.use("arms"),
+                                    builder.module_builder.operator_add(
+                                        builder.field(builder.use("arm_index"), "value"), number(builder, 1)
+                                    ),
+                                ),
+                                "",
+                            ),
                         ),
-                        _push_indented(builder, builder.use("condition_out"), builder.use("indentation"), ""),
+                    ),
+                    builder.if_else(
+                        builder.field(builder.use("branch"), "condition", "is_some"),
+                        builder.sequence(
+                            builder.increment(builder.field(builder.use("arm_index"), "value")),
+                            builder.if_else(
+                                or_bool(
+                                    builder,
+                                    builder.module_builder.operator_lt(
+                                        builder.field(builder.use("arm_index"), "value"),
+                                        builder.field(builder.use("arm_count"), "value"),
+                                    ),
+                                    builder.field(builder.use("else_arm"), "is_some"),
+                                ),
+                                push(
+                                    builder,
+                                    builder.use("out"),
+                                    _instruction(
+                                        builder,
+                                        builder.concatenate(builder.use("indentation"), builder.string("} else {")),
+                                        loc(builder),
+                                    ),
+                                ),
+                                push(
+                                    builder,
+                                    builder.use("out"),
+                                    _instruction(
+                                        builder,
+                                        builder.concatenate(builder.use("indentation"), builder.string("}")),
+                                        loc(builder),
+                                    ),
+                                ),
+                            ),
+                        ),
+                        # With no arms (a one-case match), the else body stands alone.
+                        builder.if_only(
+                            builder.module_builder.operator_gt(
+                                builder.field(builder.use("arm_count"), "value"), number(builder, 0)
+                            ),
+                            push(
+                                builder,
+                                builder.use("out"),
+                                _instruction(
+                                    builder,
+                                    builder.concatenate(
+                                        indent_of(
+                                            builder,
+                                            builder.use("arms"),
+                                            builder.module_builder.operator_sub(
+                                                builder.field(builder.use("arm_count"), "value"), number(builder, 1)
+                                            ),
+                                        ),
+                                        builder.string("}"),
+                                    ),
+                                    loc(builder),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            target_builder.fail_gathered(builder, "__arm_collector", target_builder.fail_return(builder)),
+            builder.if_only(
+                builder.not_(builder.field(builder.use("else_arm"), "is_some")), target_builder.arms_no_else(builder)
+            ),
+            builder.let(
+                "depth",
+                builder.record(
+                    builder.entry(
+                        "value",
+                        builder.module_builder.operator_sub(
+                            builder.field(builder.use("arm_count"), "value"), number(builder, 2)
+                        ),
+                    )
+                ),
+            ),
+            builder.foreach(
+                builder.use("arms"),
+                "_",
+                builder.if_only(
+                    builder.module_builder.operator_ge(
+                        builder.field(builder.use("depth"), "value"), number(builder, 0)
+                    ),
+                    builder.sequence(
                         push(
                             builder,
                             builder.use("out"),
                             _instruction(
                                 builder,
                                 builder.concatenate(
-                                    builder.use("indentation"),
-                                    builder.string("if ("),
-                                    _js_value_expr(builder, builder.use("condition")),
-                                    builder.string(") {"),
+                                    indent_of(
+                                        builder, builder.use("arms"), builder.field(builder.use("depth"), "value")
+                                    ),
+                                    builder.string("}"),
                                 ),
                                 loc(builder),
                             ),
                         ),
-                    ),
-                ),
-                builder.module_builder.labeled(
-                    "__arm_body",
-                    builder.sequence(
-                        builder.let("arm_out", _instructions_new(builder)),
-                        builder.let("arm_body", builder.field(builder.use("arm"), "body")),
-                        _arm_statements(
-                            builder,
-                            "arm_body",
-                            target_builder.fail_collect(
-                                builder, "__arm_collector", builder.module_builder.return_label("__arm_body")
+                        builder.module_builder.set(
+                            builder.field(builder.use("depth"), "value"),
+                            builder.module_builder.operator_sub(
+                                builder.field(builder.use("depth"), "value"), number(builder, 1)
                             ),
-                        ),
-                        _push_indented(builder, builder.use("arm_out"), builder.use("indentation"), "  "),
-                    ),
-                ),
-                builder.increment(builder.field(builder.use("arm_index"), "value")),
-                builder.if_else(
-                    or_bool(
-                        builder,
-                        builder.module_builder.operator_lt(
-                            builder.field(builder.use("arm_index"), "value"),
-                            builder.field(builder.use("arm_count"), "value"),
-                        ),
-                        builder.field(builder.use("else_arm"), "is_some"),
-                    ),
-                    push(
-                        builder,
-                        builder.use("out"),
-                        _instruction(
-                            builder,
-                            builder.concatenate(builder.use("indentation"), builder.string("} else {")),
-                            loc(builder),
-                        ),
-                    ),
-                    push(
-                        builder,
-                        builder.use("out"),
-                        _instruction(
-                            builder, builder.concatenate(builder.use("indentation"), builder.string("}")), loc(builder)
                         ),
                     ),
                 ),
             ),
-        ),
-        builder.if_only(
-            builder.field(builder.use("else_arm"), "is_some"),
-            builder.sequence(
-                builder.let(
-                    "indentation",
-                    indent_of(builder, builder.use("arms"), builder.field(builder.use("arm_count"), "value")),
-                ),
-                builder.module_builder.labeled(
-                    "__arm_else",
-                    builder.sequence(
-                        builder.let("arm_out", _instructions_new(builder)),
-                        builder.let("arm_body", builder.field(builder.use("else_arm"), "value")),
-                        _arm_statements(
-                            builder,
-                            "arm_body",
-                            target_builder.fail_collect(
-                                builder, "__arm_collector", builder.module_builder.return_label("__arm_else")
-                            ),
-                        ),
-                        _push_indented(builder, builder.use("arm_out"), builder.use("indentation"), ""),
+            *target_builder.arms_finish(builder, _code_of(builder, builder.use("out")), "if"),
+            builder.let("all", _instructions_new(builder)),
+            push(
+                builder,
+                builder.use("all"),
+                _instruction(
+                    builder,
+                    builder.concatenate(
+                        builder.string("var "), builder.field(builder.use("arms_state"), "result"), builder.string(";")
                     ),
-                ),
-                # With no arms (a one-case match), the else body stands alone.
-                builder.if_only(
-                    builder.module_builder.operator_gt(
-                        builder.field(builder.use("arm_count"), "value"), number(builder, 0)
-                    ),
-                    push(
-                        builder,
-                        builder.use("out"),
-                        _instruction(
-                            builder,
-                            builder.concatenate(
-                                indent_of(
-                                    builder,
-                                    builder.use("arms"),
-                                    builder.module_builder.operator_sub(
-                                        builder.field(builder.use("arm_count"), "value"), number(builder, 1)
-                                    ),
-                                ),
-                                builder.string("}"),
-                            ),
-                            loc(builder),
-                        ),
-                    ),
+                    loc(builder),
                 ),
             ),
-        ),
-        target_builder.fail_gathered(builder, "__arm_collector", target_builder.fail_return(builder)),
-        builder.if_only(
-            builder.not_(builder.field(builder.use("else_arm"), "is_some")), target_builder.arms_no_else(builder)
-        ),
-        builder.let(
-            "depth",
-            builder.record(
-                builder.entry(
-                    "value",
-                    builder.module_builder.operator_sub(
-                        builder.field(builder.use("arm_count"), "value"), number(builder, 2)
+            builder.foreach(
+                builder.use("out"), "instruction", push(builder, builder.use("all"), builder.use("instruction"))
+            ),
+            builder.return_(
+                ok_code_value(
+                    builder,
+                    code_value_of(
+                        builder,
+                        _code_of(builder, builder.use("all")),
+                        _js_value(
+                            builder,
+                            builder.field(builder.use("arms_state"), "type", "value"),
+                            builder.field(builder.use("arms_state"), "result"),
+                        ),
                     ),
                 )
             ),
-        ),
-        builder.foreach(
-            builder.use("arms"),
-            "_",
-            builder.if_only(
-                builder.module_builder.operator_ge(builder.field(builder.use("depth"), "value"), number(builder, 0)),
-                builder.sequence(
-                    push(
-                        builder,
-                        builder.use("out"),
-                        _instruction(
-                            builder,
-                            builder.concatenate(
-                                indent_of(builder, builder.use("arms"), builder.field(builder.use("depth"), "value")),
-                                builder.string("}"),
-                            ),
-                            loc(builder),
-                        ),
-                    ),
-                    builder.module_builder.set(
-                        builder.field(builder.use("depth"), "value"),
-                        builder.module_builder.operator_sub(
-                            builder.field(builder.use("depth"), "value"), number(builder, 1)
-                        ),
-                    ),
+        )
+
+    return target_builder.module_function(
+        builder,
+        "js_arms",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            ("module", functools.partial(_js_module_type, builder)),
+            ("out", functools.partial(_instructions_type, builder)),
+            (
+                "arms",
+                lambda: builder.list_type(
+                    builder.record(
+                        builder.entry("condition", code_value_type(builder)),
+                        builder.entry("body", code_value_type(builder)),
+                    )
                 ),
             ),
-        ),
-        *target_builder.arms_finish(builder, _code_of(builder, builder.use("out")), "if"),
-        builder.let("all", _instructions_new(builder)),
-        push(
-            builder,
-            builder.use("all"),
-            _instruction(
-                builder,
-                builder.concatenate(
-                    builder.string("var "), builder.field(builder.use("arms_state"), "result"), builder.string(";")
-                ),
-                loc(builder),
-            ),
-        ),
-        builder.foreach(
-            builder.use("out"), "instruction", push(builder, builder.use("all"), builder.use("instruction"))
-        ),
-        builder.return_(
-            ok_code_value(
-                builder,
-                code_value_of(
-                    builder,
-                    _code_of(builder, builder.use("all")),
-                    _js_value(
-                        builder,
-                        builder.field(builder.use("arms_state"), "type", "value"),
-                        builder.field(builder.use("arms_state"), "result"),
-                    ),
-                ),
-            )
-        ),
+            ("else_arm", lambda: builder.call(builder.module_builder.types_option(), code_value_type(builder))),
+            ("cast", functools.partial(target_builder.bool_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
+        arms,
     )
 
 
@@ -764,7 +882,9 @@ def _part_bound(builder, collector, label, binds, statements):
     """A definition's independent part: the statement binding `label + "_option"` to an option of the record of the
     values `statements(fail)` (statements leaving by `fail`) bind to the names of `binds` (`(name, type)` pairs), none
     when the part failed, its errors added to the expr_err list `collector` (`fail_gathered`, then `_part_read`)."""
-    record_type = builder.record(*[builder.entry(name, type_) for name, type_ in binds])
+    # the record's type, bound once at the block's start: both options name it
+    type_let = builder.let(label + "_type", builder.record(*[builder.entry(name, type_) for name, type_ in binds]))
+    record_type = builder.use(label + "_type")
     fail = target_builder.fail_collect(
         builder, collector, builder.module_builder.return_to(label, builder.option_none(record_type))
     )
@@ -773,6 +893,7 @@ def _part_bound(builder, collector, label, binds, statements):
         builder.module_builder.labeled(
             label,
             builder.sequence(
+                type_let,
                 *statements(fail),
                 builder.module_builder.return_to(
                     label,
@@ -968,47 +1089,106 @@ def _concatenate(builder, *parts):
     return builder.concatenate(*[builder.string(part) if isinstance(part, str) else part for part in parts])
 
 
-def _operator_implementation(builder, out, object_name, operator_name, result_type, expr_of, unary=False):
+def _operator_implementation(builder, out, object_name, operator_name, result_type, operator_text, unary=False):
     """`operator_name` on `object_name` values: both operands converted to this type (`outer`), the result a pure
-    expression of type `result_type`; `expr_of(a, b)` gives the expression (an expr) from the operands' expressions.
-    """
-    items = [
-        ("first_operand", cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "base")))
+    expression of type `result_type`: `(left<operator_text>right)`, or `(<operator_text>operand)` when `unary` (the
+    module functions `js_binary` and `js_unary`)."""
+    fields = [
+        builder.entry("xx", xx(builder)),
+        builder.entry("loc", loc(builder)),
+        builder.entry("outer", outer(builder)),
+        builder.entry("base", argument(builder, "base")),
     ]
     if not unary:
-        items.append(
-            (
-                "second_operand",
-                cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "reference")),
-            )
-        )
-    statements = deferred_method(builder, code_value_type(builder), *items)
-    statements.append(builder.let("out", _instructions_new(builder)))
-    statements.append(_append_code(builder, builder.use("out"), code_value_code(builder, builder.use("first_operand"))))
-    if not unary:
-        statements.append(
-            _append_code(builder, builder.use("out"), code_value_code(builder, builder.use("second_operand")))
-        )
-    first_expr = _js_value_expr(builder, builder.use("first_operand"))
-    second_expr = None if unary else _js_value_expr(builder, builder.use("second_operand"))
-    statements.append(
-        builder.return_(
-            ok_code_value(
-                builder,
-                code_value_of(
-                    builder,
-                    _code_of(builder, builder.use("out")),
-                    _js_value(builder, result_type, expr_of(first_expr, second_expr)),
-                ),
-            )
-        )
-    )
+        fields.append(builder.entry("reference", argument(builder, "reference")))
+    fields.append(builder.entry("result_type", result_type))
+    fields.append(builder.entry("operator", builder.string(operator_text)))
     out.append(
         builder.implement_interface(
             builder.use(object_name),
             operator_interface(builder, operator_name),
-            builder.entry(operator_name, body(builder, *statements)),
+            builder.entry(
+                operator_name,
+                body(
+                    builder,
+                    builder.return_(
+                        target_builder.module_function_call(builder, _js_operation(builder, unary), *fields)
+                    ),
+                ),
+            ),
         )
+    )
+
+
+def _js_operation(builder, unary):
+    """The module function `js_unary` (`unary`) or `js_binary`: the operation `operator` on `outer` over the operands
+    `base` (and `reference`), each converted to `outer` (the conversions' errors gathered), as a pure expression
+    `(<operator>base)` or `(base<operator>reference)` of `result_type`."""
+
+    def operation():
+        items = [
+            (
+                "first_operand",
+                cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "base")),
+            )
+        ]
+        if not unary:
+            items.append(
+                (
+                    "second_operand",
+                    cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "reference")),
+                )
+            )
+        statements = deferred_method(builder, code_value_type(builder), *items)
+        statements.append(builder.let("out", _instructions_new(builder)))
+        statements.append(
+            _append_code(builder, builder.use("out"), code_value_code(builder, builder.use("first_operand")))
+        )
+        first_expr = _js_value_expr(builder, builder.use("first_operand"))
+        if unary:
+            expression = _concatenate(builder, "(", argument(builder, "operator"), first_expr, ")")
+        else:
+            statements.append(
+                _append_code(builder, builder.use("out"), code_value_code(builder, builder.use("second_operand")))
+            )
+            expression = _concatenate(
+                builder,
+                "(",
+                first_expr,
+                argument(builder, "operator"),
+                _js_value_expr(builder, builder.use("second_operand")),
+                ")",
+            )
+        statements.append(
+            builder.return_(
+                ok_code_value(
+                    builder,
+                    code_value_of(
+                        builder,
+                        _code_of(builder, builder.use("out")),
+                        _js_value(builder, argument(builder, "result_type"), expression),
+                    ),
+                )
+            )
+        )
+        return body(builder, builder.let("outer", argument(builder, "outer")), *statements)
+
+    fields = [
+        ("xx", functools.partial(xx_type, builder)),
+        ("loc", functools.partial(loc_type, builder)),
+        ("outer", functools.partial(eval_type, builder)),
+        ("base", functools.partial(code_value_type, builder)),
+    ]
+    if not unary:
+        fields.append(("reference", functools.partial(code_value_type, builder)))
+    fields.append(("result_type", functools.partial(eval_type, builder)))
+    fields.append(("operator", functools.partial(string_type, builder)))
+    return target_builder.module_function(
+        builder,
+        "js_unary" if unary else "js_binary",
+        fields,
+        lambda: builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
+        operation,
     )
 
 
@@ -1112,89 +1292,65 @@ _SLOT_TYPES = frozenset(["type_number", "type_bigint", "type_bool", "type_string
 
 
 def _set_implementation(builder, out, object_name):
-    """Assignment to an `object_name` place (a variable, field or element): `target = value;`, the value converted to
-    the place's type."""
-    out.append(
-        builder.implement_interface(
-            builder.use(object_name),
-            builder.module_builder.eval_aspect_set(),
-            builder.entry(
-                "set",
-                body(
+    """Assignment to an `object_name` place (a variable, field or element): the module function `js_set`."""
+    target_builder.module_function_implementation(
+        builder,
+        out,
+        object_name,
+        builder.module_builder.eval_aspect_set(),
+        "set",
+        _js_set(builder),
+        ["target", "value"],
+    )
+
+
+def _js_set(builder):
+    """The module function: assignment of `value` to the place `target` of the js type `outer`: `target = value;`, the
+    value converted to the place's type."""
+
+    def assign():
+        return body(
+            builder,
+            builder.let("outer", argument(builder, "outer")),
+            # the place (converted, then checked assignable) and the value are independent: both run first
+            *target_builder.set_operands(
+                builder, functools.partial(_js_value_of, builder), "js: this value is not a variable, field or element"
+            ),
+            builder.let("out", _instructions_new(builder)),
+            _append_code(builder, builder.use("out"), code_value_code(builder, builder.use("place"))),
+            _append_code(builder, builder.use("out"), code_value_code(builder, builder.use("value"))),
+            push(
+                builder,
+                builder.use("out"),
+                _instruction(
                     builder,
-                    # the place (converted, then checked assignable) and the value are independent: both run first
-                    *deferred_method(
+                    _concatenate(
                         builder,
-                        code_value_type(builder),
-                        (
-                            "place",
-                            target_builder.as_eresult(
-                                builder,
-                                builder.module_builder.labeled(
-                                    "__target_place",
-                                    builder.sequence(
-                                        builder.let(
-                                            "__target",
-                                            target_builder.must_ok(
-                                                builder,
-                                                cast_value(
-                                                    builder,
-                                                    xx(builder),
-                                                    loc(builder),
-                                                    outer(builder),
-                                                    argument(builder, "target"),
-                                                ),
-                                            ),
-                                        ),
-                                        builder.if_only(
-                                            builder.not_(
-                                                builder.call_method(
-                                                    _js_value_of(builder, builder.use("__target")),
-                                                    "place",
-                                                    builder.tuple(),
-                                                )
-                                            ),
-                                            target_builder.fail_error(
-                                                builder,
-                                                loc(builder),
-                                                "js: this value is not a variable, field or element",
-                                            ),
-                                        ),
-                                        builder.module_builder.return_to("__target_place", builder.use("__target")),
-                                    ),
-                                ),
-                                code_value_type(builder),
-                            ),
-                        ),
-                        (
-                            "value",
-                            cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "value")),
-                        ),
+                        _js_value_expr(builder, builder.use("place")),
+                        " = ",
+                        _js_value_expr(builder, builder.use("value")),
+                        ";",
                     ),
-                    builder.let("out", _instructions_new(builder)),
-                    _append_code(builder, builder.use("out"), code_value_code(builder, builder.use("place"))),
-                    _append_code(builder, builder.use("out"), code_value_code(builder, builder.use("value"))),
-                    push(
-                        builder,
-                        builder.use("out"),
-                        _instruction(
-                            builder,
-                            _concatenate(
-                                builder,
-                                _js_value_expr(builder, builder.use("place")),
-                                " = ",
-                                _js_value_expr(builder, builder.use("value")),
-                                ";",
-                            ),
-                            loc(builder),
-                        ),
-                    ),
-                    builder.return_(
-                        ok_code_value(builder, code_value_no_value(builder, _code_of(builder, builder.use("out"))))
-                    ),
+                    loc(builder),
                 ),
             ),
+            builder.return_(
+                ok_code_value(builder, code_value_no_value(builder, _code_of(builder, builder.use("out"))))
+            ),
         )
+
+    return target_builder.module_function(
+        builder,
+        "js_set",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            ("outer", functools.partial(eval_type, builder)),
+            ("target", functools.partial(code_value_type, builder)),
+            ("value", functools.partial(code_value_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
+        assign,
     )
 
 
@@ -1260,7 +1416,7 @@ def _js_type(
 def _stand_in_dispatch(builder, own_marker, held):
     """The aspects of a type standing in for the type `held` (a global): `target_builder.stand_in_dispatch` over
     TYPE_IDENTITY_MARKERS."""
-    return target_builder.stand_in_dispatch(builder, own_marker, held, TYPE_IDENTITY_MARKERS)
+    return target_builder.stand_in_dispatch(builder, own_marker, held, TYPE_IDENTITY_MARKERS, "js_identity_marker")
 
 
 def _constant_double(builder, code_value):
@@ -1407,9 +1563,7 @@ def _number_types(builder, out):
                 object_name,
                 operator_name,
                 outer(builder),
-                lambda left, right, operator_name=operator_name: _concatenate(
-                    builder, "(", left, " " + NUMBER_BINARY_OPERATORS[operator_name] + " ", right, ")"
-                ),
+                " " + NUMBER_BINARY_OPERATORS[operator_name] + " ",
             )
         _operator_implementation(
             builder,
@@ -1417,7 +1571,7 @@ def _number_types(builder, out):
             object_name,
             "neg",
             outer(builder),
-            lambda left, right: _concatenate(builder, "(- ", left, ")"),
+            "- ",
             unary=True,
         )
         _operator_implementation(
@@ -1426,7 +1580,7 @@ def _number_types(builder, out):
             object_name,
             "bit_not",
             outer(builder),
-            lambda left, right: _concatenate(builder, "(~", left, ")"),
+            "~",
             unary=True,
         )
         for operator_name, js_operator in COMPARE_OPERATORS.items():
@@ -1436,9 +1590,7 @@ def _number_types(builder, out):
                 object_name,
                 operator_name,
                 _bool_type(builder),
-                lambda left, right, js_operator=js_operator: _concatenate(
-                    builder, "(", left, " " + js_operator + " ", right, ")"
-                ),
+                " " + js_operator + " ",
             )
         target_builder.method_fields(
             builder, out, object_name, [(method_name, "type_conversion_" + method_name) for method_name in conversions]
@@ -1531,9 +1683,7 @@ def _equality_implementations(builder, out, object_name):
             object_name,
             operator_name,
             _bool_type(builder),
-            lambda left, right, operator_name=operator_name: _concatenate(
-                builder, "(", left, " " + COMPARE_OPERATORS[operator_name] + " ", right, ")"
-            ),
+            " " + COMPARE_OPERATORS[operator_name] + " ",
         )
 
 
@@ -1610,7 +1760,7 @@ def _scalar_types(builder, out):
         "type_bool",
         "xor",
         outer(builder),
-        lambda left, right: _concatenate(builder, "(", left, " !== ", right, ")"),
+        " !== ",
     )
     _equality_implementations(builder, out, "type_bool")
     _operator_implementation(
@@ -1619,7 +1769,7 @@ def _scalar_types(builder, out):
         "type_bool",
         "bit_not",
         outer(builder),
-        lambda left, right: _concatenate(builder, "(!", left, ")"),
+        "!",
         unary=True,
     )
 
@@ -1676,7 +1826,7 @@ def _scalar_types(builder, out):
         "type_string",
         "add",
         outer(builder),
-        lambda left, right: _concatenate(builder, "(", left, " + ", right, ")"),
+        " + ",
     )
     for operator_name, js_operator in COMPARE_OPERATORS.items():
         _operator_implementation(
@@ -1685,9 +1835,7 @@ def _scalar_types(builder, out):
             "type_string",
             operator_name,
             _bool_type(builder),
-            lambda left, right, js_operator=js_operator: _concatenate(
-                builder, "(", left, " " + js_operator + " ", right, ")"
-            ),
+            " " + js_operator + " ",
         )
     out.append(
         builder.implement_interface(
@@ -3382,11 +3530,14 @@ def _object_exporter(builder, out):
 
 def _member_type(builder):
     """A host object's member: its key (a constkey: how a field is looked up), its js name (the host property: how
-    the code reads it) and its type."""
-    return builder.record(
-        builder.entry("key", builder.module_builder.types_constkey()),
-        builder.entry("name", string_type(builder)),
-        builder.entry("type", eval_type(builder)),
+    the code reads it) and its type (the module constant `type_js_member`)."""
+    return builder.module_builder.constant(
+        "type_js_member",
+        lambda: builder.record(
+            builder.entry("key", builder.module_builder.types_constkey()),
+            builder.entry("name", string_type(builder)),
+            builder.entry("type", eval_type(builder)),
+        ),
     )
 
 
@@ -5200,7 +5351,7 @@ def _function_call_implementation(
 
     def call_valued():
         return [
-            builder.let("call_result", _fresh(builder, _current_module(builder))),
+            builder.let("call_result", _fresh(builder, builder.use("call_module"))),
             push(
                 builder,
                 builder.use("out"),
@@ -5221,14 +5372,10 @@ def _function_call_implementation(
         callee,
         False,
         instructions_new=lambda: _instructions_new(builder),
-        append_code=lambda out, code: _append_code(builder, out, code),
         code_of=lambda instructions: _code_of(builder, instructions),
         current_module=lambda: _current_module(builder),
+        call_arguments_converted=lambda: _call_arguments_converted(builder),
         operand_value_type=string_type(builder),
-        operand_value_of=lambda code_value: _js_value_expr(builder, code_value),
-        operand=lambda xx_, loc_, module_, type_, code_value: target_builder.must_ok(
-            builder, cast_value(builder, xx_, loc_, type_, code_value)
-        ),
         variadic=None,
         is_void=lambda type_: has_aspect(builder, xx(builder), type_, "aspect_void"),
         call_void=lambda: [
@@ -6298,14 +6445,390 @@ def _definition_wrapper(builder, callable_):
     )
 
 
+def _definition_record_statements(builder, fail):
+    """In a definition's body: binds `argument_record_aspect` to the record aspect of the argument `argument_value` and
+    `fields` to the fields it takes, else leaves by `fail` (no value, no record)."""
+    return [
+        builder.if_only(
+            builder.not_(code_value_has_value(builder, builder.use("argument_value"))),
+            fail("js definition argument has no value"),
+        ),
+        builder.let(
+            "argument_record_aspect",
+            aspect_lookup(
+                builder,
+                xx(builder),
+                code_value_value_type(builder, builder.use("argument_value")),
+                aspect_interface(builder, "record"),
+            ),
+        ),
+        builder.if_only(
+            builder.not_(builder.field(builder.use("argument_record_aspect"), "is_some")),
+            fail("js definition argument must be a record"),
+        ),
+        builder.let(
+            "fields",
+            interface_call(
+                builder,
+                aspect_interface(builder, "record"),
+                "take_fields",
+                builder.field(builder.use("argument_record_aspect"), "value"),
+                builder.record(
+                    builder.entry("xx", xx(builder)),
+                    builder.entry("loc", loc(builder)),
+                    builder.entry("value", code_value_value(builder, builder.use("argument_value"))),
+                ),
+            ),
+        ),
+    ]
+
+
+def _definition_fields_type(builder):
+    """The fields a record argument takes: by key, each an eresult(code_value)."""
+    return builder.map_type(
+        builder.module_builder.types_constkey(),
+        builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
+    )
+
+
+def _js_definition_fields(builder):
+    """The module function: the fields the definition argument `argument` (of the const function `label`) takes, its
+    field names exactly `wanted` plus an optional `throws` (every field name is checked, and the field set, before any
+    failure leaves: their errors together); else the errors."""
+
+    def fields():
+        fail = target_builder.fail_eresult(builder, _definition_fields_type(builder), loc(builder))
+        return body(
+            builder,
+            builder.let("argument_value", argument(builder, "argument")),
+            *_definition_record_statements(builder, fail),
+            builder.let("has_throws", builder.record(builder.entry("value", bool_false(builder)))),
+            builder.foreach(
+                interface_call_no_argument(
+                    builder,
+                    aspect_interface(builder, "record"),
+                    "field_types",
+                    builder.field(builder.use("argument_record_aspect"), "value"),
+                ),
+                "candidate_entry",
+                builder.if_only(
+                    target_builder.key_equals(builder, builder.field(builder.use("candidate_entry"), "key"), "throws"),
+                    builder.module_builder.set(
+                        builder.field(builder.use("has_throws"), "value"), builder.boolean(True)
+                    ),
+                ),
+            ),
+            builder.let("wanted_fields", builder.list_new(string_type(builder))),
+            builder.foreach(
+                argument(builder, "wanted"),
+                "wanted",
+                push(builder, builder.use("wanted_fields"), builder.use("wanted")),
+            ),
+            builder.if_only(
+                builder.field(builder.use("has_throws"), "value"),
+                push(builder, builder.use("wanted_fields"), builder.string("throws")),
+            ),
+            builder.let(
+                "field_check",
+                builder.record(
+                    builder.entry("count", builder.int_of(0)),
+                    builder.entry("unknown_field", builder.option_none(string_type(builder))),
+                ),
+            ),
+            target_builder.gather_let(builder, "__field_collector"),
+            builder.foreach(
+                interface_call_no_argument(
+                    builder,
+                    aspect_interface(builder, "record"),
+                    "field_types",
+                    builder.field(builder.use("argument_record_aspect"), "value"),
+                ),
+                "field_entry",
+                builder.sequence(
+                    builder.increment(builder.field(builder.use("field_check"), "count")),
+                    builder.module_builder.labeled(
+                        "__field_label",
+                        builder.sequence(
+                            builder.let(
+                                "field_name",
+                                target_builder.key_name(
+                                    builder,
+                                    builder.field(builder.use("field_entry"), "key"),
+                                    target_builder.fail_collect(
+                                        builder,
+                                        "__field_collector",
+                                        builder.module_builder.return_label("__field_label"),
+                                    ),
+                                    builder.concatenate(
+                                        argument(builder, "label"), builder.string(": field names must be strings")
+                                    ),
+                                ),
+                            ),
+                            builder.let("hit", builder.record(builder.entry("value", bool_false(builder)))),
+                            builder.foreach(
+                                builder.use("wanted_fields"),
+                                "wanted_field",
+                                builder.if_only(
+                                    builder.equal(builder.use("wanted_field"), builder.use("field_name")),
+                                    builder.module_builder.set(
+                                        builder.field(builder.use("hit"), "value"), builder.boolean(True)
+                                    ),
+                                ),
+                            ),
+                            builder.if_only(
+                                builder.not_(builder.field(builder.use("hit"), "value")),
+                                builder.module_builder.set(
+                                    builder.field(builder.use("field_check"), "unknown_field"),
+                                    builder.option_some(string_type(builder), builder.use("field_name")),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            count_let(builder, "wanted_count"),
+            count_loop(builder, "wanted_count", builder.use("wanted_fields")),
+            builder.if_only(
+                or_bool(
+                    builder,
+                    builder.field(builder.field(builder.use("field_check"), "unknown_field"), "is_some"),
+                    builder.not_(
+                        builder.equal(
+                            builder.field(builder.use("field_check"), "count"),
+                            builder.field(builder.use("wanted_count"), "value"),
+                        )
+                    ),
+                ),
+                target_builder.fail_collect(builder, "__field_collector", builder.sequence())(
+                    builder.concatenate(
+                        builder.string("js definition takes exactly the fields "),
+                        builder.join(builder.use("wanted_fields"), ", "),
+                    )
+                ),
+            ),
+            target_builder.fail_gathered(builder, "__field_collector", fail),
+            builder.return_(builder.eresult_ok(_definition_fields_type(builder), builder.use("fields"))),
+        )
+
+    return target_builder.module_function(
+        builder,
+        "js_definition_fields",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            ("argument", functools.partial(code_value_type, builder)),
+            ("wanted", lambda: builder.list_type(string_type(builder))),
+            ("label", functools.partial(string_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), _definition_fields_type(builder)),
+        fields,
+    )
+
+
+def _js_signature(builder):
+    """The module function: the signature type (`function`: a function's, else a constructor's) of a definition's
+    fields `fields` (its parameters, return type and optional `throws`), staged as a constant; else the errors."""
+
+    def signature():
+        return body(
+            builder,
+            builder.let("fields", argument(builder, "fields")),
+            builder.let(
+                "has_throws",
+                builder.record(
+                    builder.entry(
+                        "value",
+                        builder.call_method(builder.use("fields"), "has", builder.string("throws")),
+                    )
+                ),
+            ),
+            # the parameters (each of them), the result and the exception are checked before any failure
+            # leaves: their errors together
+            builder.let("parameter_types", builder.list_new(eval_type(builder))),
+            builder.let("thrown_types", builder.list_new(eval_type(builder))),
+            target_builder.gather_let(builder, "__function_collector"),
+            _part_plain(
+                builder,
+                "__function_collector",
+                "__function_parameters",
+                lambda fail: [
+                    builder.let("parameters_code_value", _definition_field(builder, "parameters", fail)),
+                    builder.let(
+                        "parameter_parts",
+                        target_builder.tuple_parts(
+                            builder, xx(builder), loc(builder), builder.use("parameters_code_value")
+                        ),
+                    ),
+                    builder.if_only(
+                        builder.not_(builder.field(builder.use("parameter_parts"), "is_some")),
+                        fail("js function/constructor parameters must be a tuple of types"),
+                    ),
+                    *target_builder.parts_each(
+                        builder,
+                        fail,
+                        "parameter_checks",
+                        lambda part: builder.foreach(
+                            builder.field(builder.use("parameter_parts"), "value"),
+                            "parameter_result",
+                            part.block(
+                                builder.let(
+                                    "parameter_code_value",
+                                    target_builder.unwrap_or(builder, builder.use("parameter_result"), part.fail),
+                                ),
+                                *target_builder.const_type_argument(
+                                    builder,
+                                    "js function/constructor",
+                                    builder.use("parameter_code_value"),
+                                    "parameter_type",
+                                    part.fail,
+                                ),
+                                builder.if_only(
+                                    builder.not_(
+                                        has_aspect(
+                                            builder, xx(builder), builder.use("parameter_type"), "aspect_js_type"
+                                        )
+                                    ),
+                                    part.fail(
+                                        builder.concatenate(
+                                            builder.string("js function/constructor parameters must be js types, not "),
+                                            type_description(builder, builder.use("parameter_type")),
+                                        )
+                                    ),
+                                ),
+                                push(builder, builder.use("parameter_types"), builder.use("parameter_type")),
+                            ),
+                        ),
+                    ),
+                ],
+            ),
+            _part_bound(
+                builder,
+                "__function_collector",
+                "__function_return",
+                [("return_type", eval_type(builder))],
+                lambda fail: [
+                    builder.let("return_code_value", _definition_field(builder, "return_type", fail)),
+                    *target_builder.const_type_argument(
+                        builder, "js function/constructor", builder.use("return_code_value"), "return_type", fail
+                    ),
+                    builder.if_only(
+                        builder.not_(
+                            or_bool(
+                                builder,
+                                has_aspect(builder, xx(builder), builder.use("return_type"), "aspect_js_type"),
+                                and_bool(
+                                    builder,
+                                    argument(builder, "function"),
+                                    has_aspect(builder, xx(builder), builder.use("return_type"), "aspect_void"),
+                                ),
+                            )
+                        ),
+                        fail(
+                            builder.concatenate(
+                                builder.string(
+                                    "js function/constructor return_type must be a js type"
+                                    " (or void for function), not "
+                                ),
+                                type_description(builder, builder.use("return_type")),
+                            )
+                        ),
+                    ),
+                ],
+            ),
+            builder.if_only(
+                builder.field(builder.use("has_throws"), "value"),
+                _part_plain(
+                    builder,
+                    "__function_collector",
+                    "__function_throws",
+                    lambda fail: [
+                        builder.let("throws_code_value", _definition_field(builder, "throws", fail)),
+                        *target_builder.const_type_argument(
+                            builder,
+                            "js function/constructor",
+                            builder.use("throws_code_value"),
+                            "throws_type",
+                            fail,
+                        ),
+                        builder.if_only(
+                            builder.not_(
+                                has_aspect(builder, xx(builder), builder.use("throws_type"), "aspect_js_type")
+                            ),
+                            fail(
+                                builder.concatenate(
+                                    builder.string("js function/constructor throws must be a js type, not "),
+                                    type_description(builder, builder.use("throws_type")),
+                                )
+                            ),
+                        ),
+                        push(builder, builder.use("thrown_types"), builder.use("throws_type")),
+                    ],
+                ),
+            ),
+            target_builder.fail_gathered(builder, "__function_collector", target_builder.fail_return(builder)),
+            *_part_read(builder, "__function_return", [("return_type", eval_type(builder))]),
+            builder.let(
+                "thrown_type",
+                builder.if_else(
+                    builder.field(builder.use("has_throws"), "value"),
+                    builder.option_some(
+                        eval_type(builder),
+                        builder.call_method(builder.use("thrown_types"), "get", builder.int_of(0)),
+                    ),
+                    builder.option_none(eval_type(builder)),
+                ),
+            ),
+            builder.let(
+                "signature",
+                builder.if_else(
+                    argument(builder, "function"),
+                    builder.module_builder.as_(
+                        construct(
+                            builder,
+                            "type_function",
+                            builder.entry("parameters", builder.use("parameter_types")),
+                            builder.entry("return_type", builder.use("return_type")),
+                            builder.entry("throws", builder.use("thrown_type")),
+                        ),
+                        eval_type(builder),
+                    ),
+                    builder.module_builder.as_(
+                        construct(
+                            builder,
+                            "type_constructor",
+                            builder.entry("parameters", builder.use("parameter_types")),
+                            builder.entry("return_type", builder.use("return_type")),
+                            builder.entry("throws", builder.use("thrown_type")),
+                        ),
+                        eval_type(builder),
+                    ),
+                ),
+            ),
+            return_method(
+                builder,
+                ok_code_value(builder, _definition_staged(builder, builder.lower(builder.use("signature")))),
+            ),
+        )
+
+    return target_builder.module_function(
+        builder,
+        "js_signature",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            ("fields", functools.partial(_definition_fields_type, builder)),
+            ("function", functools.partial(target_builder.bool_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
+        signature,
+    )
+
+
 def _definition_function(builder, out, kind):
     """`js.<kind>` for the kinds of TYPE_KINDS: a const function over its record of constants (`function`/`constructor`
     take an optional `throws`), yielding the type (`members`: no value; `variant`, `method_reference`,
     `implementation_new`: the callable, a lowering wrapper).
     """
-
-    def is_(other_kind):
-        return builder.module_builder.as_(builder.boolean(kind == other_kind), bool_type(builder))
 
     want = {
         "function": ["parameters", "return_type"],
@@ -6328,42 +6851,10 @@ def _definition_function(builder, out, kind):
         ("keys", builder.list_type(builder.module_builder.types_constkey())),
         ("elements", builder.list_type(eval_type(builder))),
     ]
-    statements = [
-        builder.let("argument_value", argument(builder, "argument")),
-        builder.if_only(
-            builder.not_(code_value_has_value(builder, builder.use("argument_value"))),
-            return_method(builder, error_code_value(builder, loc(builder), "js definition argument has no value")),
-        ),
-        builder.let(
-            "argument_record_aspect",
-            aspect_lookup(
-                builder,
-                xx(builder),
-                code_value_value_type(builder, builder.use("argument_value")),
-                aspect_interface(builder, "record"),
-            ),
-        ),
-        builder.if_only(
-            builder.not_(builder.field(builder.use("argument_record_aspect"), "is_some")),
-            return_method(builder, error_code_value(builder, loc(builder), "js definition argument must be a record")),
-        ),
-        builder.let(
-            "fields",
-            interface_call(
-                builder,
-                aspect_interface(builder, "record"),
-                "take_fields",
-                builder.field(builder.use("argument_record_aspect"), "value"),
-                builder.record(
-                    builder.entry("xx", xx(builder)),
-                    builder.entry("loc", loc(builder)),
-                    builder.entry("value", code_value_value(builder, builder.use("argument_value"))),
-                ),
-            ),
-        ),
-    ]
     if kind in ("union", "tagged"):
-        statements += [
+        statements = [
+            builder.let("argument_value", argument(builder, "argument")),
+            *_definition_record_statements(builder, target_builder.fail_return(builder)),
             builder.let("variants", builder.list_new(_variant_entry_type(builder))),
             builder.let("tags", builder.list_new(string_type(builder))),
             # the variants in canonical key order (a tagged union's tags are their indices)
@@ -6475,282 +6966,52 @@ def _definition_function(builder, out, kind):
             ),
         ]
     else:
-        statements += [
-            # `function` and `constructor` take an optional `throws`.
-            builder.let("has_throws", builder.record(builder.entry("value", bool_false(builder)))),
-            builder.foreach(
-                interface_call_no_argument(
-                    builder,
-                    aspect_interface(builder, "record"),
-                    "field_types",
-                    builder.field(builder.use("argument_record_aspect"), "value"),
-                ),
-                "candidate_entry",
-                builder.if_only(
-                    target_builder.key_equals(builder, builder.field(builder.use("candidate_entry"), "key"), "throws"),
-                    builder.module_builder.set(
-                        builder.field(builder.use("has_throws"), "value"), builder.boolean(True)
-                    ),
-                ),
-            ),
+        statements = [
             builder.let(
-                "wanted_fields",
-                builder.if_else(
-                    builder.field(builder.use("has_throws"), "value"),
-                    builder.list_new(
-                        string_type(builder), *[builder.string(wanted) for wanted in want[kind] + ["throws"]]
-                    ),
-                    builder.list_new(string_type(builder), *[builder.string(wanted) for wanted in want[kind]]),
-                ),
-            ),
-            builder.let(
-                "field_check",
-                builder.record(
-                    builder.entry("count", builder.int_of(0)),
-                    builder.entry("unknown_field", builder.option_none(string_type(builder))),
-                ),
-            ),
-            # every field name is checked, and the field set, before any failure leaves: their errors together
-            target_builder.gather_let(builder, "__field_collector"),
-            builder.foreach(
-                interface_call_no_argument(
+                "fields",
+                target_builder.unwrap_or(
                     builder,
-                    aspect_interface(builder, "record"),
-                    "field_types",
-                    builder.field(builder.use("argument_record_aspect"), "value"),
-                ),
-                "field_entry",
-                builder.sequence(
-                    builder.increment(builder.field(builder.use("field_check"), "count")),
-                    builder.module_builder.labeled(
-                        "__field_label",
-                        builder.sequence(
-                            builder.let(
-                                "field_name",
-                                target_builder.key_name(
-                                    builder,
-                                    builder.field(builder.use("field_entry"), "key"),
-                                    target_builder.fail_collect(
-                                        builder,
-                                        "__field_collector",
-                                        builder.module_builder.return_label("__field_label"),
-                                    ),
-                                    "js " + kind + ": field names must be strings",
-                                ),
-                            ),
-                            builder.let("hit", builder.record(builder.entry("value", bool_false(builder)))),
-                            builder.foreach(
-                                builder.use("wanted_fields"),
-                                "wanted_field",
-                                builder.if_only(
-                                    builder.equal(builder.use("wanted_field"), builder.use("field_name")),
-                                    builder.module_builder.set(
-                                        builder.field(builder.use("hit"), "value"), builder.boolean(True)
-                                    ),
-                                ),
-                            ),
-                            builder.if_only(
-                                builder.not_(builder.field(builder.use("hit"), "value")),
-                                builder.module_builder.set(
-                                    builder.field(builder.use("field_check"), "unknown_field"),
-                                    builder.option_some(string_type(builder), builder.use("field_name")),
-                                ),
-                            ),
+                    target_builder.module_function_call(
+                        builder,
+                        _js_definition_fields(builder),
+                        builder.entry("xx", xx(builder)),
+                        builder.entry("loc", loc(builder)),
+                        builder.entry("argument", argument(builder, "argument")),
+                        builder.entry(
+                            "wanted", builder.list_new(string_type(builder), *[builder.string(w) for w in want[kind]])
                         ),
+                        builder.entry("label", builder.string("js " + kind)),
                     ),
+                    target_builder.fail_return(builder),
                 ),
             ),
-            count_let(builder, "wanted_count"),
-            count_loop(builder, "wanted_count", builder.use("wanted_fields")),
-            builder.if_only(
-                or_bool(
-                    builder,
-                    builder.field(builder.field(builder.use("field_check"), "unknown_field"), "is_some"),
-                    builder.not_(
-                        builder.equal(
-                            builder.field(builder.use("field_check"), "count"),
-                            builder.field(builder.use("wanted_count"), "value"),
-                        )
-                    ),
-                ),
-                target_builder.fail_collect(builder, "__field_collector", builder.sequence())(
-                    builder.concatenate(
-                        builder.string("js definition takes exactly the fields "),
-                        builder.join(builder.use("wanted_fields"), ", "),
-                    )
-                ),
-            ),
-            target_builder.fail_gathered(builder, "__field_collector", target_builder.fail_return(builder)),
         ]
         if kind in ("function", "constructor"):
             statements += [
-                # the parameters (each of them), the result and the exception are checked before any failure
-                # leaves: their errors together
-                builder.let("parameter_types", builder.list_new(eval_type(builder))),
-                builder.let("thrown_types", builder.list_new(eval_type(builder))),
-                target_builder.gather_let(builder, "__function_collector"),
-                _part_plain(
-                    builder,
-                    "__function_collector",
-                    "__function_parameters",
-                    lambda fail: [
-                        builder.let("parameters_code_value", _definition_field(builder, "parameters", fail)),
-                        builder.let(
-                            "parameter_parts",
-                            target_builder.tuple_parts(
-                                builder, xx(builder), loc(builder), builder.use("parameters_code_value")
-                            ),
-                        ),
-                        builder.if_only(
-                            builder.not_(builder.field(builder.use("parameter_parts"), "is_some")),
-                            fail("js function/constructor parameters must be a tuple of types"),
-                        ),
-                        *target_builder.parts_each(
-                            builder,
-                            fail,
-                            "parameter_checks",
-                            lambda part: builder.foreach(
-                                builder.field(builder.use("parameter_parts"), "value"),
-                                "parameter_result",
-                                part.block(
-                                    builder.let(
-                                        "parameter_code_value",
-                                        target_builder.unwrap_or(builder, builder.use("parameter_result"), part.fail),
-                                    ),
-                                    *target_builder.const_type_argument(
-                                        builder,
-                                        "js function/constructor",
-                                        builder.use("parameter_code_value"),
-                                        "parameter_type",
-                                        part.fail,
-                                    ),
-                                    builder.if_only(
-                                        builder.not_(
-                                            has_aspect(
-                                                builder, xx(builder), builder.use("parameter_type"), "aspect_js_type"
-                                            )
-                                        ),
-                                        part.fail(
-                                            builder.concatenate(
-                                                builder.string(
-                                                    "js function/constructor parameters must be js types, not "
-                                                ),
-                                                type_description(builder, builder.use("parameter_type")),
-                                            )
-                                        ),
-                                    ),
-                                    push(builder, builder.use("parameter_types"), builder.use("parameter_type")),
-                                ),
-                            ),
-                        ),
-                    ],
-                ),
-                _part_bound(
-                    builder,
-                    "__function_collector",
-                    "__function_return",
-                    [("return_type", eval_type(builder))],
-                    lambda fail: [
-                        builder.let("return_code_value", _definition_field(builder, "return_type", fail)),
-                        *target_builder.const_type_argument(
-                            builder, "js function/constructor", builder.use("return_code_value"), "return_type", fail
-                        ),
-                        builder.if_only(
-                            builder.not_(
-                                or_bool(
-                                    builder,
-                                    has_aspect(builder, xx(builder), builder.use("return_type"), "aspect_js_type"),
-                                    and_bool(
-                                        builder,
-                                        is_("function"),
-                                        has_aspect(builder, xx(builder), builder.use("return_type"), "aspect_void"),
-                                    ),
-                                )
-                            ),
-                            fail(
-                                builder.concatenate(
-                                    builder.string(
-                                        "js function/constructor return_type must be a js type"
-                                        " (or void for function), not "
-                                    ),
-                                    type_description(builder, builder.use("return_type")),
-                                )
-                            ),
-                        ),
-                    ],
-                ),
-                builder.if_only(
-                    builder.field(builder.use("has_throws"), "value"),
-                    _part_plain(
-                        builder,
-                        "__function_collector",
-                        "__function_throws",
-                        lambda fail: [
-                            builder.let("throws_code_value", _definition_field(builder, "throws", fail)),
-                            *target_builder.const_type_argument(
-                                builder,
-                                "js function/constructor",
-                                builder.use("throws_code_value"),
-                                "throws_type",
-                                fail,
-                            ),
-                            builder.if_only(
-                                builder.not_(
-                                    has_aspect(builder, xx(builder), builder.use("throws_type"), "aspect_js_type")
-                                ),
-                                fail(
-                                    builder.concatenate(
-                                        builder.string("js function/constructor throws must be a js type, not "),
-                                        type_description(builder, builder.use("throws_type")),
-                                    )
-                                ),
-                            ),
-                            push(builder, builder.use("thrown_types"), builder.use("throws_type")),
-                        ],
-                    ),
-                ),
-                target_builder.fail_gathered(builder, "__function_collector", target_builder.fail_return(builder)),
-                *_part_read(builder, "__function_return", [("return_type", eval_type(builder))]),
-                builder.let(
-                    "thrown_type",
-                    builder.if_else(
-                        builder.field(builder.use("has_throws"), "value"),
-                        builder.option_some(
-                            eval_type(builder),
-                            builder.call_method(builder.use("thrown_types"), "get", builder.int_of(0)),
-                        ),
-                        builder.option_none(eval_type(builder)),
-                    ),
-                ),
-                builder.let(
-                    "signature",
-                    builder.if_else(
-                        is_("function"),
-                        builder.module_builder.as_(
-                            construct(
-                                builder,
-                                "type_function",
-                                builder.entry("parameters", builder.use("parameter_types")),
-                                builder.entry("return_type", builder.use("return_type")),
-                                builder.entry("throws", builder.use("thrown_type")),
-                            ),
-                            eval_type(builder),
-                        ),
-                        builder.module_builder.as_(
-                            construct(
-                                builder,
-                                "type_constructor",
-                                builder.entry("parameters", builder.use("parameter_types")),
-                                builder.entry("return_type", builder.use("return_type")),
-                                builder.entry("throws", builder.use("thrown_type")),
-                            ),
-                            eval_type(builder),
-                        ),
-                    ),
-                ),
                 return_method(
                     builder,
-                    ok_code_value(builder, _definition_staged(builder, builder.lower(builder.use("signature")))),
+                    ok_code_value(
+                        builder,
+                        target_builder.unwrap_or(
+                            builder,
+                            target_builder.module_function_call(
+                                builder,
+                                _js_signature(builder),
+                                builder.entry("xx", xx(builder)),
+                                builder.entry("loc", loc(builder)),
+                                builder.entry("fields", builder.use("fields")),
+                                builder.entry(
+                                    "function",
+                                    (
+                                        target_builder.bool_true(builder)
+                                        if kind == "function"
+                                        else target_builder.bool_false(builder)
+                                    ),
+                                ),
+                            ),
+                            target_builder.fail_return(builder),
+                        ),
+                    ),
                 ),
             ]
         elif kind == "array":
@@ -7805,7 +8066,16 @@ def _declaration_functions(builder, out):
     )
 
 
-def module(builder):
+# The target's layers as modules (`module(builder, part)`): "types" the type objects, hooks and host functions;
+# "host" the host-facing level over them (importing the types module as `type_stage`); the target module imports the
+# host module as `type_stage` and builds the exported surface.
+TYPES_FILE = "js_es2020_types.atz"
+HOST_FILE = "js_es2020_host.atz"
+
+
+def module(builder, part="target"):
+    """The target module (`part` "target"), or its layer module `part` ("types": `TYPES_FILE`, "host":
+    `HOST_FILE`)."""
     type_stage = []
     entries = []
     for byte in range(256):
@@ -9966,11 +10236,13 @@ def module(builder):
     for name in HOST_TYPE_FUNCTIONS:
         definitions.append(builder.entry(name, builder.use(name)))
     type_stage.append(builder.return_(builder.record(*definitions)))
+    if part == "types":
+        return type_stage
 
     # The type objects and hooks are made at the stage above: lowered, their constructors (callable types) are the
     # functions this host-facing level calls (`lty`, `mk_arg`); at one level a constructor is a type, not callable.
     host_stage = []
-    host_stage.append(builder.let("type_stage", builder.lower(builder.module_builder.sequence(type_stage))))
+    host_stage.append(builder.let("type_stage", builder.import_local("type_stage", TYPES_FILE)))
     exported = []
     for name, object_name in [
         ("number", "type_number"),
@@ -10105,9 +10377,11 @@ def module(builder):
     for name in exported:
         host_definitions.append(builder.entry(name, builder.use(name)))
     host_stage.append(builder.return_(builder.record(*host_definitions)))
+    if part == "host":
+        return host_stage
 
     top = []
-    top.append(builder.let("type_stage", builder.lower(builder.module_builder.sequence(host_stage))))
+    top.append(builder.let("type_stage", builder.import_local("type_stage", HOST_FILE)))
     for prefix, js_name in TYPED_ARRAY_EXPORTS.values():
         _typed_array(builder, top, prefix, js_name)
     exports = []

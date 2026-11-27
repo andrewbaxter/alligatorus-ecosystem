@@ -3,6 +3,7 @@ results, one per line: `int_text` of 0, 7, -7 and the i32 extremes, then `int_pa
 "007", "2147483648", "-2147483648" and "-2147483649" (the value's text, or `none`: out of range is none)."""
 
 from ..source_builder import entry
+from ..llvm.app import module_function
 from ..llvm.kit import Kit
 from ..root_mode import APP, platform_let, root_mode_finish
 from . import text_llvm
@@ -93,6 +94,28 @@ def line(builder, kit, text):
     )
 
 
+def print_line_definitions(builder, kit):
+    """Module statements defining the app's function `print_line` (the `str` parameter and a newline, written to stdout
+    as `line` writes them), for an app over the text library's `string_type` and the text dependency `newline`."""
+    return [
+        builder.let("print_line_type", kit.function_type(["string_type"], "type_void")),
+        module_function(
+            builder,
+            "llvm",
+            "llvm_module",
+            "print_line",
+            ["line_text"],
+            "print_line_type",
+            line(builder, kit, builder.use("line_text")),
+        ),
+    ]
+
+
+def print_line(builder, kit, text):
+    """A statement calling the app's `print_line` (`print_line_definitions`) on the `str` `text`."""
+    return builder.call(kit.lower_use("print_line"), text)
+
+
 def module(builder):
     top = []
     kit = Kit(builder)
@@ -109,7 +132,7 @@ def module(builder):
         )
 
     body = [builder.let("out", kit.call("bytes_new", builder.tuple()))] + [
-        line(builder, kit, int_text(kit.number(value, "type_i32"))) for value in INTEGERS
+        print_line(builder, kit, int_text(kit.number(value, "type_i32"))) for value in INTEGERS
     ]
     for name, _ in PARSES:
         body.append(
@@ -117,8 +140,15 @@ def module(builder):
                 kit.library_call("text", "int_parse", string_constant(builder, kit, name)),
                 "parsed",
                 None,
-                entry("some", line(builder, kit, int_text(use("parsed")))),
-                entry("none", line(builder, kit, string_constant(builder, kit, "none_text"))),
+                entry("some", print_line(builder, kit, int_text(use("parsed")))),
+                entry("none", print_line(builder, kit, string_constant(builder, kit, "none_text"))),
             )
         )
-    return app_main(builder, kit, top, [("text", text_llvm.FILE, text_llvm.TYPE_EXPORTS)], body)
+    return app_main(
+        builder,
+        kit,
+        top,
+        [("text", text_llvm.FILE, text_llvm.TYPE_EXPORTS)],
+        body,
+        print_line_definitions(builder, kit),
+    )

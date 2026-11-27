@@ -18,6 +18,8 @@ alone: a plain `.raw()` call is refused). The hooks `host_use`, `host_wrap`, `ho
 that build calls to them are shared with destructor.atz, which binds the same names from this module's exports for its
 owned root references."""
 
+import functools
+
 from .. import target_builder
 
 from ..source_builder import entry
@@ -1117,20 +1119,10 @@ OPERATORS = [
 def is_operator_key(builder, key):
     """Whether the aspect key `key` is an operator's (the module function `operator_key_is`)."""
 
-    def make():
-        result = builder.equal(argument(builder, "key"), target_builder.operator_id(builder, OPERATORS[0]))
-        for operator in OPERATORS[1:]:
-            result = or_bool(
-                builder, result, builder.equal(argument(builder, "key"), target_builder.operator_id(builder, operator))
-            )
-        return body(builder, builder.return_(result))
-
-    function = target_builder.module_function(
+    function = target_builder.key_is_one_of(
         builder,
         "operator_key_is",
-        [("key", builder.module_builder.types_unique)],
-        lambda: bool_type(builder),
-        make,
+        [functools.partial(target_builder.operator_id, builder, operator) for operator in OPERATORS],
     )
     return target_builder.module_function_call(builder, function, entry("key", key))
 

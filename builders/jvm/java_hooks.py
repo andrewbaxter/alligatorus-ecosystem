@@ -6,6 +6,8 @@ with the exception on the stack and stores it into its own local; a landing with
 (`athrow`). `if`/`match` arms jump over each other and assign a result local; `loop` jumps back; `try` lays out the
 body, the catch (unboxing the exception into the catch's slot) and the join."""
 
+import functools
+
 from .. import target_builder
 from ..source_builder import entry
 from ..target_builder import (
@@ -98,113 +100,155 @@ def _arm_statements(builder, shorthands, code_value_name, fail):
 
 
 def _arms_layout(builder, shorthands, *prefix, cast_conditions):
-    """A structured `if`/`match` over `arms` (`{condition, body}`) and `else_arm`: each condition's code, its load and a
-    jump over the arm when false; a valued arm stores into the result local and jumps to the end."""
-    return body(
-        builder,
-        builder.let("module", current_module(builder)),
-        builder.let("out", instructions_new(builder)),
-        *prefix,
-        target_builder.arms_state(builder, entry("res", builder.int_of(-1))),
-        builder.let("end", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
-        target_builder.gather_let(builder, "__arm_errors"),
-        builder.foreach(
-            builder.use("arms"),
-            "branch",
-            builder.sequence(
-                builder.let("next", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
-                builder.module_builder.labeled(
-                    "__arm_condition",
-                    builder.sequence(
-                        (
+    """A structured `if`/`match` over `arms` (`{condition, body}`) and `else_arm` the statements `prefix` bind (the
+    module function `java_arms`, `target_builder.arms_layout`)."""
+    return target_builder.arms_layout(
+        current_module, instructions_new, lambda builder: _java_arms(builder, shorthands)
+    )(builder, *prefix, cast_conditions=cast_conditions)
+
+
+def _arm_type(builder):
+    return builder.record(
+        entry("condition", target_builder.code_value_type(builder)),
+        entry("body", target_builder.code_value_type(builder)),
+    )
+
+
+def _java_arms(builder, shorthands):
+    """The module function: the structured arms `arms` and `else_arm` onto `out` (at labels of `module`): each
+    condition's code (converted to bool when `cast`), its load and a jump over the arm when false; a valued arm stores
+    into the result local and jumps to the end."""
+
+    def arms():
+        return body(
+            builder,
+            builder.let("module", argument(builder, "module")),
+            builder.let("out", argument(builder, "out")),
+            builder.let("arms", argument(builder, "arms")),
+            builder.let("else_arm", argument(builder, "else_arm")),
+            target_builder.arms_state(builder, entry("res", builder.int_of(-1))),
+            builder.let("end", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
+            target_builder.gather_let(builder, "__arm_errors"),
+            builder.foreach(
+                builder.use("arms"),
+                "branch",
+                builder.sequence(
+                    builder.let("next", builder.call_method(builder.use("module"), "label_fresh", builder.tuple())),
+                    builder.module_builder.labeled(
+                        "__arm_condition",
+                        builder.sequence(
                             builder.let(
                                 "arm_condition",
-                                target_builder.unwrap_or(
-                                    builder,
-                                    cast_value(
+                                builder.if_else(
+                                    argument(builder, "cast"),
+                                    target_builder.unwrap_or(
                                         builder,
-                                        xx(builder),
-                                        loc(builder),
-                                        java_bool_type(builder),
-                                        builder.field(builder.use("branch"), "condition"),
+                                        cast_value(
+                                            builder,
+                                            xx(builder),
+                                            loc(builder),
+                                            java_bool_type(builder),
+                                            builder.field(builder.use("branch"), "condition"),
+                                        ),
+                                        target_builder.fail_collect(
+                                            builder,
+                                            "__arm_errors",
+                                            builder.module_builder.return_label("__arm_condition"),
+                                        ),
                                     ),
-                                    target_builder.fail_collect(
-                                        builder, "__arm_errors", builder.module_builder.return_label("__arm_condition")
-                                    ),
+                                    builder.field(builder.use("branch"), "condition"),
                                 ),
-                            )
-                            if cast_conditions
-                            else builder.let("arm_condition", builder.field(builder.use("branch"), "condition"))
+                            ),
+                            append_code(
+                                builder, builder.use("out"), code_value_code(builder, builder.use("arm_condition"))
+                            ),
+                            load(builder, builder.use("out"), builder.use("arm_condition")),
+                            target_builder.push(
+                                builder, builder.use("out"), shorthands.jump("ifeq", builder.use("next"))
+                            ),
                         ),
-                        append_code(
-                            builder, builder.use("out"), code_value_code(builder, builder.use("arm_condition"))
-                        ),
-                        load(builder, builder.use("out"), builder.use("arm_condition")),
-                        target_builder.push(builder, builder.use("out"), shorthands.jump("ifeq", builder.use("next"))),
                     ),
+                    builder.module_builder.labeled(
+                        "__arm_body",
+                        builder.sequence(
+                            builder.let("arm_out", builder.use("out")),
+                            builder.let("arm_body", builder.field(builder.use("branch"), "body")),
+                            _arm_statements(
+                                builder,
+                                shorthands,
+                                "arm_body",
+                                target_builder.fail_collect(
+                                    builder, "__arm_errors", builder.module_builder.return_label("__arm_body")
+                                ),
+                            ),
+                            builder.if_only(
+                                builder.not_(code_value_ended(builder, builder.use("arm_body"))),
+                                target_builder.push(
+                                    builder, builder.use("out"), shorthands.jump("goto", builder.use("end"))
+                                ),
+                            ),
+                        ),
+                    ),
+                    target_builder.push(builder, builder.use("out"), shorthands.mark(builder.use("next"))),
                 ),
+            ),
+            builder.if_only(
+                builder.field(builder.use("else_arm"), "is_some"),
                 builder.module_builder.labeled(
-                    "__arm_body",
+                    "__arm_else",
                     builder.sequence(
                         builder.let("arm_out", builder.use("out")),
-                        builder.let("arm_body", builder.field(builder.use("branch"), "body")),
+                        builder.let("arm_body", builder.field(builder.use("else_arm"), "value")),
                         _arm_statements(
                             builder,
                             shorthands,
                             "arm_body",
                             target_builder.fail_collect(
-                                builder, "__arm_errors", builder.module_builder.return_label("__arm_body")
-                            ),
-                        ),
-                        builder.if_only(
-                            builder.not_(code_value_ended(builder, builder.use("arm_body"))),
-                            target_builder.push(
-                                builder, builder.use("out"), shorthands.jump("goto", builder.use("end"))
+                                builder, "__arm_errors", builder.module_builder.return_label("__arm_else")
                             ),
                         ),
                     ),
                 ),
-                target_builder.push(builder, builder.use("out"), shorthands.mark(builder.use("next"))),
             ),
-        ),
-        builder.if_only(
-            builder.field(builder.use("else_arm"), "is_some"),
-            builder.module_builder.labeled(
-                "__arm_else",
-                builder.sequence(
-                    builder.let("arm_out", builder.use("out")),
-                    builder.let("arm_body", builder.field(builder.use("else_arm"), "value")),
-                    _arm_statements(
-                        builder,
-                        shorthands,
-                        "arm_body",
-                        target_builder.fail_collect(
-                            builder, "__arm_errors", builder.module_builder.return_label("__arm_else")
-                        ),
-                    ),
-                ),
+            target_builder.fail_gathered(builder, "__arm_errors", target_builder.fail_return(builder)),
+            builder.if_only(
+                builder.not_(builder.field(builder.use("else_arm"), "is_some")), target_builder.arms_no_else(builder)
             ),
-        ),
-        target_builder.fail_gathered(builder, "__arm_errors", target_builder.fail_return(builder)),
-        builder.if_only(
-            builder.not_(builder.field(builder.use("else_arm"), "is_some")), target_builder.arms_no_else(builder)
-        ),
-        builder.if_only(
-            builder.not_(builder.field(builder.use("arms_state"), "ended")),
-            target_builder.push(builder, builder.use("out"), shorthands.mark(builder.use("end"))),
-        ),
-        *target_builder.arms_finish(builder, code_of(builder, builder.use("out")), "if"),
-        builder.return_(
-            ok_code_value(
-                builder,
-                java_code_value(
+            builder.if_only(
+                builder.not_(builder.field(builder.use("arms_state"), "ended")),
+                target_builder.push(builder, builder.use("out"), shorthands.mark(builder.use("end"))),
+            ),
+            *target_builder.arms_finish(builder, code_of(builder, builder.use("out")), "if"),
+            builder.return_(
+                ok_code_value(
                     builder,
-                    code_of(builder, builder.use("out")),
-                    builder.field(builder.use("arms_state"), "type", "value"),
-                    shorthands.operand("local", index=builder.field(builder.use("arms_state"), "res")),
-                ),
-            )
-        ),
+                    java_code_value(
+                        builder,
+                        code_of(builder, builder.use("out")),
+                        builder.field(builder.use("arms_state"), "type", "value"),
+                        shorthands.operand("local", index=builder.field(builder.use("arms_state"), "res")),
+                    ),
+                )
+            ),
+        )
+
+    return target_builder.module_function(
+        builder,
+        "java_arms",
+        [
+            ("xx", functools.partial(target_builder.xx_type, builder)),
+            ("loc", functools.partial(target_builder.loc_type, builder)),
+            ("module", functools.partial(target_builder.object_type, builder, "java_module")),
+            ("out", lambda: builder.list_type(builder.use("java_instruction_type"))),
+            ("arms", lambda: builder.list_type(_arm_type(builder))),
+            (
+                "else_arm",
+                lambda: builder.call(builder.module_builder.types_option(), target_builder.code_value_type(builder)),
+            ),
+            ("cast", functools.partial(target_builder.bool_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), target_builder.code_value_type(builder)),
+        arms,
     )
 
 

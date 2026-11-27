@@ -2,6 +2,7 @@
 
 import functools
 
+from . import constants
 from . import fails
 from .constants import CONSTANT
 from . import fails as fails_module
@@ -1115,6 +1116,24 @@ def _const_field(builder, label, fields, field_name, spec, bind, fail):
     """`const_argument` of the field `field_name` of a record argument (its taken fields `fields`), bound to `bind`:
     of a scalar spec (`CONST_ARGUMENT_SCALARS`) the call of its module function `const_argument_<spec>` (one parse for
     every const function's field of that spec), else inline."""
+    if fail.checks and not isinstance(spec, str):
+        # a compound part of a check: the module function checking its spec (one for every check with a part of it);
+        # `bind` is the part's code value
+        return [
+            builder.let(bind, unwrap_or(builder, builder.call_method(fields, "get", builder.string(field_name)), fail)),
+            builder.if_only(
+                builder.not_(
+                    module_function_call(
+                        builder,
+                        _const_check(builder, spec),
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry("argument", builder.use(bind)),
+                    )
+                ),
+                fail(_said(builder, label, field_name, " is not constant")),
+            ),
+        ]
     if not isinstance(spec, str) or spec not in CONST_ARGUMENT_SCALARS:
         return const_argument(
             builder,
@@ -1191,6 +1210,155 @@ def _const_argument_scalar(builder, spec):
     )
 
 
+def _const_record(builder, label, code_value, fields, bind, shown, fail):
+    """`const_argument` of a record spec of `fields` when `fail` aggregates: the argument's taken record fields (the
+    module function `const_argument_record_fields`), then every field taken (an option, none when it failed; a scalar
+    spec's the call of its module function `const_argument_<spec>_part`) before the errors of all of them leave."""
+    collector = bind + "_error_collector"
+    out = [
+        builder.let(
+            bind + "_taken_fields",
+            unwrap_or(
+                builder,
+                module_function_call(
+                    builder,
+                    _const_argument_record_fields(builder),
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry("argument", code_value),
+                    entry("said", _said_expression(builder, _said(builder, label, shown, ""))),
+                ),
+                fail,
+            ),
+        ),
+        gather_let(builder, collector),
+    ]
+    for field_name, field_spec in fields:
+        if isinstance(field_spec, str) and field_spec in CONST_ARGUMENT_SCALARS:
+            out.append(
+                builder.let(
+                    bind + "_" + field_name + "_option",
+                    module_function_call(
+                        builder,
+                        _const_argument_scalar_part(builder, field_spec),
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry("fields", builder.use(bind + "_taken_fields")),
+                        entry("field", builder.string(field_name)),
+                        entry("label", _said_expression(builder, label)),
+                        entry("named", builder.string(bind + "_" + field_name)),
+                        entry("errors", builder.use(collector)),
+                    ),
+                )
+            )
+            continue
+        out.append(
+            part_option(
+                builder,
+                collector,
+                bind + "_" + field_name,
+                bound_type(builder, field_spec),
+                lambda field_fail, field_name=field_name, field_spec=field_spec: _const_field(
+                    builder,
+                    label,
+                    builder.use(bind + "_taken_fields"),
+                    field_name,
+                    field_spec,
+                    bind + "_" + field_name,
+                    field_fail,
+                ),
+            )
+        )
+    out.append(fail_gathered(builder, collector, fail))
+    return out + [
+        *[part_value(builder, bind + "_" + field_name) for field_name, _ in fields],
+        builder.let(
+            bind,
+            builder.record(*[entry(field_name, builder.use(bind + "_" + field_name)) for field_name, _ in fields]),
+        ),
+    ]
+
+
+def _const_argument_record_fields(builder):
+    """The module function: the fields a record argument `argument` takes (`record_taken`), its message prefix `said`
+    (`<label>: <shown>`); an argument of no value, or no record, is the error."""
+
+    def taken():
+        fail = fail_eresult(builder, _record_fields_type(builder), loc(builder))
+        return body(
+            builder,
+            builder.if_only(
+                builder.not_(code_value_has_value(builder, argument(builder, "argument"))),
+                fail(builder.concatenate(argument(builder, "said"), builder.string(" has no value"))),
+            ),
+            builder.let("taken_option", record_taken(builder, argument(builder, "argument"))),
+            builder.if_only(
+                builder.not_(builder.field(builder.use("taken_option"), "is_some")),
+                fail(builder.concatenate(argument(builder, "said"), builder.string(" must be a record"))),
+            ),
+            builder.return_(
+                builder.eresult_ok(_record_fields_type(builder), builder.field(builder.use("taken_option"), "value"))
+            ),
+        )
+
+    return module_function(
+        builder,
+        "const_argument_record_fields",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            ("argument", functools.partial(code_value_type, builder)),
+            ("said", functools.partial(string_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), _record_fields_type(builder)),
+        taken,
+    )
+
+
+def _const_argument_scalar_part(builder, spec):
+    """The module function: an option of the host value (`bound_type`) of the scalar spec `spec` the field `field` of
+    the taken record fields `fields` holds (its type named `named` in messages), an argument of the const function
+    `label`; none when it fails, its errors pushed to the expr_err list `errors` (one part of `_const_record`)."""
+
+    def parse():
+        fail = fail_collect(
+            builder, "__part_errors", return_method(builder, builder.option_none(bound_type(builder, spec)))
+        )
+        return body(
+            builder,
+            builder.let("__part_errors", argument(builder, "errors")),
+            *const_argument(
+                builder,
+                argument(builder, "label"),
+                unwrap_or(
+                    builder, builder.call_method(argument(builder, "fields"), "get", argument(builder, "field")), fail
+                ),
+                spec,
+                "__argument",
+                argument(builder, "field"),
+                fail,
+                named=argument(builder, "named"),
+            ),
+            builder.return_(builder.option_some(bound_type(builder, spec), builder.use("__argument"))),
+        )
+
+    return module_function(
+        builder,
+        "const_argument_" + spec + "_part",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            ("fields", functools.partial(_record_fields_type, builder)),
+            ("field", functools.partial(string_type, builder)),
+            ("label", functools.partial(string_type, builder)),
+            ("named", functools.partial(string_type, builder)),
+            ("errors", lambda: builder.list_type(builder.module_builder.builtin("types", "expr_err"))),
+        ],
+        lambda: builder.call(builder.module_builder.types_option(), bound_type(builder, spec)),
+        parse,
+    )
+
+
 def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None, named=None):
     """Host statements in a const function binding `bind` to the host value of the constant code value `code_value` as
     `spec` describes it: `"type"` (a type value), `"string"`, `"int"`, `"bool"`, `"expr"` (a staged body), `"value"` (a
@@ -1209,7 +1377,9 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
     """
     shown = shown or bind
     fail = fail or fail_return(builder)
-    # The argument's code value, bound once: every check below reads it.
+    if not isinstance(spec, str) and spec[0] == "record" and fail.aggregates:
+        return _const_record(builder, label, code_value, spec[1], bind, shown, fail)
+    # the argument's code value, bound once: every check below reads it
     out = [builder.let(bind + "_code_value", code_value)]
     code_value = builder.use(bind + "_code_value")
     out.append(
@@ -1444,53 +1614,22 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
             ),
             builder.let(bind + "_taken_fields", builder.field(builder.use(bind + "_taken_option"), "value")),
         ]
-        if not fail.aggregates:
-            for field_name, field_spec in fields:
-                out += _const_field(
-                    builder,
-                    label,
-                    builder.use(bind + "_taken_fields"),
-                    field_name,
-                    field_spec,
-                    bind + "_" + field_name,
-                    fail,
-                )
-            return out + [
-                builder.let(
-                    bind,
-                    builder.record(
-                        *[entry(field_name, builder.use(bind + "_" + field_name)) for field_name, _ in fields]
-                    ),
-                )
-            ]
-        # every field is taken (an option, none when it failed) before any failure leaves
-        collector = bind + "_error_collector"
-        out.append(gather_let(builder, collector))
+        # a failure leaves at once (`fail` does not aggregate: `_const_record` gathers the fields' errors)
         for field_name, field_spec in fields:
-            out.append(
-                part_option(
-                    builder,
-                    collector,
-                    bind + "_" + field_name,
-                    bound_type(builder, field_spec),
-                    lambda field_fail, field_name=field_name, field_spec=field_spec: _const_field(
-                        builder,
-                        label,
-                        builder.use(bind + "_taken_fields"),
-                        field_name,
-                        field_spec,
-                        bind + "_" + field_name,
-                        field_fail,
-                    ),
-                )
+            out += _const_field(
+                builder,
+                label,
+                builder.use(bind + "_taken_fields"),
+                field_name,
+                field_spec,
+                bind + "_" + field_name,
+                fail,
             )
-        out.append(fail_gathered(builder, collector, fail))
         return out + [
-            *[part_value(builder, bind + "_" + field_name) for field_name, _ in fields],
             builder.let(
                 bind,
                 builder.record(*[entry(field_name, builder.use(bind + "_" + field_name)) for field_name, _ in fields]),
-            ),
+            )
         ]
     if spec[0] in ("map", "keyed"):
         # a map from names to values of the spec: a record's fields by name, or a constant map (a constant object
@@ -1604,13 +1743,14 @@ def owner_result(*extra):
     return ("record", OWNER_SPEC + list(extra))
 
 
-def const_factory(builder, out, bind, name, host_function, spec, result=None, check=None):
+def const_factory(builder, out, bind, name, host_function, spec, result=None, check=None, yields_type=False):
     """A const function `name` (bound as `bind`) over the host function `host_function` (an expression at the module
     level): its argument, a constant of the shape `spec` (`const_argument`), is the host function's, and the host
     function's result (a type, a declaration's lowering wrapper: data) is yielded as a constant, lowered into the
     caller's stage (so a wrapper is the function value inside a target body, and stays the wrapper in host code).
     `result` (the spec of that result) makes it serve dynamic arguments too (`const_function`); `check(argument)` makes
     the statements validating the host argument `argument` first, leaving with `fail_return` on a bad one.
+    `yields_type`: the host function's result is a type, lifted by the module function `const_type_lifted`.
     """
     const_function(
         builder,
@@ -1623,19 +1763,45 @@ def const_factory(builder, out, bind, name, host_function, spec, result=None, ch
             *(() if check is None else check(builder.use("__argument"))),
             builder.let("__result", builder.call(builder.lower(host_function), builder.use("__argument"))),
             builder.return_(
-                ok_code_value(
+                module_function_call(
                     builder,
-                    unwrap_code_value_method(
-                        builder,
-                        const_eval_in(
-                            builder, xx(builder), loc(builder), builder.stage(builder.lower(builder.use("__result")))
-                        ),
-                    ),
+                    _const_type_lifted(builder),
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry("type", builder.use("__result")),
                 )
+                if yields_type
+                else _lifted(builder, builder.use("__result"))
             ),
         ),
         result=result,
         argument_spec=spec,
+    )
+
+
+def _lifted(builder, value):
+    """The host value `value` as a constant at the caller's compile: its code value, or the errors."""
+    return ok_code_value(
+        builder,
+        unwrap_code_value_method(
+            builder, const_eval_in(builder, xx(builder), loc(builder), builder.stage(builder.lower(value)))
+        ),
+    )
+
+
+def _const_type_lifted(builder):
+    """The module function `const_type_lifted`: the type `type` (a type factory's result) as a constant at the
+    caller's compile (`_lifted`)."""
+    return module_function(
+        builder,
+        "const_type_lifted",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            ("type", functools.partial(eval_type, builder)),
+        ],
+        functools.partial(eresult_code_value_type, builder),
+        lambda: body(builder, builder.return_(_lifted(builder, argument(builder, "type")))),
     )
 
 
@@ -2053,6 +2219,7 @@ def _const_check(builder, argument_spec):
             ),
             False,
         )
+        not_const.checks = True
         return body(
             builder,
             builder.return_(
@@ -2629,7 +2796,7 @@ def define_interface(builder, out, name, *methods, definer_name="definer", id_na
                     entry("name", builder.string(key)),
                     entry("arg", argument_type),
                     entry("ret", builder.option_type_some(result_type)),
-                    entry("exception_type", builder.module_builder.option_none_type()),
+                    entry("exception_type", builder.option_type_none()),
                 ),
             )
         )
@@ -2647,7 +2814,7 @@ def method(builder, out, object_name, name, argument_type, result_type, body_exp
             name,
             argument_type,
             builder.option_type_some(result_type),
-            builder.module_builder.option_none_type(),
+            builder.option_type_none(),
             builder.stage(body_expression),
         )
     )
@@ -2851,12 +3018,13 @@ def set_function(
         out.append(builder.let(name, builder.field(builder.use(name + "_definition"), "func")))
 
 
-def module_function(builder, name, fields, result_type, body_expression):
+def module_function(builder, name, fields, result_type, body_expression, argument_type=None):
     """The module's host function `name`, to call (`builder.call(f, record)`) at whatever stage the call is: defined
     once in the block's definition set (`definer`), where the module first calls it (constants.py), over a record
     argument `arg` of `fields` ((name, type function) pairs), returning `result_type()` (None: nothing) from the body
     `body_expression()` (a `body`). A helper called in many places is this function and its calls, not its expansion
-    at each."""
+    at each. `argument_type`: the name of the module constant the argument's record type is, shared by the functions
+    over the same fields."""
     code = getattr(body_expression, "func", body_expression).__code__
     known = builder.module_functions.setdefault(name, code)
     if known is not code:
@@ -2864,29 +3032,50 @@ def module_function(builder, name, fields, result_type, body_expression):
 
     def make():
         module_builder = builder.module_builder
-        option_type = module_builder.call(module_builder.types_option(), module_builder.eval_type())
+
+        def option_type():
+            return module_builder.constant(
+                "type_option_eval_type",
+                lambda: module_builder.call(module_builder.types_option(), module_builder.eval_type()),
+            )
+
         result = result_type()
+
+        def record_type():
+            return builder.record(*[entry(field_name, field_type()) for field_name, field_type in fields])
+
         return [
             builder.let(name + "_definition", builder.define_function(builder.use("definer"), "module." + name)),
             builder.function_implementation(
                 builder.use(name + "_definition"),
-                builder.record(*[entry(field_name, field_type()) for field_name, field_type in fields]),
+                _module_function_argument_type(builder, fields, record_type, argument_type),
                 (
-                    builder.call_method(option_type, "none", module_builder.tuple_of())
+                    builder.call_method(option_type(), "none", module_builder.tuple_of())
                     if result is None
-                    else builder.call_method(option_type, "some", result)
+                    else builder.call_method(option_type(), "some", result)
                 ),
-                builder.call_method(
-                    module_builder.call(module_builder.types_option(), module_builder.eval_type()),
-                    "none",
-                    module_builder.tuple_of(),
-                ),
+                builder.call_method(option_type(), "none", module_builder.tuple_of()),
                 builder.stage(body_expression()),
             ),
             builder.let(name, builder.field(builder.use(name + "_definition"), "func")),
         ]
 
     return builder.module_builder.definition(name, make)
+
+
+def _module_function_argument_type(builder, fields, record_type, argument_type):
+    """The argument record type of a module function: the module constant `argument_type` when named; else, when every
+    field's type is a builtin type or a module constant, the module constant of that record type (named by its fields
+    and their types, shared by every function over the same fields); else the record type itself."""
+    if argument_type is not None:
+        return builder.module_builder.constant(argument_type, record_type)
+    names = [constants.type_name(field_type()) for _, field_type in fields]
+    if not fields or None in names:
+        return record_type()
+    return builder.module_builder.constant(
+        "type_record_" + "_".join(field_name + "_" + type_name for (field_name, _), type_name in zip(fields, names)),
+        record_type,
+    )
 
 
 # The types of the method argument fields a body shared by many methods reads (`method_function`).
@@ -2949,6 +3138,17 @@ def target_module_current(builder, prefix, result_type):
     )
 
 
+def target_module_current_must(builder, prefix):
+    """The module the target `xx` compiles for, as `target_module_current`, in a failing host function: its errors
+    leave the host function (`must_ok`)."""
+    return must_ok(
+        builder,
+        module_function_call(
+            builder, _target_module_current(builder, prefix), entry("xx", xx(builder)), entry("loc", loc(builder))
+        ),
+    )
+
+
 def _target_module_current(builder, prefix):
     def current():
         module_type = lowered_object_type(builder, prefix + "_module")
@@ -2984,6 +3184,72 @@ def _target_module_current(builder, prefix):
         [("xx", functools.partial(xx_type, builder)), ("loc", functools.partial(loc_type, builder))],
         lambda: builder.call(builder.module_builder.types_eresult(), object_type(builder, prefix + "_module")),
         current,
+    )
+
+
+def module_function_implementation(builder, out, object_name, aspect, method, function, arguments):
+    """`object_name`'s implementation of the `aspect` method `method`: the call of the module function `function` with
+    the method's `xx`, `loc`, `outer` and its argument fields `arguments`."""
+    out.append(
+        builder.implement_interface(
+            builder.use(object_name),
+            aspect,
+            entry(
+                method,
+                body(
+                    builder,
+                    builder.return_(
+                        module_function_call(
+                            builder,
+                            function,
+                            entry("xx", xx(builder)),
+                            entry("loc", loc(builder)),
+                            entry("outer", outer(builder)),
+                            *[entry(name, argument(builder, name)) for name in arguments],
+                        )
+                    ),
+                ),
+            ),
+        )
+    )
+
+
+def set_operands(builder, value_of, not_place):
+    """The statements of a set method binding `place` (`target` converted to `outer`, its target value `value_of(cv)`
+    a place, else the error `not_place`) and `value` (`value` converted to `outer`): independent, both run before
+    either's errors leave."""
+    return deferred_method(
+        builder,
+        code_value_type(builder),
+        (
+            "place",
+            as_eresult(
+                builder,
+                builder.module_builder.labeled(
+                    "__target_place",
+                    builder.sequence(
+                        builder.let(
+                            "__target",
+                            must_ok(
+                                builder,
+                                cast_value(
+                                    builder, xx(builder), loc(builder), outer(builder), argument(builder, "target")
+                                ),
+                            ),
+                        ),
+                        builder.if_only(
+                            builder.not_(
+                                builder.call_method(value_of(builder.use("__target")), "place", builder.tuple())
+                            ),
+                            fail_error(builder, loc(builder), not_place),
+                        ),
+                        builder.module_builder.return_to("__target_place", builder.use("__target")),
+                    ),
+                ),
+                code_value_type(builder),
+            ),
+        ),
+        ("value", cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "value"))),
     )
 
 
@@ -3556,6 +3822,20 @@ def _number_widening(builder, interfaces):
     return function
 
 
+def operator_argument_type(builder):
+    """The argument record type of a binary operator method, `{xx, loc, base, reference}` (the module constant
+    `type_operator_argument`)."""
+    return builder.module_builder.constant(
+        "type_operator_argument",
+        lambda: builder.record(
+            builder.entry("xx", xx_type(builder)),
+            builder.entry("loc", loc_type(builder)),
+            builder.entry("base", code_value_type(builder)),
+            builder.entry("reference", code_value_type(builder)),
+        ),
+    )
+
+
 def number_operator(builder, out, object_name, operator_name, interfaces, body_expression):
     """`operator` for a binary operator (not a shift) of a register target's numeric type, `interfaces` its (integer,
     float, target type) aspect names. With a constant or an operand of the same type the operation is `body_expression`.
@@ -3576,6 +3856,10 @@ def number_operator(builder, out, object_name, operator_name, interfaces, body_e
 
     def widen_body():
         wider = builder.use("__wider")
+        # the operator method's own argument record, passed whole as the field `arg`
+        method_argument = argument(builder, "arg")
+        method_xx = builder.field(method_argument, "xx")
+        method_loc = builder.field(method_argument, "loc")
         return body(
             builder,
             builder.let(
@@ -3584,10 +3868,10 @@ def number_operator(builder, out, object_name, operator_name, interfaces, body_e
                     builder.call(
                         _number_widening(builder, interfaces),
                         builder.record(
-                            builder.entry("xx", xx(builder)),
-                            builder.entry("loc", loc(builder)),
-                            builder.entry("base", argument(builder, "base")),
-                            builder.entry("reference", argument(builder, "reference")),
+                            builder.entry("xx", method_xx),
+                            builder.entry("loc", method_loc),
+                            builder.entry("base", builder.field(method_argument, "base")),
+                            builder.entry("reference", builder.field(method_argument, "reference")),
                             builder.entry("outer", argument(builder, "outer")),
                             builder.entry("operator", builder.string(operator_name)),
                         ),
@@ -3602,11 +3886,11 @@ def number_operator(builder, out, object_name, operator_name, interfaces, body_e
                 return_method(builder, builder.call_method(widened_type(), "none", builder.module_builder.tuple_of())),
             ),
             builder.if_only(
-                builder.not_(has_aspect_type(builder, xx(builder), builder.field(wider, "value"), interface)),
+                builder.not_(has_aspect_type(builder, method_xx, builder.field(wider, "value"), interface)),
                 widened(
                     error_code_value(
                         builder,
-                        loc(builder),
+                        method_loc,
                         builder.concatenate(
                             builder.string(operator_name + ": "),
                             type_description(builder, argument(builder, "outer")),
@@ -3622,13 +3906,8 @@ def number_operator(builder, out, object_name, operator_name, interfaces, body_e
                     builder,
                     interface,
                     operator_name,
-                    aspect_of_type(builder, xx(builder), builder.field(wider, "value"), interface),
-                    builder.record(
-                        builder.entry("xx", xx(builder)),
-                        builder.entry("loc", loc(builder)),
-                        builder.entry("base", argument(builder, "base")),
-                        builder.entry("reference", argument(builder, "reference")),
-                    ),
+                    aspect_of_type(builder, method_xx, builder.field(wider, "value"), interface),
+                    method_argument,
                 ),
             ),
         )
@@ -3637,14 +3916,12 @@ def number_operator(builder, out, object_name, operator_name, interfaces, body_e
         builder,
         "number_widen_" + operator_name,
         [
-            ("xx", functools.partial(xx_type, builder)),
-            ("loc", functools.partial(loc_type, builder)),
-            ("base", functools.partial(code_value_type, builder)),
-            ("reference", functools.partial(code_value_type, builder)),
+            ("arg", functools.partial(operator_argument_type, builder)),
             ("outer", builder.module_builder.eval_type),
         ],
         widened_type,
         widen_body,
+        argument_type="type_number_widen_argument",
     )
     out.append(
         builder.implement_interface(
@@ -3659,11 +3936,7 @@ def number_operator(builder, out, object_name, operator_name, interfaces, body_e
                         builder.call(
                             widen,
                             builder.record(
-                                builder.entry("xx", xx(builder)),
-                                builder.entry("loc", loc(builder)),
-                                builder.entry("base", argument(builder, "base")),
-                                builder.entry("reference", argument(builder, "reference")),
-                                builder.entry("outer", outer(builder)),
+                                builder.entry("arg", builder.use("arg")), builder.entry("outer", outer(builder))
                             ),
                         ),
                     ),
@@ -4874,11 +5147,13 @@ def method_type(builder, out, object_name, description, fields=(), description_e
     )
 
 
-def conversion_method(builder, out, object_name, label, module, operator_name, statements):
+def conversion_method(builder, out, object_name, label, register_of, operator_name, statements):
     """The bound method type `object_name` of a numeric conversion method `operator_name` on a register target (`label`
-    names it in errors): its call takes the target type as the host local `to`, puts the receiver in a register of the
-    module `module` (`ssa`; the host local `value`, of type `source_type`) and runs `statements`; a source and target
-    kind none of them takes is the error."""
+    names it in errors): its call takes the target type as the host local `to` (the module function
+    `<label>_conversion_to`), puts the receiver in a register (`register_of(result_type, code_value)`, an
+    eresult(code value), a failed module read leaving with an eresult of `result_type`; the host local `value`, of type
+    `source_type`; both by the module function `<label>_conversion_operands`) and runs `statements`; a source and
+    target kind none of them takes is the error."""
     method_type(builder, out, object_name, label + " conversion " + operator_name)
     out.append(
         builder.implement_interface(
@@ -4888,49 +5163,23 @@ def conversion_method(builder, out, object_name, label, module, operator_name, s
                 "call",
                 body(
                     builder,
-                    gather_let(builder, "__conversion_method_errors"),
-                    part_option(
-                        builder,
-                        "__conversion_method_errors",
-                        "to",
-                        eval_type(builder),
-                        lambda fail: const_type_argument(
-                            builder, label + " conversion", argument(builder, "argument"), "to", fail
+                    builder.let(
+                        "__conversion_operands",
+                        unwrap_code_value_method(
+                            builder,
+                            module_function_call(
+                                builder,
+                                _conversion_operands(builder, label, register_of),
+                                entry("xx", xx(builder)),
+                                entry("loc", loc(builder)),
+                                entry("argument", argument(builder, "argument")),
+                                entry("function", argument(builder, "function")),
+                                entry("receiver", receiver_of(builder)),
+                            ),
                         ),
                     ),
-                    part_option(
-                        builder,
-                        "__conversion_method_errors",
-                        "value",
-                        code_value_type(builder),
-                        lambda fail: [
-                            builder.let(
-                                "value",
-                                unwrap_or(
-                                    builder,
-                                    as_eresult(
-                                        builder,
-                                        ssa(
-                                            builder,
-                                            xx(builder),
-                                            loc(builder),
-                                            module,
-                                            code_value_of(
-                                                builder,
-                                                code_value_code(builder, argument(builder, "function")),
-                                                code_value_value(builder, receiver_of(builder)),
-                                            ),
-                                        ),
-                                        code_value_type(builder),
-                                    ),
-                                    fail,
-                                ),
-                            )
-                        ],
-                    ),
-                    fail_gathered(builder, "__conversion_method_errors", fail_return(builder)),
-                    part_value(builder, "to"),
-                    part_value(builder, "value"),
+                    builder.let("to", builder.field(builder.use("__conversion_operands"), "to")),
+                    builder.let("value", builder.field(builder.use("__conversion_operands"), "value")),
                     builder.let("source_type", code_value_value_type(builder, builder.use("value"))),
                     *statements,
                     builder.return_(
@@ -4949,6 +5198,119 @@ def conversion_method(builder, out, object_name, label, module, operator_name, s
             ),
             entry("exception_type", builder.option_type_lowered_none()),
         )
+    )
+
+
+def _conversion_operands(builder, label, register_of):
+    """The module function `<label>_conversion_operands`: a conversion method call's target type `to` (the module
+    function `<label>_conversion_to`) and its receiver in a register (`register_of(result_type, code_value)`), their
+    errors gathered, as a record, or the errors."""
+
+    def operands_type():
+        return builder.record(entry("to", eval_type(builder)), entry("value", code_value_type(builder)))
+
+    def operands_body():
+        return body(
+            builder,
+            gather_let(builder, "__conversion_method_errors"),
+            part_option(
+                builder,
+                "__conversion_method_errors",
+                "to",
+                eval_type(builder),
+                lambda fail: [
+                    builder.let(
+                        "to",
+                        unwrap_or(
+                            builder,
+                            module_function_call(
+                                builder,
+                                _conversion_to(builder, label),
+                                entry("xx", xx(builder)),
+                                entry("loc", loc(builder)),
+                                entry("argument", argument(builder, "argument")),
+                            ),
+                            fail,
+                        ),
+                    )
+                ],
+            ),
+            part_option(
+                builder,
+                "__conversion_method_errors",
+                "value",
+                code_value_type(builder),
+                lambda fail: [
+                    builder.let(
+                        "value",
+                        unwrap_or(
+                            builder,
+                            register_of(
+                                operands_type(),
+                                code_value_of(
+                                    builder,
+                                    code_value_code(builder, argument(builder, "function")),
+                                    code_value_value(builder, argument(builder, "receiver")),
+                                ),
+                            ),
+                            fail,
+                        ),
+                    )
+                ],
+            ),
+            fail_gathered(builder, "__conversion_method_errors", fail_eresult(builder, operands_type(), loc(builder))),
+            part_value(builder, "to"),
+            part_value(builder, "value"),
+            builder.return_(
+                builder.eresult_ok(
+                    operands_type(),
+                    builder.record(entry("to", builder.use("to")), entry("value", builder.use("value"))),
+                )
+            ),
+        )
+
+    return module_function(
+        builder,
+        label + "_conversion_operands",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            ("argument", functools.partial(code_value_type, builder)),
+            ("function", functools.partial(code_value_type, builder)),
+            ("receiver", functools.partial(code_value_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), operands_type()),
+        operands_body,
+    )
+
+
+def _conversion_to(builder, label):
+    """The module function `<label>_conversion_to`: the target type of a conversion method call, the constant type
+    its `argument` holds (`const_type_argument`), or the error."""
+
+    def to_body():
+        return body(
+            builder,
+            *const_type_argument(
+                builder,
+                label + " conversion",
+                argument(builder, "argument"),
+                "to",
+                fail_eresult(builder, eval_type(builder), loc(builder)),
+            ),
+            builder.return_(builder.eresult_ok(eval_type(builder), builder.use("to"))),
+        )
+
+    return module_function(
+        builder,
+        label + "_conversion_to",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            ("argument", functools.partial(code_value_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), eval_type(builder)),
+        to_body,
     )
 
 
@@ -5150,284 +5512,6 @@ def taken_whole(builder, handle_value, fail):
             ),
         ),
     ]
-
-
-def _handle_fields(builder, *names):
-    """The (name, type function) fields of a handle module function's argument record."""
-    types = {
-        "xx": functools.partial(xx_type, builder),
-        "loc": functools.partial(loc_type, builder),
-        "cv": functools.partial(code_value_type, builder),
-        "slot": builder.module_builder.eval_binding_slot,
-        "inner": builder.module_builder.eval_binding,
-        "others": lambda: builder.list_type(builder.module_builder.eval_binding()),
-        "description": functools.partial(string_type, builder),
-    }
-    return [(name, types.get(name, builder.module_builder.eval_type)) for name in names]
-
-
-def _code_value_result_type(builder):
-    return builder.module_builder.call(builder.module_builder.types_eresult(), code_value_type(builder))
-
-
-def _handle_retag_body(builder):
-    """The body of `handle_retag({xx, loc, cv, representation, type})`: a use of a handle's representation binding
-    (`cv`) converted to the representation type, taken whole by the handle (`taken_whole`) and retagged as the handle
-    type `type`."""
-    result_type = code_value_type(builder)
-    return body(
-        builder,
-        builder.let(
-            "__handle_cast",
-            builder.match_eresult(
-                cast_value(
-                    builder, xx(builder), loc(builder), argument(builder, "representation"), argument(builder, "cv")
-                ),
-                "__cast_result",
-                builder.use("__cast_result"),
-                return_method(builder, builder.eresult_errors(result_type, builder.use("__cast_result"))),
-            ),
-        ),
-        *taken_whole(
-            builder,
-            builder.use("__handle_cast"),
-            lambda errors: return_method(builder, builder.eresult_errors(result_type, errors)),
-        ),
-        builder.return_(
-            ok_code_value(builder, retag_values(builder, builder.use("__handle_cast"), argument(builder, "type")))
-        ),
-    )
-
-
-def _handle_merge_body(builder):
-    """The body of `handle_merge({xx, loc, inner, others})`: the representation binding `inner` merged with the other
-    arrivals' representation bindings."""
-    binding_type = builder.module_builder.eval_binding()
-    return body(
-        builder,
-        builder.return_(
-            interface_call(
-                builder,
-                binding_type,
-                "merge",
-                argument(builder, "inner"),
-                builder.record(
-                    entry("xx", xx(builder)), entry("loc", loc(builder)), entry("others", argument(builder, "others"))
-                ),
-            )
-        ),
-    )
-
-
-def _handle_bind_body(builder, initial):
-    """The body of `handle_bind({xx, loc, cv, under, description})`: the representation type `under`'s bind of the
-    value `cv` (retagged as it), the bind result whose binding the handle wraps; `initial`: the body of
-    `handle_initial_bind({xx, loc, slot, under, description})`, its initial binding of the parameter slot `slot`, the
-    binding the handle wraps."""
-    if initial:
-        result_type = builder.module_builder.eval_binding()
-        aspect = builder.module_builder.eval_aspect_initial_bind()
-        method, aspect_name, refusal = "initial_bind", "under_initial_bind_aspect", "be a parameter"
-        value = entry("slot", argument(builder, "slot"))
-    else:
-        result_type = builder.module_builder.types_bind_result()
-        aspect = builder.module_builder.eval_aspect_bind()
-        method, aspect_name, refusal = "bind", "under_bind_aspect", "be bound"
-        value = entry("cv", retag_values(builder, argument(builder, "cv"), argument(builder, "under")))
-    return body(
-        builder,
-        builder.let(aspect_name, aspect_lookup(builder, xx(builder), argument(builder, "under"), aspect)),
-        builder.if_only(
-            builder.not_(builder.field(builder.use(aspect_name), "is_some")),
-            return_method(
-                builder,
-                builder.eresult_error(
-                    result_type,
-                    loc(builder),
-                    builder.concatenate(
-                        argument(builder, "description"), builder.string(": the representation cannot " + refusal)
-                    ),
-                ),
-            ),
-        ),
-        builder.return_(
-            interface_call(
-                builder,
-                aspect,
-                method,
-                builder.field(builder.use(aspect_name), "value"),
-                builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), value),
-            )
-        ),
-    )
-
-
-def _handle_cast_from_body(builder):
-    """The body of `handle_cast_from({xx, loc, cv, outer, under})`: a handle type `outer`'s cast from `cv` (itself, or
-    a value of its representation type `under`)."""
-    return body(
-        builder,
-        builder.if_only(
-            is_equal(
-                builder,
-                xx(builder),
-                argument(builder, "outer"),
-                code_value_value_type(builder, argument(builder, "cv")),
-            ),
-            return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
-        ),
-        # the representation value viewed as the handle (values.atz's one retag; a constant is refused), after its
-        # own conversion to the representation type: a value of a type equal to it but not it (a loaded borrow
-        # holding a reservation, lifetimes.atz) is consumed by its type, which ends what the value holds; the
-        # handle takes the converted value (`taken_whole`), which ends what the conversion made it hold
-        builder.let(
-            "representation_value",
-            unwrap_code_value_method(
-                builder,
-                cast_value(builder, xx(builder), loc(builder), argument(builder, "under"), argument(builder, "cv")),
-            ),
-        ),
-        *taken_whole(
-            builder,
-            builder.use("representation_value"),
-            lambda errors: return_method(builder, builder.eresult_errors(code_value_type(builder), errors)),
-        ),
-        builder.return_(
-            ok_code_value(
-                builder,
-                unwrap_code_value_method(
-                    builder,
-                    as_eresult(
-                        builder,
-                        builder.call(
-                            builder.lower(builder.field(builder.use("values"), "retag_value")),
-                            builder.record(
-                                entry("xx", xx(builder)),
-                                entry("loc", loc(builder)),
-                                entry("cv", builder.use("representation_value")),
-                                entry("type", argument(builder, "outer")),
-                            ),
-                        ),
-                        code_value_type(builder),
-                    ),
-                ),
-            )
-        ),
-    )
-
-
-def _handle_cast_to_body(builder):
-    """The body of `handle_cast_to({xx, loc, cv, dest_type, outer, under})`: a handle type `outer`'s cast of `cv` to
-    itself or to its representation type `under`."""
-    return body(
-        builder,
-        builder.if_only(
-            is_equal(builder, xx(builder), argument(builder, "outer"), argument(builder, "dest_type")),
-            return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
-        ),
-        builder.return_(
-            ok_code_value(builder, retag_values(builder, argument(builder, "cv"), argument(builder, "under")))
-        ),
-    )
-
-
-def _handle_call(builder, name, fields, result_type, make, values):
-    """A call of the handle module function `name` (`module_function`, its body `make()`) over the argument fields
-    `fields` (names) with `values` (one expression per field)."""
-    function = module_function(builder, name, _handle_fields(builder, *fields), result_type, make)
-    return module_function_call(
-        builder, function, *[entry(field_name, value) for field_name, value in zip(fields, values, strict=True)]
-    )
-
-
-def _handle_retag(builder, cv, representation, type_):
-    def make():
-        return _handle_retag_body(builder)
-
-    return _handle_call(
-        builder,
-        "handle_retag",
-        ["xx", "loc", "cv", "representation", "type"],
-        lambda: _code_value_result_type(builder),
-        make,
-        [xx(builder), loc(builder), cv, representation, type_],
-    )
-
-
-def _handle_merge(builder, inner, others):
-    def make():
-        return _handle_merge_body(builder)
-
-    module_builder = builder.module_builder
-    return _handle_call(
-        builder,
-        "handle_merge",
-        ["xx", "loc", "inner", "others"],
-        lambda: module_builder.call(module_builder.types_eresult(), module_builder.eval_binding()),
-        make,
-        [xx(builder), loc(builder), inner, others],
-    )
-
-
-def _handle_bind(builder, under, description, initial):
-    """A call of `handle_bind` (`initial`: `handle_initial_bind`, over the parameter slot) of the method's value."""
-
-    def make():
-        return _handle_bind_body(builder, initial)
-
-    module_builder = builder.module_builder
-    return _handle_call(
-        builder,
-        "handle_initial_bind" if initial else "handle_bind",
-        ["xx", "loc", "slot" if initial else "cv", "under", "description"],
-        lambda: module_builder.call(
-            module_builder.types_eresult(),
-            module_builder.eval_binding() if initial else module_builder.types_bind_result(),
-        ),
-        make,
-        [xx(builder), loc(builder), argument(builder, "slot" if initial else "cv"), under, builder.string(description)],
-    )
-
-
-def _handle_can_cast_from(builder, under):
-    def make():
-        return body(
-            builder,
-            builder.return_(
-                or_bool(
-                    builder,
-                    is_equal(builder, xx(builder), argument(builder, "outer"), argument(builder, "source_type")),
-                    is_equal(builder, xx(builder), argument(builder, "under"), argument(builder, "source_type")),
-                )
-            ),
-        )
-
-    return _handle_call(
-        builder,
-        "handle_can_cast_from",
-        ["xx", "source_type", "outer", "under"],
-        functools.partial(bool_type, builder),
-        make,
-        [xx(builder), argument(builder, "source_type"), outer(builder), under],
-    )
-
-
-def _handle_cast(builder, under, to):
-    """A call of `handle_cast_from` (`to`: `handle_cast_to`, to the method's `dest_type`) of the method's value."""
-
-    def make():
-        return _handle_cast_to_body(builder) if to else _handle_cast_from_body(builder)
-
-    fields = ["xx", "loc", "cv", *(["dest_type"] if to else []), "outer", "under"]
-    values = [xx(builder), loc(builder), argument(builder, "cv"), *([argument(builder, "dest_type")] if to else [])]
-    return _handle_call(
-        builder,
-        "handle_cast_to" if to else "handle_cast_from",
-        fields,
-        lambda: _code_value_result_type(builder),
-        make,
-        [*values, outer(builder), under],
-    )
 
 
 def _handle_fields(builder, *names):
@@ -6249,6 +6333,8 @@ class Fail:
         self.message = message
         self.errors = errors
         self.aggregates = aggregates
+        # a `_const_check`'s: only whether every part is constant matters, not the parts' values
+        self.checks = False
 
     def __call__(self, message):
         return self.message(message)
@@ -6325,7 +6411,7 @@ def part_option(builder, collector, bind, type_, statements):
     `statements(fail)` bind: none when they failed, their errors added to the expr_err list `collector` (`fail` is their
     `fail_collect`). Read `(bind + "_option").value` once `fail_gathered` passed."""
     label = bind + "_option_part"
-    # The value's type, bound once at the block's start: both options name it.
+    # the value's type, bound once at the block's start: both options name it
     type_let = builder.let(bind + "_part_type", type_)
     type_ = builder.use(bind + "_part_type")
     fail = fail_collect(builder, collector, builder.module_builder.return_to(label, builder.option_none(type_)))
@@ -6361,7 +6447,8 @@ def parts_each(builder, fail, bind, loop):
     afterwards (an expr_err list `bind + "_part_errors"`, each part a block labeled `bind + "_part"`); else the
     first failing part leaves by `fail` at once."""
     if not fail.aggregates:
-        return [loop(Part(fail, builder.sequence))]
+        # a part's value goes into its container, of the part's type: a check's part is parsed, not checked whole
+        return [loop(Part(Fail(fail.message, fail.errors, False) if fail.checks else fail, builder.sequence))]
     collector = bind + "_part_errors"
     label = bind + "_part"
     return [
@@ -6411,59 +6498,246 @@ def function_result_check(builder, xx_, loc_, result, fail):
     )
 
 
-def call_arguments(builder, parameters, variadic, receiver):
-    """Host statements of a callable type's `call`: the parameter types `parameters` indexed in `call_parameter_types`
-    (`parameter_count` their count), the call's argument split into `argument_elements`: the one argument itself when
-    there is one parameter (and no variadic), else the elements of the argument tuple; with `receiver` (a method
-    reference: its argument is the flat tuple of the receiver and the arguments, the receiver its first parameter)
-    always the elements; `call_argument_index.value` counts the elements converted so far.
+def call_argument_cast(builder):
+    """The conversion of a call's argument to its parameter type for `call_arguments_function` of a target whose
+    operand is the converted code value: `cast_value`, its errors the conversion's."""
+    return lambda xx_, loc_, module_, type_, code_value: must_ok(
+        builder, cast_value(builder, xx_, loc_, type_, code_value)
+    )
+
+
+def call_arguments_function(
+    builder, prefix, instruction_type, operand_type, append_code, operand, operand_value_of, foreign
+):
+    """The target's module function `<prefix>_call_arguments`: a call's argument converted to the parameter types
+    (`function_call_implementation`), over the record of `xx`, `loc`, the target's module `module` (its object
+    `<prefix>_module`),
+    the call's instruction list `out` (of `instruction_type()`), its operand list `args` (of `operand_type()`), its
+    expr_err list `errors`, the call's `argument`, the parameter types `parameters` and the bool `receiver` (a method
+    reference's argument: always the flat tuple of the receiver and the arguments), with `foreign` (a target with
+    variadic and foreign calls) also the bools `variadic` (the arguments past the parameters are taken as they are) and
+    `boundary` (the callee is foreign, `boundary_argument`). The argument is split into its elements (the one argument
+    itself when there is one parameter, no variadic and no receiver, else the elements of the argument tuple); a tuple
+    argument's own code is appended to `out` first, then each element converted to its parameter type
+    (`operand(xx, loc, module, type, cv)`), its code appended (`append_code(out, code)`) and its operand
+    (`operand_value_of(cv)`) pushed to `args`, a converted borrow held for the call; every conversion's errors (and the
+    count's) are pushed to `errors`, each part leaving on its own; the holds end once every argument is converted. An
+    eresult: the argument elements (their loans end after the call), a malformed argument its error.
     """
-    return [
-        builder.let("call_parameter_types", builder.map_new(string_type(builder), eval_type(builder))),
-        builder.let("parameter_count", builder.record(entry("value", builder.int_of(0)))),
-        builder.foreach(
-            parameters,
-            "call_parameter_type",
-            builder.sequence(
-                builder.call_method(
-                    builder.use("call_parameter_types"),
-                    "put",
-                    builder.tuple(
-                        to_string(builder, builder.field(builder.use("parameter_count"), "value")),
-                        builder.use("call_parameter_type"),
+    argument_fail = fail_collect(builder, "__argument_errors", builder.module_builder.return_label("__argument_part"))
+    variadic = argument(builder, "variadic") if foreign else bool_false(builder)
+    elements_type = builder.call(builder.module_builder.types_list(), builder.module_builder.types_code_value())
+    # a variadic argument (past the parameters) is taken as an ssa value of the target; a target without variadic
+    # calls has no `host_ssa`
+    extra_argument = (
+        [
+            builder.let(
+                "converted_argument",
+                unwrap_or(
+                    builder,
+                    as_eresult(
+                        builder,
+                        ssa(
+                            builder,
+                            xx(builder),
+                            loc(builder),
+                            builder.use("call_module"),
+                            builder.use("passed_argument"),
+                        ),
+                        code_value_type(builder),
+                    ),
+                    argument_fail,
+                ),
+            ),
+            append_code(builder.use("out"), code_value_code(builder, builder.use("converted_argument"))),
+            push(builder, builder.use("args"), operand_value_of(builder.use("converted_argument"))),
+        ]
+        if foreign
+        else []
+    )
+
+    def converted():
+        return body(
+            builder,
+            builder.let("call_module", argument(builder, "module")),
+            builder.let("out", argument(builder, "out")),
+            builder.let("args", argument(builder, "args")),
+            builder.let("__argument_errors", argument(builder, "errors")),
+            argument_holds_let(builder),
+            builder.let("call_parameter_types", builder.map_new(string_type(builder), eval_type(builder))),
+            builder.let("parameter_count", builder.record(entry("value", builder.int_of(0)))),
+            builder.foreach(
+                argument(builder, "parameters"),
+                "call_parameter_type",
+                builder.sequence(
+                    builder.call_method(
+                        builder.use("call_parameter_types"),
+                        "put",
+                        builder.tuple(
+                            to_string(builder, builder.field(builder.use("parameter_count"), "value")),
+                            builder.use("call_parameter_type"),
+                        ),
+                    ),
+                    builder.increment(builder.field(builder.use("parameter_count"), "value")),
+                ),
+            ),
+            builder.let(
+                "single",
+                and_bool(
+                    builder,
+                    builder.not_(argument(builder, "receiver")),
+                    and_bool(
+                        builder,
+                        builder.equal(builder.field(builder.use("parameter_count"), "value"), number(builder, 1)),
+                        builder.not_(variadic),
                     ),
                 ),
-                builder.increment(builder.field(builder.use("parameter_count"), "value")),
             ),
-        ),
-        builder.let(
-            "single",
-            (
-                bool_false(builder)
-                if receiver
-                else and_bool(
+            builder.let(
+                "argument_elements",
+                unwrap_method(
                     builder,
-                    builder.equal(builder.field(builder.use("parameter_count"), "value"), number(builder, 1)),
-                    builder.not_(variadic),
-                )
-            ),
-        ),
-        builder.let(
-            "argument_elements",
-            unwrap_code_value_method(
-                builder,
-                module_function_call(
-                    builder,
-                    _call_argument_elements(builder),
-                    entry("xx", xx(builder)),
-                    entry("loc", loc(builder)),
-                    entry("argument", argument(builder, "argument")),
-                    entry("single", builder.use("single")),
+                    module_function_call(
+                        builder,
+                        _call_argument_elements(builder),
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry("argument", argument(builder, "argument")),
+                        entry("single", builder.use("single")),
+                    ),
+                    builder.lower(elements_type),
                 ),
             ),
-        ),
-        builder.let("call_argument_index", builder.record(entry("value", builder.int_of(0)))),
+            builder.let("call_argument_index", builder.record(entry("value", builder.int_of(0)))),
+            # a tuple argument's own code first (the compiler hoists its parts' code into the literal: a tuple a host
+            # function builds and hands to the call still carries it; a call expression's argument arrives code-free,
+            # its code emitted by the call site), then each part's
+            builder.if_only(
+                builder.not_(builder.use("single")),
+                append_code(builder.use("out"), code_value_code(builder, argument(builder, "argument"))),
+            ),
+            builder.foreach(
+                builder.use("argument_elements"),
+                "argument_element",
+                builder.sequence(
+                    builder.module_builder.labeled(
+                        "__argument_part",
+                        builder.sequence(
+                            builder.let(
+                                "passed_argument",
+                                (
+                                    builder.if_else(
+                                        argument(builder, "boundary"),
+                                        boundary_argument(builder, builder.use("argument_element"), argument_fail),
+                                        builder.use("argument_element"),
+                                    )
+                                    if foreign
+                                    else builder.use("argument_element")
+                                ),
+                            ),
+                            builder.if_only(
+                                builder.module_builder.operator_lt(
+                                    builder.field(builder.use("call_argument_index"), "value"),
+                                    builder.field(builder.use("parameter_count"), "value"),
+                                ),
+                                builder.sequence(
+                                    builder.let(
+                                        "converted_argument",
+                                        unwrap_or(
+                                            builder,
+                                            as_eresult(
+                                                builder,
+                                                operand(
+                                                    xx(builder),
+                                                    loc(builder),
+                                                    builder.use("call_module"),
+                                                    builder.call_method(
+                                                        builder.use("call_parameter_types"),
+                                                        "get",
+                                                        to_string(
+                                                            builder,
+                                                            builder.field(builder.use("call_argument_index"), "value"),
+                                                        ),
+                                                    ),
+                                                    builder.use("passed_argument"),
+                                                ),
+                                                code_value_type(builder),
+                                            ),
+                                            argument_fail,
+                                        ),
+                                    ),
+                                    append_code(
+                                        builder.use("out"),
+                                        code_value_code(builder, builder.use("converted_argument")),
+                                    ),
+                                    push(
+                                        builder,
+                                        builder.use("args"),
+                                        operand_value_of(builder.use("converted_argument")),
+                                    ),
+                                    *argument_hold_statements(builder, "converted_argument", argument_fail.errors),
+                                ),
+                            ),
+                            builder.if_only(
+                                builder.module_builder.operator_ge(
+                                    builder.field(builder.use("call_argument_index"), "value"),
+                                    builder.field(builder.use("parameter_count"), "value"),
+                                ),
+                                builder.sequence(
+                                    builder.if_only(
+                                        builder.not_(variadic),
+                                        builder.sequence(
+                                            # the first argument past the parameters reports the count once
+                                            builder.if_only(
+                                                builder.equal(
+                                                    builder.field(builder.use("call_argument_index"), "value"),
+                                                    builder.field(builder.use("parameter_count"), "value"),
+                                                ),
+                                                argument_fail("too many call arguments"),
+                                            ),
+                                            builder.module_builder.return_label("__argument_part"),
+                                        ),
+                                    ),
+                                    *extra_argument,
+                                ),
+                            ),
+                        ),
+                    ),
+                    builder.increment(builder.field(builder.use("call_argument_index"), "value")),
+                ),
+            ),
+            builder.if_only(
+                builder.module_builder.operator_lt(
+                    builder.field(builder.use("call_argument_index"), "value"),
+                    builder.field(builder.use("parameter_count"), "value"),
+                ),
+                builder.sequence(*error_push(builder, "__argument_errors", "too few call arguments")),
+            ),
+            argument_holds_release(builder),
+            builder.return_(builder.eresult_ok(builder.lower(elements_type), builder.use("argument_elements"))),
+        )
+
+    fields = [
+        ("xx", functools.partial(xx_type, builder)),
+        ("loc", functools.partial(loc_type, builder)),
+        ("module", lambda: object_type(builder, prefix + "_module")),
+        ("out", lambda: builder.list_type(instruction_type())),
+        ("args", lambda: builder.list_type(operand_type())),
+        ("errors", lambda: builder.list_type(builder.module_builder.builtin("types", "expr_err"))),
+        ("argument", functools.partial(code_value_type, builder)),
+        ("parameters", lambda: builder.list_type(eval_type(builder))),
+        ("receiver", functools.partial(bool_type, builder)),
     ]
+    if foreign:
+        fields.append(("variadic", functools.partial(bool_type, builder)))
+        fields.append(("boundary", functools.partial(bool_type, builder)))
+    return module_function(
+        builder,
+        prefix + "_call_arguments",
+        fields,
+        lambda: builder.call(builder.module_builder.types_eresult(), elements_type),
+        converted,
+    )
 
 
 def _call_argument_elements(builder):
@@ -6533,12 +6807,10 @@ def function_call_implementation(
     boundary,
     *,
     instructions_new,
-    append_code,
     code_of,
     current_module,
+    call_arguments_converted,
     operand_value_type,
-    operand_value_of,
-    operand,
     variadic,
     is_void,
     call_void,
@@ -6549,14 +6821,15 @@ def function_call_implementation(
 ):
     """The `function` aspect of a callable target type `object_name`: the call's argument (one element, or a tuple of
     them; with `receiver`, a method reference's: always the tuple of the receiver and the arguments) converted to
-    `parameters` (`call_arguments`), the rest as they are when `variadic` (a bool expression; none: the target has no
-    variadic calls, so no argument past the parameters is ever taken), then the call yielding a value of `return_type`.
+    `parameters` (`call_arguments_function`), the rest as they are when `variadic` (a bool expression; none: the
+    target has no variadic calls, so no argument past the parameters is ever taken), then the call yielding a value of
+    `return_type`.
     `callee` are the statements that append the callee's code to `out` and bind `fnv`; `boundary`: the callee is foreign
-    (`boundary_argument`). The target supplies its instruction list (`instructions_new`, `append_code`, `code_of`), its
-    module (`current_module`, read once into `call_module`), its operand value type `operand_value_type` and reader
-    `operand_value_of(cv)`, the conversion `operand(xx, loc, module, type, cv)` of an argument to a parameter type,
-    `is_void(type)`, the statements of a void call `call_void()` and `call_valued()`: the statements of a valued call
-    and the value they bind; `exception_type` is the aspect's `exception_type` expression (the exception the callee
+    (`boundary_argument`). The target supplies its instruction list (`instructions_new`, `code_of`), its module
+    (`current_module`, read once into `call_module`), its argument conversion `call_arguments_converted()` (its module
+    function `call_arguments_function`), its operand value type `operand_value_type`, `is_void(type)`, the
+    statements of a void call `call_void()` and `call_valued()`: the statements of a valued call and the value they
+    bind; `exception_type` is the aspect's `exception_type` expression (the exception the callee
     throws; none by default). The call's errors are gathered in the expr_err list `__argument_errors` (open before
     `callee` runs, so a callee that converts a value adds its errors there, by `fail_collect`, and binds `fnv` in
     `callee_bind`, statements run once every error was gathered). A converted argument that is a tracked borrow is held
@@ -6564,35 +6837,10 @@ def function_call_implementation(
     mutable one and any other of a related path) are refused; the holds end once the call has its arguments.
     """
     valued_statements, valued_value = call_valued()
-    argument_fail = fail_collect(builder, "__argument_errors", builder.module_builder.return_label("__argument_part"))
-    varargs_boolean = bool_false(builder) if variadic is None else variadic
-    # a variadic argument (past the parameters) is taken as an ssa value of the target; a target without variadic
-    # calls has no `host_ssa`
-    extra_argument = (
-        []
-        if variadic is None
-        else [
-            builder.let(
-                "converted_argument",
-                unwrap_or(
-                    builder,
-                    as_eresult(
-                        builder,
-                        ssa(
-                            builder,
-                            xx(builder),
-                            loc(builder),
-                            builder.use("call_module"),
-                            builder.use("passed_argument"),
-                        ),
-                        code_value_type(builder),
-                    ),
-                    argument_fail,
-                ),
-            ),
-            append_code(builder.use("out"), code_value_code(builder, builder.use("converted_argument"))),
-            push(builder, builder.use("args"), operand_value_of(builder.use("converted_argument"))),
-        ]
+    if variadic is None and boundary:
+        raise AssertionError("builders: a target without variadic calls has no foreign callee")
+    foreign_fields = (
+        [] if variadic is None else [entry("variadic", variadic), entry("boundary", builder.boolean(boundary))]
     )
     out.append(
         builder.implement_interface(
@@ -6610,113 +6858,26 @@ def function_call_implementation(
                     gather_let(builder, "__argument_errors"),
                     *callee,
                     builder.let("args", builder.list_new(operand_value_type)),
-                    argument_holds_let(builder),
-                    *call_arguments(builder, parameters, varargs_boolean, receiver),
-                    # a tuple argument's own code first (the compiler hoists its parts' code into the literal: a
-                    # tuple a host function builds and hands to the call still carries it; a call expression's
-                    # argument arrives code-free, its code emitted by the call site), then each part's
-                    builder.if_only(
-                        builder.not_(builder.use("single")),
-                        append_code(builder.use("out"), code_value_code(builder, argument(builder, "argument"))),
-                    ),
-                    builder.foreach(
-                        builder.use("argument_elements"),
-                        "argument_element",
-                        builder.sequence(
-                            builder.module_builder.labeled(
-                                "__argument_part",
-                                builder.sequence(
-                                    builder.let(
-                                        "passed_argument",
-                                        (
-                                            boundary_argument(builder, builder.use("argument_element"), argument_fail)
-                                            if boundary
-                                            else builder.use("argument_element")
-                                        ),
-                                    ),
-                                    builder.if_only(
-                                        builder.module_builder.operator_lt(
-                                            builder.field(builder.use("call_argument_index"), "value"),
-                                            builder.field(builder.use("parameter_count"), "value"),
-                                        ),
-                                        builder.sequence(
-                                            builder.let(
-                                                "converted_argument",
-                                                unwrap_or(
-                                                    builder,
-                                                    as_eresult(
-                                                        builder,
-                                                        operand(
-                                                            xx(builder),
-                                                            loc(builder),
-                                                            builder.use("call_module"),
-                                                            builder.call_method(
-                                                                builder.use("call_parameter_types"),
-                                                                "get",
-                                                                to_string(
-                                                                    builder,
-                                                                    builder.field(
-                                                                        builder.use("call_argument_index"), "value"
-                                                                    ),
-                                                                ),
-                                                            ),
-                                                            builder.use("passed_argument"),
-                                                        ),
-                                                        code_value_type(builder),
-                                                    ),
-                                                    argument_fail,
-                                                ),
-                                            ),
-                                            append_code(
-                                                builder.use("out"),
-                                                code_value_code(builder, builder.use("converted_argument")),
-                                            ),
-                                            push(
-                                                builder,
-                                                builder.use("args"),
-                                                operand_value_of(builder.use("converted_argument")),
-                                            ),
-                                            *argument_hold_statements(
-                                                builder, "converted_argument", argument_fail.errors
-                                            ),
-                                        ),
-                                    ),
-                                    builder.if_only(
-                                        builder.module_builder.operator_ge(
-                                            builder.field(builder.use("call_argument_index"), "value"),
-                                            builder.field(builder.use("parameter_count"), "value"),
-                                        ),
-                                        builder.sequence(
-                                            builder.if_only(
-                                                builder.not_(varargs_boolean),
-                                                builder.sequence(
-                                                    # the first argument past the parameters reports the count once
-                                                    builder.if_only(
-                                                        builder.equal(
-                                                            builder.field(builder.use("call_argument_index"), "value"),
-                                                            builder.field(builder.use("parameter_count"), "value"),
-                                                        ),
-                                                        argument_fail("too many call arguments"),
-                                                    ),
-                                                    builder.module_builder.return_label("__argument_part"),
-                                                ),
-                                            ),
-                                            *extra_argument,
-                                        ),
-                                    ),
-                                ),
+                    builder.let(
+                        "argument_elements",
+                        unwrap_code_value_method(
+                            builder,
+                            module_function_call(
+                                builder,
+                                call_arguments_converted(),
+                                entry("xx", xx(builder)),
+                                entry("loc", loc(builder)),
+                                entry("module", builder.use("call_module")),
+                                entry("out", builder.use("out")),
+                                entry("args", builder.use("args")),
+                                entry("errors", builder.use("__argument_errors")),
+                                entry("argument", argument(builder, "argument")),
+                                entry("parameters", parameters),
+                                entry("receiver", builder.boolean(receiver)),
+                                *foreign_fields,
                             ),
-                            builder.increment(builder.field(builder.use("call_argument_index"), "value")),
                         ),
                     ),
-                    builder.if_only(
-                        builder.module_builder.operator_lt(
-                            builder.field(builder.use("call_argument_index"), "value"),
-                            builder.field(builder.use("parameter_count"), "value"),
-                        ),
-                        builder.sequence(*error_push(builder, "__argument_errors", "too few call arguments")),
-                    ),
-                    argument_holds_release(builder),
                     fail_gathered(builder, "__argument_errors", fail_return(builder)),
                     *callee_bind,
                     # the arguments' loans end (theirs and their parts'): the call borrows them for its duration only
@@ -6915,7 +7076,29 @@ def tuple_elements_any(builder, label, code_value, bind, fail=None):
 
 def tuple_parts(builder, xx_, loc_, code_value):
     """Host expression: an option of the list of the parts of the code value `code_value` keyed 0..n-1 (eresults of code
-    values, in key order); none when `code_value` has no record aspect or lacks one of those keys."""
+    values, in key order); none when `code_value` has no record aspect or lacks one of those keys (the module function
+    `tuple_parts`)."""
+    function = module_function(
+        builder,
+        "tuple_parts",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            ("argument", functools.partial(code_value_type, builder)),
+        ],
+        lambda: builder.call(
+            builder.module_builder.types_option(), builder.list_type(eresult_code_value_type(builder))
+        ),
+        lambda: body(builder, builder.return_(_tuple_parts_value(builder))),
+    )
+    return module_function_call(builder, function, entry("xx", xx_), entry("loc", loc_), entry("argument", code_value))
+
+
+def _tuple_parts_value(builder):
+    """The module function `tuple_parts`'s result."""
+    xx_ = xx(builder)
+    loc_ = loc(builder)
+    code_value = argument(builder, "argument")
     parts_list_type = builder.list_type(eresult_code_value_type(builder))
     return builder.module_builder.labeled(
         "__tuple_parts",
@@ -6978,7 +7161,21 @@ def tuple_parts(builder, xx_, loc_, code_value):
 
 def tuple_types(builder, xx_, type_):
     """Host expression: an option of the list of the part types of the type `type_` keyed 0..n-1 (in key order); none
-    when `type_` has no record aspect or lacks one of those keys."""
+    when `type_` has no record aspect or lacks one of those keys (the module function `tuple_types`)."""
+    function = module_function(
+        builder,
+        "tuple_types",
+        [("xx", functools.partial(xx_type, builder)), ("type", functools.partial(eval_type, builder))],
+        lambda: builder.call(builder.module_builder.types_option(), builder.list_type(eval_type(builder))),
+        lambda: body(builder, builder.return_(_tuple_types_value(builder))),
+    )
+    return module_function_call(builder, function, entry("xx", xx_), entry("type", type_))
+
+
+def _tuple_types_value(builder):
+    """The module function `tuple_types`'s result."""
+    xx_ = xx(builder)
+    type_ = argument(builder, "type")
     types_list_type = builder.list_type(eval_type(builder))
     return builder.module_builder.labeled(
         "__tuple_types",
@@ -7296,35 +7493,6 @@ def function_definition_fields(builder, module, name, parameters, type_, body_ex
         builder.entry("type", type_),
         builder.entry("body", builder.stage(body_expression)),
     ]
-
-
-def host_operator_body(builder, host_function, operator_name, module, *extra):
-    """A binary operator's body on a register target: the host function `host_function` over the module `module`, the
-    operator's type (`type`, the self type), the operation `operator_name` and the two operands, plus the `extra`
-    fields.
-    """
-    return host_call_record(
-        builder,
-        host_function,
-        builder.entry("xx", xx(builder)),
-        builder.entry("loc", loc(builder)),
-        builder.entry("module", module),
-        builder.entry("type", outer(builder)),
-        builder.entry("op", operator_name),
-        builder.entry("a", argument(builder, "base")),
-        builder.entry("b", argument(builder, "reference")),
-        *extra,
-    )
-
-
-def binary_operator_body(builder, operator_name, module):
-    return host_operator_body(
-        builder, "host_binary_operator", operator_name, module, builder.entry("result", outer(builder))
-    )
-
-
-def compare_body(builder, operator_name, module):
-    return host_operator_body(builder, "host_compare", operator_name, module)
 
 
 IntSpec = namedtuple("IntSpec", ["name", "bits", "signed", "min", "max"])
@@ -8787,6 +8955,7 @@ def siphash_value(
     function_id,
     dependency_fields=(),
     code_value=None,
+    module_type=None,
 ):
     """In a values.hash implementation (host code): the argument `code_value` (the method's by default; `code_value` a
     host expression for another, a pointer's address converted on the host), converted to i64 by `to_i64(x)` in staged
@@ -8799,6 +8968,26 @@ def siphash_value(
 
     def key(i):
         return pointer_at(builder, graft(builder, builder.use("key_pointer_cell")), builder.number(i))
+
+    # the SipHash call over `siphash_type` and `siphash_arguments` (the module function `siphash_dependency_call`)
+    call_expression = host_call_record(
+        builder,
+        "host_function_dependency_call",
+        builder.entry("xx", argument(builder, "xx")),
+        builder.entry("loc", argument(builder, "loc")),
+        builder.entry("id", function_id),
+        builder.entry("name", builder.string(SIPHASH_NAME)),
+        builder.entry(
+            "parameters",
+            builder.list_new(
+                builder.module_builder.types_string(),
+                *[builder.string(parameter_name) for parameter_name in SIPHASH_PARAMETERS],
+            ),
+        ),
+        builder.entry("type", builder.use("siphash_type")),
+        *dependency_fields,
+        builder.entry("argument", builder.use("siphash_arguments")),
+    )
 
     return as_eresult(
         builder,
@@ -8827,7 +9016,7 @@ def siphash_value(
                         builder,
                         "host_retag",
                         builder.entry("loc", argument(builder, "loc")),
-                        builder.entry("module", current_module_must),
+                        builder.entry("module", builder.use("siphash_module")),
                         builder.entry("cv", key_code_value),
                         builder.entry("type", builder.use("pointer_i64")),
                     ),
@@ -8846,23 +9035,35 @@ def siphash_value(
                 ),
                 builder.module_builder.return_to(
                     "hashed",
-                    host_call_record(
+                    must_ok(
                         builder,
-                        "host_function_dependency_call",
-                        builder.entry("xx", argument(builder, "xx")),
-                        builder.entry("loc", argument(builder, "loc")),
-                        builder.entry("id", function_id),
-                        builder.entry("name", builder.string(SIPHASH_NAME)),
-                        builder.entry(
-                            "parameters",
-                            builder.list_new(
-                                builder.module_builder.types_string(),
-                                *[builder.string(parameter_name) for parameter_name in SIPHASH_PARAMETERS],
+                        module_function_call(
+                            builder,
+                            module_function(
+                                builder,
+                                "siphash_dependency_call",
+                                [
+                                    ("xx", functools.partial(xx_type, builder)),
+                                    ("loc", functools.partial(loc_type, builder)),
+                                    ("type", functools.partial(eval_type, builder)),
+                                    ("module", module_type),
+                                    ("argument", functools.partial(code_value_type, builder)),
+                                ],
+                                functools.partial(eresult_code_value_type, builder),
+                                lambda: body(
+                                    builder,
+                                    builder.let("siphash_module", argument(builder, "module")),
+                                    builder.let("siphash_type", argument(builder, "type")),
+                                    builder.let("siphash_arguments", argument(builder, "argument")),
+                                    builder.return_(as_eresult(builder, call_expression, code_value_type(builder))),
+                                ),
                             ),
+                            entry("xx", argument(builder, "xx")),
+                            entry("loc", argument(builder, "loc")),
+                            entry("type", builder.use("siphash_type")),
+                            entry("module", builder.use("siphash_module")),
+                            entry("argument", builder.use("siphash_arguments")),
                         ),
-                        builder.entry("type", builder.use("siphash_type")),
-                        *dependency_fields,
-                        builder.entry("argument", builder.use("siphash_arguments")),
                     ),
                 ),
             ),
@@ -10452,23 +10653,53 @@ def target_value_type(
         implementation(builder, out, object_name)
 
 
-def stand_in_dispatch(builder, own_marker, held, identity_markers):
+def stand_in_dispatch(builder, own_marker, held, identity_markers, identity_name):
     """The aspects of a type standing in for the type `held` (a declaration, a dependency): its own marker, none of
-    the identity markers `identity_markers`, and every other aspect of `held`."""
-    identifier = builder.equal(argument(builder, "key"), lower_use(builder, identity_markers[0] + "_id"))
-    for marker in identity_markers[1:]:
-        identifier = or_bool(
-            builder, identifier, builder.equal(argument(builder, "key"), lower_use(builder, marker + "_id"))
-        )
+    the identity markers `identity_markers` (the module function `identity_name`, `_identity_marker`), and every other
+    aspect of `held`."""
     return builder.module_builder.if_of(
         [
             (
                 builder.equal(argument(builder, "key"), lower_use(builder, own_marker + "_id")),
                 builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
             ),
-            (identifier, builder.option_none(builder.module_builder.types_aspect())),
+            (
+                module_function_call(
+                    builder,
+                    _identity_marker(builder, identity_markers, identity_name),
+                    entry("key", argument(builder, "key")),
+                ),
+                builder.option_none(builder.module_builder.types_aspect()),
+            ),
         ],
         type_aspect(builder, xx(builder), held, argument(builder, "key")),
+    )
+
+
+def _identity_marker(builder, identity_markers, name):
+    """The module function `name`: whether the aspect key `key` (a unique) is one of the identity markers
+    `identity_markers`."""
+    return key_is_one_of(
+        builder, name, [functools.partial(lower_use, builder, marker + "_id") for marker in identity_markers]
+    )
+
+
+def key_is_one_of(builder, name, keys):
+    """The module function `name`: whether the aspect key `key` (a unique) is one of the keys `keys` (functions making
+    each key's expression)."""
+
+    def is_one_of():
+        result = builder.equal(argument(builder, "key"), keys[0]())
+        for key in keys[1:]:
+            result = or_bool(builder, result, builder.equal(argument(builder, "key"), key()))
+        return body(builder, builder.return_(result))
+
+    return module_function(
+        builder,
+        name,
+        [("key", functools.partial(unique_type, builder))],
+        functools.partial(bool_type, builder),
+        is_one_of,
     )
 
 
@@ -10737,6 +10968,35 @@ def target_module_of(builder):
         "module",
         builder.tuple(),
     )
+
+
+def arms_layout(module, instructions_new_, arms_function):
+    """A target's structured arms layout (for `if_arms`/`match_arms`): `module(builder)` bound to `module`, a fresh
+    `out` (`instructions_new_(builder)`), the statements `preceding`, then the call of the module function
+    `arms_function(builder)` over `arms` and `else_arm` (`cast`: whether each condition is converted to bool there)."""
+
+    def layout(builder, *preceding, cast_conditions):
+        return body(
+            builder,
+            builder.let("module", module(builder)),
+            builder.let("out", instructions_new_(builder)),
+            *preceding,
+            builder.return_(
+                module_function_call(
+                    builder,
+                    arms_function(builder),
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry("module", builder.use("module")),
+                    entry("out", builder.use("out")),
+                    entry("arms", builder.use("arms")),
+                    entry("else_arm", builder.use("else_arm")),
+                    entry("cast", bool_true(builder) if cast_conditions else bool_false(builder)),
+                )
+            ),
+        )
+
+    return layout
 
 
 def if_arms(builder, layout):
