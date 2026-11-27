@@ -3685,6 +3685,10 @@ def number_operator(builder, out, object_name, operator_name, interfaces, body_e
 
     def widen_body():
         wider = builder.use("__wider")
+        # the operator method's own argument record, passed whole as the field `arg`
+        method_argument = argument(builder, "arg")
+        method_xx = builder.field(method_argument, "xx")
+        method_loc = builder.field(method_argument, "loc")
         return body(
             builder,
             builder.let(
@@ -3693,10 +3697,10 @@ def number_operator(builder, out, object_name, operator_name, interfaces, body_e
                     builder.call(
                         _number_widening(builder, interfaces),
                         builder.record(
-                            builder.entry("xx", xx(builder)),
-                            builder.entry("loc", loc(builder)),
-                            builder.entry("base", argument(builder, "base")),
-                            builder.entry("reference", argument(builder, "reference")),
+                            builder.entry("xx", method_xx),
+                            builder.entry("loc", method_loc),
+                            builder.entry("base", builder.field(method_argument, "base")),
+                            builder.entry("reference", builder.field(method_argument, "reference")),
                             builder.entry("outer", argument(builder, "outer")),
                             builder.entry("operator", builder.string(operator_name)),
                         ),
@@ -3711,11 +3715,11 @@ def number_operator(builder, out, object_name, operator_name, interfaces, body_e
                 return_method(builder, builder.call_method(widened_type(), "none", builder.module_builder.tuple_of())),
             ),
             builder.if_only(
-                builder.not_(has_aspect_type(builder, xx(builder), builder.field(wider, "value"), interface)),
+                builder.not_(has_aspect_type(builder, method_xx, builder.field(wider, "value"), interface)),
                 widened(
                     error_code_value(
                         builder,
-                        loc(builder),
+                        method_loc,
                         builder.concatenate(
                             builder.string(operator_name + ": "),
                             type_description(builder, argument(builder, "outer")),
@@ -3731,13 +3735,8 @@ def number_operator(builder, out, object_name, operator_name, interfaces, body_e
                     builder,
                     interface,
                     operator_name,
-                    aspect_of_type(builder, xx(builder), builder.field(wider, "value"), interface),
-                    builder.record(
-                        builder.entry("xx", xx(builder)),
-                        builder.entry("loc", loc(builder)),
-                        builder.entry("base", argument(builder, "base")),
-                        builder.entry("reference", argument(builder, "reference")),
-                    ),
+                    aspect_of_type(builder, method_xx, builder.field(wider, "value"), interface),
+                    method_argument,
                 ),
             ),
         )
@@ -3746,14 +3745,23 @@ def number_operator(builder, out, object_name, operator_name, interfaces, body_e
         builder,
         "number_widen_" + operator_name,
         [
-            ("xx", functools.partial(xx_type, builder)),
-            ("loc", functools.partial(loc_type, builder)),
-            ("base", functools.partial(code_value_type, builder)),
-            ("reference", functools.partial(code_value_type, builder)),
+            (
+                "arg",
+                lambda: builder.module_builder.constant(
+                    "type_operator_argument",
+                    lambda: builder.record(
+                        builder.entry("xx", xx_type(builder)),
+                        builder.entry("loc", loc_type(builder)),
+                        builder.entry("base", code_value_type(builder)),
+                        builder.entry("reference", code_value_type(builder)),
+                    ),
+                ),
+            ),
             ("outer", builder.module_builder.eval_type),
         ],
         widened_type,
         widen_body,
+        argument_type="type_number_widen_argument",
     )
     out.append(
         builder.implement_interface(
@@ -3768,11 +3776,7 @@ def number_operator(builder, out, object_name, operator_name, interfaces, body_e
                         builder.call(
                             widen,
                             builder.record(
-                                builder.entry("xx", xx(builder)),
-                                builder.entry("loc", loc(builder)),
-                                builder.entry("base", argument(builder, "base")),
-                                builder.entry("reference", argument(builder, "reference")),
-                                builder.entry("outer", outer(builder)),
+                                builder.entry("arg", builder.use("arg")), builder.entry("outer", outer(builder))
                             ),
                         ),
                     ),
