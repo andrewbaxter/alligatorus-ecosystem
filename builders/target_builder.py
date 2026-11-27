@@ -6464,7 +6464,34 @@ def tuple_elements_any(builder, label, code_value, bind, fail=None):
 
 def tuple_parts(builder, xx_, loc_, code_value):
     """Host expression: an option of the list of the parts of the code value `code_value` keyed 0..n-1 (eresults of code
-    values, in key order); none when `code_value` has no record aspect or lacks one of those keys."""
+    values, in key order); none when `code_value` has no record aspect or lacks one of those keys (the module function
+    `tuple_parts`)."""
+    return module_function_call(
+        builder, _tuple_parts_function(builder), entry("xx", xx_), entry("loc", loc_), entry("argument", code_value)
+    )
+
+
+def _tuple_parts_function(builder):
+    return module_function(
+        builder,
+        "tuple_parts",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            ("argument", functools.partial(code_value_type, builder)),
+        ],
+        lambda: builder.call(
+            builder.module_builder.types_option(), builder.list_type(eresult_code_value_type(builder))
+        ),
+        lambda: body(builder, builder.return_(_tuple_parts_value(builder))),
+    )
+
+
+def _tuple_parts_value(builder):
+    """The module function `tuple_parts`'s result."""
+    xx_ = xx(builder)
+    loc_ = loc(builder)
+    code_value = argument(builder, "argument")
     parts_list_type = builder.list_type(eresult_code_value_type(builder))
     return builder.module_builder.labeled(
         "__tuple_parts",
@@ -6527,7 +6554,24 @@ def tuple_parts(builder, xx_, loc_, code_value):
 
 def tuple_types(builder, xx_, type_):
     """Host expression: an option of the list of the part types of the type `type_` keyed 0..n-1 (in key order); none
-    when `type_` has no record aspect or lacks one of those keys."""
+    when `type_` has no record aspect or lacks one of those keys (the module function `tuple_types`)."""
+    return module_function_call(builder, _tuple_types_function(builder), entry("xx", xx_), entry("type", type_))
+
+
+def _tuple_types_function(builder):
+    return module_function(
+        builder,
+        "tuple_types",
+        [("xx", functools.partial(xx_type, builder)), ("type", functools.partial(eval_type, builder))],
+        lambda: builder.call(builder.module_builder.types_option(), builder.list_type(eval_type(builder))),
+        lambda: body(builder, builder.return_(_tuple_types_value(builder))),
+    )
+
+
+def _tuple_types_value(builder):
+    """The module function `tuple_types`'s result."""
+    xx_ = xx(builder)
+    type_ = argument(builder, "type")
     types_list_type = builder.list_type(eval_type(builder))
     return builder.module_builder.labeled(
         "__tuple_types",
