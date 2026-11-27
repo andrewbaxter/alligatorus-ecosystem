@@ -223,6 +223,15 @@ def _operations_type(builder):
     )
 
 
+def _const_argument_type(builder):
+    """The argument of a const function's body (`arg`): the caller's context, the call's location, the argument."""
+    return builder.record(
+        entry("xx", xx_type(builder)),
+        entry("loc", loc_type(builder)),
+        entry("argument", code_value_type(builder)),
+    )
+
+
 def _operations_functions(builder, top, qualifier):
     """Appends to `top` the dynamic functions of `ops_module`'s const functions: `operations_take{xx, loc, argument,
     names}` takes the fields `names` of the argument record (every field is taken before any failure leaves: the errors
@@ -242,10 +251,8 @@ def _operations_functions(builder, top, qualifier):
         qualifier,
         "operations_take",
         builder.record(
-            entry("xx", xx_type(builder)),
-            entry("loc", loc_type(builder)),
-            entry("argument", code_value_type(builder)),
-            entry("names", builder.list_type(builder.module_builder.types_string())),
+            entry("arg", _const_argument_type(builder)),
+            entry("names", builder.use("names_type")),
         ),
         result_type,
     )
@@ -255,6 +262,9 @@ def _operations_functions(builder, top, qualifier):
         "operations_take",
         body(
             builder,
+            # the names asked, then `arg` the calling const function's own argument (`xx`, `loc`, `argument`)
+            builder.let("names", argument(builder, "names")),
+            builder.let("arg", argument(builder, "arg")),
             builder.let("codes", builder.list_new(code_type(builder))),
             builder.let("values", builder.list_new(code_value_type(builder))),
             builder.let("argument_value", argument(builder, "argument")),
@@ -292,7 +302,7 @@ def _operations_functions(builder, top, qualifier):
             ),
             gather_let(builder, "errors"),
             builder.foreach(
-                argument(builder, "names"),
+                builder.use("names"),
                 "name",
                 builder.match_eresult(
                     builder.call_method(builder.use("fields"), "get", builder.use("name")),
@@ -331,8 +341,7 @@ def _operations_functions(builder, top, qualifier):
         qualifier,
         "operations_result",
         builder.record(
-            entry("xx", xx_type(builder)),
-            entry("loc", loc_type(builder)),
+            entry("arg", _const_argument_type(builder)),
             entry("codes", builder.list_type(code_type(builder))),
             entry("result", builder.call(builder.module_builder.types_eresult(), code_value_type(builder))),
         ),
@@ -344,8 +353,11 @@ def _operations_functions(builder, top, qualifier):
         "operations_result",
         body(
             builder,
-            builder.let("result", unwrap_code_value_method(builder, argument(builder, "result"))),
             builder.let("codes", argument(builder, "codes")),
+            builder.let("staged", argument(builder, "result")),
+            # `arg` the calling const function's own argument (`xx`, `loc`, `argument`)
+            builder.let("arg", argument(builder, "arg")),
+            builder.let("result", unwrap_code_value_method(builder, builder.use("staged"))),
             builder.push(builder.use("codes"), code_value_code(builder, builder.use("result"))),
             builder.let(
                 "code",
@@ -385,27 +397,39 @@ def ops_module(builder, qualifier, entries, extra=None):
     (json's `next` binds its event fields), and stages `code()` in the caller's context, its result the code of the
     argument, the ops and the staged body (`operations_result`). The module yields them by name."""
     extra = {} if extra is None else extra
-    top = [builder.let("definer", builder.define()), builder.option_type_let()]
+    top = [
+        builder.let("definer", builder.define()),
+        builder.option_type_let(),
+        builder.let("names_type", builder.list_type(builder.module_builder.types_string())),
+        builder.let(
+            "result_code_value", builder.call(builder.module_builder.types_eresult(), code_value_type(builder))
+        ),
+    ]
     _operations_functions(builder, top, qualifier)
     for name, ops, code in entries:
         prelude = [
             builder.let(
                 "__operations",
-                unwrap_code_value_method(
-                    builder,
+                builder.match_eresult(
                     builder.call(
                         builder.lower(builder.use("operations_take")),
                         builder.record(
-                            entry("xx", xx(builder)),
-                            entry("loc", loc(builder)),
-                            entry("argument", argument(builder, "argument")),
+                            entry("arg", builder.use("arg")),
                             entry(
                                 "names",
-                                builder.list_new(
-                                    builder.module_builder.types_string(), *[builder.string(op) for op in ops]
+                                builder.call_method(
+                                    builder.lower_use("names_type"),
+                                    "new",
+                                    builder.module_builder.tuple_of(*[builder.string(op) for op in ops]),
                                 ),
                             ),
                         ),
+                    ),
+                    "__result",
+                    builder.use("__result"),
+                    return_method(
+                        builder,
+                        builder.call_method(builder.lower_use("result_code_value"), "errs", builder.use("__result")),
                     ),
                 ),
             )
@@ -433,8 +457,7 @@ def ops_module(builder, qualifier, entries, extra=None):
                     builder.call(
                         builder.lower(builder.use("operations_result")),
                         builder.record(
-                            entry("xx", xx(builder)),
-                            entry("loc", loc(builder)),
+                            entry("arg", builder.use("arg")),
                             entry("codes", builder.field(builder.use("__operations"), "codes")),
                             entry("result", staged),
                         ),
