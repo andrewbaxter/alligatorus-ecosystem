@@ -1977,6 +1977,97 @@ def _const_check(builder, argument_spec):
     )
 
 
+def _spec_raised(builder, spec):
+    """The `const_argument` spec `spec`, its host types written for a body one stage below the module (each a `lower`
+    of a module expression, or a module constant), as the module itself reads them (a module function's signature)."""
+    if isinstance(spec, str):
+        return spec
+    kind = spec[0]
+    if kind == "record":
+        return ("record", [(field, _spec_raised(builder, field_spec)) for field, field_spec in spec[1]])
+    if kind in ("map", "keyed"):
+        return (kind, _spec_raised(builder, spec[1]))
+    if kind == "tuple":
+        return ("tuple", _spec_raised(builder, spec[1]), _type_raised(spec[2]))
+    if kind == "object":
+        return ("object", _type_raised(spec[1]))
+    raise AssertionError("builders: no raised form of the const_argument spec " + repr(spec))
+
+
+def _type_raised(type_expression):
+    ((kind, payload),) = type_expression["variant"].items()
+    if kind == "lower":
+        return payload
+    if kind == CONSTANT:
+        return type_expression
+    raise AssertionError(
+        "builders: a const_argument spec's host type is neither lowered nor a module constant: " + kind
+    )
+
+
+def const_function_argument_type(builder):
+    """The module constant: the type of a const function's argument record `{xx, loc, argument}`."""
+    return builder.module_builder.constant(
+        "type_const_function_argument",
+        lambda: builder.record(
+            entry("xx", xx_type(builder)),
+            entry("loc", loc_type(builder)),
+            entry("argument", code_value_type(builder)),
+        ),
+    )
+
+
+def _const_result(builder, result):
+    """The module function: the host values (`bound_type`) of `result`'s shape (a `const_argument` spec) the code value
+    `argument`, a const function's constant result, holds, for the dynamic path of every const function yielding that
+    spec; a value of another shape is a misuse panic, captured compile errors its eresult's.
+    """
+    name = "const_result_" + _spec_name(result)
+
+    def result_type(raised):
+        # a record of values is the module constant of its type (its parts are builtin types), read at every stage
+        if not isinstance(result, str) and result[0] == "record":
+            return builder.module_builder.constant(
+                "type_" + name, lambda: bound_type(builder, _spec_raised(builder, result))
+            )
+        return bound_type(builder, _spec_raised(builder, result) if raised else result)
+
+    def value_type():
+        return builder.call(builder.module_builder.types_eresult(), result_type(True))
+
+    def parse():
+        return body(
+            builder,
+            *const_argument(
+                builder,
+                name,
+                argument(builder, "argument"),
+                result,
+                "__result_value",
+                fail=Fail(
+                    lambda message: builder.module_builder.panic(
+                        builder.string(message) if isinstance(message, str) else message
+                    ),
+                    lambda errors: return_method(builder, builder.eresult_errors(result_type(False), errors)),
+                    False,
+                ),
+            ),
+            builder.return_(builder.eresult_ok(result_type(False), builder.use("__result_value"))),
+        )
+
+    return module_function(
+        builder,
+        name,
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            ("argument", functools.partial(code_value_type, builder)),
+        ],
+        value_type,
+        parse,
+    )
+
+
 def const_function(builder, out, bind, name, body_expression, definer_name="definer", result=None, argument_spec=None):
     """A const function (`define.const_func`): `body_expression` runs when the caller compiles, with `arg` = {xx, loc,
     argument} and an eresult(code_value) result, so staged code inside it sees the caller's values.
@@ -1988,7 +2079,8 @@ def const_function(builder, out, bind, name, body_expression, definer_name="defi
     constant aspect the spec asks for, the host function runs at the caller's compile time (the constant result as
     before); otherwise the function yields a dynamic value instead: a stage that lifts the argument into a constant,
     runs the host function dynamically in the host, and reads the result back as host values of `result`'s shape, so the
-    caller lowers them into bodies like a definition set's.
+    caller lowers them into bodies like a definition set's. That reading is the module function of `result`
+    (`_const_result`, one per spec), so `result`'s host types are written for a body one stage below the module.
     """
     if result is not None:
         if argument_spec is None:
@@ -1999,11 +2091,7 @@ def const_function(builder, out, bind, name, body_expression, definer_name="defi
             out,
             name,
             twin,
-            builder.record(
-                entry("xx", xx_type(builder)),
-                entry("loc", loc_type(builder)),
-                entry("argument", code_value_type(builder)),
-            ),
+            const_function_argument_type(builder),
             builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
         )
         function_implementation(builder, out, twin, body_expression)
@@ -2018,41 +2106,46 @@ def const_function(builder, out, bind, name, body_expression, definer_name="defi
                     "arg", builder.record(entry("xx", dynamic_xx(builder)), entry("loc", builder.lower(loc(builder))))
                 ),
                 builder.let("__argument", graft(builder, argument(builder, "argument"))),
-                # The dynamic argument as a constant: lifted by a stage of its own.
-                # Errors here are the host's own, raised dynamically (module-level code): they are thrown to its top
-                # level.
-                builder.let(
-                    "__argument_constant",
+                builder.module_builder.return_to(
+                    "__dynamic_result",
                     module_must(
                         builder,
-                        const_eval_in(
-                            builder, xx(builder), loc(builder), builder.stage(builder.lower(builder.use("__argument")))
-                        ),
-                    ),
-                ),
-                builder.let(
-                    "__result_code_value",
-                    module_must(
-                        builder,
-                        builder.call(
-                            lower_times(builder, builder.use(twin), 2),
-                            builder.record(
-                                entry("xx", xx(builder)),
-                                entry("loc", loc(builder)),
-                                entry("argument", builder.use("__argument_constant")),
+                        module_function_call(
+                            builder,
+                            _const_result(builder, result),
+                            entry("xx", xx(builder)),
+                            entry("loc", loc(builder)),
+                            entry(
+                                "argument",
+                                module_must(
+                                    builder,
+                                    builder.call(
+                                        lower_times(builder, builder.use(twin), 2),
+                                        builder.record(
+                                            entry("xx", xx(builder)),
+                                            entry("loc", loc(builder)),
+                                            # The dynamic argument as a constant: lifted by a stage of its own.
+                                            # Errors here are the host's own, raised dynamically (module-level
+                                            # code): they are thrown to its top level.
+                                            entry(
+                                                "argument",
+                                                module_must(
+                                                    builder,
+                                                    const_eval_in(
+                                                        builder,
+                                                        xx(builder),
+                                                        loc(builder),
+                                                        builder.stage(builder.lower(builder.use("__argument"))),
+                                                    ),
+                                                ),
+                                            ),
+                                        ),
+                                    ),
+                                ),
                             ),
                         ),
                     ),
                 ),
-                *const_argument(
-                    builder,
-                    name,
-                    builder.use("__result_code_value"),
-                    result,
-                    "__dynamic_value",
-                    fail=fail_module(builder),
-                ),
-                builder.module_builder.return_to("__dynamic_result", builder.use("__dynamic_value")),
             ),
         )
         body_expression = body(

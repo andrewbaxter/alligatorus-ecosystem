@@ -17391,7 +17391,7 @@ def module(builder, part="target"):
         "llvm.field",
         builder.use("c_field"),
         ("record", [("key", "key"), ("type", "type")]),
-        result=("object", target_builder.lower_times(builder, target_builder.object_type(builder, "llvm_field"), 2)),
+        result=("object", target_builder.lowered_object_type(builder, "llvm_field")),
     )
     for name, specification in [
         ("pointer", "type"),
