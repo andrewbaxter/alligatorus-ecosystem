@@ -13,12 +13,14 @@ A kit is a module (`KITS`, by its table's target: kits.py holds each kit's table
 root's expressions, with `declarations` (DeclarationInstance) and `functions` (FunctionInstance) defined and
 `statements(body)` the checks, where a body (the context code is staged in) gives `type_(name)`, `boolean_type()`,
 `matrix()`, `function(key)`, `declaration(key)` (the declaration's operand value), `declaration_type(key)` (its type),
-`parameter(name)` (in a function body) and `fail(index, label)`. A member, parameter or return type is given as
+`parameter(name)` (in a function body), `operands(name, record)` (statements naming an operand record several
+checks share and a function making a use of it) and `fail(index, label)`. A member, parameter or return type is given as
 `type_in(body)`, the type in that body. `declarations` are in definition order: each names only earlier ones, except
 that any may name a struct, so a kit declares every struct by name (its type, fields not yet given) before defining any
 declaration, then gives each struct its fields in its place in the order (a self-referential or mutually recursive
 struct, through an option, needs this; spec.Declaration)."""
 
+import collections
 from collections import namedtuple
 
 from . import cases, kit_dynamic, kit_glsl, kit_java, kit_js, kit_llvm, kits, spec, table
@@ -173,18 +175,32 @@ def _statements(builder, case, runs, bad):
             return builder.number(types["constant"])
         return body.type_(types[name])
 
+    def operands_key(check, assignment):
+        return tuple(check.operands), tuple(assignment)
+
+    shared = collections.Counter(operands_key(check, assignment) for check, assignment in runs)
+
     def statements(body):
         out = []
+        # an operand record several checks run with, named once (`body.operands`)
+        named = {}
         for index, (check, assignment) in enumerate(runs, 1):
             types = dict(assignment)
-            operands = [builder.entry(name, value(body, name, types)) for name in check.operands]
-            call = builder.call(
-                builder.field(body.matrix(), _export(check.name, bad and check.bad)), builder.record(*operands)
-            )
+
+            def record(check=check, types=types):
+                return builder.record(*[builder.entry(name, value(body, name, types)) for name in check.operands])
+
+            key = operands_key(check, assignment)
+            if shared[key] > 1:
+                if key not in named:
+                    naming, named[key] = body.operands("operands_" + str(len(named) + 1), record)
+                    out.extend(naming)
+                record = named[key]
+            call = builder.call(builder.field(body.matrix(), _export(check.name, bad and check.bad)), record())
             if bad:
                 out.append(builder.sequence(call, builder.sequence()))
                 continue
-            label = " ".join([case.id, check.name] + [str(value) for _, value in assignment])
+            label = " ".join([case.id, check.name] + [str(type_name) for _, type_name in assignment])
             out.append(builder.if_only(builder.not_(call), body.fail(index, label)))
         return out
 

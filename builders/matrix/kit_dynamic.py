@@ -12,9 +12,10 @@ INNER = "inner"
 
 class Body:
     """What code sees at `where`: `declarations` are the DeclarationInstances by key, `parameters` a function's
-    parameters (or a method's `inner`) as expressions. An option type is made where it is used (types.option can't leave
-    the block); a struct (a declared record: `definer.record(name)`, its fields given by `impl`, so it can be named
-    before), union, interface or implementation is its builder's, defined once in the block."""
+    parameters (or a method's `inner`) as expressions. An option type is made where it is used in the block
+    (types.option can't leave it), once at the module's top for the checks; a struct (a declared record:
+    `definer.record(name)`, its fields given by `impl`, so it can be named before), union, interface or implementation
+    is its builder's, defined once in the block."""
 
     def __init__(self, builder, where, declarations, parameters=None):
         self.builder = builder
@@ -44,11 +45,12 @@ class Body:
     def declaration(self, key):
         declaration = self.declarations[key]
         builder = self.builder
-        if declaration.kind == "option":
-            ((_, type_in),) = declaration.members
-            return builder.call(builder.module_builder.types_option(), type_in(self))
         if self.where == TOP:
+            if declaration.kind == "option":
+                return builder.use("declaration_" + key)
             return builder.field(builder.use("definitions"), "declaration_" + key)
+        if declaration.kind == "option":
+            return self.option(declaration)
         if declaration.kind == "struct":
             return self._block_binding("record_type_" + key)
         if declaration.kind == "union":
@@ -69,6 +71,11 @@ class Body:
             )
         raise AssertionError(declaration.kind)
 
+    def option(self, declaration):
+        """The option type `declaration` declares, made here."""
+        ((_, type_in),) = declaration.members
+        return self.builder.call(self.builder.module_builder.types_option(), type_in(self))
+
     def declaration_type(self, key):
         declaration = self.declarations[key]
         if declaration.kind in ("struct", "option", "interface"):
@@ -79,6 +86,11 @@ class Body:
 
     def parameter(self, name):
         return self.parameters[name]
+
+    def operands(self, name, record):
+        """The statements naming the operand record `record()` the checks share, and a function making a use of it:
+        bound once as `name` (the checks run at the module's top)."""
+        return [self.builder.let(name, record())], lambda: self.builder.use(name)
 
     def fail(self, index, message):
         return self.builder.module_builder.panic(self.builder.string("matrix: " + message))
@@ -221,5 +233,12 @@ def program(builder, matrix_file, declarations, functions, statements):
         ]
         block_statements.append(builder.return_(builder.record(*exported)))
         top.append(builder.let("definitions", builder.lower(builder.sequence(*block_statements))))
-    top.extend(statements(Body(builder, TOP, declarations_by_key)))
+    top_body = Body(builder, TOP, declarations_by_key)
+    # the checks' option types, made once at the top
+    top.extend(
+        builder.let("declaration_" + declaration.key, top_body.option(declaration))
+        for declaration in declarations
+        if declaration.kind == "option"
+    )
+    top.extend(statements(top_body))
     return top

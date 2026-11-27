@@ -1203,17 +1203,13 @@ GENERATORS = {
     ),
     "x1_fraction": _same,
     "x1_fraction_bad": lambda builder: builder.equal(typed_constant(builder, 1.5), typed_constant(builder, 1)),
-    "x2_neg": _same,
     "x2_neg_bad": lambda builder: builder.equal(typed_constant(builder, -1), typed_constant(builder, 1)),
-    "x3_bool": _same,
     "x3_bool_bad": lambda builder: builder.equal(
         builder.module_builder.as_(builder.boolean(True), operand(builder, "type")), typed_constant(builder, 1)
     ),
-    "x3_str": _same,
     "x3_str_bad": lambda builder: builder.equal(
         builder.module_builder.as_(builder.string("1"), operand(builder, "type")), typed_constant(builder, 1)
     ),
-    "x3_number_bool": lambda builder: boolean_constant(builder, True),
     "x3_number_bool_bad": lambda builder: builder.module_builder.as_(builder.number(1), operand(builder, "boolean")),
     "x4_add": lambda builder: builder.equal(
         builder.module_builder.operator_add(typed_constant(builder, 1, "source"), typed_constant(builder, 1, "source")),
@@ -1251,14 +1247,12 @@ GENERATORS = {
         call(builder, "one", typed_constant(builder, 1)), typed_constant(builder, 2)
     ),
     "x5_arg_bad": lambda builder: builder.equal(call(builder, "one", _comparison(builder)), typed_constant(builder, 2)),
-    "x5_one_body": _one,
     "x6_count": lambda builder: builder.equal(
         call(builder, "one", typed_constant(builder, 1)), typed_constant(builder, 2)
     ),
     "x6_count_bad": lambda builder: builder.equal(
         call(builder, "one", typed_constant(builder, 1), typed_constant(builder, 2)), typed_constant(builder, 2)
     ),
-    "x6_one_body": _one,
     "x7_return": lambda builder: builder.equal(call(builder, "result"), typed_constant(builder, 1)),
     "x7_result_body": lambda builder: typed_constant(builder, 1),
     "x7_result_body_bad": _comparison,
@@ -1274,9 +1268,6 @@ GENERATORS = {
         ),
         typed_constant(builder, 1),
     ),
-    "x8_unknown": lambda builder: builder.equal(
-        builder.field(_point(builder, 1, 2), "horizontal"), typed_constant(builder, 1)
-    ),
     "x8_unknown_bad": lambda builder: builder.equal(
         builder.field(
             builder.module_builder.as_(
@@ -1291,9 +1282,6 @@ GENERATORS = {
         ),
         typed_constant(builder, 1),
     ),
-    "x8_type": lambda builder: builder.equal(
-        builder.field(_point(builder, 1, 2), "horizontal"), typed_constant(builder, 1)
-    ),
     "x8_type_bad": lambda builder: builder.equal(
         builder.field(_point_of(builder, typed_constant(builder, 1), _comparison(builder)), "horizontal"),
         typed_constant(builder, 1),
@@ -1306,18 +1294,15 @@ GENERATORS = {
     ),
     "x10_variant": _x10("number"),
     "x10_variant_bad": _x10("bogus"),
-    "x11_match": _x11(True),
     "x11_match_bad": _x11(False),
     "x12_condition": _x12(
         lambda builder: builder.module_builder.operator_lt(typed_constant(builder, 2), typed_constant(builder, 3))
     ),
     "x12_condition_bad": _x12(lambda builder: typed_constant(builder, 1)),
-    "x13_no_else": _x13(True),
     "x13_no_else_bad": _x13(False),
     "x14_int": _x14("wrap"),
     "x14_int_bad": _x14(None),
     "x14_float": _x14("to_float"),
-    "x14_float_bad": _x14(None),
     "x15_range": _same,
     "x15_range_bad": lambda builder: builder.equal(
         builder.module_builder.as_(operand(builder, "constant"), operand(builder, "type")), typed_constant(builder, 1)
@@ -1373,9 +1358,27 @@ def exports():
     return out
 
 
-assert sorted(name for name, _, _ in exports()) == sorted(GENERATORS), set(GENERATORS) ^ {
-    name for name, _, _ in exports()
+# Checks whose const function is another's (the same body over the same operands: a rejected check whose operands are
+# what is bad, a positive one repeated in a negative case), by export name.
+SAME_AS = {
+    "x3_number_bool": "b1_true",
+    "x13_no_else": "c1_valued",
+    "x5_one_body": "f1_one_body",
+    "x6_one_body": "f1_one_body",
+    "x11_match": "d6_payload",
+    "x2_neg": "x1_fraction",
+    "x3_bool": "x1_fraction",
+    "x3_str": "x1_fraction",
+    "x8_unknown": "x8_missing",
+    "x8_type": "x8_missing",
+    "x14_float_bad": "x14_int_bad",
 }
+
+assert sorted(name for name, _, _ in exports()) == sorted([*GENERATORS, *SAME_AS]), (
+    set(GENERATORS) ^ {name for name, _, _ in exports()} ^ set(SAME_AS)
+)
+_EXPORTS = {name: (operands, is_block) for name, operands, is_block in exports()}
+assert all(_EXPORTS[alias] == _EXPORTS[name] for alias, name in SAME_AS.items())
 
 
 def module(builder):
@@ -1385,5 +1388,8 @@ def module(builder):
         )
 
     return ops_module(
-        builder, "matrix", [(name, operands, code(name, is_block)) for name, operands, is_block in exports()]
+        builder,
+        "matrix",
+        [(name, operands, code(name, is_block)) for name, operands, is_block in exports() if name not in SAME_AS],
+        aliases=SAME_AS,
     )
