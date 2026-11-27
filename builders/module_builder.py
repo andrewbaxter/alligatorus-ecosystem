@@ -117,7 +117,10 @@ class ModuleBuilder:
         if name is not None:
             # A builtin type constructor applied to builtin types: the module constant of that type.
             return self.constant(
-                name, lambda: self.copy({"id": -1, "variant": {"call": {"func": function, "arg": argument}}})
+                name,
+                lambda: self.copy(
+                    {"id": -1, "variant": {"call": {"func": function, "arg": constants.stage_free(argument)}}}
+                ),
             )
         return self._node("call", {"func": function, "arg": argument})
 
