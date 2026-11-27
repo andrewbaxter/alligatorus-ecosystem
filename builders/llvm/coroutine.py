@@ -1229,20 +1229,25 @@ def type_definitions(builder, statements):
             target_builder.fail_gathered(builder, "__escape_errors", target_builder.fail_return(builder)),
         ]
 
-    def new_frame_statements(init_type):
-        """Host statements (after `frame_argument_statements(_, 2)`: `parameter_types` are `init`'s parameters,
-        `elements` the coroutine's arguments) binding `__new_frame` to the frame made: a fresh slot of the frame type
-        (the pointee of `init`'s first parameter) in the current function, `init` (the callable type `init_type`) called
-        on its address and the arguments (a tuple the call converts to the parameters as any call does: a borrow passed
-        is reborrowed, the argument borrows held for the call), and the value that slot (unbound: a binding adopts it,
-        `addr_of` is its address; a frame is never a register value, see the module docstring). Inside a coroutine body
-        the slot's address escapes into the call, so the split keeps it in the parent frame."""
+    def made_type():
+        """The record `coroutine_new_frame` yields: the frame made, its pointer type and its slot."""
+        return builder.record(
+            entry("frame", target_builder.code_value_type(builder)),
+            entry("frame_pointer_type", eval_type(builder)),
+            entry("slot", target_builder.string_type(builder)),
+        )
+
+    def new_frame_body():
+        """The body of `coroutine_new_frame` (`new_frame_statements`)."""
         tuple_code = builder.if_else(
             builder.equal(builder.field(builder.use("parameter_types"), "len"), builder.int_of(2)),
             code_none(builder, loc(builder)),
             code_value_code(builder, argument(builder, "argument")),
         )
-        return [
+        return body(
+            builder,
+            builder.let("parameter_types", argument(builder, "parameter_types")),
+            builder.let("elements", argument(builder, "elements")),
             builder.let(
                 "frame_pointer_type", builder.call_method(builder.use("parameter_types"), "get", builder.int_of(0))
             ),
@@ -1251,7 +1256,10 @@ def type_definitions(builder, statements):
                 aspect_call(builder, xx(builder), builder.use("frame_pointer_type"), "aspect_pointer", "pointee"),
             ),
             builder.let(
-                "slot", builder.call_method(llvm_ir._current_module(builder), "slot", builder.use("frame_type"))
+                "slot",
+                builder.call_method(
+                    llvm_ir._current_module_in(builder, made_type()), "slot", builder.use("frame_type")
+                ),
             ),
             builder.let(
                 "init_elements",
@@ -1295,9 +1303,9 @@ def type_definitions(builder, statements):
                     llvm_ir._held_new(builder),
                 ),
             ),
-            builder.let("init_value", empty(init_type)),
-            # a callee of one parameter takes its argument itself (a coroutine without parameters: the pointer alone,
-            # carrying the argument's code), any other the tuple
+            builder.let("init_value", empty(argument(builder, "init"))),
+            # a callee of one parameter takes its argument itself (a coroutine without parameters: the pointer
+            # alone, carrying the argument's code), any other the tuple
             builder.let(
                 "init_tuple",
                 builder.if_else(
@@ -1318,7 +1326,7 @@ def type_definitions(builder, statements):
             ),
             builder.let(
                 "init_call",
-                unwrap_code_value_method(
+                target_builder.unwrap_method(
                     builder,
                     const_eval_in(
                         builder,
@@ -1328,6 +1336,7 @@ def type_definitions(builder, statements):
                             builder.call(grafted_value("init_value"), graft(builder, builder.use("init_tuple")))
                         ),
                     ),
+                    made_type(),
                 ),
             ),
             builder.let(
@@ -1338,6 +1347,61 @@ def type_definitions(builder, statements):
                     llvm_ir._llvm_value_slot(builder, builder.use("frame_type"), builder.use("slot")),
                 ),
             ),
+            builder.return_(
+                builder.eresult_ok(
+                    made_type(),
+                    builder.record(
+                        entry("frame", builder.use("__new_frame")),
+                        entry("frame_pointer_type", builder.use("frame_pointer_type")),
+                        entry("slot", builder.use("slot")),
+                    ),
+                )
+            ),
+        )
+
+    def new_frame_statements(init_type):
+        """Host statements (after `frame_argument_statements(_, 2)`: `parameter_types` are `init`'s parameters,
+        `elements` the coroutine's arguments) binding `__new_frame` to the frame made: a fresh slot of the frame type
+        (the pointee of `init`'s first parameter) in the current function, `init` (the callable type `init_type`) called
+        on its address and the arguments (a tuple the call converts to the parameters as any call does: a borrow passed
+        is reborrowed, the argument borrows held for the call), and the value that slot (unbound: a binding adopts it,
+        `addr_of` is its address; a frame is never a register value, see the module docstring). Inside a coroutine body
+        the slot's address escapes into the call, so the split keeps it in the parent frame. Made by the module function
+        `coroutine_new_frame`, which also yields the frame's pointer type and slot (bound as `frame_pointer_type`,
+        `slot`)."""
+        return [
+            builder.let(
+                "__new_frame_made",
+                target_builder.unwrap_code_value_method(
+                    builder,
+                    target_builder.module_function_call(
+                        builder,
+                        target_builder.module_function(
+                            builder,
+                            "coroutine_new_frame",
+                            [
+                                ("xx", functools.partial(target_builder.xx_type, builder)),
+                                ("loc", functools.partial(target_builder.loc_type, builder)),
+                                ("argument", functools.partial(target_builder.code_value_type, builder)),
+                                ("parameter_types", lambda: builder.list_type(eval_type(builder))),
+                                ("elements", lambda: builder.list_type(target_builder.code_value_type(builder))),
+                                ("init", functools.partial(eval_type, builder)),
+                            ],
+                            lambda: builder.call(builder.module_builder.types_eresult(), made_type()),
+                            new_frame_body,
+                        ),
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry("argument", argument(builder, "argument")),
+                        entry("parameter_types", builder.use("parameter_types")),
+                        entry("elements", builder.use("elements")),
+                        entry("init", init_type),
+                    ),
+                ),
+            ),
+            builder.let("__new_frame", builder.field(builder.use("__new_frame_made"), "frame")),
+            builder.let("frame_pointer_type", builder.field(builder.use("__new_frame_made"), "frame_pointer_type")),
+            builder.let("slot", builder.field(builder.use("__new_frame_made"), "slot")),
         ]
 
     # `type_call{init, resume, result, destroy}`: a coroutine's `call`, the coroutine awaited in place on the call's
