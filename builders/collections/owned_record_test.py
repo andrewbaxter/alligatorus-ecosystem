@@ -606,49 +606,158 @@ def module(builder, mode=APP):
             )
         )
 
-    def block():
-        return builder.module_builder.as_(
-            builder.call(builder.field(_lower_use(builder, "libc"), "malloc"), builder.number(16)),
-            _lower_use(builder, "block_own"),
-        )
+    def number_one():
+        return builder.module_builder.as_(builder.number(1), _lower_use(builder, "type_i32"))
 
-    def row(type_name="row_type"):
-        return builder.module_builder.as_(
-            builder.record(
-                builder.entry("block", block()),
-                builder.entry("number", builder.module_builder.as_(builder.number(1), _lower_use(builder, "type_i32"))),
-            ),
-            _lower_use(builder, type_name),
-        )
+    def made(name):
+        """A value of the factory function `name` (a call with no arguments)."""
+        return builder.call(_lower_use(builder, name), builder.tuple())
 
-    def row2():
-        return builder.module_builder.as_(
-            builder.record(
-                builder.entry("block", block()),
-                builder.entry("number", builder.module_builder.as_(builder.number(1), _lower_use(builder, "type_i32"))),
-                builder.entry("extra_block", block()),
-            ),
-            _lower_use(builder, "two_block_row_type"),
-        )
-
-    # a function returning its own owned local: the return moves it out (`make_block`); one returning a record
-    # (`make_row`)
+    # The values the steps build, each by a function defined once: `make_block` returns its own owned local (the
+    # return moves it out), `make_row` a record with an owned field bound and returned; the others return their
+    # value as it is built.
     top.append(
         function_dependency(
             "make_block",
             [],
             [],
             "block_type",
-            builder.sequence(builder.let("borrow", block()), builder.return_(builder.use("borrow"))),
+            builder.sequence(
+                builder.let(
+                    "borrow",
+                    builder.module_builder.as_(
+                        builder.call(builder.field(_lower_use(builder, "libc"), "malloc"), builder.number(16)),
+                        _lower_use(builder, "block_own"),
+                    ),
+                ),
+                builder.return_(builder.use("borrow")),
+            ),
         )
     )
+
+    def block():
+        return made("make_block")
+
+    def row_literal(type_name):
+        return builder.module_builder.as_(
+            builder.record(builder.entry("block", block()), builder.entry("number", number_one())),
+            _lower_use(builder, type_name),
+        )
+
     top.append(
         function_dependency(
             "make_row",
             [],
             [],
             "row_type",
-            builder.sequence(builder.let("row_value", row()), builder.return_(builder.use("row_value"))),
+            builder.sequence(
+                builder.let("row_value", row_literal("row_type")), builder.return_(builder.use("row_value"))
+            ),
+        )
+    )
+    top.append(
+        function_dependency(
+            "make_owned_row",
+            [],
+            [],
+            "owned_row_type",
+            builder.sequence(builder.return_(row_literal("owned_row_own"))),
+        )
+    )
+    top.append(
+        function_dependency(
+            "make_two_block_row",
+            [],
+            [],
+            "two_block_row_type",
+            builder.sequence(
+                builder.return_(
+                    builder.module_builder.as_(
+                        builder.record(
+                            builder.entry("block", block()),
+                            builder.entry("number", number_one()),
+                            builder.entry("extra_block", block()),
+                        ),
+                        _lower_use(builder, "two_block_row_type"),
+                    )
+                )
+            ),
+        )
+    )
+    top.append(
+        function_dependency(
+            "make_option_row",
+            [],
+            [],
+            "option_row_type",
+            builder.sequence(
+                builder.return_(
+                    builder.module_builder.as_(
+                        builder.record(
+                            builder.entry("option", builder.call(_lower_use(builder, "block_option_some"), block())),
+                            builder.entry("number", number_one()),
+                        ),
+                        _lower_use(builder, "option_row_type"),
+                    )
+                )
+            ),
+        )
+    )
+
+    def row(type_name="row_type"):
+        if type_name == "row_type":
+            return made("make_row")
+        if type_name == "owned_row_own":
+            return made("make_owned_row")
+        return row_literal(type_name)
+
+    def row2():
+        return made("make_two_block_row")
+
+    top.append(
+        function_dependency(
+            "make_union_record",
+            [],
+            [],
+            "union_record_type",
+            builder.sequence(
+                builder.return_(
+                    builder.module_builder.as_(
+                        builder.record(
+                            builder.entry("union", builder.call(_lower_use(builder, "row_union_row"), row())),
+                            builder.entry(
+                                "number", builder.module_builder.as_(builder.number(2), _lower_use(builder, "type_i32"))
+                            ),
+                        ),
+                        _lower_use(builder, "union_record_type"),
+                    )
+                )
+            ),
+        )
+    )
+    # a step's destroy count check: `fails_before` as it is when it is set or the count is `expected`, else `code`
+    top.append(
+        function_dependency(
+            "count_check",
+            ["fails_before", "expected", "code"],
+            ["type_i32", "type_i32", "type_i32"],
+            "type_i32",
+            builder.sequence(
+                builder.return_(
+                    builder.if_else(
+                        builder.equal(
+                            builder.use("fails_before"),
+                            builder.module_builder.as_(builder.number(0), _lower_use(builder, "type_i32")),
+                        ),
+                        builder.if_else(
+                            builder.equal(cell(), builder.use("expected")),
+                            builder.use("fails_before"),
+                            builder.use("code"),
+                        ),
+                        builder.use("fails_before"),
+                    )
+                )
+            ),
         )
     )
     # lifetime functions (lifetimes.atz)
@@ -730,13 +839,7 @@ def module(builder, mode=APP):
         return builder.call(builder.field(builder.field(builder.use("row_value"), "option"), "move"), builder.tuple())
 
     def option_row():
-        return builder.module_builder.as_(
-            builder.record(
-                builder.entry("option", builder.call(_lower_use(builder, "block_option_some"), block())),
-                builder.entry("number", builder.module_builder.as_(builder.number(1), _lower_use(builder, "type_i32"))),
-            ),
-            _lower_use(builder, "option_row_type"),
-        )
+        return made("make_option_row")
 
     def push_row():
         return builder.call(builder.field(builder.use("rows_value"), "push"), row())
@@ -774,17 +877,17 @@ def module(builder, mode=APP):
             _lower_use(builder, name), arguments[0] if len(arguments) == 1 else builder.tuple(*arguments)
         )
 
+    def count_checked(expected, code):
+        """Statement: `fails` set to `code` unless it is set already or the destroy count is `expected`."""
+        return builder.module_builder.set(
+            builder.use("fails"), call("count_check", builder.use("fails"), i32(expected), i32(code))
+        )
+
     def match_row(union, arm):
         return builder.match_of(union, "it", None, builder.entry("row", arm), builder.entry("none", builder.sequence()))
 
     def union_record():
-        return builder.module_builder.as_(
-            builder.record(
-                builder.entry("union", builder.call(_lower_use(builder, "row_union_row"), row())),
-                builder.entry("number", i32(2)),
-            ),
-            _lower_use(builder, "union_record_type"),
-        )
+        return made("make_union_record")
 
     def row_number_is(union, expected, code):
         """Statement: `fail(code)` unless the row payload of the union `union` holds `number == expected`."""
@@ -799,9 +902,7 @@ def module(builder, mode=APP):
         """The steps: `base` the destroy count before the step, `number` its number (for a count checked inside)."""
 
         def check_inside(added):
-            return builder.if_only(
-                builder.not_(builder.equal(cell(), builder.number(base + added))), fail(100 + number)
-            )
+            return count_checked(base + added, 100 + number)
 
         return {
             "s1": builder.sequence(builder.let("row_value", row())),
@@ -1619,7 +1720,7 @@ def module(builder, mode=APP):
         for number, (name, delta) in enumerate(RUN_STEPS, 1):
             statements.append(steps(total, number)[name])
             total += delta
-            statements.append(builder.if_only(builder.not_(builder.equal(cell(), builder.number(total))), fail(number)))
+            statements.append(count_checked(total, number))
     top.append(platform_let(builder))
     top.append(
         builder.let(
