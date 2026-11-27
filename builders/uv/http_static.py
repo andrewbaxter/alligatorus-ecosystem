@@ -113,6 +113,7 @@ REASONS = {
 ERRORS = [400, 403, 404, 405, 431, 501, 503, 505]
 # the fields of the library the app binds under the same names (the glue's, then its own)
 LIB_NAMES = tasks.Http.LIB_NAMES + [
+    "headers_mut",
     "connection_new",
     "connection_keep_alive",
     "text_equal",
@@ -686,14 +687,36 @@ def module(builder, mode=APP):
     def fail(code):
         return builder.sequence(kit.set(use("code"), i32(code)), kit.break_("serve"))
 
+    # common_headers(header_list, length, close): `Date`, `Content-Length` (`length`, an owned byte vec) and, for a
+    # connection not kept (`close`), `Connection: close` pushed onto `header_list`
+    kit.dependency(
+        top,
+        "common_headers",
+        ["header_list", "length", "close"],
+        ["headers_mut", "bytes", "type_bool"],
+        "type_void",
+        push_header(use("header_list"), "string_date", date_now()),
+        push_header(use("header_list"), "string_content_length", use("length")),
+        kit.if_(use("close"), push_header(use("header_list"), "string_connection", text("string_close"))),
+        kit.return_(),
+    )
+    # error_headers(length, close): a new header list of an error status: `Content-Type: text/plain`, then
+    # `common_headers`
+    kit.dependency(
+        top,
+        "error_headers",
+        ["length", "close"],
+        ["bytes", "type_bool"],
+        "headers",
+        let("header_list", library_call("headers_new", builder.tuple())),
+        push_header(use("header_list"), "string_content_type", text("string_text_plain")),
+        kit.call("common_headers", use("header_list"), use("length"), use("close")),
+        kit.return_(builder.call_method_no_argument(use("header_list"), "move")),
+    )
+
     def common_headers(header_list, length):
-        """Statements: `Date`, `Content-Length` (`length`, an owned byte vec expression) and, for a connection not
-        kept, `Connection: close` pushed onto `header_list`."""
-        return [
-            push_header(header_list, "string_date", date_now()),
-            push_header(header_list, "string_content_length", length),
-            kit.if_(use("close"), push_header(header_list, "string_connection", text("string_close"))),
-        ]
+        """Statement: `common_headers` of `header_list` and `length` (an owned byte vec expression) for `close`."""
+        return kit.call("common_headers", header_list, length, use("close"))
 
     def send(status, header_list):
         """Statements: the response `status` with the header list binding `header_list` (moved) written."""
@@ -702,9 +725,7 @@ def module(builder, mode=APP):
     def send_status(code):
         """Statements: the error status `code` with its `text/plain` body (unless `head_only`) written."""
         return [
-            let("error_headers", library_call("headers_new", builder.tuple())),
-            push_header(use("error_headers"), "string_content_type", text("string_text_plain")),
-            *common_headers(use("error_headers"), text("string_error_length_%d" % code)),
+            let("error_headers", kit.call("error_headers", text("string_error_length_%d" % code), use("close"))),
             *([push_header(use("error_headers"), "string_allow", text("string_allowed"))] if code == 405 else []),
             *send(code, "error_headers"),
             kit.if_(
@@ -824,7 +845,7 @@ def module(builder, mode=APP):
                         "string_location",
                         builder.call_method_no_argument(use("location"), "move"),
                     ),
-                    *common_headers(use("redirect_headers"), text("string_zero")),
+                    common_headers(use("redirect_headers"), text("string_zero")),
                     *send(301, "redirect_headers"),
                     kit.break_("serve"),
                 ),
@@ -832,7 +853,7 @@ def module(builder, mode=APP):
             ),
             let("ok_headers", library_call("headers_new", builder.tuple())),
             push_header(use("ok_headers"), "string_content_type", content_type),
-            *common_headers(use("ok_headers"), http_glue.decimal(kit.numeric_cast(use("size"), "type_u64"))),
+            common_headers(use("ok_headers"), http_glue.decimal(kit.numeric_cast(use("size"), "type_u64"))),
             *send(200, "ok_headers"),
             kit.if_(
                 builder.not_(use("head_only")),
