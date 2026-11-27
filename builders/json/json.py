@@ -390,13 +390,14 @@ def _operations_functions(builder, top, qualifier):
     )
 
 
-def ops_module(builder, qualifier, entries, extra=None, aliases=None):
+def ops_module(builder, qualifier, entries, extra=None, functions=None, aliases=None):
     """A module of const functions staging code over a record of ops (json.atz's pattern, shared by matrix.atz and
     jiff.atz): `entries` are (name, op names, code thunk); each const function `<qual>.<name>` binds `operation_<op>` to
     its argument's fields (`operations_take`), then the statements `extra[name]()` makes for an entry `extra` names
     (json's `next` binds its event fields), and stages `code()` in the caller's context, its result the code of the
-    argument, the ops and the staged body (`operations_result`). The module yields them by name, and each name of
-    `aliases` (alias -> entry name) as its entry's const function."""
+    argument, the ops and the staged body (`operations_result`). `functions(top)` appends the module's own functions
+    (json's `write_escaped`), which the const functions' statements call. The module yields them by name, and each name
+    of `aliases` (alias -> entry name) as its entry's const function."""
     extra = {} if extra is None else extra
     top = [
         builder.let("definer", builder.define()),
@@ -407,35 +408,25 @@ def ops_module(builder, qualifier, entries, extra=None, aliases=None):
         ),
     ]
     _operations_functions(builder, top, qualifier)
-    for name, ops, code in entries:
-        prelude = [
-            builder.let(
-                "__operations",
-                builder.match_eresult(
-                    builder.call(
-                        builder.lower(builder.use("operations_take")),
-                        builder.record(
-                            entry("arg", builder.use("arg")),
-                            entry(
-                                "names",
-                                builder.call_method(
-                                    builder.lower_use("names_type"),
-                                    "new",
-                                    builder.module_builder.tuple_of(*[builder.string(op) for op in ops]),
-                                ),
-                            ),
-                        ),
+    if functions is not None:
+        functions(top)
+    # each distinct list of op names, made once: `operation_names_<ops>`
+    names_of = {}
+    for _, ops, _ in entries:
+        if tuple(ops) not in names_of:
+            names_of[tuple(ops)] = "operation_names_" + "_".join(ops)
+            top.append(
+                builder.let(
+                    names_of[tuple(ops)],
+                    builder.call_method(
+                        builder.use("names_type"),
+                        "new",
+                        builder.module_builder.tuple_of(*[builder.string(op) for op in ops]),
                     ),
-                    "__result",
-                    builder.use("__result"),
-                    return_method(
-                        builder,
-                        builder.call_method(builder.lower_use("result_code_value"), "errs", builder.use("__result")),
-                    ),
-                ),
+                )
             )
-        ]
-        prelude += [
+    for name, ops, code in entries:
+        taken = [
             builder.let(
                 "operation_" + op,
                 builder.call_method(builder.field(builder.use("__operations"), "values"), "get", builder.int_of(i)),
@@ -443,7 +434,7 @@ def ops_module(builder, qualifier, entries, extra=None, aliases=None):
             for i, op in enumerate(ops)
         ]
         if name in extra:
-            prelude.extend(extra[name]())
+            taken.extend(extra[name]())
         staged = const_eval_in(builder, xx(builder), loc(builder), builder.stage(code()))
         const_function(
             builder,
@@ -452,15 +443,33 @@ def ops_module(builder, qualifier, entries, extra=None, aliases=None):
             qualifier + "." + name,
             body(
                 builder,
-                *prelude,
-                return_method(
-                    builder,
+                builder.match_eresult(
                     builder.call(
-                        builder.lower(builder.use("operations_result")),
+                        builder.lower(builder.use("operations_take")),
                         builder.record(
                             entry("arg", builder.use("arg")),
-                            entry("codes", builder.field(builder.use("__operations"), "codes")),
-                            entry("result", staged),
+                            entry("names", builder.lower_use(names_of[tuple(ops)])),
+                        ),
+                    ),
+                    "__operations",
+                    builder.sequence(
+                        *taken,
+                        return_method(
+                            builder,
+                            builder.call(
+                                builder.lower(builder.use("operations_result")),
+                                builder.record(
+                                    entry("arg", builder.use("arg")),
+                                    entry("codes", builder.field(builder.use("__operations"), "codes")),
+                                    entry("result", staged),
+                                ),
+                            ),
+                        ),
+                    ),
+                    return_method(
+                        builder,
+                        builder.call_method(
+                            builder.lower_use("result_code_value"), "errs", builder.use("__operations")
                         ),
                     ),
                 ),
@@ -542,20 +551,11 @@ def _yield(builder, name, *arguments):
 
 
 def _fail(builder, code=None):
-    """Reports an error (an unexpected byte or end of input unless `code` is given) and stops parsing."""
+    """Stops parsing with an error: an unexpected byte or end of input (`unexpected`, which tells them apart) unless
+    `code` is given. `next` ends with the failure after its main loop (`_next_body`)."""
     if code is None:
-        report = builder.if_else(
-            builder.module_builder.operator_lt(_current_byte(builder), builder.number(0)),
-            _set_register(builder, "error", builder.number(ERR_END)),
-            _set_register(builder, "error", builder.number(ERR_BYTE)),
-        )
-    else:
-        report = _set_register(builder, "error", builder.number(code))
-    return builder.sequence(
-        report,
-        _set_register(builder, "state", builder.number(FAILED)),
-        _yield(builder, "error", _register(builder, "error")),
-    )
+        return _break(builder, "unexpected")
+    return builder.sequence(_set_register(builder, "error", builder.number(code)), _break(builder, "failed"))
 
 
 def _vec_call(builder, name, method, *arguments):
@@ -961,9 +961,9 @@ def _value(builder):
                     _expect_literal(builder, "false", _yield(builder, "bool", builder.boolean(False))),
                 ),
                 (_is_byte(builder, "n"), _expect_literal(builder, "null", _yield(builder, "null"))),
-                (_is_byte(builder, "-"), _number(builder)),
             ],
-            builder.sequence(_require_digit(builder), _number(builder)),
+            # a number: a minus sign or a digit first
+            builder.sequence(builder.if_only(_is_not_byte(builder, "-"), _require_digit(builder)), _number(builder)),
         ),
     )
 
@@ -1029,16 +1029,32 @@ def _next_body(builder):
             ),
             builder.if_only(builder.equal(_register(builder, "state"), builder.number(DONE)), _yield(builder, "end")),
             builder.if_only(builder.equal(_current_byte(builder), builder.number(UNREAD)), _next(builder)),
-            _loop(
-                builder,
-                "main",
-                _skip_whitespace(builder),
-                builder.if_else(
-                    builder.equal(_register(builder, "state"), builder.number(AFTER_VALUE)),
-                    _after_value(builder),
-                    _value(builder),
+            # the main loop leaves only by a yield or a failure (`_fail`)
+            builder.module_builder.labeled(
+                "failed",
+                builder.sequence(
+                    builder.module_builder.labeled(
+                        "unexpected",
+                        _loop(
+                            builder,
+                            "main",
+                            _skip_whitespace(builder),
+                            builder.if_else(
+                                builder.equal(_register(builder, "state"), builder.number(AFTER_VALUE)),
+                                _after_value(builder),
+                                _value(builder),
+                            ),
+                        ),
+                    ),
+                    builder.if_else(
+                        builder.module_builder.operator_lt(_current_byte(builder), builder.number(0)),
+                        _set_register(builder, "error", builder.number(ERR_END)),
+                        _set_register(builder, "error", builder.number(ERR_BYTE)),
+                    ),
                 ),
             ),
+            _set_register(builder, "state", builder.number(FAILED)),
+            _yield(builder, "error", _register(builder, "error")),
         ),
     )
 
@@ -1216,12 +1232,79 @@ def _write_number(builder):
     )
 
 
+STRING_OPS = WRITE_OPS + ["int", "size", "bytes"]
+
+
+def _write_escaped_function(builder, top):
+    """`write_escaped{xx, loc, values}`: the code of a quoted, escaped string (after a comma when one is due) over the
+    values of `STRING_OPS` in order, staged in `xx`; `write_string` and `write_key` follow it with their own ends."""
+    function_definition(
+        builder,
+        top,
+        "json",
+        "write_escaped",
+        builder.record(
+            entry("xx", xx_type(builder)),
+            entry("loc", loc_type(builder)),
+            entry("values", builder.list_type(code_value_type(builder))),
+        ),
+        builder.use("result_code_value"),
+    )
+    function_implementation(
+        builder,
+        top,
+        "write_escaped",
+        body(
+            builder,
+            *[
+                builder.let(
+                    "operation_" + op, builder.call_method(argument(builder, "values"), "get", builder.int_of(i))
+                )
+                for i, op in enumerate(STRING_OPS)
+            ],
+            return_method(
+                builder,
+                const_eval_in(
+                    builder,
+                    xx(builder),
+                    loc(builder),
+                    builder.stage(
+                        builder.sequence(
+                            _separator(builder),
+                            _write_byte(builder, '"'),
+                            _each_byte(builder, "escaped", _escaped_byte(builder, builder.use("byte"))),
+                            _write_byte(builder, '"'),
+                        )
+                    ),
+                ),
+            ),
+        ),
+    )
+
+
+def _write_escaped(builder):
+    """Binds `escaped`, the code `write_escaped` makes over the const function's ops."""
+    return [
+        builder.let(
+            "escaped",
+            unwrap_code_value_method(
+                builder,
+                builder.call(
+                    builder.lower(builder.use("write_escaped")),
+                    builder.record(
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry("values", builder.field(builder.use("__operations"), "values")),
+                    ),
+                ),
+            ),
+        )
+    ]
+
+
 def _write_string(builder, is_key):
     return builder.sequence(
-        _separator(builder),
-        _write_byte(builder, '"'),
-        _each_byte(builder, "escaped", _escaped_byte(builder, builder.use("byte"))),
-        _write_byte(builder, '"'),
+        graft(builder, builder.use("escaped")),
         builder.sequence(_write_byte(builder, ":"), _pending(builder, 0)) if is_key else _pending(builder, 1),
     )
 
@@ -1239,9 +1322,9 @@ def module(builder):
         ("write_null", WRITE_OPS, lambda: _write_literal(builder, "null")),
         ("write_bool", WRITE_OPS + ["value"], lambda: _write_boolean(builder)),
         ("write_int", WRITE_OPS + ["int", "value"], lambda: _write_int(builder)),
-        ("write_number", WRITE_OPS + ["int", "size", "bytes"], lambda: _write_number(builder)),
-        ("write_string", WRITE_OPS + ["int", "size", "bytes"], lambda: _write_string(builder, False)),
-        ("write_key", WRITE_OPS + ["int", "size", "bytes"], lambda: _write_string(builder, True)),
+        ("write_number", STRING_OPS, lambda: _write_number(builder)),
+        ("write_string", STRING_OPS, lambda: _write_string(builder, False)),
+        ("write_key", STRING_OPS, lambda: _write_string(builder, True)),
         (
             "write_object_begin",
             WRITE_OPS,
@@ -1255,4 +1338,14 @@ def module(builder):
         ),
         ("write_array_end", WRITE_OPS, lambda: builder.sequence(_write_byte(builder, "]"), _pending(builder, 1))),
     ]
-    return ops_module(builder, "json", entries, extra={"next": lambda: _next_event_fields(builder)})
+    return ops_module(
+        builder,
+        "json",
+        entries,
+        extra={
+            "next": lambda: _next_event_fields(builder),
+            "write_string": lambda: _write_escaped(builder),
+            "write_key": lambda: _write_escaped(builder),
+        },
+        functions=lambda top: _write_escaped_function(builder, top),
+    )
