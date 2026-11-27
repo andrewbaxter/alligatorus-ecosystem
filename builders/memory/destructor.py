@@ -144,6 +144,7 @@ from ..target_builder import (
 from . import lifetimes
 from .borrows import (
     bind_exports,
+    bind_functions,
     bind_wrapping,
     binding_type,
     binding_use,
@@ -162,12 +163,12 @@ from .borrows import (
     field_statements,
     inner_merge,
     inners_let,
-    is_borrow_type_over,
+    is_borrow_type_over_call,
     is_owner_over,
     is_raw_key,
     kind_equal,
     borrow_type,
-    borrow_type_field,
+    borrow_field,
     level_view,
     loan_type,
     loans_add,
@@ -181,7 +182,7 @@ from .borrows import (
     origin_of,
     raw_method,
     record_xx_loc,
-    reference_make_eresult,
+    reference_make_call,
     reference_make_in_method,
     retag,
     retag_in_method,
@@ -725,8 +726,13 @@ def _assign_store(builder, under, target):
     )
 
 
+def _owned_call(builder, name, type_):
+    return host_call_record(builder, name, entry("xx", xx(builder)), entry("type", type_))
+
+
 def _under_of(builder, owned):
-    return aspect_call(builder, xx(builder), owned, "owned_interface", "under")
+    """The under of the owned type `owned`, the host function `host_owned_under` (`_owned_functions`)."""
+    return _owned_call(builder, "host_owned_under", owned)
 
 
 def _reference_under(builder):
@@ -798,7 +804,7 @@ def _view_under(builder):
 def is_local(builder, owned):
     """Whether the owned type `owned` (an `owned_interface`) is an owned local (`destructor.local`): its under does not
     drop and its destroy does nothing, so a reference to it reads as a copy of the value."""
-    return aspect_call(builder, xx(builder), owned, "owned_interface", "local")
+    return _owned_call(builder, "host_owned_local", owned)
 
 
 def _copy_destination(builder, destination):
@@ -825,7 +831,7 @@ def _copy_destination(builder, destination):
 
 def _borrow_destination(builder, destination):
     """Whether `destination` is a borrow type over this reference's under or over a type it converts to (an upcast)."""
-    return is_borrow_type_over(builder, _reference_under(builder), destination)
+    return is_borrow_type_over_call(builder, _reference_under(builder), destination)
 
 
 def _owned_binding(builder, inner, owned, moved, state, id_, levels):
@@ -859,11 +865,36 @@ def _owned_binding_new(builder, inner, owned, result_inner_type):
 def _loans_of(builder, type_):
     """Expression: the loans the type `type_` holds (lifetimes' `loans_interface`: an owned type's), none for a type
     that holds none."""
-    return builder.if_else(
-        has_aspect(builder, xx(builder), type_, "loans_interface"),
-        aspect_call(builder, xx(builder), type_, "loans_interface", "loans"),
-        builder.list_new(lower_use(builder, "loan_type")),
-    )
+    return _owned_call(builder, "host_loans_of", type_)
+
+
+def _owned_functions(builder, out):
+    """`host_owned_under`, `host_owned_local` (`{xx, type}`: the owned type's under and whether it is a local) and
+    `host_loans_of` (`{xx, type}`: the loans the type holds, `_loans_of`)."""
+    argument_type = builder.record(entry("xx", builder.types_expr_context()), entry("type", eval_type(builder)))
+    for name, result_type, expression in [
+        (
+            "host_owned_under",
+            eval_type(builder),
+            lambda: aspect_call(builder, xx(builder), argument(builder, "type"), "owned_interface", "under"),
+        ),
+        (
+            "host_owned_local",
+            bool_type(builder),
+            lambda: aspect_call(builder, xx(builder), argument(builder, "type"), "owned_interface", "local"),
+        ),
+        (
+            "host_loans_of",
+            builder.list_type(builder.use("loan_type")),
+            lambda: builder.if_else(
+                has_aspect(builder, xx(builder), argument(builder, "type"), "loans_interface"),
+                aspect_call(builder, xx(builder), argument(builder, "type"), "loans_interface", "loans"),
+                builder.list_new(lower_use(builder, "loan_type")),
+            ),
+        ),
+    ]:
+        function_definition(builder, out, TARGET, name, argument_type, result_type)
+        function_implementation(builder, out, name, body(builder, builder.return_(expression())))
 
 
 def _loans_release(builder, owned):
@@ -2512,11 +2543,9 @@ def _owned_reference(builder, out):
             builder.if_only(
                 _borrow_destination(builder, argument(builder, "dest_type")),
                 builder.sequence(
-                    builder.let("borrow_kind", borrow_type_field(builder, argument(builder, "dest_type"), "kind")),
+                    builder.let("borrow_kind", borrow_field(builder, argument(builder, "dest_type"), "kind")),
                     builder.let("__use", use_(builder.use("borrow_kind"), code_value_type(builder))),
-                    builder.let(
-                        "destination_under", borrow_type_field(builder, argument(builder, "dest_type"), "under")
-                    ),
+                    builder.let("destination_under", borrow_field(builder, argument(builder, "dest_type"), "under")),
                     # the borrow is the address of the binding's place: over the under itself or what it reads as
                     # (an owner's under: the same place), or over a type it converts to (an upcast: the converted
                     # value's place), the binding as the root
@@ -2532,7 +2561,7 @@ def _owned_reference(builder, out):
                             ),
                             unwrap_code_value_method(
                                 builder,
-                                reference_make_eresult(
+                                reference_make_call(
                                     builder,
                                     _reference_under(builder),
                                     argument(builder, "cv"),
@@ -2547,7 +2576,7 @@ def _owned_reference(builder, out):
                                         "__viewed_borrow",
                                         unwrap_code_value_method(
                                             builder,
-                                            reference_make_eresult(
+                                            reference_make_call(
                                                 builder,
                                                 builder.use("destination_under"),
                                                 unwrap_code_value_method(
@@ -2579,7 +2608,7 @@ def _owned_reference(builder, out):
                                     builder,
                                     builder.use("borrow_kind"),
                                     builder.use("destination_under"),
-                                    borrow_type_field(builder, argument(builder, "dest_type"), "owned"),
+                                    borrow_field(builder, argument(builder, "dest_type"), "owned"),
                                     builder.boolean(True),
                                     origin_of(
                                         builder,
@@ -2771,7 +2800,7 @@ def _owned_reference(builder, out):
                             is_equal(builder, xx(builder), _reference_under(builder), builder.use("level_under")),
                             unwrap_code_value_method(
                                 builder,
-                                reference_make_eresult(
+                                reference_make_call(
                                     builder,
                                     builder.use("level_under"),
                                     builder.use("reference_value"),
@@ -2780,7 +2809,7 @@ def _owned_reference(builder, out):
                             ),
                             unwrap_code_value_method(
                                 builder,
-                                reference_make_eresult(
+                                reference_make_call(
                                     builder,
                                     builder.use("level_under"),
                                     unwrap_code_value_method(
@@ -4016,6 +4045,87 @@ def _constructor_functions(builder, out):
     `destructor.local`), whose destroy does nothing and whose references read as a copy of the value; its `ref` and
     `mut` are the plain borrow types over `T`.
     """
+    owned_types = builder.record(*[entry(key, eval_type(builder)) for key in ["type", "own", "ref", "mut"]])
+    # `host_owned_types({under, destroy, local, send, sync, elements})`: the owned type over `under` and its own, ref
+    # and mut types, which every constructor below yields
+    function_definition(
+        builder,
+        out,
+        TARGET,
+        "host_owned_types",
+        builder.record(
+            entry("under", eval_type(builder)),
+            entry("destroy", builder.module_builder.types_expr()),
+            entry("local", bool_type(builder)),
+            entry("send", bool_type(builder)),
+            entry("sync", bool_type(builder)),
+            entry("elements", builder.list_type(eval_type(builder))),
+        ),
+        owned_types,
+    )
+    function_implementation(
+        builder,
+        out,
+        "host_owned_types",
+        body(
+            builder,
+            builder.let(
+                "__owned_type",
+                builder.module_builder.as_(
+                    construct(
+                        builder,
+                        "owned",
+                        entry("under", argument(builder, "under")),
+                        entry("destroy", argument(builder, "destroy")),
+                        entry("local", argument(builder, "local")),
+                        entry("loans", builder.list_new(lower_use(builder, "loan_type"))),
+                        entry("send", argument(builder, "send")),
+                        entry("sync", argument(builder, "sync")),
+                        entry("elements", argument(builder, "elements")),
+                    ),
+                    builder.module_builder.eval_type(),
+                ),
+            ),
+            # an owned local's are the plain borrow types over its under (`lifetimes.ref(T)` / `mut(T)`): nothing
+            # drops, so assigning through one destroys nothing
+            builder.let(
+                "__borrowed_owned",
+                builder.if_else(
+                    argument(builder, "local"),
+                    builder.option_none(eval_type(builder)),
+                    builder.option_some(eval_type(builder), builder.use("__owned_type")),
+                ),
+            ),
+            builder.return_(
+                builder.record(
+                    entry("type", builder.use("__owned_type")),
+                    entry(
+                        "own",
+                        builder.module_builder.as_(
+                            construct(builder, "owned_adopt", entry("owned", builder.use("__owned_type"))),
+                            builder.module_builder.eval_type(),
+                        ),
+                    ),
+                    *[
+                        entry(
+                            kind,
+                            borrow_type(
+                                builder,
+                                borrow_kind(builder, kind == "mut"),
+                                argument(builder, "under"),
+                                builder.use("__borrowed_owned"),
+                                builder.boolean(True),
+                                no_origin(builder),
+                                empty_path(builder),
+                                builder.option_none(int_type(builder)),
+                            ),
+                        )
+                        for kind in ["ref", "mut"]
+                    ],
+                )
+            ),
+        ),
+    )
     for name, with_new, local, thread, elements in [
         ("host_type", False, False, False, False),
         ("host_type_thread", False, False, True, False),
@@ -4041,83 +4151,49 @@ def _constructor_functions(builder, out):
             )
             under = argument(builder, "under")
             destroy = argument(builder, "destroy")
-        result_fields = [entry(key, eval_type(builder)) for key in ["type", "own", "ref", "mut"]] + (
-            [entry("new", builder.module_builder.eval_value())] if with_new else []
+        types = host_call_record(
+            builder,
+            "host_owned_types",
+            entry("under", under),
+            entry("destroy", destroy),
+            entry("local", builder.boolean(local)),
+            entry("send", send),
+            entry("sync", sync),
+            entry("elements", element_types),
         )
-        function_definition(builder, out, TARGET, name, argument_type, builder.record(*result_fields))
+        if not with_new:
+            function_definition(builder, out, TARGET, name, argument_type, owned_types)
+            function_implementation(builder, out, name, body(builder, builder.return_(types)))
+            continue
+        result_type = builder.record(
+            *[entry(key, eval_type(builder)) for key in ["type", "own", "ref", "mut"]],
+            entry("new", builder.module_builder.eval_value()),
+        )
+        function_definition(builder, out, TARGET, name, argument_type, result_type)
         function_implementation(
             builder,
             out,
             name,
             body(
                 builder,
-                builder.let(
-                    "__owned_type",
-                    builder.module_builder.as_(
-                        construct(
-                            builder,
-                            "owned",
-                            entry("under", under),
-                            entry("destroy", destroy),
-                            entry("local", builder.boolean(local)),
-                            entry("loans", builder.list_new(lower_use(builder, "loan_type"))),
-                            entry("send", send),
-                            entry("sync", sync),
-                            entry("elements", element_types),
-                        ),
-                        builder.module_builder.eval_type(),
-                    ),
-                ),
-                builder.let(
-                    "__own",
-                    builder.module_builder.as_(
-                        construct(builder, "owned_adopt", entry("owned", builder.use("__owned_type"))),
-                        builder.module_builder.eval_type(),
-                    ),
-                ),
+                builder.let("__owned_types", types),
                 builder.return_(
                     builder.record(
-                        entry("type", builder.use("__owned_type")),
-                        entry("own", builder.use("__own")),
                         *[
-                            entry(
-                                key_name,
-                                borrow_type(
-                                    builder,
-                                    borrow_kind(builder, kind == "mut"),
-                                    under,
-                                    # an owned local's are the plain borrow types over its under (`lifetimes.ref(T)`
-                                    # / `mut(T)`): nothing drops, so assigning through one destroys nothing
-                                    (
-                                        builder.option_none(eval_type(builder))
-                                        if local
-                                        else builder.option_some(eval_type(builder), builder.use("__owned_type"))
-                                    ),
-                                    builder.boolean(True),
-                                    no_origin(builder),
-                                    empty_path(builder),
-                                    builder.option_none(int_type(builder)),
-                                ),
-                            )
-                            for key_name, kind in [("ref", "ref"), ("mut", "mut")]
+                            entry(key, builder.field(builder.use("__owned_types"), key))
+                            for key in ["type", "own", "ref", "mut"]
                         ],
-                        *(
-                            [
-                                entry(
-                                    "new",
-                                    lower_wrapper(
-                                        builder,
-                                        construct(
-                                            builder,
-                                            "owning_constructor",
-                                            entry("inner", argument(builder, "new")),
-                                            entry("own", builder.use("__own")),
-                                        ),
-                                    ),
-                                )
-                            ]
-                            if with_new
-                            else []
+                        entry(
+                            "new",
+                            lower_wrapper(
+                                builder,
+                                construct(
+                                    builder,
+                                    "owning_constructor",
+                                    entry("inner", argument(builder, "new")),
+                                    entry("own", builder.field(builder.use("__owned_types"), "own")),
+                                ),
+                            ),
                         ),
                     )
                 ),
@@ -4241,6 +4317,7 @@ def module(builder, variant="public"):
     # The borrow machinery is lifetimes.atz's: its tracker, hooks, borrow objects and interfaces are bound here under
     # the names the shared builders (borrows.py) use.
     bind_exports(builder, out, builder.use("lifetimes"))
+    bind_functions(builder, out, builder.use("lifetimes"))
     for name, export in [("host_reference", "ref"), ("host_mutable", "mut"), ("host_level_view", "at_view")]:
         out.append(builder.let(name, builder.field(builder.use("lifetimes"), export)))
     # The lifetime levels (lifetimes.atz's sets): the level type interface `level_type_interface`, the set type, a
@@ -4306,6 +4383,7 @@ def module(builder, variant="public"):
         entry("level", int_type(builder)),
     )
     define_interface(builder, out, "levels_interface", entry("floor", builder.use("floor_type")))
+    _owned_functions(builder, out)
     # an owned binding's root in the tracker: its state (the binding's alone: a reference or setter made from it reads
     # the state of the binding its handle leads to, never a copy), its id and its levels
     tracking_fields = [entry("id", int_type(builder)), entry("level_records", builder.use("level_records_type"))]
