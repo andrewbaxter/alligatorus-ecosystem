@@ -4332,9 +4332,18 @@ def conversion_method(builder, out, object_name, label, module, operator_name, s
     )
 
 
-def method_object(object_name, name):
-    """The name of the bound method type of `object_name`'s method `name` (`handle_type`)."""
-    return object_name + "_" + name + "_method"
+def method_object(object_name):
+    """The name of the bound method type of `object_name`'s methods (`handle_type`): one type, the method's name a
+    field of it."""
+    return object_name + "_method"
+
+
+def keys_any(builder, key, names):
+    """Whether the constkey `key` is one of the string keys `names`."""
+    test = key_equals(builder, key, names[0])
+    for name in names[1:]:
+        test = or_bool(builder, test, key_equals(builder, key, name))
+    return test
 
 
 def is_const_expression(expr):
@@ -4885,12 +4894,12 @@ def handle_type(
     `identity_equal(mine, theirs)` compares the identity field when it is not a type. `field`, when given, is `(field
     body, keys)` replacing the field aspect made from `places` and `methods` (a handle whose members are not fixed when
     its type object is defined); `extra_dispatch` is further (aspect id, aspect value) pairs the type answers itself
-    (values.atz's aspects, say) instead of through its representation; Each method gets its own bound method type
-    (`method_object(object_name, name)`, over the handle type `handle_type` and the receiver; `handle_methods`
-    implements the calls); `kinds` maps each method to how it borrows the receiver, `(self, result)` with `self`
-    "shared", "mut" or "inherit" and `result` "value" or "borrow" (values.atz's `ms_*` and `mr_*` kinds, answered
-    through `method_kind_aspect`), else the methods are plain (their receiver is not tracked). `place_keys` maps a
-    place's name to the expression of the constkey it is reached by instead of its name (a sys-only unique, say).
+    (values.atz's aspects, say) instead of through its representation. The methods share one bound method type
+    (`method_object(object_name)`, over the handle type `handle_type`, the method's `name` and the receiver;
+    `handle_methods` implements the calls); `kinds` maps each method to how it borrows the receiver, `(self, result)`
+    with `self` "shared", "mut" or "inherit" and `result` "value" or "borrow" (values.atz's `ms_*` and `mr_*` kinds,
+    answered through `method_kind_aspect`), else the methods are plain (their receiver is not tracked). `place_keys`
+    maps a place's name to the expression of the constkey it is reached by instead of its name (a sys-only unique, say).
     """
     place_keys = place_keys or {}
     define_interface(builder, out, interface, *fields)
@@ -5033,38 +5042,56 @@ def handle_type(
     )
     handle_binding(builder, out, object_name + "_binding", description + " binding")
     handle_binds(builder, out, object_name, under, object_name + "_binding", description)
-    for method_name in methods:
+    # the bound method type (a handle without methods has none)
+    if methods:
         method_type(
             builder,
             out,
-            method_object(object_name, method_name),
-            description + "." + method_name,
-            fields=[entry("handle_type", eval_type(builder))],
+            method_object(object_name),
+            description + " method",
+            fields=[entry("handle_type", eval_type(builder)), entry("name", builder.module_builder.types_constkey())],
+            description_expression=builder.concatenate(
+                builder.string(description + "."), key_string(builder, inner_field(builder, "name"))
+            ),
             tracked=kinds is not None,
         )
         if kinds is not None:
-            self_kind, result_kind = kinds[method_name]
+            # how each method borrows, by the method's name (one record per distinct kind pair)
+            kind_names = {}
+            for method_name in methods:
+                kind_names.setdefault(kinds[method_name], []).append(method_name)
+
+            def kinds_record(self_kind, result_kind):
+                return builder.record(
+                    entry(
+                        "self",
+                        builder.call(
+                            builder.lower(builder.field(builder.use("values"), "method_self_" + self_kind)),
+                            builder.record(),
+                        ),
+                    ),
+                    entry(
+                        "result",
+                        builder.call(
+                            builder.lower(builder.field(builder.use("values"), "method_result_" + result_kind)),
+                            builder.record(),
+                        ),
+                    ),
+                )
+
+            kind_groups = list(kind_names.items())
             out.append(
                 builder.implement_interface(
-                    builder.use(method_object(object_name, method_name)),
+                    builder.use(method_object(object_name)),
                     builder.field(builder.use("values"), "method_kind_aspect"),
                     entry(
                         "method_kinds",
-                        builder.record(
-                            entry(
-                                "self",
-                                builder.call(
-                                    builder.lower(builder.field(builder.use("values"), "method_self_" + self_kind)),
-                                    builder.record(),
-                                ),
-                            ),
-                            entry(
-                                "result",
-                                builder.call(
-                                    builder.lower(builder.field(builder.use("values"), "method_result_" + result_kind)),
-                                    builder.record(),
-                                ),
-                            ),
+                        builder.module_builder.if_of(
+                            [
+                                (keys_any(builder, inner_field(builder, "name"), names), kinds_record(*kind))
+                                for kind, names in kind_groups[:-1]
+                            ],
+                            kinds_record(*kind_groups[-1][0]),
                         ),
                     ),
                 )
@@ -5115,38 +5142,43 @@ def handle_type(
                     )
                     for name, place in places.items()
                 ],
-                *[
-                    builder.if_only(
-                        key_equals(builder, argument(builder, "key"), method_name),
-                        return_method(
-                            builder,
-                            ok_code_value(
+                # the methods (a handle without methods has none)
+                *(
+                    []
+                    if not methods
+                    else [
+                        builder.if_only(
+                            keys_any(builder, argument(builder, "key"), methods),
+                            return_method(
                                 builder,
-                                code_value_of(
+                                ok_code_value(
                                     builder,
-                                    code_value_code(builder, argument(builder, "value")),
-                                    builder.call(
-                                        builder.eval_builtin("value_empty"),
-                                        construct(
-                                            builder,
-                                            method_object(object_name, method_name),
-                                            entry("handle_type", outer(builder)),
-                                            entry(
-                                                "receiver",
-                                                code_value_of(
-                                                    builder,
-                                                    code_none(builder, loc(builder)),
-                                                    code_value_value(builder, argument(builder, "value")),
+                                    code_value_of(
+                                        builder,
+                                        code_value_code(builder, argument(builder, "value")),
+                                        builder.call(
+                                            builder.eval_builtin("value_empty"),
+                                            construct(
+                                                builder,
+                                                method_object(object_name),
+                                                entry("handle_type", outer(builder)),
+                                                entry("name", argument(builder, "key")),
+                                                entry(
+                                                    "receiver",
+                                                    code_value_of(
+                                                        builder,
+                                                        code_none(builder, loc(builder)),
+                                                        code_value_value(builder, argument(builder, "value")),
+                                                    ),
                                                 ),
                                             ),
                                         ),
                                     ),
                                 ),
                             ),
-                        ),
-                    )
-                    for method_name in methods
-                ],
+                        )
+                    ]
+                ),
                 builder.return_(
                     error_code_value(
                         builder,
@@ -5943,39 +5975,61 @@ def handle_methods(
     host=(),
     method_prelude=None,
 ):
-    """The calls of the handle type `object_name`'s methods (`handle_type`), one `function` implementation per bound
-    method type: `method_body(name)` is the staged operation over the handle's fields (host locals of the field names)
-    and `self_v`, the handle value, or for the names in `host` a host expression yielding the staged code value itself;
-    `prelude()` makes the host statements run first in every call, `method_prelude` maps a name to host statements
-    run before its operation."""
-    for name in methods:
+    """The calls of the handle type `object_name`'s methods (`handle_type`), the one `function` implementation of its
+    bound method type, chosen by the method's name: `method_body(name)` is the staged operation over the handle's
+    fields (host locals of the field names) and `self_v`, the handle value, or for the names in `host` a host
+    expression yielding the staged code value itself; `prelude()` makes the host statements run first in every call,
+    `method_prelude` maps a name to host statements run before its operation. A handle without methods has none."""
+    if not methods:
+        return
+
+    def operation(name):
+        """The method `name`'s code value: its own host statements first, then its operation."""
         result = method_body(name) if name in host else staged_in(builder, method_body(name))
-        out.append(
-            builder.implement_interface(
-                builder.use(method_object(object_name, name)),
-                aspect_interface(builder, "function"),
-                entry(
-                    "call",
-                    body(
-                        builder,
-                        builder.let("receiver", receiver_of(builder)),
-                        *[
-                            builder.let(
-                                field_name,
-                                aspect_call(
-                                    builder, xx(builder), inner_field(builder, "handle_type"), interface, field_name
-                                ),
-                            )
-                            for field_name, _ in fields
-                        ],
-                        *(() if prelude is None else prelude()),
-                        *(method_prelude or {}).get(name, ()),
-                        *call_result(builder, result),
+        statements = (method_prelude or {}).get(name, ())
+        if not statements:
+            return result
+        return builder.sequence(*statements, builder.return_(result))
+
+    out.append(
+        builder.implement_interface(
+            builder.use(method_object(object_name)),
+            aspect_interface(builder, "function"),
+            entry(
+                "call",
+                body(
+                    builder,
+                    builder.let("receiver", receiver_of(builder)),
+                    builder.let(
+                        "__handle_fields",
+                        aspect_of(builder, xx(builder), inner_field(builder, "handle_type"), interface),
                     ),
+                    *[
+                        builder.let(
+                            field_name,
+                            lowered_interface_call_no_argument(
+                                builder, interface, field_name, builder.use("__handle_fields")
+                            ),
+                        )
+                        for field_name, _ in fields
+                    ],
+                    *(() if prelude is None else prelude()),
+                    builder.let(
+                        "__method_result",
+                        builder.module_builder.if_of(
+                            [
+                                (key_equals(builder, inner_field(builder, "name"), name), operation(name))
+                                for name in methods[:-1]
+                            ],
+                            operation(methods[-1]),
+                        ),
+                    ),
+                    *call_result(builder, builder.use("__method_result")),
                 ),
-                entry("exception_type", builder.option_type_lowered_none()),
-            )
+            ),
+            entry("exception_type", builder.option_type_lowered_none()),
         )
+    )
 
 
 # ---- Helpers of the register target (llvm; the differing parts are parameters) ----
