@@ -385,6 +385,36 @@ def _store_into_body(builder):
     )
 
 
+def push_opcode(builder, shorthands, out, name):
+    """Appends the operand-less instruction `name` to `out` (the module function `java_push_opcode`)."""
+    return target_builder.module_function_call(
+        builder,
+        target_builder.module_function(
+            builder,
+            "java_push_opcode",
+            [
+                ("out", lambda: builder.list_type(builder.use("java_instruction_type"))),
+                ("opcode", functools.partial(target_builder.int_type, builder)),
+            ],
+            lambda: None,
+            functools.partial(_push_opcode_body, builder, shorthands),
+        ),
+        entry("out", out),
+        entry("opcode", builder.int_of(OP[name])),
+    )
+
+
+def _push_opcode_body(builder, shorthands):
+    return body(
+        builder,
+        target_builder.push(
+            builder,
+            argument(builder, "out"),
+            shorthands.symbolic_instruction("no_operand", opcode=argument(builder, "opcode")),
+        ),
+    )
+
+
 def is_java(builder, xx_, code_value):
     return host_call_record(builder, "host_is_java", entry("xx", xx_), entry("cv", code_value))
 
@@ -2417,66 +2447,102 @@ def default_constructor(builder, shorthands, super_name):
 
 
 def constructor_instructions(builder, shorthands, xx_, symbol, super_name, names, types):
-    """The instructions of a class's canonical constructor `<init>(tys...)V`: the superclass's `<init>()V`, then each
-    parameter (the locals from 1, by width) stored into the field of its name."""
-    return builder.module_builder.labeled(
-        "__constructor_instructions",
-        builder.sequence(
-            builder.let(
-                "__instructions",
-                builder.list_new(
-                    builder.lower(builder.use("java_instruction_type")),
-                    shorthands.local("aload", shorthands.int_of(0)),
-                    shorthands.invoke("invokespecial", super_name, builder.string("<init>"), builder.string("()V")),
-                ),
-            ),
-            builder.let("__slot", builder.record(entry("value", shorthands.int_of(1)))),
-            target_builder.zip_lists(
-                builder,
-                names,
-                types,
-                "__class_name",
-                "__constructor_type",
-                eval_type(builder),
+    """The instructions of a class's canonical constructor `<init>(tys...)V` (the module function
+    `java_constructor_instructions`)."""
+    return target_builder.module_function_call(
+        builder,
+        target_builder.module_function(
+            builder,
+            "java_constructor_instructions",
+            [
+                ("xx", functools.partial(target_builder.xx_type, builder)),
+                ("symbol", functools.partial(target_builder.string_type, builder)),
+                ("super_name", functools.partial(target_builder.string_type, builder)),
+                ("names", lambda: builder.list_type(target_builder.string_type(builder))),
+                ("types", lambda: builder.list_type(eval_type(builder))),
+            ],
+            lambda: builder.list_type(builder.use("java_instruction_type")),
+            functools.partial(_constructor_instructions_body, builder, shorthands),
+        ),
+        entry("xx", xx_),
+        entry("symbol", symbol),
+        entry("super_name", super_name),
+        entry("names", names),
+        entry("types", types),
+    )
+
+
+def _constructor_instructions_body(builder, shorthands):
+    """The superclass's `<init>()V`, then each parameter (the locals from 1, by width) stored into the field of its
+    name."""
+    return body(
+        builder,
+        builder.return_(
+            builder.module_builder.labeled(
+                "__constructor_instructions",
                 builder.sequence(
-                    target_builder.push(
-                        builder, builder.use("__instructions"), shorthands.local("aload", shorthands.int_of(0))
-                    ),
-                    target_builder.push(
-                        builder,
-                        builder.use("__instructions"),
-                        shorthands.symbolic_instruction(
-                            "local",
-                            opcode=host_call_record(
-                                builder,
-                                "host_load_opcode",
-                                entry("xx", xx_),
-                                entry("type", builder.use("__constructor_type")),
+                    builder.let(
+                        "__instructions",
+                        builder.list_new(
+                            builder.lower(builder.use("java_instruction_type")),
+                            shorthands.local("aload", shorthands.int_of(0)),
+                            shorthands.invoke(
+                                "invokespecial",
+                                argument(builder, "super_name"),
+                                builder.string("<init>"),
+                                builder.string("()V"),
                             ),
-                            index=builder.field(builder.use("__slot"), "value"),
                         ),
                     ),
-                    target_builder.push(
+                    builder.let("__slot", builder.record(entry("value", shorthands.int_of(1)))),
+                    target_builder.zip_lists(
                         builder,
-                        builder.use("__instructions"),
-                        shorthands.field(
-                            "putfield",
-                            symbol,
-                            builder.use("__class_name"),
-                            descriptor_of(builder, xx_, builder.use("__constructor_type")),
+                        argument(builder, "names"),
+                        argument(builder, "types"),
+                        "__class_name",
+                        "__constructor_type",
+                        eval_type(builder),
+                        builder.sequence(
+                            target_builder.push(
+                                builder, builder.use("__instructions"), shorthands.local("aload", shorthands.int_of(0))
+                            ),
+                            target_builder.push(
+                                builder,
+                                builder.use("__instructions"),
+                                shorthands.symbolic_instruction(
+                                    "local",
+                                    opcode=host_call_record(
+                                        builder,
+                                        "host_load_opcode",
+                                        entry("xx", xx(builder)),
+                                        entry("type", builder.use("__constructor_type")),
+                                    ),
+                                    index=builder.field(builder.use("__slot"), "value"),
+                                ),
+                            ),
+                            target_builder.push(
+                                builder,
+                                builder.use("__instructions"),
+                                shorthands.field(
+                                    "putfield",
+                                    argument(builder, "symbol"),
+                                    builder.use("__class_name"),
+                                    descriptor_of(builder, xx(builder), builder.use("__constructor_type")),
+                                ),
+                            ),
+                            builder.module_builder.set(
+                                builder.field(builder.use("__slot"), "value"),
+                                shorthands.add(
+                                    builder.field(builder.use("__slot"), "value"),
+                                    width_of(builder, xx(builder), builder.use("__constructor_type")),
+                                ),
+                            ),
                         ),
                     ),
-                    builder.module_builder.set(
-                        builder.field(builder.use("__slot"), "value"),
-                        shorthands.add(
-                            builder.field(builder.use("__slot"), "value"),
-                            width_of(builder, xx_, builder.use("__constructor_type")),
-                        ),
-                    ),
+                    push_opcode(builder, shorthands, builder.use("__instructions"), "return"),
+                    builder.module_builder.return_to("__constructor_instructions", builder.use("__instructions")),
                 ),
-            ),
-            target_builder.push(builder, builder.use("__instructions"), shorthands.opcode("return")),
-            builder.module_builder.return_to("__constructor_instructions", builder.use("__instructions")),
+            )
         ),
     )
 

@@ -58,6 +58,7 @@ from ..target_builder import (
 )
 from .assembler_tables import ACCESS, HANDLE_KINDS
 from .java_core import (
+    push_opcode,
     DEPENDENCY,
     ERROR,
     OBJECT,
@@ -498,7 +499,7 @@ def record_type(builder, statements, shorthands):
             target_builder.push(
                 builder, builder.use("out"), shorthands.type_instruction("new", inner_field(builder, "symbol"))
             ),
-            target_builder.push(builder, builder.use("out"), shorthands.opcode("dup")),
+            push_opcode(builder, shorthands, builder.use("out"), "dup"),
             builder.foreach(
                 builder.use("field_values"),
                 "field_value",
@@ -794,8 +795,8 @@ def push_bool_negation(builder, shorthands, out):
     """The instruction negating the bool (an int 0/1) on the stack, pushed to `out`: `iconst_1; ixor` as two pushes
     would be; one statement."""
     return builder.sequence(
-        target_builder.push(builder, out, shorthands.opcode("iconst_1")),
-        target_builder.push(builder, out, shorthands.opcode("ixor")),
+        push_opcode(builder, shorthands, out, "iconst_1"),
+        push_opcode(builder, shorthands, out, "ixor"),
     )
 
 
@@ -803,8 +804,9 @@ def record_unit(builder, shorthands, symbol, super_name, names, elements, descri
     """The class unit of a record `symbol` extending `super_name`: a public field per member (`names`, the descriptors
     `descriptors`), the canonical constructor `<init>(descriptors)V`, and `equals`/`hashCode`/`toString` bootstrapped by
     `java/lang/runtime/ObjectMethods` over the fields' getter handles."""
-    self_descriptor = builder.concatenate(builder.string("L"), symbol, builder.string(";"))
-    bootstrap_method = pool_constant(
+    self_descriptor = builder.use("__self_descriptor")
+    bootstrap_method = builder.use("__bootstrap_method")
+    bootstrap_method_value = pool_constant(
         shorthands,
         "handle",
         kind=shorthands.int_of(HANDLE_KINDS["invoke_static"]),
@@ -905,6 +907,8 @@ def record_unit(builder, shorthands, symbol, super_name, names, elements, descri
                         builder.increment(builder.field(builder.use("__field_index"), "value")),
                     ),
                 ),
+                builder.let("__self_descriptor", builder.concatenate(builder.string("L"), symbol, builder.string(";"))),
+                builder.let("__bootstrap_method", bootstrap_method_value),
                 builder.let(
                     "__bootstrap_arguments",
                     builder.list_new(
@@ -1421,7 +1425,7 @@ def variant_type(builder, statements, shorthands):
             target_builder.push(
                 builder, builder.use("out"), shorthands.type_instruction("new", builder.use("variant_class"))
             ),
-            target_builder.push(builder, builder.use("out"), shorthands.opcode("dup")),
+            push_opcode(builder, shorthands, builder.use("out"), "dup"),
             builder.if_else(
                 is_unit(builder, inner_field(builder, "payload")),
                 target_builder.push(
@@ -2009,7 +2013,7 @@ def implementation_new_type(builder, statements, shorthands):
             append_code(builder, builder.use("out"), code_value_code(builder, builder.use("code_value"))),
             builder.let("__result_local", fresh_local(builder, builder.use("module"), implementation)),
             target_builder.push(builder, builder.use("out"), shorthands.type_instruction("new", builder.use("symbol"))),
-            target_builder.push(builder, builder.use("out"), shorthands.opcode("dup")),
+            push_opcode(builder, shorthands, builder.use("out"), "dup"),
             load(builder, builder.use("out"), builder.use("code_value")),
             target_builder.push(
                 builder,
@@ -2130,7 +2134,7 @@ def raise_types(builder, statements, shorthands):
         builder.let("out", instructions_new(builder)),
         append_code(builder, builder.use("out"), code_value_code(builder, builder.use("code_value"))),
         target_builder.push(builder, builder.use("out"), shorthands.type_instruction("new", builder.string(ERROR))),
-        target_builder.push(builder, builder.use("out"), shorthands.opcode("dup")),
+        push_opcode(builder, shorthands, builder.use("out"), "dup"),
         load(builder, builder.use("out"), builder.use("code_value")),
         target_builder.push(
             builder,
@@ -2142,7 +2146,7 @@ def raise_types(builder, statements, shorthands):
                 builder.string("(Ljava/lang/String;)V"),
             ),
         ),
-        target_builder.push(builder, builder.use("out"), shorthands.opcode("athrow")),
+        push_opcode(builder, shorthands, builder.use("out"), "athrow"),
         builder.return_(
             ok_code_value(
                 builder,
@@ -2166,7 +2170,7 @@ def exception_transfer(builder, shorthands, out, next_option, module):
                 shorthands.jump("goto", builder.call_method(module, "label_of", builder.field(next_option, "value"))),
             ),
         ),
-        target_builder.push(builder, out, shorthands.opcode("athrow")),
+        push_opcode(builder, shorthands, out, "athrow"),
     )
 
 
@@ -2252,7 +2256,7 @@ def host_new_type(builder, statements, shorthands):
                 target_builder.push(
                     builder, builder.use("out"), shorthands.type_instruction("new", builder.use("__class_name"))
                 ),
-                target_builder.push(builder, builder.use("out"), shorthands.opcode("dup")),
+                push_opcode(builder, shorthands, builder.use("out"), "dup"),
                 builder.foreach(
                     builder.use("args"), "__argument", load(builder, builder.use("out"), builder.use("__argument"))
                 ),

@@ -61,6 +61,7 @@ from ..target_builder import (
 )
 from .assembler_tables import OP
 from .java_core import (
+    push_opcode,
     HANDLE_DESCRIPTOR,
     METHOD_HANDLE,
     SORT_DOUBLE,
@@ -505,7 +506,12 @@ def _binary_operator(
 def _binary_fields(builder):
     """The argument fields of `java_binary` and `java_numeric_<operator>`."""
     return [
-        ("arg", functools.partial(_operator_argument_type, builder)),
+        (
+            "arg",
+            lambda: builder.module_builder.constant(
+                "type_java_operator_argument", lambda: _operator_argument_type(builder)
+            ),
+        ),
         ("outer", functools.partial(eval_type, builder)),
         ("operation", functools.partial(_instructions_type, builder)),
         ("result_type", functools.partial(eval_type, builder)),
@@ -868,10 +874,10 @@ def _java_bool_of_jump(builder, shorthands):
                     "jump", opcode=argument(builder, "opcode"), label=builder.use("__label_true")
                 ),
             ),
-            target_builder.push(builder, out, shorthands.opcode("iconst_0")),
+            push_opcode(builder, shorthands, out, "iconst_0"),
             target_builder.push(builder, out, shorthands.jump("goto", builder.use("__label_end"))),
             target_builder.push(builder, out, shorthands.mark(builder.use("__label_true"))),
-            target_builder.push(builder, out, shorthands.opcode("iconst_1")),
+            push_opcode(builder, shorthands, out, "iconst_1"),
             target_builder.push(builder, out, shorthands.mark(builder.use("__label_end"))),
         )
 
@@ -1076,9 +1082,7 @@ def numeric_types(builder, statements, shorthands):
         for wider_marker, conversion in widen.items():
             method_statements = [builder.let("operation", instructions_new(builder))]
             if conversion is not None:
-                method_statements.append(
-                    target_builder.push(builder, builder.use("operation"), shorthands.opcode(conversion))
-                )
+                method_statements.append(push_opcode(builder, shorthands, builder.use("operation"), conversion))
             method_statements.append(
                 return_method(
                     builder,
@@ -1124,17 +1128,17 @@ def numeric_types(builder, statements, shorthands):
             body(builder, builder.return_(has_aspect(builder, xx(builder), argument(builder, "other"), marker))),
         )
         prefix = PREFIX[sort]
-        narrow = [shorthands.opcode(NARROW[object_name])] if object_name in NARROW else []
+        narrow = [NARROW[object_name]] if object_name in NARROW else []
 
         def arith(jvm_opcode, long_shift):
             """The operation's instructions: a long shift takes an int count; a byte or short narrows its result."""
 
             def emit(out):
-                prefix = [target_builder.push(builder, out, shorthands.opcode("l2i"))] if long_shift else []
+                prefix = [push_opcode(builder, shorthands, out, "l2i")] if long_shift else []
                 return (
                     prefix
-                    + [target_builder.push(builder, out, shorthands.opcode(jvm_opcode))]
-                    + [target_builder.push(builder, out, narrowing) for narrowing in narrow]
+                    + [push_opcode(builder, shorthands, out, jvm_opcode)]
+                    + [push_opcode(builder, shorthands, out, narrowing) for narrowing in narrow]
                 )
 
             return emit
@@ -1143,7 +1147,7 @@ def numeric_types(builder, statements, shorthands):
             def emit(out):
                 if compare_instruction is None:
                     return []
-                return [target_builder.push(builder, out, shorthands.opcode(compare_instruction))]
+                return [push_opcode(builder, shorthands, out, compare_instruction)]
 
             return emit
 
@@ -1166,8 +1170,8 @@ def numeric_types(builder, statements, shorthands):
             object_name,
             "neg",
             outer(builder),
-            lambda out: [target_builder.push(builder, out, shorthands.opcode(prefix + "neg"))]
-            + [target_builder.push(builder, out, narrowing) for narrowing in narrow],
+            lambda out: [push_opcode(builder, shorthands, out, prefix + "neg")]
+            + [push_opcode(builder, shorthands, out, narrowing) for narrowing in narrow],
         )
         if category == "int":
             if sort == SORT_LONG:
@@ -1189,7 +1193,7 @@ def numeric_types(builder, statements, shorthands):
                                 ),
                             ),
                         ),
-                        target_builder.push(builder, out, shorthands.opcode("lxor")),
+                        push_opcode(builder, shorthands, out, "lxor"),
                     ],
                 )
             else:
@@ -1201,10 +1205,10 @@ def numeric_types(builder, statements, shorthands):
                     "bit_not",
                     outer(builder),
                     lambda out: [
-                        target_builder.push(builder, out, shorthands.opcode("iconst_m1")),
-                        target_builder.push(builder, out, shorthands.opcode("ixor")),
+                        push_opcode(builder, shorthands, out, "iconst_m1"),
+                        push_opcode(builder, shorthands, out, "ixor"),
                     ]
-                    + [target_builder.push(builder, out, narrowing) for narrowing in narrow],
+                    + [push_opcode(builder, shorthands, out, narrowing) for narrowing in narrow],
                 )
         for operator_name, condition in COMPARE_OPERATORS.items():
             compare_instruction = (
@@ -1487,7 +1491,7 @@ def scalar_types(builder, statements, shorthands):
         "type_bool",
         "xor",
         outer(builder),
-        lambda out: [target_builder.push(builder, out, shorthands.opcode("ixor"))],
+        lambda out: [push_opcode(builder, shorthands, out, "ixor")],
     )
     _binary_operator(
         builder,
@@ -1517,8 +1521,8 @@ def scalar_types(builder, statements, shorthands):
         "bit_not",
         outer(builder),
         lambda out: [
-            target_builder.push(builder, out, shorthands.opcode("iconst_1")),
-            target_builder.push(builder, out, shorthands.opcode("ixor")),
+            push_opcode(builder, shorthands, out, "iconst_1"),
+            push_opcode(builder, shorthands, out, "ixor"),
         ],
     )
 
@@ -1627,8 +1631,8 @@ def scalar_types(builder, statements, shorthands):
                     "invokevirtual", STRING, builder.string("equals"), builder.string("(Ljava/lang/Object;)Z")
                 ),
             ),
-            target_builder.push(builder, out, shorthands.opcode("iconst_1")),
-            target_builder.push(builder, out, shorthands.opcode("ixor")),
+            push_opcode(builder, shorthands, out, "iconst_1"),
+            push_opcode(builder, shorthands, out, "ixor"),
         ],
     )
     for operator_name in ["lt", "le", "gt", "ge"]:
@@ -2002,13 +2006,13 @@ def function_type(builder, statements, shorthands):
         ),
         variadic=None,
         is_void=lambda type_: has_aspect(builder, xx(builder), type_, "aspect_void"),
-        call_void=lambda: [_call_instructions(builder, shorthands, inner_field(builder, "return_type"))],
+        call_void=lambda: [_call_instructions(builder, shorthands)],
         call_valued=lambda: (
             [
                 builder.let(
                     "__result_local", fresh_local(builder, current_module(builder), inner_field(builder, "return_type"))
                 ),
-                _call_instructions(builder, shorthands, inner_field(builder, "return_type")),
+                _call_instructions(builder, shorthands),
                 store_into(
                     builder, builder.use("out"), builder.use("__result_local"), inner_field(builder, "return_type")
                 ),
@@ -2025,12 +2029,38 @@ def function_type(builder, statements, shorthands):
     )
 
 
-def _call_instructions(builder, shorthands, return_type):
+def _call_instructions(builder, shorthands):
     """The callee `callee`'s handle loaded first unless its source is a symbol or a JDK static method, the loads of the
     arguments (`args`, code values), then `call_function` (a symbol), `invokestatic` (a static method) or
-    `MethodHandle.invokeExact` with the method descriptor."""
+    `MethodHandle.invokeExact` with the method descriptor (the module function `java_call_instructions`)."""
+    return target_builder.module_function_call(
+        builder,
+        target_builder.module_function(
+            builder,
+            "java_call_instructions",
+            [
+                ("xx", functools.partial(target_builder.xx_type, builder)),
+                ("out", functools.partial(_instructions_type, builder)),
+                ("callee", functools.partial(code_value_type, builder)),
+                ("args", lambda: builder.list_type(code_value_type(builder))),
+            ],
+            lambda: None,
+            functools.partial(_call_instructions_body, builder, shorthands),
+        ),
+        entry("xx", xx(builder)),
+        entry("out", builder.use("out")),
+        entry("callee", builder.use("callee")),
+        entry("args", builder.use("args")),
+    )
+
+
+def _call_instructions_body(builder, shorthands):
     callee_variant = builder.use("__callee_variant")
-    return builder.sequence(
+    return body(
+        builder,
+        builder.let("out", argument(builder, "out")),
+        builder.let("callee", argument(builder, "callee")),
+        builder.let("args", argument(builder, "args")),
         builder.let(
             "__function_operand",
             builder.call_method(java_value_of(builder, builder.use("callee")), "src", builder.tuple()),
@@ -2529,7 +2559,7 @@ def array_type(builder, statements, shorthands):
                     builder.let("int_type", java_int_type(builder)),
                     builder.let("__result_local", fresh_local(builder, builder.use("module"), builder.use("int_type"))),
                     load(builder, builder.use("out"), builder.use("code_value")),
-                    target_builder.push(builder, builder.use("out"), shorthands.opcode("arraylength")),
+                    push_opcode(builder, shorthands, builder.use("out"), "arraylength"),
                     store_into(builder, builder.use("out"), builder.use("__result_local"), builder.use("int_type")),
                     builder.return_(
                         ok_code_value(
