@@ -30,7 +30,12 @@ class SourceBuilder:
         # The result type of each host function by name, and of those that fail (`target_builder.function_fails`).
         self.function_return_types = {}
         self.fail_types = {}
+        # The module functions by name: the code of each one's body function (`target_builder.module_function`).
+        self.module_functions = {}
         self.module_builder = ModuleBuilder()
+
+    def constant(self, name, make):
+        return self.module_builder.constant(name, make)
 
     def use(self, name):
         return self.module_builder.scope_use(name)
