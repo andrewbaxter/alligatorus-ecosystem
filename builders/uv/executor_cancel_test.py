@@ -68,30 +68,15 @@ def module(builder, mode=APP):
         ("string_unawaited", "unawaited\n"),
     ]:
         kit.text(top, name, text)
-    top.append(
-        builder.let(
-            "fails",
-            builder.call(
-                kit.llvm("allocation_dependency"),
-                builder.record(entry("name", builder.string("fails")), entry("type", builder.use("type_i32"))),
-            ),
-        )
-    )
     use = builder.use
     let = builder.let
     io = tasks.Io(builder, kit)
-
-    def fails():
-        return kit.at(kit.global_pointer("fails"))
-
-    def check(condition):
-        return kit.if_(
-            builder.not_(condition), kit.set(fails(), kit.add(fails(), builder.number(1))), io.print_("string_bad")
-        )
+    fails = tasks.failure_count(builder, kit, top)
+    check = tasks.failure_check(builder, kit, top, io, "string_bad")
 
     def count(condition):
         """`check` outside a task: no printing."""
-        return kit.if_(builder.not_(condition), kit.set(fails(), kit.add(fails(), builder.number(1))))
+        return kit.call("count", condition)
 
     def u64(value):
         return kit.number(value, "type_u64")

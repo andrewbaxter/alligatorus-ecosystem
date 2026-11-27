@@ -80,6 +80,61 @@ def coroutine(builder, kit, top, name, parameters, function_type, body, spawned=
         )
 
 
+def failure_count(builder, kit, top):
+    """Binds the zeroed i32 global `fails` and the function `count(passed)` (an i1) adding one to `fails` when `passed`
+    is false; returns the function emitting the address-read `fails` (an i32)."""
+    kit.global_zeroed(top, "fails", "type_i32")
+
+    def fails():
+        return kit.at(kit.global_pointer("fails"))
+
+    kit.dependency(
+        top,
+        "count",
+        ["passed"],
+        ["type_bool"],
+        "type_void",
+        kit.if_(builder.not_(builder.use("passed")), kit.set(fails(), kit.add(fails(), builder.number(1)))),
+        kit.return_(),
+    )
+    return fails
+
+
+def failure_check(builder, kit, top, io, text):
+    """Binds the coroutine `check(loop, passed)` (after `failure_count` and the loop type `type_loop`): when `passed`
+    (an i1) is false, `count` it and print the text dependency `text`; returns the function emitting a check of a
+    condition in a coroutine body over `io`'s loop handle, awaited in place on a clone of the handle."""
+    top.append(builder.let("check_function_type", kit.function_type(["type_loop", "type_bool"], "type_void")))
+    coroutine(
+        builder,
+        kit,
+        top,
+        "check",
+        ["loop", "passed"],
+        "check_function_type",
+        kit.if_(builder.not_(builder.use("passed")), kit.call("count", kit.boolean(False)), io.print_(text)),
+        spawned=False,
+    )
+    top.append(
+        builder.let(
+            "check_frame_pointer_type",
+            builder.call(kit.llvm("pointer"), builder.field(builder.use("check"), "frame_type")),
+        )
+    )
+
+    def check(condition):
+        frame = builder.call(
+            kit.lower_field("check", "new"),
+            builder.tuple(io.executor_call("loop_clone", io.loop_handle()), condition),
+        )
+        return builder.call(
+            kit.lower_field("check", "await"),
+            convert(builder, kit.lower_field("llvm", "address_of"), frame, kit.lower_use("check_frame_pointer_type")),
+        )
+
+    return check
+
+
 def spawn(builder, kit, name, loop, *arguments):
     """Spawns the coroutine `name` onto the loop handle `loop` (an expression: a binding of an `executor.loop`,
     borrowed) with `arguments`: its frame made in the caller's function (`new`, a place), its address
