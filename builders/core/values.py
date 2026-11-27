@@ -144,7 +144,68 @@ FILE = "values.atz"
 
 
 def _eresult_code_value_type(builder):
-    return builder.call(builder.module_builder.types_eresult(), code_value_type(builder))
+    """`eresult(code_value)`, bound once at the module's top (`_argument_types`)."""
+    return builder.use("eresult_code_value")
+
+
+def _cv_argument_type(builder):
+    """`{xx, loc, cv}`: the argument of a method or host function over one code value, bound once at the top."""
+    return builder.use("cv_argument")
+
+
+def _xx_loc_argument_type(builder):
+    """`{xx, loc}`, bound once at the module's top."""
+    return builder.use("xx_loc_argument")
+
+
+def _type_argument_type(builder):
+    """`{xx, loc, type}`: the argument of a walk over a type, bound once at the module's top."""
+    return builder.use("type_argument")
+
+
+def _argument_types(builder, top):
+    """The argument and result types the interfaces and host functions below share, bound once."""
+    top.append(
+        builder.let(
+            "eresult_code_value", builder.call(builder.module_builder.types_eresult(), code_value_type(builder))
+        )
+    )
+    top.append(
+        builder.let(
+            "cv_argument",
+            builder.record(
+                entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("cv", code_value_type(builder))
+            ),
+        )
+    )
+    top.append(
+        builder.let("xx_loc_argument", builder.record(entry("xx", xx_type(builder)), entry("loc", loc_type(builder))))
+    )
+    top.append(
+        builder.let(
+            "type_argument",
+            builder.record(
+                entry("xx", xx_type(builder)),
+                entry("loc", loc_type(builder)),
+                entry("type", builder.module_builder.eval_type()),
+            ),
+        )
+    )
+
+
+def _aspect_found(builder, name, type_, aspect):
+    """Binds `name` to the lookup of the aspect `aspect` (a function making the lowered interface type) on `type_`:
+    an option of the implementation, read as `name.is_some` / `name.value` where it is used."""
+    return builder.let(name, aspect_lookup(builder, xx(builder), type_, aspect()))
+
+
+def _lowered_type(builder, name):
+    """A function making the lowered `name.type` (an interface of this module, read from a host body)."""
+    return lambda: builder.lower(builder.field(builder.use(name), "type"))
+
+
+def _xx_loc(builder):
+    return builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)))
 
 
 def _argument_code_value(builder, label):
@@ -161,9 +222,9 @@ def _need(builder, label, type_, aspect_name, what):
     """Checks `type_` implements the aspect `aspect_name` (the lookup is left in `aspect_implementation`), else errors
     out of the const function."""
     return [
-        builder.let(
-            "aspect_implementation",
-            aspect_lookup(builder, xx(builder), type_, builder.lower(builder.field(builder.use(aspect_name), "type"))),
+        builder.let("needed_type", type_),
+        _aspect_found(
+            builder, "aspect_implementation", builder.use("needed_type"), _lowered_type(builder, aspect_name)
         ),
         builder.if_only(
             builder.not_(builder.field(builder.use("aspect_implementation"), "is_some")),
@@ -174,7 +235,7 @@ def _need(builder, label, type_, aspect_name, what):
                     loc(builder),
                     builder.concatenate(
                         builder.string(label + ": type "),
-                        type_description(builder, type_),
+                        type_description(builder, builder.use("needed_type")),
                         builder.string(" has no " + what),
                     ),
                 ),
@@ -193,12 +254,11 @@ def _plain(builder, var, out):
     element aspect is used in place first (`element_aspect`: an owned element's use is a borrow of it), then a value
     whose type answers `plain_aspect` (a borrow of an owned thing, a reference to an owned binding) is read as its plain
     under: a hash or a comparison reads the value and keeps nothing, as a host import's argument does."""
-    plain_aspect = builder.lower(builder.field(builder.use("plain_aspect"), "type"))
-    element_aspect = builder.lower(builder.field(builder.use("element_aspect"), "type"))
+    plain_aspect = _lowered_type(builder, "plain_aspect")
+    element_aspect = _lowered_type(builder, "element_aspect")
     return [
-        builder.let(
-            out + "_element_implementation",
-            aspect_lookup(builder, xx(builder), code_value_value_type(builder, builder.use(var)), element_aspect),
+        _aspect_found(
+            builder, out + "_element_implementation", code_value_value_type(builder, builder.use(var)), element_aspect
         ),
         builder.let(
             out + "_used",
@@ -208,7 +268,7 @@ def _plain(builder, var, out):
                     builder,
                     interface_call(
                         builder,
-                        element_aspect,
+                        element_aspect(),
                         "use",
                         builder.field(builder.use(out + "_element_implementation"), "value"),
                         builder.record(
@@ -219,11 +279,11 @@ def _plain(builder, var, out):
                 builder.use(var),
             ),
         ),
-        builder.let(
+        _aspect_found(
+            builder,
             out + "_plain_implementation",
-            aspect_lookup(
-                builder, xx(builder), code_value_value_type(builder, builder.use(out + "_used")), plain_aspect
-            ),
+            code_value_value_type(builder, builder.use(out + "_used")),
+            plain_aspect,
         ),
         builder.let(
             out,
@@ -233,7 +293,7 @@ def _plain(builder, var, out):
                     builder,
                     interface_call(
                         builder,
-                        plain_aspect,
+                        plain_aspect(),
                         "plain",
                         builder.field(builder.use(out + "_plain_implementation"), "value"),
                         builder.record(
@@ -249,10 +309,36 @@ def _plain(builder, var, out):
     ]
 
 
+def _tuple_parts_function(builder, top):
+    """`tuple_parts_function({xx, loc, cv})`: an option of the parts of the code value `cv` keyed 0..n-1 (eresults of
+    code values, in key order); none when it is no tuple."""
+    function_definition(
+        builder,
+        top,
+        "values",
+        "tuple_parts_function",
+        _cv_argument_type(builder),
+        builder.call(builder.module_builder.types_option(), builder.list_type(_eresult_code_value_type(builder))),
+    )
+    function_implementation(
+        builder,
+        top,
+        "tuple_parts_function",
+        body(builder, builder.return_(tuple_parts(builder, xx(builder), loc(builder), argument(builder, "cv")))),
+    )
+
+
+def _tuple_parts_of(builder, code_value):
+    return builder.call(
+        builder.lower(builder.use("tuple_parts_function")),
+        builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), entry("cv", code_value)),
+    )
+
+
 def _element_operations(builder, top):
     """The element aspect's host functions (`element_use_function`, `element_put_function`, `element_take_function`) and
     their const function twins for target code (`element_use`, `element_put`, `element_take`)."""
-    element_aspect = builder.lower(builder.field(builder.use("element_aspect"), "type"))
+    element_aspect = _lowered_type(builder, "element_aspect")
 
     def dispatch(label, method, argument_record, plain):
         """The host body: the method `method` of the element aspect of the place's type (`a.place` for `put`, `a.cv`
@@ -261,16 +347,14 @@ def _element_operations(builder, top):
         return body(
             builder,
             builder.let("place_type", code_value_value_type(builder, place)),
-            builder.let(
-                "element_implementation", aspect_lookup(builder, xx(builder), builder.use("place_type"), element_aspect)
-            ),
+            _aspect_found(builder, "element_implementation", builder.use("place_type"), element_aspect),
             builder.if_only(
                 builder.field(builder.use("element_implementation"), "is_some"),
                 return_method(
                     builder,
                     interface_call(
                         builder,
-                        element_aspect,
+                        element_aspect(),
                         method,
                         builder.field(builder.use("element_implementation"), "value"),
                         argument_record,
@@ -303,36 +387,38 @@ def _element_operations(builder, top):
             builder.return_(plain),
         )
 
-    one = builder.record(
-        entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("cv", code_value_type(builder))
-    )
-    pair = builder.record(
-        entry("xx", xx_type(builder)),
-        entry("loc", loc_type(builder)),
-        entry("place", code_value_type(builder)),
-        entry("cv", code_value_type(builder)),
-    )
+    def pair():
+        return builder.record(
+            entry("xx", xx_type(builder)),
+            entry("loc", loc_type(builder)),
+            entry("place", code_value_type(builder)),
+            entry("cv", code_value_type(builder)),
+        )
+
     for name, argument_type in [
-        ("element_use_function", one),
-        ("element_put_function", pair),
-        ("element_take_function", one),
+        ("element_use_function", _cv_argument_type),
+        ("element_put_function", lambda _: pair()),
+        ("element_take_function", _cv_argument_type),
     ]:
-        function_definition(builder, top, "values", name, argument_type, _eresult_code_value_type(builder))
-    one_record = builder.record(
-        entry("xx", xx(builder)), entry("loc", loc(builder)), entry("cv", argument(builder, "cv"))
-    )
+        function_definition(builder, top, "values", name, argument_type(builder), _eresult_code_value_type(builder))
+
+    def one_record():
+        return builder.record(
+            entry("xx", xx(builder)), entry("loc", loc(builder)), entry("cv", argument(builder, "cv"))
+        )
+
     # A plain place is used and taken as it is (reading it is the use's business), and put by assignment.
     function_implementation(
         builder,
         top,
         "element_use_function",
-        dispatch("values.element_use", "use", one_record, ok_code_value(builder, argument(builder, "cv"))),
+        dispatch("values.element_use", "use", one_record(), ok_code_value(builder, argument(builder, "cv"))),
     )
     function_implementation(
         builder,
         top,
         "element_take_function",
-        dispatch("values.element_take", "take", one_record, ok_code_value(builder, argument(builder, "cv"))),
+        dispatch("values.element_take", "take", one_record(), ok_code_value(builder, argument(builder, "cv"))),
     )
     function_implementation(
         builder,
@@ -389,7 +475,7 @@ def _element_operations(builder, top):
         body(
             builder,
             *_argument_code_value(builder, "values.element_put"),
-            builder.let("tuple_parts", tuple_parts(builder, xx(builder), loc(builder), builder.use("argument_value"))),
+            builder.let("tuple_parts", _tuple_parts_of(builder, builder.use("argument_value"))),
             builder.if_only(
                 builder.not_(builder.field(builder.use("tuple_parts"), "is_some")),
                 return_method(
@@ -448,20 +534,15 @@ def _thread_check(builder, top, name):
     the walk accepts the type."""
     check = name + "_check"
     label = "values." + check
-    thread_interface = builder.lower(builder.field(builder.use(name + "_interface"), "type"))
-    parts_aspect = builder.lower(builder.field(builder.use("parts_aspect"), "type"))
-    unit = builder.tuple()
+    thread_interface = _lowered_type(builder, name + "_interface")
+    parts_aspect = _lowered_type(builder, "parts_aspect")
     function_definition(
         builder,
         top,
         "values",
         check,
-        builder.record(
-            entry("xx", xx_type(builder)),
-            entry("loc", loc_type(builder)),
-            entry("type", builder.module_builder.eval_type()),
-        ),
-        unit,
+        _type_argument_type(builder),
+        builder.tuple(),
     )
     target_builder.function_fails(builder, check)
 
@@ -477,40 +558,35 @@ def _thread_check(builder, top, name):
         check,
         body(
             builder,
+            _aspect_found(builder, "__answer", argument(builder, "type"), thread_interface),
             builder.if_only(
-                builder.field(
-                    aspect_lookup(builder, xx(builder), argument(builder, "type"), thread_interface), "is_some"
-                ),
+                builder.field(builder.use("__answer"), "is_some"),
                 builder.sequence(
                     target_builder.must_ok(
                         builder,
                         interface_call(
                             builder,
-                            thread_interface,
+                            thread_interface(),
                             name,
-                            builder.field(
-                                aspect_lookup(builder, xx(builder), argument(builder, "type"), thread_interface),
-                                "value",
-                            ),
-                            builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
+                            builder.field(builder.use("__answer"), "value"),
+                            _xx_loc(builder),
                         ),
                     ),
-                    return_method(builder, unit),
+                    return_method(builder, builder.tuple()),
                 ),
             ),
+            _aspect_found(builder, "__parts", argument(builder, "type"), parts_aspect),
             builder.if_only(
-                builder.field(aspect_lookup(builder, xx(builder), argument(builder, "type"), parts_aspect), "is_some"),
+                builder.field(builder.use("__parts"), "is_some"),
                 builder.sequence(
                     target_builder.gather_let(builder, "__part_errors"),
                     builder.foreach(
                         interface_call(
                             builder,
-                            parts_aspect,
+                            parts_aspect(),
                             "part_types",
-                            builder.field(
-                                aspect_lookup(builder, xx(builder), argument(builder, "type"), parts_aspect), "value"
-                            ),
-                            unit,
+                            builder.field(builder.use("__parts"), "value"),
+                            builder.tuple(),
                         ),
                         "__tuple_parts",
                         builder.module_builder.labeled(
@@ -519,7 +595,9 @@ def _thread_check(builder, top, name):
                                 target_builder.unwrap_or(
                                     builder,
                                     target_builder.as_eresult(
-                                        builder, part_check(builder.field(builder.use("__tuple_parts"), "value")), unit
+                                        builder,
+                                        part_check(builder.field(builder.use("__tuple_parts"), "value")),
+                                        builder.tuple(),
                                     ),
                                     target_builder.fail_collect(
                                         builder, "__part_errors", builder.module_builder.return_label("__part_check")
@@ -543,7 +621,7 @@ def _thread_check(builder, top, name):
                             target_builder.fail_errors(builder, builder.use("__part_errors")),
                         ),
                     ),
-                    return_method(builder, unit),
+                    return_method(builder, builder.tuple()),
                 ),
             ),
             target_builder.fail_error(
@@ -590,22 +668,17 @@ def _suspend_check(builder, top):
     `suspend_check({xx, loc}) -> eresult(())`: every binding live in the scope (`eval.scope_bindings`, the parts of
     a composite binding too) whose held type (`held_interface`) refuses that walk is an error, as is every temporary the
     scope keeps alive (`eval.scope_temp_types`: a statement's unnamed intermediates) whose type refuses it."""
-    unit = builder.tuple()
-    suspend_interface = builder.lower(builder.field(builder.use("suspend_interface"), "type"))
-    held_interface = builder.lower(builder.field(builder.use("held_interface"), "type"))
-    parts_aspect = builder.lower(builder.field(builder.use("binding_parts"), "type"))
-    type_parts_aspect = builder.lower(builder.field(builder.use("parts_aspect"), "type"))
+    suspend_interface = _lowered_type(builder, "suspend_interface")
+    held_interface = _lowered_type(builder, "held_interface")
+    parts_aspect = _lowered_type(builder, "binding_parts")
+    type_parts_aspect = _lowered_type(builder, "parts_aspect")
     function_definition(
         builder,
         top,
         "values",
         "suspend_type_check",
-        builder.record(
-            entry("xx", xx_type(builder)),
-            entry("loc", loc_type(builder)),
-            entry("type", builder.module_builder.eval_type()),
-        ),
-        unit,
+        _type_argument_type(builder),
+        builder.tuple(),
     )
     target_builder.function_fails(builder, "suspend_type_check")
 
@@ -621,47 +694,40 @@ def _suspend_check(builder, top):
         "suspend_type_check",
         body(
             builder,
+            _aspect_found(builder, "__answer", argument(builder, "type"), suspend_interface),
             builder.if_only(
-                builder.field(
-                    aspect_lookup(builder, xx(builder), argument(builder, "type"), suspend_interface), "is_some"
-                ),
+                builder.field(builder.use("__answer"), "is_some"),
                 builder.sequence(
                     target_builder.must_ok(
                         builder,
                         interface_call(
                             builder,
-                            suspend_interface,
+                            suspend_interface(),
                             "suspend",
-                            builder.field(
-                                aspect_lookup(builder, xx(builder), argument(builder, "type"), suspend_interface),
-                                "value",
-                            ),
-                            builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
+                            builder.field(builder.use("__answer"), "value"),
+                            _xx_loc(builder),
                         ),
                     ),
-                    return_method(builder, unit),
+                    return_method(builder, builder.tuple()),
                 ),
             ),
+            _aspect_found(builder, "__parts", argument(builder, "type"), type_parts_aspect),
             builder.if_only(
-                builder.field(
-                    aspect_lookup(builder, xx(builder), argument(builder, "type"), type_parts_aspect), "is_some"
-                ),
+                builder.field(builder.use("__parts"), "is_some"),
                 builder.foreach(
                     interface_call(
                         builder,
-                        type_parts_aspect,
+                        type_parts_aspect(),
                         "part_types",
-                        builder.field(
-                            aspect_lookup(builder, xx(builder), argument(builder, "type"), type_parts_aspect), "value"
-                        ),
-                        unit,
+                        builder.field(builder.use("__parts"), "value"),
+                        builder.tuple(),
                     ),
                     "__part_type",
                     # (a failing function's call: its errors leave this one)
                     builder.sequence(type_check(builder.field(builder.use("__part_type"), "value"))),
                 ),
             ),
-            builder.return_(unit),
+            builder.return_(builder.tuple()),
         ),
     )
     function_definition(
@@ -669,8 +735,8 @@ def _suspend_check(builder, top):
         top,
         "values",
         "suspend_check",
-        builder.record(entry("xx", xx_type(builder)), entry("loc", loc_type(builder))),
-        unit,
+        _xx_loc_argument_type(builder),
+        builder.tuple(),
     )
     target_builder.function_fails(builder, "suspend_check")
     function_implementation(
@@ -709,7 +775,7 @@ def _suspend_check(builder, top):
                         builder.let(
                             "__parts_option",
                             target_builder.reinterpret_option(
-                                builder, builder.use("__scope_binding"), parts_aspect, "__parts_value"
+                                builder, builder.use("__scope_binding"), parts_aspect(), "__parts_value"
                             ),
                         ),
                         builder.if_only(
@@ -717,10 +783,10 @@ def _suspend_check(builder, top):
                             builder.foreach(
                                 interface_call(
                                     builder,
-                                    parts_aspect,
+                                    parts_aspect(),
                                     "binding_parts",
                                     builder.field(builder.use("__parts_option"), "value"),
-                                    unit,
+                                    builder.tuple(),
                                 ),
                                 "__part_binding",
                                 builder.push(builder.use("__work_list"), builder.use("__part_binding")),
@@ -729,7 +795,7 @@ def _suspend_check(builder, top):
                         builder.let(
                             "__held",
                             target_builder.reinterpret_option(
-                                builder, builder.use("__scope_binding"), held_interface, "__held_value"
+                                builder, builder.use("__scope_binding"), held_interface(), "__held_value"
                             ),
                         ),
                         builder.if_only(
@@ -738,10 +804,10 @@ def _suspend_check(builder, top):
                                 type_check(
                                     interface_call(
                                         builder,
-                                        held_interface,
+                                        held_interface(),
                                         "held_type",
                                         builder.field(builder.use("__held"), "value"),
-                                        unit,
+                                        builder.tuple(),
                                     )
                                 )
                             ),
@@ -754,7 +820,7 @@ def _suspend_check(builder, top):
                 "__temporary_type",
                 builder.sequence(type_check(builder.use("__temporary_type"))),
             ),
-            builder.return_(unit),
+            builder.return_(builder.tuple()),
         ),
     )
 
@@ -763,6 +829,7 @@ def module(builder):
     top = []
     top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
+    _argument_types(builder, top)
     # The closed kinds: how a borrow or a use takes its value (`bkind`: `ref` shared, `mut` mutable), how a bound
     # method takes its receiver (`mself`: `shared`, `mut`, or `inherit` for an accessor yielding a part of it) and
     # what it yields (`mresult`: a `value`, or a `borrow` of the receiver). Each is a union of empty variants, read
@@ -839,9 +906,7 @@ def module(builder):
         "drop_aspect",
         (
             "drop",
-            builder.record(
-                entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("cv", code_value_type(builder))
-            ),
+            _cv_argument_type(builder),
             builder.call(builder.module_builder.types_eresult(), code_type(builder)),
         ),
         id_name="drop_aspect_id",
@@ -852,9 +917,7 @@ def module(builder):
         "element_aspect",
         (
             "use",
-            builder.record(
-                entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("cv", code_value_type(builder))
-            ),
+            _cv_argument_type(builder),
             _eresult_code_value_type(builder),
         ),
         (
@@ -869,9 +932,7 @@ def module(builder):
         ),
         (
             "take",
-            builder.record(
-                entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("cv", code_value_type(builder))
-            ),
+            _cv_argument_type(builder),
             _eresult_code_value_type(builder),
         ),
         id_name="element_aspect_id",
@@ -892,9 +953,7 @@ def module(builder):
         "hash_aspect",
         (
             "hash",
-            builder.record(
-                entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("cv", code_value_type(builder))
-            ),
+            _cv_argument_type(builder),
             _eresult_code_value_type(builder),
         ),
         id_name="hash_aspect_id",
@@ -921,7 +980,7 @@ def module(builder):
         "zero_aspect",
         (
             "zero",
-            builder.record(entry("xx", xx_type(builder)), entry("loc", loc_type(builder))),
+            _xx_loc_argument_type(builder),
             _eresult_code_value_type(builder),
         ),
         id_name="zero_aspect_id",
@@ -939,7 +998,7 @@ def module(builder):
         "leaves_aspect",
         (
             "leaves",
-            builder.record(entry("xx", xx_type(builder)), entry("loc", loc_type(builder))),
+            _xx_loc_argument_type(builder),
             builder.call(builder.module_builder.types_eresult(), builder.tuple()),
         ),
         id_name="leaves_aspect_id",
@@ -950,7 +1009,7 @@ def module(builder):
         "escape_aspect",
         (
             "escape",
-            builder.record(entry("xx", xx_type(builder)), entry("loc", loc_type(builder))),
+            _xx_loc_argument_type(builder),
             builder.call(builder.module_builder.types_eresult(), builder.tuple()),
         ),
         id_name="escape_aspect_id",
@@ -961,7 +1020,7 @@ def module(builder):
         "argument_aspect",
         (
             "argument_hold",
-            builder.record(entry("xx", xx_type(builder)), entry("loc", loc_type(builder))),
+            _xx_loc_argument_type(builder),
             builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_int_box()),
         ),
         (
@@ -979,9 +1038,7 @@ def module(builder):
         "carry_aspect",
         (
             "carry",
-            builder.record(
-                entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("cv", code_value_type(builder))
-            ),
+            _cv_argument_type(builder),
             _eresult_code_value_type(builder),
         ),
         id_name="carry_aspect_id",
@@ -992,9 +1049,7 @@ def module(builder):
         "plain_aspect",
         (
             "plain",
-            builder.record(
-                entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("cv", code_value_type(builder))
-            ),
+            _cv_argument_type(builder),
             _eresult_code_value_type(builder),
         ),
         id_name="plain_aspect_id",
@@ -1010,9 +1065,7 @@ def module(builder):
         "view_aspect",
         (
             "view",
-            builder.record(
-                entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("cv", code_value_type(builder))
-            ),
+            _cv_argument_type(builder),
             _eresult_code_value_type(builder),
         ),
         id_name="view_aspect_id",
@@ -1063,7 +1116,7 @@ def module(builder):
             aspect_name + "_interface",
             (
                 aspect_name,
-                builder.record(entry("xx", xx_type(builder)), entry("loc", loc_type(builder))),
+                _xx_loc_argument_type(builder),
                 builder.call(builder.module_builder.types_eresult(), builder.tuple()),
             ),
             id_name=aspect_name + "_id",
@@ -1089,6 +1142,7 @@ def module(builder):
         ),
         id_name="method_kind_aspect_id",
     )
+    _tuple_parts_function(builder, top)
     const_function(
         builder,
         top,
@@ -1126,7 +1180,7 @@ def module(builder):
         body(
             builder,
             *_argument_code_value(builder, "values.equal"),
-            builder.let("tuple_parts", tuple_parts(builder, xx(builder), loc(builder), builder.use("argument_value"))),
+            builder.let("tuple_parts", _tuple_parts_of(builder, builder.use("argument_value"))),
             builder.if_only(
                 builder.not_(builder.field(builder.use("tuple_parts"), "is_some")),
                 return_method(
@@ -1257,47 +1311,41 @@ def module(builder):
         top,
         "values",
         "loans_end",
-        builder.record(
-            entry("xx", xx_type(builder)),
-            entry("loc", loc_type(builder)),
-            entry("type", builder.module_builder.eval_type()),
-        ),
+        _type_argument_type(builder),
         int_type(builder),
     )
-    loans_aspect = builder.lower(builder.field(builder.use("loans_aspect"), "type"))
-    parts_aspect = builder.lower(builder.field(builder.use("parts_aspect"), "type"))
+    loans_aspect = _lowered_type(builder, "loans_aspect")
+    parts_aspect = _lowered_type(builder, "parts_aspect")
     function_implementation(
         builder,
         top,
         "loans_end",
         body(
             builder,
+            _aspect_found(builder, "__loans", argument(builder, "type"), loans_aspect),
             builder.if_only(
-                builder.field(aspect_lookup(builder, xx(builder), argument(builder, "type"), loans_aspect), "is_some"),
+                builder.field(builder.use("__loans"), "is_some"),
                 return_method(
                     builder,
                     interface_call(
                         builder,
-                        loans_aspect,
+                        loans_aspect(),
                         "loans_end",
-                        builder.field(
-                            aspect_lookup(builder, xx(builder), argument(builder, "type"), loans_aspect), "value"
-                        ),
-                        builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
+                        builder.field(builder.use("__loans"), "value"),
+                        _xx_loc(builder),
                     ),
                 ),
             ),
             builder.let("__loans_ended", builder.record(entry("count", builder.int_of(0)))),
+            _aspect_found(builder, "__parts", argument(builder, "type"), parts_aspect),
             builder.if_only(
-                builder.field(aspect_lookup(builder, xx(builder), argument(builder, "type"), parts_aspect), "is_some"),
+                builder.field(builder.use("__parts"), "is_some"),
                 builder.foreach(
                     interface_call(
                         builder,
-                        parts_aspect,
+                        parts_aspect(),
                         "part_types",
-                        builder.field(
-                            aspect_lookup(builder, xx(builder), argument(builder, "type"), parts_aspect), "value"
-                        ),
+                        builder.field(builder.use("__parts"), "value"),
                         builder.tuple(),
                     ),
                     "__part_type",
@@ -1331,34 +1379,27 @@ def module(builder):
         top,
         "values",
         "argument_hold",
-        builder.record(
-            entry("xx", xx_type(builder)),
-            entry("loc", loc_type(builder)),
-            entry("type", builder.module_builder.eval_type()),
-        ),
+        _type_argument_type(builder),
         eresult_int,
     )
-    argument_aspect = builder.lower(builder.field(builder.use("argument_aspect"), "type"))
+    argument_aspect = _lowered_type(builder, "argument_aspect")
     function_implementation(
         builder,
         top,
         "argument_hold",
         body(
             builder,
+            _aspect_found(builder, "__argument", argument(builder, "type"), argument_aspect),
             builder.if_only(
-                builder.field(
-                    aspect_lookup(builder, xx(builder), argument(builder, "type"), argument_aspect), "is_some"
-                ),
+                builder.field(builder.use("__argument"), "is_some"),
                 return_method(
                     builder,
                     interface_call(
                         builder,
-                        argument_aspect,
+                        argument_aspect(),
                         "argument_hold",
-                        builder.field(
-                            aspect_lookup(builder, xx(builder), argument(builder, "type"), argument_aspect), "value"
-                        ),
-                        builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
+                        builder.field(builder.use("__argument"), "value"),
+                        _xx_loc(builder),
                     ),
                 ),
             ),
@@ -1390,10 +1431,10 @@ def module(builder):
                     builder,
                     interface_call(
                         builder,
-                        argument_aspect,
+                        argument_aspect(),
                         "argument_release",
                         builder.field(
-                            aspect_lookup(builder, xx(builder), argument(builder, "type"), argument_aspect), "value"
+                            aspect_lookup(builder, xx(builder), argument(builder, "type"), argument_aspect()), "value"
                         ),
                         builder.record(
                             entry("xx", xx(builder)), entry("loc", loc(builder)), entry("id", argument(builder, "id"))
@@ -1412,31 +1453,24 @@ def module(builder):
         top,
         "values",
         "carry",
-        builder.record(
-            entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("cv", code_value_type(builder))
-        ),
+        _cv_argument_type(builder),
         _eresult_code_value_type(builder),
     )
-    carry_aspect = builder.lower(builder.field(builder.use("carry_aspect"), "type"))
+    carry_aspect = _lowered_type(builder, "carry_aspect")
     function_implementation(
         builder,
         top,
         "carry",
         body(
             builder,
-            builder.let(
-                "__ct",
-                aspect_lookup(
-                    builder, xx(builder), code_value_value_type(builder, argument(builder, "cv")), carry_aspect
-                ),
-            ),
+            _aspect_found(builder, "__ct", code_value_value_type(builder, argument(builder, "cv")), carry_aspect),
             builder.if_only(
                 builder.field(builder.use("__ct"), "is_some"),
                 return_method(
                     builder,
                     interface_call(
                         builder,
-                        carry_aspect,
+                        carry_aspect(),
                         "carry",
                         builder.field(builder.use("__ct"), "value"),
                         builder.record(
@@ -1458,9 +1492,7 @@ def module(builder):
         top,
         "values",
         "is_dynamic_value",
-        builder.record(
-            entry("xx", xx_type(builder)), entry("loc", loc_type(builder)), entry("cv", code_value_type(builder))
-        ),
+        _cv_argument_type(builder),
         builder.module_builder.types_bool(),
     )
     function_implementation(
