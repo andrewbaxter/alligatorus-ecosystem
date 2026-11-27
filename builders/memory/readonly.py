@@ -225,11 +225,13 @@ def _holds(builder, inner):
     )
 
 
-def _tracker_forwards(builder, out, object_name):
+def _tracker_forwards(builder, out, object_name, make):
     """The borrow tracker's interfaces of the wrapper binding `object_name` over `inner`, forwarded to it (lifetimes.atz
     scans the live scope for level holders, and resolves roots: a wrapper is what its inner is): `holder_interface`
     lists the inner's levels where the inner holds any (`holder`, recorded at bind), else none; `root_interface` is the
-    inner's own state (a wrapper over a binding that is no root is never resolved as one: `must_reinterpret`)."""
+    inner's own state, and a registration's `retracked` is the wrapper (`make(inner)` rebuilds it, its other fields as
+    they are) over the inner holding the new state (a wrapper over a binding that is no root is never resolved as one:
+    `must_reinterpret`)."""
     out.append(
         builder.implement_interface(
             builder.use(object_name),
@@ -262,6 +264,7 @@ def _tracker_forwards(builder, out, object_name):
                     reinterpret(builder, inner_field(builder, "inner"), "root_interface"),
                 ),
             ),
+            entry("retracked", make(borrows.retracked(builder, inner_field(builder, "inner"), builder.use("arg")))),
         )
     )
 
@@ -269,7 +272,7 @@ def _tracker_forwards(builder, out, object_name):
 def _plain_binding(builder, out, object_name, setter_object_name, wrap_type, make):
     """A binding wrapping the under binding whose loads are retagged to `wrap_type()`; `make(inner, holder)` rebuilds
     it (`holder`: whether the inner holds lifetime levels, carried from the binding it rebuilds)."""
-    _tracker_forwards(builder, out, object_name)
+    _tracker_forwards(builder, out, object_name, lambda inner: make(inner, inner_field(builder, "holder")))
     out.append(
         builder.implement_interface(
             builder.use(object_name),
@@ -524,7 +527,14 @@ def _sealed(builder, out):
             builder, inner, outer(builder), builder.boolean(False), _holds(builder, inner)
         ),
     )
-    _tracker_forwards(builder, out, "sealed_binding")
+    _tracker_forwards(
+        builder,
+        out,
+        "sealed_binding",
+        lambda inner: _sealed_binding(
+            builder, inner, inner_field(builder, "sealed"), inner_field(builder, "done"), inner_field(builder, "holder")
+        ),
+    )
     # the binding: loads yield a reference that knows whether the binding is sealed
     out.append(
         builder.implement_interface(

@@ -175,7 +175,6 @@ from .borrows import (
     borrow_union_dispatch,
     root_reference,
     root_state_type,
-    state_copy,
     states_merge,
     must,
     no_origin,
@@ -1117,44 +1116,55 @@ def _level_new(builder, owned, result_inner_type):
     )
 
 
-def _levels_release(builder, levels, state, fail):
-    """Statement: the binding (its tracker state `state`: its own, its handle no longer leads to it while it ends)
-    leaves each of its levels: the borrows of itself a level holds end, and in each set, nothing live in the scope may
-    hold a higher level (else its errors leave by `fail`). Before the tracker's own drop check: the borrows are the
-    binding's."""
+def _levels_unstaked(builder, levels, state):
+    """Expression: the tracker state `state` of a binding ending (its own: its handle no longer leads to it) without
+    the borrows of itself its levels `levels` hold (tracker `unstake`). Before the tracker's own drop check: the borrows
+    are the binding's."""
+    return builder.module_builder.labeled(
+        "__unstaked",
+        builder.sequence(
+            builder.let("__held_ids", builder.list_new(int_type(builder))),
+            builder.foreach(
+                levels,
+                "__level_record",
+                builder.foreach(
+                    builder.field(builder.use("__level_record"), "held"),
+                    "__held_id",
+                    builder.push(builder.use("__held_ids"), builder.use("__held_id")),
+                ),
+            ),
+            builder.module_builder.return_to(
+                "__unstaked",
+                builder.call_method(
+                    tracker(builder),
+                    "unstake",
+                    builder.record(entry("state", state), entry("ids", builder.use("__held_ids"))),
+                ),
+            ),
+        ),
+    )
+
+
+def _levels_release(builder, levels, fail):
+    """Statement: the binding leaves each of its levels `levels`: in each set, nothing live in the scope may hold a
+    higher level (else its errors leave by `fail`)."""
     return builder.foreach(
         levels,
         "__level_record",
-        builder.sequence(
-            builder.foreach(
-                builder.field(builder.use("__level_record"), "held"),
-                "__held_id",
-                builder.sequence(
-                    builder.let(
-                        "__unstaked",
-                        builder.call_method(
-                            tracker(builder),
-                            "unstake",
-                            builder.record(entry("state", state), entry("id", builder.use("__held_id"))),
-                        ),
+        builder.let(
+            "__released",
+            target_builder.unwrap_or(
+                builder,
+                builder.call_method(
+                    builder.field(builder.use("__level_record"), "set"),
+                    "release",
+                    builder.record(
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry("level", builder.field(builder.use("__level_record"), "level")),
                     ),
                 ),
-            ),
-            builder.let(
-                "__released",
-                target_builder.unwrap_or(
-                    builder,
-                    builder.call_method(
-                        builder.field(builder.use("__level_record"), "set"),
-                        "release",
-                        builder.record(
-                            entry("xx", xx(builder)),
-                            entry("loc", loc(builder)),
-                            entry("level", builder.field(builder.use("__level_record"), "level")),
-                        ),
-                    ),
-                    fail,
-                ),
+                fail,
             ),
         ),
     )
@@ -1295,7 +1305,21 @@ def _owned_binding_implementation(builder, out):
     # levels)
     out.append(
         builder.implement_interface(
-            builder.use("owned_binding"), object_type(builder, "root_interface"), entry("tracked", state())
+            builder.use("owned_binding"),
+            object_type(builder, "root_interface"),
+            entry("tracked", state()),
+            entry(
+                "retracked",
+                _owned_binding(
+                    builder,
+                    inner_field(builder, "inner"),
+                    inner_field(builder, "owned"),
+                    inner_field(builder, "moved"),
+                    builder.use("arg"),
+                    inner_field(builder, "id"),
+                    inner_field(builder, "level_records"),
+                ),
+            ),
         )
     )
     # the held type (values.atz's `held_interface`): what a walk over the live scope asks of a binding
@@ -1353,7 +1377,6 @@ def _owned_binding_implementation(builder, out):
                                     entry("setter", argument(builder, "setter")),
                                     entry("owned", inner_field(builder, "owned")),
                                     entry("moved", inner_field(builder, "moved")),
-                                    entry("state", state()),
                                     entry("id", inner_field(builder, "id")),
                                     entry("level_records", inner_field(builder, "level_records")),
                                 ),
@@ -1366,7 +1389,6 @@ def _owned_binding_implementation(builder, out):
                                 entry("inner", inner_field(builder, "inner")),
                                 entry("setter", argument(builder, "setter")),
                                 entry("moved", inner_field(builder, "moved")),
-                                entry("state", state()),
                                 entry("id", inner_field(builder, "id")),
                                 entry("level_records", inner_field(builder, "level_records")),
                             ),
@@ -1387,16 +1409,18 @@ def _owned_binding_implementation(builder, out):
                         ),
                     ),
                     # the level's release, the tracker's drop check, the destroy and the inner drop are independent:
-                    # the errors of all of them are the drop's (the release first: it ends the borrow of itself a
-                    # level holds, which the drop check must not see)
+                    # the errors of all of them are the drop's (the drop check sees the state without the borrows of
+                    # itself the levels hold, `__own_state`)
                     target_builder.gather_let(builder, "__drop_errors"),
                     _loans_release(builder, inner_field(builder, "owned")),
+                    builder.let(
+                        "__own_state", _levels_unstaked(builder, inner_field(builder, "level_records"), state())
+                    ),
                     builder.module_builder.labeled(
                         "__drop_level_release",
                         _levels_release(
                             builder,
                             inner_field(builder, "level_records"),
-                            state(),
                             target_builder.fail_collect(
                                 builder, "__drop_errors", builder.module_builder.return_label("__drop_level_release")
                             ),
@@ -1411,7 +1435,7 @@ def _owned_binding_implementation(builder, out):
                                     builder,
                                     root_drop_eresult(
                                         builder,
-                                        state(),
+                                        builder.use("__own_state"),
                                         builder.concatenate(
                                             builder.string("dropped (owned "),
                                             type_description(builder, _reference_under(builder)),
@@ -1500,7 +1524,7 @@ def _owned_binding_implementation(builder, out):
                     target_builder.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
                     inner_field(builder, "owned"),
                     inner_field(builder, "moved"),
-                    state_copy(builder, state()),
+                    state(),
                     inner_field(builder, "id"),
                     inner_field(builder, "level_records"),
                 ),
@@ -2304,7 +2328,6 @@ def _owned_reference(builder, out):
             entry("inner", inner_field(builder, "inner")),
             entry("setter", inner_field(builder, "setter")),
             entry("moved", inner_field(builder, "moved")),
-            entry("state", inner_field(builder, "state")),
             entry("id", inner_field(builder, "id")),
             entry("level_records", inner_field(builder, "level_records")),
         )
@@ -2603,8 +2626,33 @@ def _owned_reference(builder, out):
                         ),
                     ),
                     builder.let("__use", use_(borrow_kind(builder, False), code_value_type(builder))),
+                    # the owned binding as the reference's handle leads to it now: its levels are the binding's, not
+                    # the reference's
+                    builder.let(
+                        "__owner",
+                        builder.match_of(
+                            target_builder.setter_get(builder, inner_field(builder, "setter")),
+                            "__owner_found",
+                            None,
+                            entry(
+                                "none",
+                                return_method(
+                                    builder,
+                                    error_code_value(
+                                        builder,
+                                        loc(builder),
+                                        "lifetime: the owned binding of this reference is no longer in scope",
+                                    ),
+                                ),
+                            ),
+                            entry("some", reinterpret(builder, builder.use("__owner_found"), "owned_binding")),
+                        ),
+                    ),
                     *_level_find(
-                        builder, inner_field(builder, "level_records"), builder.use("level_set"), "__level_found"
+                        builder,
+                        builder.call_method(builder.use("__owner"), "level_records", builder.tuple()),
+                        builder.use("level_set"),
+                        "__level_found",
                     ),
                     builder.if_else(
                         builder.field(builder.use("__level_found"), "found", "is_some"),
@@ -2665,7 +2713,7 @@ def _owned_reference(builder, out):
                             ),
                             builder.let("__levels_new", _levels_none(builder)),
                             builder.foreach(
-                                inner_field(builder, "level_records"),
+                                builder.call_method(builder.use("__owner"), "level_records", builder.tuple()),
                                 "__level_old",
                                 builder.push(builder.use("__levels_new"), builder.use("__level_old")),
                             ),
@@ -2678,6 +2726,18 @@ def _owned_reference(builder, out):
                                     builder.list_new(int_type(builder), builder.use("__held_borrow")),
                                 ),
                             ),
+                            # the binding again, as the borrow's registration left it (it holds the stake now): the
+                            # level is added to that
+                            builder.let(
+                                "__owner_staked",
+                                reinterpret(
+                                    builder,
+                                    builder.field(
+                                        target_builder.setter_get(builder, inner_field(builder, "setter")), "value"
+                                    ),
+                                    "owned_binding",
+                                ),
+                            ),
                             builder.let(
                                 "__set",
                                 setter_set(
@@ -2685,10 +2745,10 @@ def _owned_reference(builder, out):
                                     inner_field(builder, "setter"),
                                     _owned_binding(
                                         builder,
-                                        inner_field(builder, "inner"),
+                                        builder.call_method(builder.use("__owner_staked"), "inner", builder.tuple()),
                                         inner_field(builder, "owned"),
-                                        inner_field(builder, "moved"),
-                                        inner_field(builder, "state"),
+                                        builder.call_method(builder.use("__owner_staked"), "moved", builder.tuple()),
+                                        builder.call_method(builder.use("__owner_staked"), "state", builder.tuple()),
                                         inner_field(builder, "id"),
                                         builder.use("__levels_new"),
                                     ),
@@ -2965,8 +3025,15 @@ def _owned_reference(builder, out):
                     builder.let(
                         "__moved", builder.call_method(builder.use("__current_binding"), "moved", builder.tuple())
                     ),
+                    # the binding's tracker state without the borrows of itself its levels hold (a moved binding holds
+                    # no levels)
                     builder.let(
-                        "__state", builder.call_method(builder.use("__current_binding"), "state", builder.tuple())
+                        "__state",
+                        _levels_unstaked(
+                            builder,
+                            builder.call_method(builder.use("__current_binding"), "level_records", builder.tuple()),
+                            builder.call_method(builder.use("__current_binding"), "state", builder.tuple()),
+                        ),
                     ),
                     builder.let("__id", builder.call_method(builder.use("__current_binding"), "id", builder.tuple())),
                     builder.if_only(
@@ -2978,7 +3045,6 @@ def _owned_reference(builder, out):
                             _levels_release(
                                 builder,
                                 builder.call_method(builder.use("__current_binding"), "level_records", builder.tuple()),
-                                builder.use("__state"),
                                 target_builder.fail_return(builder),
                             ),
                         ),
@@ -3121,21 +3187,36 @@ def _owned_reference(builder, out):
 
 
 def _moving(builder, field, code_value, result, result_type, fail=None, ends_loans=False):
-    """Statements moving an owned binding out through its reference: `field(name)` reads the reference's fields,
-    `code_value` is the value moved; the binding is marked moved (its levels released first, ending the borrows of
-    itself they hold; then refused while borrowed) and `moved_v` is `code_value` retagged to `result` (`result_type`
-    the method's result type, for the errors; `fail(message)` the error leaving it, a code-value error by default)."""
+    """Statements moving an owned binding out through its reference: `field(name)` reads the reference's fields (its
+    `setter`, the handle to the binding), `code_value` is the value moved; the binding as the handle leads to it now
+    (`__moving`: its moved flag, tracker state and levels are the binding's, not the reference's) is marked moved (its
+    levels released first, ending the borrows of itself they hold; then refused while borrowed) and `moved_value` is
+    `code_value` retagged to `result` (`result_type` the method's result type, for the errors; `fail(message)` the
+    error leaving it, a code-value error by default)."""
     fail = fail or (lambda message: return_method(builder, error_code_value(builder, loc(builder), message)))
+
+    def moving(name):
+        return builder.call_method(builder.use("__moving"), name, builder.tuple())
+
     return [
-        builder.if_only(field("moved"), fail("owned value already moved")),
-        builder.let("owned", field("owned")),
-        builder.let("moving_state", field("state")),
-        builder.let("id", field("id")),
-        builder.let("level_records", field("level_records")),
-        *([_loans_release(builder, builder.use("owned"))] if ends_loans else []),
-        _levels_release(
-            builder, builder.use("level_records"), builder.use("moving_state"), fail_result(builder, result_type)
+        builder.let(
+            "__moving",
+            builder.match_of(
+                target_builder.setter_get(builder, field("setter")),
+                "__moving_found",
+                None,
+                entry("none", fail("owned value moved out of a binding that is no longer in scope")),
+                entry("some", reinterpret(builder, builder.use("__moving_found"), "owned_binding")),
+            ),
         ),
+        builder.if_only(moving("moved"), fail("owned value already moved")),
+        builder.let("owned", moving("owned")),
+        builder.let("id", moving("id")),
+        builder.let("level_records", moving("level_records")),
+        # the binding's tracker state without the borrows of itself its levels hold
+        builder.let("moving_state", _levels_unstaked(builder, builder.use("level_records"), moving("state"))),
+        *([_loans_release(builder, builder.use("owned"))] if ends_loans else []),
+        _levels_release(builder, builder.use("level_records"), fail_result(builder, result_type)),
         builder.let("__root_drop", root_drop_in_method(builder, builder.use("moving_state"), "moved", result_type)),
         builder.let(
             "__moved",
@@ -3144,7 +3225,7 @@ def _moving(builder, field, code_value, result, result_type, fail=None, ends_loa
                 field("setter"),
                 _owned_binding(
                     builder,
-                    field("inner"),
+                    moving("inner"),
                     builder.use("owned"),
                     builder.boolean(True),
                     builder.use("moving_state"),
@@ -4213,11 +4294,10 @@ def module(builder, variant="public"):
         entry("level", int_type(builder)),
     )
     define_interface(builder, out, "levels_interface", entry("floor", builder.use("floor_type")))
-    tracking_fields = [
-        entry("state", root_state_type(builder, module=True)),
-        entry("id", int_type(builder)),
-        entry("level_records", builder.use("level_records_type")),
-    ]
+    # an owned binding's root in the tracker: its state (the binding's alone: a reference or setter made from it reads
+    # the state of the binding its handle leads to, never a copy), its id and its levels
+    tracking_fields = [entry("id", int_type(builder)), entry("level_records", builder.use("level_records_type"))]
+    root_fields = [entry("state", root_state_type(builder, module=True)), *tracking_fields]
     define_interface(
         builder,
         out,
@@ -4263,7 +4343,7 @@ def module(builder, variant="public"):
             entry("inner", binding_type(builder)),
             entry("owned", eval_type(builder)),
             entry("moved", bool_type(builder)),
-            *tracking_fields,
+            *root_fields,
         ),
     )
     define_object(

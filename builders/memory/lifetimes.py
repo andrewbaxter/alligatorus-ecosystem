@@ -36,8 +36,10 @@ element) it holds; a reservation (one id) stakes exactly one root, and a value t
 landing fed by arms rooted differently) names one id in its type and holds the others as loans (`loan_type`, each its
 own id on its own root). A reference's provenance (`origin_type`) names its root as a `root_reference_type`: the root's
 id and the compiler's handle (`eval.binding_setter`) to the binding, which every tracker method resolves in the context
-it runs in (so a check inside a branch sees the branch's fork of the root, and a registration lands in it; forks copy
-the state, merges union the branches' stakes by id). A root the handle no longer leads to (out of scope, or being
+it runs in (so a check inside a branch sees the branch's fork of the root). The state is a value, never written: a
+registration or release makes the new state and replaces the root binding through the handle with one holding it
+(`root_interface`'s `retracked`), so it lands in that fork alone; forks share their source's state and merges union the
+branches' stakes by id. A root the handle no longer leads to (out of scope, or being
 dropped itself) refuses checks and registrations and makes releases no-ops. `borrow` registers one stake, refusing it
 while a live borrow of a related path (one a prefix of the other) is mutable or the new one is; `use_check` makes the
 same test for a temporary use by the holder of a reservation (its own is not counted); `unborrow` ends one stake;
@@ -447,12 +449,14 @@ def _borrow_functions(builder, out):
 
 def _set_borrow_methods(builder, out):
     """The borrow tracker methods of the set (see the module doc). A root binding (`root_interface`) owns its state: the
-    list of live stakes on it (`root_state_type`), each a reservation id with the kind and path it holds. A method is
-    given the root as a `root_reference_type` (its id and the handle leading to the binding) and resolves the state in
-    the context it runs in (the current fork's), so a check sees the branch's state and a registration lands in it. A
-    root the handle no longer leads to (the binding left its scope, or is being dropped itself) refuses every check and
-    registration and makes every release a no-op (the stakes left with the root). `activations` are the receivers of
-    calls mutating them that await their mutable borrow at the call (`activate`)."""
+    list of live stakes on it (`root_state_type`, a value), each a reservation id with the kind and path it holds. A
+    method is given the root as a `root_reference_type` (its id and the handle leading to the binding) and resolves the
+    binding and its state in the context it runs in (the current fork's), so a check sees the branch's state; a
+    registration or release makes the new state and replaces the binding through the handle with one holding it
+    (`retracked`), so it lands in that fork and nowhere else. A root the handle no longer leads to (the binding left its
+    scope, or is being dropped itself) refuses every check and registration and makes every release a no-op (the stakes
+    left with the root). `activations` are the receivers of calls mutating them that await their mutable borrow at the
+    call (`activate`)."""
     eresult_int = builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_int_box())
     counter = [0]
 
@@ -470,13 +474,25 @@ def _set_borrow_methods(builder, out):
             "method", builder.eresult_ok(builder.module_builder.types_int_box(), value)
         )
 
+    def out_of_scope():
+        return builder.module_builder.return_to(
+            "method",
+            builder.eresult_error(
+                builder.module_builder.types_int_box(),
+                argument(builder, "loc"),
+                builder.string("borrow: the root of this reference is no longer in scope"),
+            ),
+        )
+
     def resolve(bind):
-        """Statements binding `bind` to the state (an option) of the root `arg.root` in the method's context."""
+        """Statements binding `bind + "_binding"` to the root binding the handle of `arg.root` leads to in the method's
+        context (an option) and `bind` to its state (an option)."""
         return [
+            builder.let(bind + "_binding", target_builder.setter_get(builder, argument(builder, "root", "setter"))),
             builder.let(
                 bind,
                 builder.match_of(
-                    target_builder.setter_get(builder, argument(builder, "root", "setter")),
+                    builder.use(bind + "_binding"),
                     "__root_binding",
                     None,
                     entry("none", builder.option_none(root_state_type(builder))),
@@ -493,26 +509,36 @@ def _set_borrow_methods(builder, out):
                         ),
                     ),
                 ),
-            )
+            ),
         ]
 
     def resolved(bind):
-        """Statements binding `bind` to the state of `arg.root`, leaving (label `method`) with the error when the root
-        is out of scope."""
+        """Statements binding `bind` to the state of `arg.root` and `bind + "_root"` to the root binding itself,
+        leaving (label `method`) with the error when the root is out of scope."""
         return [
             *resolve(bind + "_option"),
-            builder.if_only(
-                builder.not_(builder.field(builder.use(bind + "_option"), "is_some")),
-                builder.module_builder.return_to(
-                    "method",
-                    builder.eresult_error(
-                        builder.module_builder.types_int_box(),
-                        argument(builder, "loc"),
-                        builder.string("borrow: the root of this reference is no longer in scope"),
-                    ),
+            builder.if_only(builder.not_(builder.field(builder.use(bind + "_option"), "is_some")), out_of_scope()),
+            builder.let(bind, builder.field(builder.use(bind + "_option"), "value")),
+            builder.let(bind + "_root", builder.field(builder.use(bind + "_option_binding"), "value")),
+        ]
+
+    def store(bind, new_state):
+        """Statements replacing the root binding `bind + "_root"` (`resolved`) through the handle of `arg.root` with
+        the same binding holding the state `new_state` (`root_interface`'s `retracked`): where the next tracker method
+        resolving the root finds it. The handle led to the binding a moment ago (`resolved`); a set it refuses is the
+        root leaving its scope meanwhile, the error."""
+        stored_variable = fresh("__stored")
+        return [
+            builder.let(
+                stored_variable,
+                setter_set(
+                    builder,
+                    argument(builder, "root", "setter"),
+                    borrows.retracked(builder, builder.use(bind + "_root"), new_state),
+                    builder.boolean(False),
                 ),
             ),
-            builder.let(bind, builder.field(builder.use(bind + "_option"), "value")),
+            builder.if_only(builder.not_(builder.use(stored_variable)), out_of_scope()),
         ]
 
     def stakes(state):
@@ -626,8 +652,8 @@ def _set_borrow_methods(builder, out):
         )
         return [target_builder.gather_let(builder, errors_variable), loop, _errors_leave(builder, errors_variable)]
 
-    def stake_put(state, path, kind, id_, location, how):
-        """Statements: reservation `id_` has a stake of `kind` on `path` of the root whose state is `state` (no conflict
+    def stake_put(state, path, kind, id_, location, how, into):
+        """Statements binding `into` to the state `state` with reservation `id_` staking `kind` on `path` (no conflict
         check; a stake it already has there is replaced), registered at `location` as `how` (a Python string or a string
         expression)."""
         new_stakes_variable = fresh("__new_stakes")
@@ -652,12 +678,12 @@ def _set_borrow_methods(builder, out):
                     entry("how", builder.string(how) if isinstance(how, str) else how),
                 ),
             ),
-            builder.module_builder.set(stakes(state), builder.use(new_stakes_variable)),
+            builder.let(into, builder.record(entry("stakes", builder.use(new_stakes_variable)))),
         ]
 
-    def stake_remove(state, id_):
-        """Statements: the stake of reservation `id_` on the root whose state is `state` ends (nothing when it has
-        none)."""
+    def stake_remove(state, id_, into):
+        """Statements binding `into` to the state `state` without the stake of reservation `id_` (the same stakes
+        when it has none)."""
         remaining_variable = fresh("__remaining")
         stake_variable = fresh("__remaining_stake")
         return [
@@ -670,7 +696,7 @@ def _set_borrow_methods(builder, out):
                     builder.push(builder.use(remaining_variable), builder.use(stake_variable)),
                 ),
             ),
-            builder.module_builder.set(stakes(state), builder.use(remaining_variable)),
+            builder.let(into, builder.record(entry("stakes", builder.use(remaining_variable)))),
         ]
 
     def path_concatenate(path, extension, bind):
@@ -698,24 +724,6 @@ def _set_borrow_methods(builder, out):
         builder.tuple(),
         root_state_type(builder, module=True),
         builder.record(entry("stakes", builder.list_new(stake_type(builder)))),
-    )
-    # state_copy(state): a fork's state: the same stakes in a list of its own (the records are immutable).
-    method(
-        builder,
-        out,
-        "lifetime_set",
-        "state_copy",
-        root_state_type(builder, module=True),
-        root_state_type(builder, module=True),
-        builder.sequence(
-            builder.let("__copied_stakes", builder.list_new(stake_type(builder))),
-            builder.foreach(
-                builder.field(builder.use("arg"), "stakes"),
-                "__copied_stake",
-                builder.push(builder.use("__copied_stakes"), builder.use("__copied_stake")),
-            ),
-            builder.return_(builder.record(entry("stakes", builder.use("__copied_stakes")))),
-        ),
     )
     # state_merge({self, others}): the state of a merged root binding: the union of the branches' stakes by id; an id
     # staked in several branches with different paths or kinds (a landing's arrivals narrow their stakes differently)
@@ -851,7 +859,9 @@ def _set_borrow_methods(builder, out):
                     argument(builder, "id"),
                     argument(builder, "loc"),
                     "bound",
+                    "root_state_new",
                 ),
+                *store("root_state", builder.use("root_state_new")),
                 ok_zero(),
             ),
         ),
@@ -925,7 +935,9 @@ def _set_borrow_methods(builder, out):
                     argument(builder, "id"),
                     argument(builder, "loc"),
                     "reserved",
+                    "root_state_new",
                 ),
+                *store("root_state", builder.use("root_state_new")),
                 ok(argument(builder, "id")),
             ),
         ),
@@ -991,7 +1003,9 @@ def _set_borrow_methods(builder, out):
                     argument(builder, "id"),
                     argument(builder, "loc"),
                     argument(builder, "how"),
+                    "root_state_new",
                 ),
+                *store("root_state", builder.use("root_state_new")),
                 ok(argument(builder, "id")),
             ),
         ),
@@ -1057,7 +1071,9 @@ def _set_borrow_methods(builder, out):
                     argument(builder, "to"),
                     argument(builder, "loc"),
                     argument(builder, "how"),
+                    "root_state_new",
                 ),
+                *store("root_state", builder.use("root_state_new")),
                 ok_zero(),
             ),
         ),
@@ -1195,7 +1211,8 @@ def _set_borrow_methods(builder, out):
         ),
     )
     # unborrow({xx, loc, root, id}): the stake of reservation `id` on `root` ends (a borrow binding drops, a loan
-    # ends, a reservation is consumed); nothing when the root is out of scope (its death ended everything it held).
+    # ends, a reservation is consumed); nothing when the root is out of scope (its death ended everything it held; a
+    # root leaving its scope between the handle's get and its set is the same).
     method(
         builder,
         out,
@@ -1209,26 +1226,58 @@ def _set_borrow_methods(builder, out):
                 builder.field(builder.use("__root_state_option"), "is_some"),
                 builder.sequence(
                     builder.let("root_state", builder.field(builder.use("__root_state_option"), "value")),
-                    *stake_remove("root_state", argument(builder, "id")),
+                    *stake_remove("root_state", argument(builder, "id"), "root_state_new"),
+                    builder.let(
+                        "__stored",
+                        setter_set(
+                            builder,
+                            argument(builder, "root", "setter"),
+                            borrows.retracked(
+                                builder,
+                                builder.field(builder.use("__root_state_option_binding"), "value"),
+                                builder.use("root_state_new"),
+                            ),
+                            builder.boolean(False),
+                        ),
+                    ),
                 ),
             ),
             builder.return_(builder.int_of(0)),
         ),
     )
-    # unstake({state, id}): the stake of reservation `id` on the root whose state is `state` ends: a binding ending a
-    # stake on itself during its own drop or move (the borrow of itself a level holds), when its handle no longer
-    # leads to it.
+    # unstake({state, ids}): the state `state` without the stakes of the reservations `ids`: a binding ending the
+    # stakes on itself during its own drop or move (the borrows of itself its levels hold), when its handle no longer
+    # leads to it (it passes its own state and keeps the result).
     method(
         builder,
         out,
         "lifetime_set",
         "unstake",
-        builder.record(entry("state", root_state_type(builder, module=True)), entry("id", int_type(builder))),
-        int_type(builder),
+        builder.record(
+            entry("state", root_state_type(builder, module=True)), entry("ids", builder.list_type(int_type(builder)))
+        ),
+        root_state_type(builder, module=True),
         builder.sequence(
-            builder.let("root_state", argument(builder, "state")),
-            *stake_remove("root_state", argument(builder, "id")),
-            builder.return_(builder.int_of(0)),
+            builder.let("__remaining", builder.list_new(stake_type(builder))),
+            builder.foreach(
+                builder.field(argument(builder, "state"), "stakes"),
+                "__remaining_stake",
+                builder.if_only(
+                    builder.not_(
+                        target_builder.any_of(
+                            builder,
+                            argument(builder, "ids"),
+                            "__ended_id",
+                            builder.equal(
+                                builder.use("__ended_id"), builder.field(builder.use("__remaining_stake"), "id")
+                            ),
+                            "__ended",
+                        )
+                    ),
+                    builder.push(builder.use("__remaining"), builder.use("__remaining_stake")),
+                ),
+            ),
+            builder.return_(builder.record(entry("stakes", builder.use("__remaining")))),
         ),
     )
     # root_drop({loc, state, what}): a root binding whose state is `state` is dropped, moved or reassigned (`what`):
@@ -1682,7 +1731,21 @@ def _owner_binding_implementation(builder, out):
 
     out.append(
         builder.implement_interface(
-            builder.use("lifetime_owner_binding"), object_type(builder, "root_interface"), entry("tracked", state())
+            builder.use("lifetime_owner_binding"),
+            object_type(builder, "root_interface"),
+            entry("tracked", state()),
+            entry(
+                "retracked",
+                _owner_binding(
+                    builder,
+                    inner_field(builder, "inner"),
+                    inner_field(builder, "owner_type"),
+                    inner_field(builder, "level"),
+                    set_(),
+                    builder.use("arg"),
+                    tracker_id(),
+                ),
+            ),
         )
     )
     out.append(
@@ -1712,7 +1775,6 @@ def _owner_binding_implementation(builder, out):
                                     entry("owner_type", inner_field(builder, "owner_type")),
                                     entry("level", inner_field(builder, "level")),
                                     entry("set", inner_field(builder, "set")),
-                                    entry("state", state()),
                                     entry("tracker_id", tracker_id()),
                                 ),
                                 argument(builder, "code"),
@@ -1725,7 +1787,6 @@ def _owner_binding_implementation(builder, out):
                                 entry("setter", argument(builder, "setter")),
                                 entry("level", inner_field(builder, "level")),
                                 entry("set", inner_field(builder, "set")),
-                                entry("state", state()),
                                 entry("tracker_id", tracker_id()),
                             ),
                         )
@@ -1823,7 +1884,7 @@ def _owner_binding_implementation(builder, out):
                     inner_field(builder, "owner_type"),
                     inner_field(builder, "level"),
                     set_(),
-                    borrows.state_copy(builder, state()),
+                    state(),
                     tracker_id(),
                 ),
             ),
@@ -1930,7 +1991,6 @@ def _owner_reference_object(builder, out):
             entry("setter", inner_field(builder, "setter")),
             entry("level", inner_field(builder, "level")),
             entry("set", inner_field(builder, "set")),
-            entry("state", inner_field(builder, "state")),
             entry("tracker_id", inner_field(builder, "tracker_id")),
         )
     )
@@ -1977,12 +2037,35 @@ def _owner_reference_object(builder, out):
                 is_at(argument(builder, "dest_type")),
                 builder.sequence(
                     builder.let("level", _at_level(builder, argument(builder, "dest_type"))),
+                    # the owner binding as it is now (the reference's handle leads to it in this context): its level
+                    # and its tracker state are the binding's, not the reference's
+                    builder.let(
+                        "__owner",
+                        builder.match_of(
+                            target_builder.setter_get(builder, inner_field(builder, "setter")),
+                            "__owner_found",
+                            None,
+                            entry(
+                                "none",
+                                return_method(
+                                    builder,
+                                    error_code_value(
+                                        builder,
+                                        loc(builder),
+                                        "lifetime: the owner binding of this reference is no longer in scope",
+                                    ),
+                                ),
+                            ),
+                            entry("some", reinterpret(builder, builder.use("__owner_found"), "lifetime_owner_binding")),
+                        ),
+                    ),
+                    builder.let("__owner_level", builder.call_method(builder.use("__owner"), "level", builder.tuple())),
                     builder.if_only(
                         builder.if_else(
-                            builder.field(inner_field(builder, "level"), "is_some"),
+                            builder.field(builder.use("__owner_level"), "is_some"),
                             builder.not_(
                                 builder.equal(
-                                    builder.field(inner_field(builder, "level"), "value"), builder.use("level")
+                                    builder.field(builder.use("__owner_level"), "value"), builder.use("level")
                                 )
                             ),
                             builder.boolean(False),
@@ -1994,7 +2077,7 @@ def _owner_reference_object(builder, out):
                                 loc(builder),
                                 builder.concatenate(
                                     builder.string("lifetime: this owner already has level "),
-                                    to_string(builder, builder.field(inner_field(builder, "level"), "value")),
+                                    to_string(builder, builder.field(builder.use("__owner_level"), "value")),
                                     builder.string(", it cannot also be level "),
                                     to_string(builder, builder.use("level")),
                                 ),
@@ -2002,7 +2085,7 @@ def _owner_reference_object(builder, out):
                         ),
                     ),
                     builder.if_only(
-                        builder.not_(builder.field(inner_field(builder, "level"), "is_some")),
+                        builder.not_(builder.field(builder.use("__owner_level"), "is_some")),
                         builder.sequence(
                             builder.let(
                                 "__set_result",
@@ -2011,11 +2094,11 @@ def _owner_reference_object(builder, out):
                                     inner_field(builder, "setter"),
                                     _owner_binding(
                                         builder,
-                                        inner_field(builder, "inner"),
+                                        builder.call_method(builder.use("__owner"), "inner", builder.tuple()),
                                         inner_field(builder, "owner_type"),
                                         builder.option_some(int_type(builder), builder.use("level")),
                                         inner_field(builder, "set"),
-                                        inner_field(builder, "state"),
+                                        builder.call_method(builder.use("__owner"), "state", builder.tuple()),
                                         inner_field(builder, "tracker_id"),
                                     ),
                                     builder.boolean(True),
@@ -3130,8 +3213,10 @@ def _level_objects(builder, out):
     is a root in, the borrow types a level reference's view is one of)."""
     set_fields = [entry("set", object_type(builder, "lifetime_set"))]
     define_interface(builder, out, "lifetime_owner_interface", *set_fields, entry("under", eval_type(builder)))
-    # an owner binding's root in the tracker: its state and id there
-    root_fields = [entry("state", root_state_type(builder, module=True)), entry("tracker_id", int_type(builder))]
+    # an owner binding's root in the tracker: its state (the binding's alone: a reference or setter made from it reads
+    # the state of the binding its handle leads to, never a copy) and id there
+    tracker_fields = [entry("tracker_id", int_type(builder))]
+    root_fields = [entry("state", root_state_type(builder, module=True)), *tracker_fields]
     define_interface(
         builder,
         out,
@@ -3141,7 +3226,7 @@ def _level_objects(builder, out):
         entry("setter", setter_type(builder)),
         entry("level", borrows.optional_int_type(builder)),
         *set_fields,
-        *root_fields,
+        *tracker_fields,
     )
     define_object(
         builder,
@@ -3173,7 +3258,7 @@ def _level_objects(builder, out):
             entry("owner_type", eval_type(builder)),
             entry("level", borrows.optional_int_type(builder)),
             *set_fields,
-            *root_fields,
+            *tracker_fields,
         ),
     )
     define_object(
@@ -3187,7 +3272,7 @@ def _level_objects(builder, out):
             entry("setter", setter_type(builder)),
             entry("level", borrows.optional_int_type(builder)),
             *set_fields,
-            *root_fields,
+            *tracker_fields,
         ),
     )
     define_object(
@@ -3309,8 +3394,15 @@ def module(builder, variant="public"):
         entry("under", eval_type(builder)),
         entry("view", eval_type(builder)),
     )
-    # A root binding of the tracker (an owner, borrow, payload borrow or union binding): `tracked`, its own state.
-    define_interface(builder, set_statements, "root_interface", entry("tracked", root_state_type(builder, module=True)))
+    # A root binding of the tracker (an owner, borrow, payload borrow or union binding): `tracked`, its own state, and
+    # `retracked(state)`, the same binding holding `state` instead (what a registration sets through the root's handle).
+    define_interface(
+        builder,
+        set_statements,
+        "root_interface",
+        entry("tracked", root_state_type(builder, module=True)),
+        ("retracked", root_state_type(builder, module=True), binding_type(builder)),
+    )
     # A binding holding levels (an owner with a level, a level reference, a leveled owned binding): `levels`, the
     # set and level of each; a set's `release` scans the live scope for them.
     define_interface(

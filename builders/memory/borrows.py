@@ -530,14 +530,22 @@ def stake_type(builder, module=False):
 
 
 def root_state_type(builder, module=False):
-    """A root binding's own tracker state: its live stakes (a mutable record the binding object holds; a fork copies
-    it, a merge unions the branches')."""
+    """A root binding's own tracker state: its live stakes. A value: never written after it is made. A registration
+    or release makes a new state and replaces the root binding with one holding it (`root_interface`'s `retracked`,
+    set through the root reference's handle), so a fork shares its source's state and a merge unions the branches'."""
     return builder.record(entry("stakes", builder.list_type(stake_type(builder, module))))
 
 
-def state_copy(builder, state):
-    """Expression: a fork's copy of the root state `state`."""
-    return builder.call_method(tracker(builder), "state_copy", state)
+def retracked(builder, root_binding, state):
+    """Expression: the root binding `root_binding` (an `eval.binding` implementing `root_interface`) holding the
+    tracker state `state` instead of its own, everything else as it is."""
+    return interface_call(
+        builder,
+        lowered_object_type(builder, "root_interface"),
+        "retracked",
+        reinterpret(builder, root_binding, "root_interface"),
+        state,
+    )
 
 
 def states_merge(builder, self_state, others, object_, name):
@@ -4685,6 +4693,7 @@ def _borrow_binding_implementation(builder, out):
             builder.use("borrow_binding"),
             object_type(builder, "root_interface"),
             entry("tracked", inner_field(builder, "state")),
+            entry("retracked", borrow_binding(inner_field(builder, "inner"), builder.use("arg"))),
         )
     )
     out.append(
@@ -4828,7 +4837,7 @@ def _borrow_binding_implementation(builder, out):
                 "fork",
                 borrow_binding(
                     target_builder.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
-                    state_copy(builder, inner_field(builder, "state")),
+                    inner_field(builder, "state"),
                 ),
             ),
             entry(
@@ -4956,6 +4965,12 @@ def _payload_borrow_binding_implementation(builder, out):
             builder.use("payload_borrow_binding"),
             object_type(builder, "root_interface"),
             entry("tracked", inner_field(builder, "state")),
+            entry(
+                "retracked",
+                _payload_borrow_binding(
+                    builder, inner_field(builder, "inner"), builder.use("arg"), inner_field(builder, "ids")
+                ),
+            ),
         )
     )
     out.append(
@@ -5019,7 +5034,7 @@ def _payload_borrow_binding_implementation(builder, out):
                 _payload_borrow_binding(
                     builder,
                     target_builder.fork_inner(builder, binding_type(builder), inner_field(builder, "inner")),
-                    state_copy(builder, inner_field(builder, "state")),
+                    inner_field(builder, "state"),
                     inner_field(builder, "ids"),
                 ),
             ),

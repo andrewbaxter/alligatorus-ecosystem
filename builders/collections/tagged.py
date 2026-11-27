@@ -33,7 +33,6 @@ from ..memory.borrows import (
     root_reference,
     root_state_type,
     slot_retagged,
-    state_copy,
     states_merge,
     tracker,
     use_in_method,
@@ -514,6 +513,18 @@ def bound(builder, shape, statements):
             builder.use("union_binding"),
             object_type(builder, "root_interface"),
             entry("tracked", inner_field(builder, "state")),
+            entry(
+                "retracked",
+                _union_binding_new(
+                    builder,
+                    inner_field(builder, "tagged_type"),
+                    inner_field(builder, "pair"),
+                    inner_field(builder, "active"),
+                    inner_field(builder, "moved"),
+                    builder.use("arg"),
+                    inner_field(builder, "id"),
+                ),
+            ),
         )
     )
     define_object(
@@ -758,7 +769,7 @@ def bound(builder, shape, statements):
                     target_builder.fork_inner(builder, binding_interface, inner_field(builder, "pair")),
                     inner_field(builder, "active"),
                     inner_field(builder, "moved"),
-                    state_copy(builder, inner_field(builder, "state")),
+                    inner_field(builder, "state"),
                     inner_field(builder, "id"),
                 ),
             ),
