@@ -40,6 +40,8 @@ from ..memory.borrows import (
 )
 from ..target_builder import (
     drop_aspect_id,
+    element_aspect_id,
+    type_aspect,
     argument,
     aspect_call,
     and_bool,
@@ -155,7 +157,34 @@ def storage_type(builder, elements):
     )
 
 
-def payload_of(builder, shape, tagged_type, pair_code_value, variant_index, return_type):
+def context_call(builder, name, *fields):
+    """The call of the module's host function `name` with the method's `xx` and `loc` and `fields`."""
+    return builder.call(
+        builder.lower(builder.use(name)),
+        builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), *fields),
+    )
+
+
+def call_unwrapped(builder, name, return_type, *fields):
+    """The value of the call of the failing host function `name` (`context_call`); its errors leave the method as an
+    eresult of `return_type`."""
+    return unwrap_method(builder, context_call(builder, name, *fields), return_type)
+
+
+def payload_of(builder, tagged_type, pair_code_value, variant_index, return_type):
+    """The payload of the variant `variant_index` (a host int) of the tagged type `tagged_type` in its tuple
+    `pair_code_value` (`tagged_payload`); errors leave the method as an eresult of `return_type`."""
+    return call_unwrapped(
+        builder,
+        "tagged_payload",
+        return_type,
+        entry("tagged_type", tagged_type),
+        entry("pair", pair_code_value),
+        entry("index", variant_index),
+    )
+
+
+def _payload_of(builder, shape, tagged_type, pair_code_value, variant_index, return_type):
     """The payload of the variant `variant_index` (a host int) of the tagged type `tagged_type` in its tuple
     `pair_code_value`: the unit (no code) for a variant without storage, else the payload read from its parts (code
     values of the tuple's components named by `pooled`: the storage, `_storage_view`), a value of the payload type;
@@ -307,17 +336,11 @@ def _union_binding_get(builder, return_type):
     return [
         builder.let(
             "union_binding",
-            unwrap_method(
+            call_unwrapped(
                 builder,
-                builder.call(
-                    builder.lower(builder.use("union_binding_get")),
-                    builder.record(
-                        entry("xx", xx(builder)),
-                        entry("loc", loc(builder)),
-                        entry("setter", _reference_setter(builder)),
-                    ),
-                ),
+                "union_binding_get",
                 return_type,
+                entry("setter", _reference_setter(builder)),
             ),
         )
     ]
@@ -329,18 +352,12 @@ def _union_binding_enter(builder, kind, return_type):
     return [
         builder.let(
             "union_binding",
-            unwrap_method(
+            call_unwrapped(
                 builder,
-                builder.call(
-                    builder.lower(builder.use("union_binding_enter")),
-                    builder.record(
-                        entry("xx", xx(builder)),
-                        entry("loc", loc(builder)),
-                        entry("setter", _reference_setter(builder)),
-                        entry("kind", kind),
-                    ),
-                ),
+                "union_binding_enter",
                 return_type,
+                entry("setter", _reference_setter(builder)),
+                entry("kind", kind),
             ),
         )
     ]
@@ -395,18 +412,12 @@ def _union_setter(builder, setter):
 def _union_pair_use(builder, union_binding, return_type):
     """Inside a `union_reference` method: the use of the storage of `union_binding` through the reference's handle
     (`union_pair_use`; its errors leave as `return_type`)."""
-    return unwrap_method(
+    return call_unwrapped(
         builder,
-        builder.call(
-            builder.lower(builder.use("union_pair_use")),
-            builder.record(
-                entry("xx", xx(builder)),
-                entry("loc", loc(builder)),
-                entry("setter", _reference_setter(builder)),
-                entry("union_binding", union_binding),
-            ),
-        ),
+        "union_pair_use",
         return_type,
+        entry("setter", _reference_setter(builder)),
+        entry("union_binding", union_binding),
     )
 
 
@@ -922,7 +933,8 @@ def _variants(builder, function, tagged_type):
 
 def _variant_functions(builder, shape, statements):
     """The module's host functions over a tagged type's variants, which do not need its binding objects: the
-    per-variant lists `tagged_variants_all`, `tagged_variants_none` and `union_binding_drop_live`."""
+    per-variant lists `tagged_variants_all`, `tagged_variants_none`, a variant's payload `tagged_payload` and
+    `union_binding_drop_live`."""
 
     def define(name, fields, result_type, body_expression):
         target_builder.function_definition(builder, statements, "tagged", name, builder.record(*fields), result_type)
@@ -945,12 +957,40 @@ def _variant_functions(builder, shape, statements):
                 ),
             ),
         )
+    define(
+        "tagged_payload",
+        [
+            entry("xx", target_builder.xx_type(builder)),
+            entry("loc", target_builder.loc_type(builder)),
+            entry("tagged_type", eval_type(builder)),
+            entry("pair", code_value_type(builder)),
+            entry("index", int_type(builder)),
+        ],
+        builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
+        body(
+            builder,
+            builder.return_(
+                builder.eresult_ok(
+                    code_value_type(builder),
+                    _payload_of(
+                        builder,
+                        shape,
+                        argument(builder, "tagged_type"),
+                        argument(builder, "pair"),
+                        argument(builder, "index"),
+                        code_value_type(builder),
+                    ),
+                )
+            ),
+        ),
+    )
     _drop_live_function(builder, shape, statements)
 
 
 def _union_functions(builder, shape, statements):
     """The module's host functions over union bindings, which the reference's methods call: `union_binding_get`,
-    `union_binding_enter`, `union_pair_use`, `union_binding_mark_taken` and `union_reference_take`."""
+    `union_binding_enter`, `union_pair_use`, `union_binding_mark_taken`, `union_binding_drop_sequence`
+    and `union_reference_take`."""
     union_binding_type = object_type(builder, "union_binding")
     union_binding_inner = target_builder.lowered_object_type(builder, "union_binding")
 
@@ -1049,6 +1089,20 @@ def _union_functions(builder, shape, statements):
         ),
     )
     define(
+        "union_binding_drop_sequence",
+        [*xx_loc(), entry("union_binding", union_binding_type)],
+        eresult(code_type(builder)),
+        body(
+            builder,
+            _drop_live(
+                builder,
+                lambda name: builder.call_method(argument(builder, "union_binding"), name, builder.tuple()),
+                code_type(builder),
+            ),
+            builder.return_(_code_list_sequence(builder, builder.use("drop_codes"))),
+        ),
+    )
+    define(
         "union_reference_take",
         [*xx_loc(), setter(), entry("tagged_type", eval_type(builder))],
         eresult(code_value_type(builder)),
@@ -1089,7 +1143,6 @@ def _union_binding_drop_live(builder, shape, field, return_type):
                         "drop_payload",
                         payload_of(
                             builder,
-                            shape,
                             tagged_type,
                             builder.use("drop_pair_value"),
                             builder.use("active_index"),
@@ -1142,7 +1195,7 @@ def _union_binding_drop_live(builder, shape, field, return_type):
 def _drop_live_function(builder, shape, statements):
     """`union_binding_drop_live({xx, loc, tagged_type, active, moved, pair})`: the drops of a union binding's live
     payloads (`_union_binding_drop_live` over the argument's fields), an eresult of the code list."""
-    codes_type = builder.list_type(code_type(builder))
+    statements.append(builder.let("code_list_type", builder.list_type(code_type(builder))))
     target_builder.function_definition(
         builder,
         statements,
@@ -1156,8 +1209,9 @@ def _drop_live_function(builder, shape, statements):
             entry("moved", builder.list_type(bool_type(builder))),
             entry("pair", _binding_interface(builder)),
         ),
-        builder.call(builder.module_builder.types_eresult(), codes_type),
+        builder.call(builder.module_builder.types_eresult(), builder.use("code_list_type")),
     )
+    codes_type = builder.lower(builder.use("code_list_type"))
     target_builder.function_implementation(
         builder,
         statements,
@@ -1175,18 +1229,20 @@ def _drop_live(builder, field, return_type):
     reads (`union_binding_drop_live`); errors leave as `return_type`."""
     return builder.let(
         "drop_codes",
-        unwrap_method(
+        call_unwrapped(
             builder,
-            builder.call(
-                builder.lower(builder.use("union_binding_drop_live")),
-                builder.record(
-                    entry("xx", xx(builder)),
-                    entry("loc", loc(builder)),
-                    *[entry(name, field(name)) for name in ["tagged_type", "active", "moved", "pair"]],
-                ),
-            ),
+            "union_binding_drop_live",
             return_type,
+            *[entry(name, field(name)) for name in ["tagged_type", "active", "moved", "pair"]],
         ),
+    )
+
+
+def _drop_sequence(builder, union_binding):
+    """Inside a method yielding an eresult of the code value: the drops of the live payloads of the union binding
+    `union_binding`, in sequence (a code, `union_binding_drop_sequence`; errors leave)."""
+    return call_unwrapped(
+        builder, "union_binding_drop_sequence", code_value_type(builder), entry("union_binding", union_binding)
     )
 
 
@@ -1232,9 +1288,15 @@ def _union_reference_take_body(builder, shape):
     tagged_type = argument(builder, "tagged_type")
     return body(
         builder,
-        builder.let("union_binding", _union_binding_get_match(builder, code_value_type(builder), setter)),
-        _union_binding_use(
-            builder, builder.use("union_binding"), borrow_kind(builder, True), code_value_type(builder), setter
+        builder.let(
+            "union_binding",
+            call_unwrapped(
+                builder,
+                "union_binding_enter",
+                code_value_type(builder),
+                entry("setter", setter),
+                entry("kind", borrow_kind(builder, True)),
+            ),
         ),
         _refuse_moved(
             builder,
@@ -1263,18 +1325,12 @@ def _union_reference_take(builder, return_type):
     (`union_reference_take`; errors leave as `return_type`)."""
     return builder.let(
         "union_value",
-        unwrap_method(
+        call_unwrapped(
             builder,
-            builder.call(
-                builder.lower(builder.use("union_reference_take")),
-                builder.record(
-                    entry("xx", xx(builder)),
-                    entry("loc", loc(builder)),
-                    entry("setter", _reference_setter(builder)),
-                    entry("tagged_type", inner_field(builder, "tagged_type")),
-                ),
-            ),
+            "union_reference_take",
             return_type,
+            entry("setter", _reference_setter(builder)),
+            entry("tagged_type", inner_field(builder, "tagged_type")),
         ),
     )
 
@@ -1282,14 +1338,63 @@ def _union_reference_take(builder, return_type):
 def _mark_taken(builder, setter, tagged_type):
     """The marking of every variant whose payload drops moved in the binding `setter` leads to
     (`union_binding_mark_taken`)."""
-    return builder.call(
-        builder.lower(builder.use("union_binding_mark_taken")),
-        builder.record(
-            entry("xx", xx(builder)),
-            entry("loc", loc(builder)),
-            entry("setter", setter),
-            entry("tagged_type", tagged_type),
-        ),
+    return context_call(builder, "union_binding_mark_taken", entry("setter", setter), entry("tagged_type", tagged_type))
+
+
+def key_is(builder, *keys):
+    """Inside a type's aspect dispatch: whether the asked key is one of `keys`."""
+    condition = builder.equal(argument(builder, "key"), keys[0])
+    for key in keys[1:]:
+        condition = or_bool(builder, condition, builder.equal(argument(builder, "key"), key))
+    return condition
+
+
+def type_dispatch(builder, interface_id, drops, pair):
+    """A tagged type's aspect dispatch (`self_type`): its union aspect, its own interface (`interface_id`) and levels
+    are itself; one whose payloads drop (`drops()`) is an owner over its tuple, drops, binds and takes parameters per
+    variant (`bound`); its other aspects are its tuple's (`pair()`)."""
+    return builder.module_builder.if_of(
+        [
+            (
+                key_is(
+                    builder,
+                    aspect_id(builder, "union"),
+                    interface_id,
+                    builder.lower(builder.field(builder.use("destructor"), "levels_interface_id")),
+                ),
+                builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
+            ),
+            (
+                builder.equal(argument(builder, "key"), aspect_id(builder, "field")),
+                builder.option_none(builder.module_builder.types_aspect()),
+            ),
+            # a tagged type whose payloads drop is an owner over its tuple (lifetimes' `owner_interface`: a borrow of it
+            # reads as the tuple, matched through this type's union aspect), and drops, binds and takes parameters
+            # per variant (`bound`)
+            (
+                key_is(
+                    builder,
+                    builder.lower(builder.field(builder.use("destructor"), "owner_interface_id")),
+                    drop_aspect_id(builder),
+                    element_aspect_id(builder),
+                ),
+                builder.if_else(
+                    drops(),
+                    builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
+                    builder.option_none(builder.module_builder.types_aspect()),
+                ),
+            ),
+            # bind, initial_bind and set are its own when a payload drops, else the tuple's as the others
+            (
+                and_bool(
+                    builder,
+                    key_is(builder, *[aspect_id(builder, name) for name in ["bind", "initial_bind", "set"]]),
+                    drops(),
+                ),
+                builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
+            ),
+        ],
+        type_aspect(builder, xx(builder), pair(), argument(builder, "key")),
     )
 
 
@@ -1299,26 +1404,57 @@ def bound_type(builder, shape, statements):
     the slots plus the tracker state); a dropped value is bound and its binding dropped."""
     bind_result_type = builder.module_builder.types_bind_result()
 
-    def pair_bind(code_value, return_type):
-        return unwrap_method(
+    # `tagged_pair_bind({xx, loc, pair_type, cv})`: the tuple's plain binding of `cv` (viewed as the tuple `pair_type`)
+    target_builder.function_definition(
+        builder,
+        statements,
+        "tagged",
+        "tagged_pair_bind",
+        builder.record(
+            entry("xx", target_builder.xx_type(builder)),
+            entry("loc", target_builder.loc_type(builder)),
+            entry("pair_type", eval_type(builder)),
+            entry("cv", code_value_type(builder)),
+        ),
+        builder.call(builder.module_builder.types_eresult(), bind_result_type),
+    )
+    target_builder.function_implementation(
+        builder,
+        statements,
+        "tagged_pair_bind",
+        body(
             builder,
-            interface_call(
-                builder,
-                builder.module_builder.eval_aspect_bind(),
-                "bind",
-                builder.field(
-                    aspect_lookup(
-                        builder, xx(builder), shape.pair_in(builder), builder.module_builder.eval_aspect_bind()
+            builder.return_(
+                interface_call(
+                    builder,
+                    builder.module_builder.eval_aspect_bind(),
+                    "bind",
+                    builder.field(
+                        aspect_lookup(
+                            builder,
+                            xx(builder),
+                            argument(builder, "pair_type"),
+                            builder.module_builder.eval_aspect_bind(),
+                        ),
+                        "value",
                     ),
-                    "value",
-                ),
-                builder.record(
-                    entry("xx", xx(builder)),
-                    entry("loc", loc(builder)),
-                    entry("cv", retag_values(builder, code_value, shape.pair_in(builder))),
-                ),
+                    builder.record(
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry("cv", retag_values(builder, argument(builder, "cv"), argument(builder, "pair_type"))),
+                    ),
+                )
             ),
+        ),
+    )
+
+    def pair_bind(code_value, return_type):
+        return call_unwrapped(
+            builder,
+            "tagged_pair_bind",
             return_type,
+            entry("pair_type", shape.pair_in(builder)),
+            entry("cv", code_value),
         )
 
     statements.append(
@@ -1856,17 +1992,7 @@ def _bound_ref(builder, shape, statements):
                             code_value_type(builder),
                         ),
                     ),
-                    _drop_live(
-                        builder,
-                        lambda name: builder.call_method(union_binding, name, builder.tuple()),
-                        code_value_type(builder),
-                    ),
-                    builder.let(
-                        "old_drop_code",
-                        unwrap_method(
-                            builder, _code_list_sequence(builder, builder.use("drop_codes")), code_value_type(builder)
-                        ),
-                    ),
+                    builder.let("old_drop_code", _drop_sequence(builder, union_binding)),
                     # the new value's tuple, read from its temporary binding, is stored into the binding's own
                     # storage (through the tuple's `set`): the storage stays the binding's, so branches that assign
                     # it and branches that don't merge one storage
@@ -2102,7 +2228,6 @@ def _bound_ref(builder, shape, statements):
                             code_value_type(builder),
                             payload_of(
                                 builder,
-                                shape,
                                 tagged_type,
                                 builder.use("extracted_pair_value"),
                                 builder.use("extracted_variant"),
@@ -2160,17 +2285,7 @@ def _union_drop(builder, shape, statements):
                             code_value_type(builder),
                         ),
                     ),
-                    _drop_live(
-                        builder,
-                        lambda name: builder.call_method(union_binding, name, builder.tuple()),
-                        code_value_type(builder),
-                    ),
-                    builder.let(
-                        "drop_code",
-                        unwrap_method(
-                            builder, _code_list_sequence(builder, builder.use("drop_codes")), code_value_type(builder)
-                        ),
-                    ),
+                    builder.let("drop_code", _drop_sequence(builder, union_binding)),
                     builder.let(
                         "__marked",
                         _mark_taken(builder, _reference_setter(builder), inner_field(builder, "tagged_type")),

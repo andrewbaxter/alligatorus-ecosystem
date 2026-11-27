@@ -75,6 +75,7 @@ from ..target_builder import (
     xx,
 )
 from . import option as option_lib
+from . import tagged
 
 FILE = "enum_llvm.atz"
 
@@ -140,24 +141,58 @@ def _callable(builder, statements, object_name, description, fields, same, call_
 
 
 def _call_result(builder, code_value):
-    """Ends a callable's call: the code value `code_value` after the callee's own code."""
+    """Ends a callable's call: the code value `code_value` after the callee's own code (`enumeration_call_result`)."""
     return builder.return_(
-        ok_code_value(
+        tagged.context_call(
             builder,
-            code_value_of(
-                builder,
-                unwrap_method(
-                    builder,
-                    code_sequence(
-                        builder,
-                        code_value_code(builder, argument(builder, "function")),
-                        code_value_code(builder, code_value),
-                    ),
-                    builder.module_builder.types_code_value(),
-                ),
-                code_value_value(builder, code_value),
-            ),
+            "enumeration_call_result",
+            entry("function", argument(builder, "function")),
+            entry("value", code_value),
         )
+    )
+
+
+def _call_result_function(builder, statements):
+    """`enumeration_call_result({xx, loc, function, value})`: the code value `value` after the code of `function` (an
+    eresult of the code value)."""
+    target_builder.function_definition(
+        builder,
+        statements,
+        "enumeration",
+        "enumeration_call_result",
+        builder.record(
+            entry("xx", target_builder.xx_type(builder)),
+            entry("loc", target_builder.loc_type(builder)),
+            entry("function", code_value_type(builder)),
+            entry("value", code_value_type(builder)),
+        ),
+        builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
+    )
+    target_builder.function_implementation(
+        builder,
+        statements,
+        "enumeration_call_result",
+        body(
+            builder,
+            builder.return_(
+                ok_code_value(
+                    builder,
+                    code_value_of(
+                        builder,
+                        unwrap_method(
+                            builder,
+                            code_sequence(
+                                builder,
+                                code_value_code(builder, argument(builder, "function")),
+                                code_value_code(builder, argument(builder, "value")),
+                            ),
+                            builder.module_builder.types_code_value(),
+                        ),
+                        code_value_value(builder, argument(builder, "value")),
+                    ),
+                )
+            ),
+        ),
     )
 
 
@@ -168,6 +203,7 @@ def _constructors(builder, statements):
     `enumeration_of_index{enumeration_type, i32, count, some, none, adopt}`: `of_index`, whose call yields the option of
     the variant at a dynamic index (`adopt` the adopter, `some`/`none` the option's constructors)."""
     define_empty_binding(builder, statements, "enumeration_constant_binding", "enumeration constant binding")
+    _call_result_function(builder, statements)
     _callable(
         builder,
         statements,
