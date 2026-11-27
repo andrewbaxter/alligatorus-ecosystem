@@ -43,7 +43,7 @@ def _spec_name(spec):
     return "unit" if spec == "()" else spec
 
 
-def _bound_names(statements):
+def bound_names(statements):
     """The names the statements `statements` bind, at any depth."""
     names = set()
 
@@ -247,7 +247,7 @@ class Library:
         for shape in self.shapes:
             defined += shape()
         defined += [body() for body in self.bodies]
-        clashes = sorted(_bound_names(defined) & set(self.type_aliases))
+        clashes = sorted(bound_names(defined) & set(self.type_aliases))
         if clashes:
             raise ValueError("type aliases bound again: " + ", ".join(clashes))
         out += [builder.let(name, type_expr) for name, (_, type_expr) in self.type_aliases.items()]

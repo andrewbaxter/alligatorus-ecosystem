@@ -1440,3 +1440,45 @@ def returning_one(library, context, scope, out, errors_of, field_binding):
             ),
         ),
     ]
+
+
+def join_scope_add(builder, library, optional_type):
+    """The crate's per-join-type scope update (`select.rs`/`select_body.rs` `match je.type_`): the body of the
+    library function `join_scope_add((scope, join_type, new_fields))`, `optional_type` a binding type made optional."""
+    scope, join_type, new_fields = (
+        library.argument_element(0),
+        library.argument_element(1),
+        library.argument_element(2),
+    )
+
+    def put(binding_type):
+        return library.call(
+            "scope_put",
+            builder.tuple(scope, builder.field(binding_type, "binding"), builder.field(binding_type, "type")),
+        )
+
+    return [
+        library.match(
+            join_type,
+            "_",
+            [
+                ("inner", library.each(new_fields, "new_field", put(builder.use("new_field")))),
+                ("cross", library.each(new_fields, "new_field", put(builder.use("new_field")))),
+                ("left", library.each(new_fields, "new_field", put(optional_type(builder.use("new_field"))))),
+                (
+                    "right",
+                    builder.sequence(
+                        library.call("scope_option_all", scope),
+                        library.each(new_fields, "new_field", put(builder.use("new_field"))),
+                    ),
+                ),
+                (
+                    "full",
+                    builder.sequence(
+                        library.call("scope_option_all", scope),
+                        library.each(new_fields, "new_field", put(optional_type(builder.use("new_field")))),
+                    ),
+                ),
+            ],
+        )
+    ]

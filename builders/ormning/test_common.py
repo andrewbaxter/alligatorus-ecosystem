@@ -5,6 +5,7 @@ dialect-specific methods the helpers use: `expr`, `source`, `select_value`, `wri
 `library`; a table `t` as `table_<t>`, its field `f` as `field_<t>_<f>`, a custom type `c` as `custom_<c>`."""
 
 from ..source_builder import entry
+from .common import bound_names
 
 
 def table_variable(table):
@@ -91,23 +92,7 @@ def option_none(self, element_type):
 def module_aliases(self, top):
     """The aliases bound (`alias`) followed by the statements `top`; an alias whose name another binding of `top`
     takes is refused."""
-    names = set()
-
-    def walk(node):
-        if isinstance(node, dict):
-            variant = node.get("variant")
-            if isinstance(variant, dict) and "bind" in variant:
-                literal = variant["bind"]["name"]["variant"].get("literal")
-                if literal is not None:
-                    names.add(literal["str"])
-            for value in node.values():
-                walk(value)
-        elif isinstance(node, list):
-            for value in node:
-                walk(value)
-
-    walk(top)
-    clashes = sorted(names & set(self.aliases))
+    clashes = sorted(bound_names(top) & set(self.aliases))
     if clashes:
         raise ValueError("aliases bound again: " + ", ".join(clashes))
     return [self.builder.let(name, value) for name, value in self.aliases.items()] + top

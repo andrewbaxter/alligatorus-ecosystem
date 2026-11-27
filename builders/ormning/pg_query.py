@@ -704,47 +704,12 @@ def declare(library):
 
     # ---- select.rs
 
-    # The crate's per-join-type scope update (`select.rs`/`select_body.rs` `match je.type_`).
-    def join_scope_add():
-        scope, join_type, new_fields = (
-            library.argument_element(0),
-            library.argument_element(1),
-            library.argument_element(2),
-        )
-
-        def put(binding_type):
-            return library.call(
-                "scope_put",
-                builder.tuple(scope, builder.field(binding_type, "binding"), builder.field(binding_type, "type")),
-            )
-
-        return [
-            library.match(
-                join_type,
-                "_",
-                [
-                    ("inner", library.each(new_fields, "new_field", put(builder.use("new_field")))),
-                    ("cross", library.each(new_fields, "new_field", put(builder.use("new_field")))),
-                    ("left", library.each(new_fields, "new_field", put(join_optional_type(builder.use("new_field"))))),
-                    (
-                        "right",
-                        builder.sequence(
-                            library.call("scope_option_all", scope),
-                            library.each(new_fields, "new_field", put(builder.use("new_field"))),
-                        ),
-                    ),
-                    (
-                        "full",
-                        builder.sequence(
-                            library.call("scope_option_all", scope),
-                            library.each(new_fields, "new_field", put(join_optional_type(builder.use("new_field")))),
-                        ),
-                    ),
-                ],
-            )
-        ]
-
-    library.function("join_scope_add", ("tup", "scope", "join_type", ("list", "binding_type")), None, join_scope_add)
+    library.function(
+        "join_scope_add",
+        ("tup", "scope", "join_type", ("list", "binding_type")),
+        None,
+        lambda: query_common.join_scope_add(builder, library, join_optional_type),
+    )
 
     def join_sql(join_type):
         return library.match(join_type, "_", [(join_type, library.string(sql)) for join_type, sql in JOIN_SQL.items()])
