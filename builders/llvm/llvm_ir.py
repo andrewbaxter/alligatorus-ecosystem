@@ -1047,20 +1047,7 @@ def _current_module_must(builder):
 
 
 def _current_module_in(builder, result_type):
-    return builder.call_method(
-        unwrap_method(
-            builder,
-            builder.call(
-                builder.module_builder.reinterpret(),
-                builder.tuple(
-                    loc(builder), builder.field(xx(builder), "target"), lowered_object_type(builder, "llvm_target")
-                ),
-            ),
-            result_type,
-        ),
-        "module",
-        builder.tuple(),
-    )
+    return target_builder.target_module_current(builder, "llvm", result_type)
 
 
 def _integer_type(builder, name):
@@ -4787,14 +4774,41 @@ def _struct_parts(builder, out):
 
 def _global_value(builder, code_value):
     """The global `cv` (an empty of this global type) as its llvm_value: the symbol from the type, with the code of
-    `cv`."""
-    return code_value_of(
+    `cv` (the module function `global_value`)."""
+    return target_builder.module_function_call(
         builder,
-        code_value_code(builder, code_value),
-        builder.if_else(
-            inner_field(builder, "mem"),
-            _llvm_value_memory(builder, inner_field(builder, "base"), inner_field(builder, "ref")),
-            _llvm_value_new(builder, inner_field(builder, "base"), inner_field(builder, "ref")),
+        target_builder.module_function(
+            builder,
+            "global_value",
+            [
+                ("cv", functools.partial(code_value_type, builder)),
+                ("mem", functools.partial(bool_type, builder)),
+                ("base", functools.partial(eval_type, builder)),
+                ("ref", functools.partial(string_type, builder)),
+            ],
+            functools.partial(code_value_type, builder),
+            functools.partial(_global_value_body, builder),
+        ),
+        builder.entry("cv", code_value),
+        builder.entry("mem", inner_field(builder, "mem")),
+        builder.entry("base", inner_field(builder, "base")),
+        builder.entry("ref", inner_field(builder, "ref")),
+    )
+
+
+def _global_value_body(builder):
+    return body(
+        builder,
+        builder.return_(
+            code_value_of(
+                builder,
+                code_value_code(builder, argument(builder, "cv")),
+                builder.if_else(
+                    argument(builder, "mem"),
+                    _llvm_value_memory(builder, argument(builder, "base"), argument(builder, "ref")),
+                    _llvm_value_new(builder, argument(builder, "base"), argument(builder, "ref")),
+                ),
+            )
         ),
     )
 

@@ -16,6 +16,8 @@ of a value whose source is a function symbol or a JDK static method is `invokest
 `MethodHandle.invokeExact`. `array{elem}` is a JVM array (`a.length`, `a.at(i)` a place, a tuple literal converts),
 `array_new{elem}(len)` makes one; `is{ty}(v)` is `instanceof`, `cast{ty}(v)` `checkcast`."""
 
+import functools
+
 from .. import target_builder
 from ..source_builder import entry
 from ..target_builder import (
@@ -403,28 +405,13 @@ def _binary_operator(builder, statements, shorthands, object_name, operator_name
         reference_type = code_value_value_type(builder, argument(builder, "reference"))
         widen = [
             builder.if_only(
-                target_builder.and_bool(
+                target_builder.module_function_call(
                     builder,
-                    target_builder.and_bool(
-                        builder,
-                        builder.not_(is_equal(builder, xx(builder), outer(builder), reference_type)),
-                        builder.not_(is_const(builder, xx(builder), reference_type)),
-                    ),
-                    target_builder.and_bool(
-                        builder,
-                        builder.not_(
-                            target_builder.type_can_cast_from(
-                                builder, xx(builder), loc(builder), outer(builder), reference_type
-                            )
-                        ),
-                        target_builder.and_bool(
-                            builder,
-                            has_aspect(builder, xx(builder), reference_type, "aspect_java_type"),
-                            target_builder.type_can_cast_from(
-                                builder, xx(builder), loc(builder), reference_type, outer(builder)
-                            ),
-                        ),
-                    ),
+                    _java_widens(builder),
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry("outer", outer(builder)),
+                    entry("reference", argument(builder, "reference")),
                 ),
                 return_method(
                     builder,
@@ -454,44 +441,146 @@ def _binary_operator(builder, statements, shorthands, object_name, operator_name
                 body(
                     builder,
                     *widen,
-                    *target_builder.deferred_method(
-                        builder,
-                        code_value_type(builder),
-                        (
-                            "first_operand",
-                            cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "base")),
-                        ),
-                        (
-                            "second_operand",
-                            cast_value(
-                                builder, xx(builder), loc(builder), outer(builder), argument(builder, "reference")
-                            ),
-                        ),
-                    ),
                     builder.let("module", current_module(builder)),
-                    builder.let("out", instructions_new(builder)),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("first_operand"))),
-                    append_code(builder, builder.use("out"), code_value_code(builder, builder.use("second_operand"))),
-                    builder.let("__result_local", fresh_local(builder, builder.use("module"), result_type)),
-                    load(builder, builder.use("out"), builder.use("first_operand")),
-                    load(builder, builder.use("out"), builder.use("second_operand")),
-                    *emit(builder.use("out")),
-                    store_into(builder, builder.use("out"), builder.use("__result_local"), result_type),
+                    builder.let("operation", instructions_new(builder)),
+                    *emit(builder.use("operation")),
                     builder.return_(
-                        ok_code_value(
+                        target_builder.module_function_call(
                             builder,
-                            java_code_value(
-                                builder,
-                                code_of(builder, builder.use("out")),
-                                result_type,
-                                shorthands.operand("local", index=builder.use("__result_local")),
-                                True,
-                            ),
+                            _java_binary(builder, shorthands),
+                            entry("xx", xx(builder)),
+                            entry("loc", loc(builder)),
+                            entry("outer", outer(builder)),
+                            entry("base", argument(builder, "base")),
+                            entry("reference", argument(builder, "reference")),
+                            entry("operation", builder.use("operation")),
+                            entry("result_type", result_type),
                         )
                     ),
                 ),
             ),
         )
+    )
+
+
+def _instructions_type(builder):
+    return builder.list_type(builder.use("java_instruction_type"))
+
+
+def _java_widens(builder):
+    """The module function: whether the operand `reference` of an operation on `outer` (a java numeric type) is of a
+    wider java numeric type, one `outer` widens into losslessly (the operation is then that type's)."""
+
+    def widens():
+        reference_type = code_value_value_type(builder, argument(builder, "reference"))
+        return body(
+            builder,
+            builder.let("outer", argument(builder, "outer")),
+            builder.return_(
+                target_builder.and_bool(
+                    builder,
+                    target_builder.and_bool(
+                        builder,
+                        builder.not_(is_equal(builder, xx(builder), outer(builder), reference_type)),
+                        builder.not_(is_const(builder, xx(builder), reference_type)),
+                    ),
+                    target_builder.and_bool(
+                        builder,
+                        builder.not_(
+                            target_builder.type_can_cast_from(
+                                builder, xx(builder), loc(builder), outer(builder), reference_type
+                            )
+                        ),
+                        target_builder.and_bool(
+                            builder,
+                            has_aspect(builder, xx(builder), reference_type, "aspect_java_type"),
+                            target_builder.type_can_cast_from(
+                                builder, xx(builder), loc(builder), reference_type, outer(builder)
+                            ),
+                        ),
+                    ),
+                )
+            ),
+        )
+
+    return target_builder.module_function(
+        builder,
+        "java_widens",
+        [
+            ("xx", functools.partial(target_builder.xx_type, builder)),
+            ("loc", functools.partial(target_builder.loc_type, builder)),
+            ("outer", functools.partial(eval_type, builder)),
+            ("reference", functools.partial(code_value_type, builder)),
+        ],
+        functools.partial(target_builder.bool_type, builder),
+        widens,
+    )
+
+
+def _java_binary(builder, shorthands):
+    """The module function: a binary operation on `outer` (its instructions `operation`) over the operands `base` and
+    `reference`, both converted to `outer` (the conversions' errors gathered): their code, their loads, the operation,
+    its result stored into a fresh local of `result_type`, as the code value of that local."""
+
+    def binary():
+        return body(
+            builder,
+            builder.let("outer", argument(builder, "outer")),
+            *target_builder.deferred_method(
+                builder,
+                code_value_type(builder),
+                (
+                    "first_operand",
+                    cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "base")),
+                ),
+                (
+                    "second_operand",
+                    cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "reference")),
+                ),
+            ),
+            builder.let("module", current_module(builder)),
+            builder.let("out", instructions_new(builder)),
+            append_code(builder, builder.use("out"), code_value_code(builder, builder.use("first_operand"))),
+            append_code(builder, builder.use("out"), code_value_code(builder, builder.use("second_operand"))),
+            builder.let(
+                "__result_local", fresh_local(builder, builder.use("module"), argument(builder, "result_type"))
+            ),
+            load(builder, builder.use("out"), builder.use("first_operand")),
+            load(builder, builder.use("out"), builder.use("second_operand")),
+            builder.foreach(
+                argument(builder, "operation"),
+                "__instruction",
+                target_builder.push(builder, builder.use("out"), builder.use("__instruction")),
+            ),
+            store_into(builder, builder.use("out"), builder.use("__result_local"), argument(builder, "result_type")),
+            builder.return_(
+                ok_code_value(
+                    builder,
+                    java_code_value(
+                        builder,
+                        code_of(builder, builder.use("out")),
+                        argument(builder, "result_type"),
+                        shorthands.operand("local", index=builder.use("__result_local")),
+                        True,
+                    ),
+                )
+            ),
+        )
+
+    return target_builder.module_function(
+        builder,
+        "java_binary",
+        [
+            ("xx", functools.partial(target_builder.xx_type, builder)),
+            ("loc", functools.partial(target_builder.loc_type, builder)),
+            ("outer", functools.partial(eval_type, builder)),
+            ("base", functools.partial(code_value_type, builder)),
+            ("reference", functools.partial(code_value_type, builder)),
+            ("operation", functools.partial(_instructions_type, builder)),
+            ("result_type", functools.partial(eval_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
+        binary,
     )
 
 

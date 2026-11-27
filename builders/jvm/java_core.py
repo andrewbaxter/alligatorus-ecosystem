@@ -302,20 +302,7 @@ def current_module(builder):
 
 
 def current_module_in(builder, result_inner):
-    return builder.call_method(
-        target_builder.unwrap_method(
-            builder,
-            builder.call(
-                builder.module_builder.reinterpret(),
-                builder.tuple(
-                    loc(builder), builder.field(xx(builder), "target"), lowered_object_type(builder, "java_target")
-                ),
-            ),
-            result_inner,
-        ),
-        "module",
-        builder.tuple(),
-    )
+    return target_builder.target_module_current(builder, "java", result_inner)
 
 
 def current_module_must(builder, xx_):

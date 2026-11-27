@@ -48,6 +48,8 @@ text with no source location), two primitive lists (a unit of any size exports a
 resolves the locations' frames, joins the lines and writes the source map (one segment per framed line) as JSON.
 """
 
+import functools
+
 from .. import target_builder
 from ..core import errs, source_map, values
 from ..target_builder import (
@@ -343,20 +345,7 @@ def _current_module(builder):
 
 
 def _current_module_in(builder, return_inner):
-    return builder.call_method(
-        unwrap_method(
-            builder,
-            builder.call(
-                builder.module_builder.reinterpret(),
-                builder.tuple(
-                    loc(builder), builder.field(xx(builder), "target"), lowered_object_type(builder, "js_target")
-                ),
-            ),
-            return_inner,
-        ),
-        "module",
-        builder.tuple(),
-    )
+    return target_builder.target_module_current(builder, "js", return_inner)
 
 
 def _convert_to(builder, type_, code_value):
@@ -968,47 +957,106 @@ def _concatenate(builder, *parts):
     return builder.concatenate(*[builder.string(part) if isinstance(part, str) else part for part in parts])
 
 
-def _operator_implementation(builder, out, object_name, operator_name, result_type, expr_of, unary=False):
+def _operator_implementation(builder, out, object_name, operator_name, result_type, operator_text, unary=False):
     """`operator_name` on `object_name` values: both operands converted to this type (`outer`), the result a pure
-    expression of type `result_type`; `expr_of(a, b)` gives the expression (an expr) from the operands' expressions.
-    """
-    items = [
-        ("first_operand", cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "base")))
+    expression of type `result_type`: `(left<operator_text>right)`, or `(<operator_text>operand)` when `unary` (the
+    module functions `js_binary` and `js_unary`)."""
+    fields = [
+        builder.entry("xx", xx(builder)),
+        builder.entry("loc", loc(builder)),
+        builder.entry("outer", outer(builder)),
+        builder.entry("base", argument(builder, "base")),
     ]
     if not unary:
-        items.append(
-            (
-                "second_operand",
-                cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "reference")),
-            )
-        )
-    statements = deferred_method(builder, code_value_type(builder), *items)
-    statements.append(builder.let("out", _instructions_new(builder)))
-    statements.append(_append_code(builder, builder.use("out"), code_value_code(builder, builder.use("first_operand"))))
-    if not unary:
-        statements.append(
-            _append_code(builder, builder.use("out"), code_value_code(builder, builder.use("second_operand")))
-        )
-    first_expr = _js_value_expr(builder, builder.use("first_operand"))
-    second_expr = None if unary else _js_value_expr(builder, builder.use("second_operand"))
-    statements.append(
-        builder.return_(
-            ok_code_value(
-                builder,
-                code_value_of(
-                    builder,
-                    _code_of(builder, builder.use("out")),
-                    _js_value(builder, result_type, expr_of(first_expr, second_expr)),
-                ),
-            )
-        )
-    )
+        fields.append(builder.entry("reference", argument(builder, "reference")))
+    fields.append(builder.entry("result_type", result_type))
+    fields.append(builder.entry("operator", builder.string(operator_text)))
     out.append(
         builder.implement_interface(
             builder.use(object_name),
             operator_interface(builder, operator_name),
-            builder.entry(operator_name, body(builder, *statements)),
+            builder.entry(
+                operator_name,
+                body(
+                    builder,
+                    builder.return_(
+                        target_builder.module_function_call(builder, _js_operation(builder, unary), *fields)
+                    ),
+                ),
+            ),
         )
+    )
+
+
+def _js_operation(builder, unary):
+    """The module function `js_unary` (`unary`) or `js_binary`: the operation `operator` on `outer` over the operands
+    `base` (and `reference`), each converted to `outer` (the conversions' errors gathered), as a pure expression
+    `(<operator>base)` or `(base<operator>reference)` of `result_type`."""
+
+    def operation():
+        items = [
+            (
+                "first_operand",
+                cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "base")),
+            )
+        ]
+        if not unary:
+            items.append(
+                (
+                    "second_operand",
+                    cast_value(builder, xx(builder), loc(builder), outer(builder), argument(builder, "reference")),
+                )
+            )
+        statements = deferred_method(builder, code_value_type(builder), *items)
+        statements.append(builder.let("out", _instructions_new(builder)))
+        statements.append(
+            _append_code(builder, builder.use("out"), code_value_code(builder, builder.use("first_operand")))
+        )
+        first_expr = _js_value_expr(builder, builder.use("first_operand"))
+        if unary:
+            expression = _concatenate(builder, "(", argument(builder, "operator"), first_expr, ")")
+        else:
+            statements.append(
+                _append_code(builder, builder.use("out"), code_value_code(builder, builder.use("second_operand")))
+            )
+            expression = _concatenate(
+                builder,
+                "(",
+                first_expr,
+                argument(builder, "operator"),
+                _js_value_expr(builder, builder.use("second_operand")),
+                ")",
+            )
+        statements.append(
+            builder.return_(
+                ok_code_value(
+                    builder,
+                    code_value_of(
+                        builder,
+                        _code_of(builder, builder.use("out")),
+                        _js_value(builder, argument(builder, "result_type"), expression),
+                    ),
+                )
+            )
+        )
+        return body(builder, builder.let("outer", argument(builder, "outer")), *statements)
+
+    fields = [
+        ("xx", functools.partial(xx_type, builder)),
+        ("loc", functools.partial(loc_type, builder)),
+        ("outer", functools.partial(eval_type, builder)),
+        ("base", functools.partial(code_value_type, builder)),
+    ]
+    if not unary:
+        fields.append(("reference", functools.partial(code_value_type, builder)))
+    fields.append(("result_type", functools.partial(eval_type, builder)))
+    fields.append(("operator", functools.partial(string_type, builder)))
+    return target_builder.module_function(
+        builder,
+        "js_unary" if unary else "js_binary",
+        fields,
+        lambda: builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
+        operation,
     )
 
 
@@ -1407,9 +1455,7 @@ def _number_types(builder, out):
                 object_name,
                 operator_name,
                 outer(builder),
-                lambda left, right, operator_name=operator_name: _concatenate(
-                    builder, "(", left, " " + NUMBER_BINARY_OPERATORS[operator_name] + " ", right, ")"
-                ),
+                " " + NUMBER_BINARY_OPERATORS[operator_name] + " ",
             )
         _operator_implementation(
             builder,
@@ -1417,7 +1463,7 @@ def _number_types(builder, out):
             object_name,
             "neg",
             outer(builder),
-            lambda left, right: _concatenate(builder, "(- ", left, ")"),
+            "- ",
             unary=True,
         )
         _operator_implementation(
@@ -1426,7 +1472,7 @@ def _number_types(builder, out):
             object_name,
             "bit_not",
             outer(builder),
-            lambda left, right: _concatenate(builder, "(~", left, ")"),
+            "~",
             unary=True,
         )
         for operator_name, js_operator in COMPARE_OPERATORS.items():
@@ -1436,9 +1482,7 @@ def _number_types(builder, out):
                 object_name,
                 operator_name,
                 _bool_type(builder),
-                lambda left, right, js_operator=js_operator: _concatenate(
-                    builder, "(", left, " " + js_operator + " ", right, ")"
-                ),
+                " " + js_operator + " ",
             )
         target_builder.method_fields(
             builder, out, object_name, [(method_name, "type_conversion_" + method_name) for method_name in conversions]
@@ -1531,9 +1575,7 @@ def _equality_implementations(builder, out, object_name):
             object_name,
             operator_name,
             _bool_type(builder),
-            lambda left, right, operator_name=operator_name: _concatenate(
-                builder, "(", left, " " + COMPARE_OPERATORS[operator_name] + " ", right, ")"
-            ),
+            " " + COMPARE_OPERATORS[operator_name] + " ",
         )
 
 
@@ -1610,7 +1652,7 @@ def _scalar_types(builder, out):
         "type_bool",
         "xor",
         outer(builder),
-        lambda left, right: _concatenate(builder, "(", left, " !== ", right, ")"),
+        " !== ",
     )
     _equality_implementations(builder, out, "type_bool")
     _operator_implementation(
@@ -1619,7 +1661,7 @@ def _scalar_types(builder, out):
         "type_bool",
         "bit_not",
         outer(builder),
-        lambda left, right: _concatenate(builder, "(!", left, ")"),
+        "!",
         unary=True,
     )
 
@@ -1676,7 +1718,7 @@ def _scalar_types(builder, out):
         "type_string",
         "add",
         outer(builder),
-        lambda left, right: _concatenate(builder, "(", left, " + ", right, ")"),
+        " + ",
     )
     for operator_name, js_operator in COMPARE_OPERATORS.items():
         _operator_implementation(
@@ -1685,9 +1727,7 @@ def _scalar_types(builder, out):
             "type_string",
             operator_name,
             _bool_type(builder),
-            lambda left, right, js_operator=js_operator: _concatenate(
-                builder, "(", left, " " + js_operator + " ", right, ")"
-            ),
+            " " + js_operator + " ",
         )
     out.append(
         builder.implement_interface(
