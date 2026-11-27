@@ -1136,7 +1136,13 @@ def _conversion_methods(builder, out):
 
     def conversion(operator_, *statements):
         target_builder.conversion_method(
-            builder, out, "conversion_" + operator_, "llvm", _current_module(builder), operator_, statements
+            builder,
+            out,
+            "conversion_" + operator_,
+            "llvm",
+            functools.partial(_ssa_current, builder),
+            operator_,
+            statements,
         )
 
     conversion(

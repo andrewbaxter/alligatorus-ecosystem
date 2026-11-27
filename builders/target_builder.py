@@ -5005,11 +5005,12 @@ def method_type(builder, out, object_name, description, fields=(), description_e
     )
 
 
-def conversion_method(builder, out, object_name, label, module, operator_name, statements):
+def conversion_method(builder, out, object_name, label, register_of, operator_name, statements):
     """The bound method type `object_name` of a numeric conversion method `operator_name` on a register target (`label`
-    names it in errors): its call takes the target type as the host local `to`, puts the receiver in a register of the
-    module `module` (`ssa`; the host local `value`, of type `source_type`) and runs `statements`; a source and target
-    kind none of them takes is the error."""
+    names it in errors): its call takes the target type as the host local `to` (the module function
+    `<label>_conversion_to`), puts the receiver in a register (`register_of(code_value)`, an eresult(code value); the
+    host local `value`, of type `source_type`) and runs `statements`; a source and target kind none of them takes is
+    the error."""
     method_type(builder, out, object_name, label + " conversion " + operator_name)
     out.append(
         builder.implement_interface(
@@ -5025,9 +5026,22 @@ def conversion_method(builder, out, object_name, label, module, operator_name, s
                         "__conversion_method_errors",
                         "to",
                         eval_type(builder),
-                        lambda fail: const_type_argument(
-                            builder, label + " conversion", argument(builder, "argument"), "to", fail
-                        ),
+                        lambda fail: [
+                            builder.let(
+                                "to",
+                                unwrap_or(
+                                    builder,
+                                    module_function_call(
+                                        builder,
+                                        _conversion_to(builder, label),
+                                        entry("xx", xx(builder)),
+                                        entry("loc", loc(builder)),
+                                        entry("argument", argument(builder, "argument")),
+                                    ),
+                                    fail,
+                                ),
+                            )
+                        ],
                     ),
                     part_option(
                         builder,
@@ -5039,20 +5053,12 @@ def conversion_method(builder, out, object_name, label, module, operator_name, s
                                 "value",
                                 unwrap_or(
                                     builder,
-                                    as_eresult(
-                                        builder,
-                                        ssa(
+                                    register_of(
+                                        code_value_of(
                                             builder,
-                                            xx(builder),
-                                            loc(builder),
-                                            module,
-                                            code_value_of(
-                                                builder,
-                                                code_value_code(builder, argument(builder, "function")),
-                                                code_value_value(builder, receiver_of(builder)),
-                                            ),
-                                        ),
-                                        code_value_type(builder),
+                                            code_value_code(builder, argument(builder, "function")),
+                                            code_value_value(builder, receiver_of(builder)),
+                                        )
                                     ),
                                     fail,
                                 ),
@@ -5080,6 +5086,36 @@ def conversion_method(builder, out, object_name, label, module, operator_name, s
             ),
             entry("exception_type", builder.option_type_lowered_none()),
         )
+    )
+
+
+def _conversion_to(builder, label):
+    """The module function `<label>_conversion_to`: the target type of a conversion method call, the constant type
+    its `argument` holds (`const_type_argument`), or the error."""
+
+    def to_body():
+        return body(
+            builder,
+            *const_type_argument(
+                builder,
+                label + " conversion",
+                argument(builder, "argument"),
+                "to",
+                fail_eresult(builder, eval_type(builder), loc(builder)),
+            ),
+            builder.return_(builder.eresult_ok(eval_type(builder), builder.use("to"))),
+        )
+
+    return module_function(
+        builder,
+        label + "_conversion_to",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            ("argument", functools.partial(code_value_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), eval_type(builder)),
+        to_body,
     )
 
 
