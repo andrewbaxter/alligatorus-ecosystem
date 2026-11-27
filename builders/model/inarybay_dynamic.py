@@ -88,6 +88,7 @@ def module(builder):
                 builder.call_method(builder.use("definer"), "const_func", builder.string("inarybay_dynamic." + name)),
             )
         )
+        top.append(builder.let(name, builder.field(builder.use(name + "_definition"), "func")))
     inarybay_dynamic_helpers.objects(builder, library, top)
     inarybay_dynamic_codec.codec_object(builder, library, top)
     inarybay_dynamic_helpers.functions(builder, library, top)

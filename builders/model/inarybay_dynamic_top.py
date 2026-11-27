@@ -14,6 +14,8 @@ from .inarybay_snippets import (
     inarybay_call,
     key,
     lower_use,
+    code_snippet,
+    lower_bound_key,
     lower_key,
     push_code,
     return_code,
@@ -46,7 +48,7 @@ def _root_lets(builder, library):
             "initial_state",
             snippet(
                 builder,
-                constant_call(builder, "generate_init", lower_use(builder, "codec"), lower_key(builder, "scope")),
+                constant_call(builder, "generate_init", lower_use(builder, "codec"), lower_bound_key(builder, "scope")),
             ),
         ),
     ]
@@ -69,33 +71,30 @@ def tops(builder, library, top):
                 [("codec", "codec"), ("scope", "scope"), ("reader_code", None)],
             ),
             *_root_lets(builder, library),
-            return_code(
+            code_snippet(
                 builder,
-                snippet(
-                    builder,
-                    builder.module_builder.labeled(
-                        "__top",
-                        builder.sequence(
-                            builder.let("__state", graft(builder, builder.use("initial_state"))),
+                builder.module_builder.labeled(
+                    "__top",
+                    builder.sequence(
+                        builder.let("__state", graft(builder, builder.use("initial_state"))),
+                        constant_call(
+                            builder,
+                            "generate_scope",
+                            lower_use(builder, "codec"),
+                            lower_bound_key(builder, "scope"),
+                            graft(builder, builder.use("reader_code")),
+                            state,
+                            builder.boolean(False),
+                        ),
+                        builder.module_builder.return_to(
+                            "__top",
                             constant_call(
                                 builder,
-                                "generate_scope",
+                                "generate_value",
                                 lower_use(builder, "codec"),
-                                lower_key(builder, "scope"),
-                                graft(builder, builder.use("reader_code")),
+                                lower_bound_key(builder, "scope"),
+                                lower_key(builder, "root_port"),
                                 state,
-                                builder.boolean(False),
-                            ),
-                            builder.module_builder.return_to(
-                                "__top",
-                                constant_call(
-                                    builder,
-                                    "generate_value",
-                                    lower_use(builder, "codec"),
-                                    lower_key(builder, "scope"),
-                                    lower_key(builder, "root_port"),
-                                    state,
-                                ),
                             ),
                         ),
                     ),
@@ -117,28 +116,25 @@ def tops(builder, library, top):
                 [("codec", "codec"), ("scope", "scope"), ("writer_code", None), ("value_code", None)],
             ),
             *_root_lets(builder, library),
-            return_code(
+            code_snippet(
                 builder,
-                snippet(
-                    builder,
-                    builder.sequence(
-                        builder.let("__state", graft(builder, builder.use("initial_state"))),
-                        set_root(state, graft(builder, builder.use("value_code"))),
-                        builder.let("__nested_writer", _new_writer(builder, library)),
-                        constant_call(
-                            builder,
-                            "generate_scope",
-                            lower_use(builder, "codec"),
-                            lower_key(builder, "scope"),
-                            builder.use("__nested_writer"),
-                            state,
-                            builder.boolean(True),
-                        ),
-                        builder.call_method(
-                            graft(builder, builder.use("writer_code")),
-                            "write",
-                            builder.call_method_no_argument(builder.use("__nested_writer"), "bytes"),
-                        ),
+                builder.sequence(
+                    builder.let("__state", graft(builder, builder.use("initial_state"))),
+                    set_root(state, graft(builder, builder.use("value_code"))),
+                    builder.let("__nested_writer", _new_writer(builder, library)),
+                    constant_call(
+                        builder,
+                        "generate_scope",
+                        lower_use(builder, "codec"),
+                        lower_bound_key(builder, "scope"),
+                        builder.use("__nested_writer"),
+                        state,
+                        builder.boolean(True),
+                    ),
+                    builder.call_method(
+                        graft(builder, builder.use("writer_code")),
+                        "write",
+                        builder.call_method_no_argument(builder.use("__nested_writer"), "bytes"),
                     ),
                 ),
             ),
@@ -215,62 +211,59 @@ def tops(builder, library, top):
                 "arguments_type",
                 library.call("procedure_arguments_type", builder.use("codec"), builder.use("scope"), library.true()),
             ),
-            return_code(
+            code_snippet(
                 builder,
-                snippet(
-                    builder,
-                    builder.module_builder.labeled(
-                        "__top",
-                        builder.sequence(
-                            builder.let(
-                                "__arguments",
-                                builder.module_builder.as_(argument_record, lower_use(builder, "arguments_type")),
-                            ),
-                            builder.let("__state", graft(builder, builder.use("initial_state"))),
-                            builder.module_builder.set(
-                                _offset(builder, state),
-                                builder.module_builder.field(builder.use("__arguments"), builder.string("offset")),
-                            ),
-                            builder.module_builder.set(
-                                builder.module_builder.field(state, builder.string("start")),
-                                builder.module_builder.field(builder.use("__arguments"), builder.string("offset")),
-                            ),
-                            constant_call(
-                                builder,
-                                "generate_parameters",
-                                lower_use(builder, "codec"),
-                                lower_key(builder, "scope"),
-                                state,
-                                builder.use("__arguments"),
-                            ),
-                            constant_call(
-                                builder,
-                                "generate_scope",
-                                lower_use(builder, "codec"),
-                                lower_key(builder, "scope"),
-                                builder.module_builder.field(builder.use("__arguments"), builder.string("reader")),
-                                state,
-                                builder.boolean(False),
-                            ),
-                            builder.module_builder.return_to(
-                                "__top",
-                                builder.module_builder.as_(
-                                    builder.record(
-                                        entry(
-                                            "value",
-                                            constant_call(
-                                                builder,
-                                                "generate_value",
-                                                lower_use(builder, "codec"),
-                                                lower_key(builder, "scope"),
-                                                lower_key(builder, "root_port"),
-                                                state,
-                                            ),
+                builder.module_builder.labeled(
+                    "__top",
+                    builder.sequence(
+                        builder.let(
+                            "__arguments",
+                            builder.module_builder.as_(argument_record, lower_use(builder, "arguments_type")),
+                        ),
+                        builder.let("__state", graft(builder, builder.use("initial_state"))),
+                        builder.module_builder.set(
+                            _offset(builder, state),
+                            builder.module_builder.field(builder.use("__arguments"), builder.string("offset")),
+                        ),
+                        builder.module_builder.set(
+                            builder.module_builder.field(state, builder.string("start")),
+                            builder.module_builder.field(builder.use("__arguments"), builder.string("offset")),
+                        ),
+                        constant_call(
+                            builder,
+                            "generate_parameters",
+                            lower_use(builder, "codec"),
+                            lower_bound_key(builder, "scope"),
+                            state,
+                            builder.use("__arguments"),
+                        ),
+                        constant_call(
+                            builder,
+                            "generate_scope",
+                            lower_use(builder, "codec"),
+                            lower_bound_key(builder, "scope"),
+                            builder.module_builder.field(builder.use("__arguments"), builder.string("reader")),
+                            state,
+                            builder.boolean(False),
+                        ),
+                        builder.module_builder.return_to(
+                            "__top",
+                            builder.module_builder.as_(
+                                builder.record(
+                                    entry(
+                                        "value",
+                                        constant_call(
+                                            builder,
+                                            "generate_value",
+                                            lower_use(builder, "codec"),
+                                            lower_bound_key(builder, "scope"),
+                                            lower_key(builder, "root_port"),
+                                            state,
                                         ),
-                                        entry("offset", _offset(builder, state)),
                                     ),
-                                    lower_use(builder, "return_type"),
+                                    entry("offset", _offset(builder, state)),
                                 ),
+                                lower_use(builder, "return_type"),
                             ),
                         ),
                     ),
@@ -294,36 +287,31 @@ def tops(builder, library, top):
                 "arguments_type",
                 library.call("procedure_arguments_type", builder.use("codec"), builder.use("scope"), library.false()),
             ),
-            return_code(
+            code_snippet(
                 builder,
-                snippet(
-                    builder,
-                    builder.sequence(
-                        builder.let(
-                            "__arguments",
-                            builder.module_builder.as_(argument_record, lower_use(builder, "arguments_type")),
-                        ),
-                        builder.let("__state", graft(builder, builder.use("initial_state"))),
-                        constant_call(
-                            builder,
-                            "generate_parameters",
-                            lower_use(builder, "codec"),
-                            lower_key(builder, "scope"),
-                            state,
-                            builder.use("__arguments"),
-                        ),
-                        set_root(
-                            state, builder.module_builder.field(builder.use("__arguments"), builder.string("value"))
-                        ),
-                        constant_call(
-                            builder,
-                            "generate_scope",
-                            lower_use(builder, "codec"),
-                            lower_key(builder, "scope"),
-                            builder.module_builder.field(builder.use("__arguments"), builder.string("writer")),
-                            state,
-                            builder.boolean(True),
-                        ),
+                builder.sequence(
+                    builder.let(
+                        "__arguments",
+                        builder.module_builder.as_(argument_record, lower_use(builder, "arguments_type")),
+                    ),
+                    builder.let("__state", graft(builder, builder.use("initial_state"))),
+                    constant_call(
+                        builder,
+                        "generate_parameters",
+                        lower_use(builder, "codec"),
+                        lower_bound_key(builder, "scope"),
+                        state,
+                        builder.use("__arguments"),
+                    ),
+                    set_root(state, builder.module_builder.field(builder.use("__arguments"), builder.string("value"))),
+                    constant_call(
+                        builder,
+                        "generate_scope",
+                        lower_use(builder, "codec"),
+                        lower_bound_key(builder, "scope"),
+                        builder.module_builder.field(builder.use("__arguments"), builder.string("writer")),
+                        state,
+                        builder.boolean(True),
                     ),
                 ),
             ),
@@ -995,19 +983,16 @@ def read_write(builder, library, top):
                     builder.call_method(builder.use("codec"), "reader", builder.use("prefix")),
                 ),
             ),
-            return_code(
+            code_snippet(
                 builder,
-                snippet(
-                    builder,
+                builder.call(
+                    graft(builder, builder.use("reader_function")),
                     builder.call(
-                        graft(builder, builder.use("reader_function")),
-                        builder.call(
-                            up(builder, builder.field(builder.use("reader"), "new")),
-                            builder.record(
-                                entry("bytes", graft(builder, builder.use("bytes"))),
-                                entry("position", builder.int_of(0)),
-                                entry("end_tail", builder.int_of(0)),
-                            ),
+                        up(builder, builder.field(builder.use("reader"), "new")),
+                        builder.record(
+                            entry("bytes", graft(builder, builder.use("bytes"))),
+                            entry("position", builder.int_of(0)),
+                            entry("end_tail", builder.int_of(0)),
                         ),
                     ),
                 ),
@@ -1033,21 +1018,18 @@ def read_write(builder, library, top):
                     builder.call_method(builder.use("codec"), "writer", builder.use("prefix")),
                 ),
             ),
-            return_code(
+            code_snippet(
                 builder,
-                snippet(
-                    builder,
-                    builder.module_builder.labeled(
-                        "__write",
-                        builder.sequence(
-                            builder.let("__writer", _new_writer(builder, library)),
-                            builder.call(
-                                graft(builder, builder.use("writer_function")),
-                                builder.tuple(builder.use("__writer"), graft(builder, builder.use("value_code"))),
-                            ),
-                            builder.module_builder.return_to(
-                                "__write", builder.call_method_no_argument(builder.use("__writer"), "bytes")
-                            ),
+                builder.module_builder.labeled(
+                    "__write",
+                    builder.sequence(
+                        builder.let("__writer", _new_writer(builder, library)),
+                        builder.call(
+                            graft(builder, builder.use("writer_function")),
+                            builder.tuple(builder.use("__writer"), graft(builder, builder.use("value_code"))),
+                        ),
+                        builder.module_builder.return_to(
+                            "__write", builder.call_method_no_argument(builder.use("__writer"), "bytes")
                         ),
                     ),
                 ),

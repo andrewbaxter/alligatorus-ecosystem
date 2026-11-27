@@ -92,8 +92,8 @@ possible); `assign_mode((port, write))` what a producing port does (1 stores, 0 
 wins, 2 checks against the stored value); `owner(net)` the scope holding a net's value; `nested(node)` a node's
 nested scopes; `is_stream_root(scope)`, `stream_root(scope)`, `needs_seek(scope)`, `seeks_from_end(scope)` the
 streams; `inputs_of(node)`/`contexts_of(node)` a custom node's inputs; `resolved_type(port)`,
-`port_type_ref(port_type)`, `port_type_text(port_type)` types; `schema_text(schema)` a description, one line per
-scope and an indented one per node.
+`port_type_ref(port_type)`, `net_type_ref(net)`, `port_type_text(port_type)` types; `schema_text(schema)` a
+description, one line per scope and an indented one per node.
 """
 
 from ..source_builder import entry
@@ -120,6 +120,7 @@ ANALYSIS = [
     "port_type",
     "root_port",
     "port_type_ref",
+    "net_type_ref",
     "port_type_text",
     "net_of",
     "port_named",
