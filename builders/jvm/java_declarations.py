@@ -106,10 +106,14 @@ PUBLIC = ACCESS["public"]
 
 
 def member_type(builder):
-    return builder.record(
-        entry("key", builder.module_builder.types_constkey()),
-        entry("name", string_type(builder)),
-        entry("type", eval_type(builder)),
+    """A member of a declared class: its key, name and type (the module constant `type_java_member`)."""
+    return builder.module_builder.constant(
+        "type_java_member",
+        lambda: builder.record(
+            entry("key", builder.module_builder.types_constkey()),
+            entry("name", string_type(builder)),
+            entry("type", eval_type(builder)),
+        ),
     )
 
 
