@@ -693,6 +693,11 @@ LINUX = {
         ("raw_place_test_error_option.atz", "raw_place_test", ("option",)),
         ("raw_place_test_error_record.atz", "raw_place_test", ("record",)),
         ("raw_place_test_error_field.atz", "raw_place_test", ("field",)),
+        ("raw_place_test_error_read_own.atz", "raw_place_test", ("read_own",)),
+        ("raw_place_test_error_read_option.atz", "raw_place_test", ("read_option",)),
+        ("raw_place_test_error_read_record.atz", "raw_place_test", ("read_record",)),
+        ("raw_place_test_error_read_field.atz", "raw_place_test", ("read_field",)),
+        ("raw_place_test_error_discard_own.atz", "raw_place_test", ("discard_own",)),
     ],
     "model": MODEL_TESTS,
     "jiff": [

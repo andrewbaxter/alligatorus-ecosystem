@@ -2,7 +2,10 @@
 implement so generic libraries (collections) can work with any element type.
 
 Interfaces on values: `retag(type) -> value`, the same dynamic value (same place or register) viewed as `type`;
-`retag_slot(type) -> binding_slot`, a target's parameter slot viewed as a slot of `type`. On bindings:
+`retag_slot(type) -> binding_slot`, a target's parameter slot viewed as a slot of `type`; `taken(()) -> value`, by
+a target's value object that can be a raw place (llvm's: memory reached through a pointer, a global or a part of one,
+holding a value that drops, which refuses to be read whole: the place still holds what the read would move out), the
+same value read out of its place, the caller's to own: what `element_take_function` yields. On bindings:
 `binding_parts(()) -> list(binding)`, the part bindings of a target's composite binding (a composite whose components
 drop binds them part by part, in component order), for a type that keeps its own binding over those parts (a union).
 
@@ -126,6 +129,8 @@ from ..target_builder import (
     code_value_type,
     code_value_value_type,
     code_value_value,
+    code_value_of,
+    code_value_code,
     error_code_value,
     const_eval_in,
     int_type,
@@ -398,6 +403,7 @@ def _element_operations(builder, top):
     for name, argument_type in [
         ("element_use_function", _cv_argument_type),
         ("element_put_function", lambda _: pair()),
+        ("element_take_dispatch", _cv_argument_type),
         ("element_take_function", _cv_argument_type),
     ]:
         function_definition(builder, top, "values", name, argument_type(builder), _eresult_code_value_type(builder))
@@ -417,8 +423,43 @@ def _element_operations(builder, top):
     function_implementation(
         builder,
         top,
-        "element_take_function",
+        "element_take_dispatch",
         dispatch("values.element_take", "take", one_record(), ok_code_value(builder, argument(builder, "cv"))),
+    )
+    # The value taken out is no longer its place: a target value object that can be a raw place (`taken`) yields
+    # itself read out of it; any other value (a register, a plain place) is the value taken as it is.
+    taken_type = builder.lower(builder.field(builder.use("taken"), "type"))
+    function_implementation(
+        builder,
+        top,
+        "element_take_function",
+        body(
+            builder,
+            builder.let(
+                "taken_value",
+                unwrap_code_value_method(
+                    builder, builder.call(builder.lower(builder.use("element_take_dispatch")), one_record())
+                ),
+            ),
+            builder.return_(
+                builder.match_eresult(
+                    builder.call(
+                        builder.module_builder.reinterpret(),
+                        builder.tuple(loc(builder), code_value_value(builder, builder.use("taken_value")), taken_type),
+                    ),
+                    "__taken_place",
+                    ok_code_value(
+                        builder,
+                        code_value_of(
+                            builder,
+                            code_value_code(builder, builder.use("taken_value")),
+                            interface_call(builder, taken_type, "taken", builder.use("__taken_place"), builder.tuple()),
+                        ),
+                    ),
+                    ok_code_value(builder, builder.use("taken_value")),
+                ),
+            ),
+        ),
     )
     function_implementation(
         builder,
@@ -870,6 +911,20 @@ def module(builder):
     )
     # The slot analog: a parameter slot of a target viewed as a slot of `type`, for a type that wraps another's
     # parameter binding.
+    top.append(builder.let("taken", builder.call_method_no_argument(builder.use("definer"), "interface")))
+    top.append(builder.interface_implementation(builder.use("taken"), False))
+    top.append(
+        builder.call_method(
+            builder.use("taken"),
+            "func",
+            builder.record(
+                builder.entry("name", builder.string("taken")),
+                builder.entry("arg", builder.tuple()),
+                builder.entry("ret", builder.option_type_some(builder.module_builder.eval_value())),
+                builder.entry("exception_type", builder.module_builder.option_none_type()),
+            ),
+        )
+    )
     top.append(builder.let("retag_slot", builder.call_method_no_argument(builder.use("definer"), "interface")))
     top.append(builder.interface_implementation(builder.use("retag_slot"), False))
     top.append(
@@ -1633,6 +1688,7 @@ def module(builder):
     exported = [
         entry("retag", builder.field(builder.use("retag"), "type")),
         entry("retag_slot", builder.field(builder.use("retag_slot"), "type")),
+        entry("taken", builder.field(builder.use("taken"), "type")),
         entry("binding_parts", builder.field(builder.use("binding_parts"), "type")),
         entry("drop_aspect", builder.field(builder.use("drop_aspect"), "type")),
         entry("element_aspect", builder.field(builder.use("element_aspect"), "type")),

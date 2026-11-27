@@ -3,15 +3,20 @@ destructor.atz type over `ptr(void)` counting its destroys into a zeroed global:
 one (`option`) and a struct with one beside an i32 (`record`). Each has a zeroed static block of its type, its raw
 place the element of the block's pointer (`pointer.at(0)`). The app exits with 0, else the number of the first check
 that failed:
-- for each kind, a value put into the empty place (values.atz's `element_put`), taken out (`element_take`: the binding
-  owns it and drops it at its block's end, one destroy), a second one put and taken out (another): nothing destroys a
-  value while it is in the place, and every value put is destroyed once;
+- for each kind, a value put into the empty place (values.atz's `element_put`), its owned place used in place
+  (`element_use` of the block's place and of the struct's `block` field, a mutable borrow bound), taken out
+  (`element_take`: the binding owns it and drops it at its block's end, one destroy), a second one put and taken out
+  (another): nothing destroys a value while it is in the place, and every value put is destroyed once;
 - an option binding assigned through a mutable borrow of it: the old value is dropped at the assignment, the new one
   with the binding.
 
 ERR_<kind> builds a plain assignment to such a raw place (`pointer.at(0) = value`), which the build refuses: nothing
 tracks whether the place holds a value, so it could neither drop the old value nor know there is none. `field` assigns
-the struct's `block` field through the raw place of the struct (`pointer.at(0).block = value`).
+the struct's `block` field through the raw place of the struct (`pointer.at(0).block = value`). ERR_read_<kind> binds
+the kind's raw place holding a value (`let read = pointer.at(0)`), `read_field` the struct's `block` field
+(`pointer.at(0).block`), and `discard_own` reads the block's place as a statement: each read moves the value out while
+the place still holds it, so it is refused (llvm's raw places refuse to be read whole); `element_use` and
+`element_take` are the operations.
 """
 
 from .. import target_builder
@@ -20,7 +25,14 @@ from ..llvm.app import typed_function_dependency
 from ..root_mode import APP, platform_let, root_mode_finish
 
 KINDS = ["own", "option", "record"]
-ERRORS = KINDS + ["field"]
+# ERR_<read>: the kind put into its place, then the place (or a part of it) read whole
+READS = {
+    "read_own": ("own", None),
+    "read_option": ("option", None),
+    "read_record": ("record", None),
+    "read_field": ("record", "block"),
+}
+ERRORS = KINDS + ["field", "discard_own"] + list(READS)
 
 
 def _lower_use(builder, name):
@@ -158,6 +170,8 @@ def module(builder, error=None):
         return builder.call(builder.lower(builder.field(builder.use("values"), name)), argument)
 
     numbers = iter(range(1, 100))
+    # the owned places used in place (a mutable borrow of each, bound): the block's, the struct's `block` field
+    used = {"own": place("own"), "record": builder.field(place("record"), "block")}
 
     # the checking functions of the app (the error modes check nothing)
     checking = []
@@ -209,6 +223,11 @@ def module(builder, error=None):
                 "type_i32",
                 builder.sequence(
                     values_operation("element_put", builder.tuple(place(kind), value(kind))),
+                    *(
+                        [builder.sequence(builder.let("used", values_operation("element_use", used[kind])))]
+                        if kind in used
+                        else []
+                    ),
                     builder.let("status", destroyed_status("fails", builder.use("first"), builder.use("destroys"))),
                     builder.sequence(
                         builder.let("old", values_operation("element_take", place(kind))),
@@ -256,6 +275,15 @@ def module(builder, error=None):
             ),
             destroyed(destroys + 2),
         ]
+    elif error in READS:
+        read_kind, read_field = READS[error]
+        read = place(read_kind) if read_field is None else builder.field(place(read_kind), read_field)
+        statements += [
+            values_operation("element_put", builder.tuple(place(read_kind), value(read_kind))),
+            builder.sequence(builder.let("read", read)),
+        ]
+    elif error == "discard_own":
+        statements += [values_operation("element_put", builder.tuple(place("own"), value("own"))), place("own")]
     elif error == "field":
         statements += [
             values_operation("element_put", builder.tuple(place("record"), value("record"))),

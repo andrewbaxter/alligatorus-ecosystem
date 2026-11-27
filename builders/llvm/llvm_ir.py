@@ -1400,16 +1400,48 @@ def _llvm_value_new(builder, type_, ref):
         "llvm_value",
         builder.entry("type", type_),
         builder.entry("source", builder.call(builder.lower_use("source_ssa"), ref)),
+        builder.entry("raw_place", bool_false(builder)),
     )
 
 
 def _llvm_value_memory(builder, type_, pointer):
+    """A value in memory at `pointer` that is not a raw place (a binding's slot, a place a reference reaches)."""
+    return _llvm_value_memory_raw(builder, type_, pointer, bool_false(builder))
+
+
+def _llvm_value_memory_raw(builder, type_, pointer, raw_place):
+    """A value in memory at `pointer`; `raw_place` whether it is a raw place (`host_memory_place`)."""
     return construct(
         builder,
         "llvm_value",
         builder.entry("type", type_),
         builder.entry("source", builder.call(builder.lower_use("source_memory"), pointer)),
+        builder.entry("raw_place", raw_place),
     )
+
+
+def _memory_place(builder, type_, pointer, within):
+    """The value of type `type_` in memory at `pointer` reached through a pointer or a global (`within` true) or as a
+    part of a value in memory (`within` that value's `raw_place`): `host_memory_place`."""
+    return host_call_record(
+        builder,
+        "host_memory_place",
+        builder.entry("xx", xx(builder)),
+        builder.entry("type", type_),
+        builder.entry("pointer", pointer),
+        builder.entry("within", within),
+    )
+
+
+def _raw_memory_place(builder, type_, pointer):
+    """The place of type `type_` at `pointer` reached through a pointer or a global (`_memory_place`)."""
+    return _memory_place(builder, type_, pointer, builder.not_(bool_false(builder)))
+
+
+def _llvm_value_part_place(builder, whole, type_, pointer):
+    """The part of type `type_` at `pointer` of the value in memory `whole` (a field, an element, a component, a
+    payload): `_memory_place` within `whole`."""
+    return _memory_place(builder, type_, pointer, builder.call_method(whole, "raw_place", builder.tuple()))
 
 
 def _llvm_value_components(builder, type_, parts):
@@ -1431,6 +1463,7 @@ def _llvm_value_components_at(builder, type_, parts, place):
                 construct(builder, "components", builder.entry("parts", parts), builder.entry("place", place)),
             ),
         ),
+        builder.entry("raw_place", bool_false(builder)),
     )
 
 
@@ -1442,6 +1475,7 @@ def _llvm_value_slot(builder, type_, pointer):
         "llvm_value",
         builder.entry("type", type_),
         builder.entry("source", builder.call(builder.lower_use("source_slot"), pointer)),
+        builder.entry("raw_place", bool_false(builder)),
     )
 
 
@@ -2533,7 +2567,12 @@ def _union_implementations(builder, out):
                         code_value_of(
                             builder,
                             code_value_code(builder, argument(builder, "cv")),
-                            _llvm_value_memory(builder, argument(builder, "type"), builder.use("__union_place")),
+                            _llvm_value_part_place(
+                                builder,
+                                builder.use("storage_value"),
+                                argument(builder, "type"),
+                                builder.use("__union_place"),
+                            ),
                         ),
                     ),
                 ),
@@ -2588,6 +2627,7 @@ def _take_parts(builder):
     return host_call_record(
         builder,
         "host_take_parts",
+        builder.entry("xx", xx(builder)),
         builder.entry("loc", loc(builder)),
         builder.entry("module", _current_module_known(builder)),
         builder.entry("type", outer(builder)),
@@ -2657,7 +2697,7 @@ def _component_of(builder, loc_, module_, type_, llvm_value, index, element_type
             "component",
             builder.if_else(
                 _value_is_memory(builder, llvm_value),
-                _llvm_value_memory(builder, element_type, builder.use("component_ssa")),
+                _llvm_value_part_place(builder, llvm_value, element_type, builder.use("component_ssa")),
                 _llvm_value_new(builder, element_type, builder.use("component_ssa")),
             ),
         ),
@@ -2776,6 +2816,7 @@ def _composite_definitions(builder, out):
         out,
         "host_take_parts",
         builder.record(
+            builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
             builder.entry("module", _llvm_module_type(builder)),
             builder.entry("type", eval_type(builder)),
@@ -3036,6 +3077,12 @@ def _composite_implementations(builder, out):
                                                 "source",
                                                 builder.call_method(
                                                     builder.use("__source_value"), "source", builder.tuple()
+                                                ),
+                                            ),
+                                            builder.entry(
+                                                "raw_place",
+                                                builder.call_method(
+                                                    builder.use("__source_value"), "raw_place", builder.tuple()
                                                 ),
                                             ),
                                         ),
@@ -3499,7 +3546,9 @@ def _composite_type_object(builder, out):
                             code_value_of(
                                 builder,
                                 _code_of(builder, builder.use("out")),
-                                _llvm_value_memory(builder, element_type, builder.use("register")),
+                                _llvm_value_part_place(
+                                    builder, builder.use("self_value"), element_type, builder.use("register")
+                                ),
                             ),
                         ),
                     ),
@@ -4757,7 +4806,7 @@ def _global_value(builder, code_value):
         code_value_code(builder, code_value),
         builder.if_else(
             inner_field(builder, "mem"),
-            _llvm_value_memory(builder, inner_field(builder, "base"), inner_field(builder, "ref")),
+            _raw_memory_place(builder, inner_field(builder, "base"), inner_field(builder, "ref")),
             _llvm_value_new(builder, inner_field(builder, "base"), inner_field(builder, "ref")),
         ),
     )
@@ -8039,7 +8088,11 @@ def module(builder):
         "llvm_value",
         "llvm value",
         builder.record(
-            builder.entry("type", eval_type(builder)), builder.entry("source", object_type(builder, "value_source"))
+            builder.entry("type", eval_type(builder)),
+            builder.entry("source", object_type(builder, "value_source")),
+            # memory reached through a pointer or a global (or a part of such a place) whose values drop
+            # (`host_memory_place`): it refuses to be read whole
+            builder.entry("raw_place", bool_type(builder)),
         ),
     )
     inner_statements.append(
@@ -8053,6 +8106,24 @@ def module(builder):
                     "llvm_value",
                     builder.entry("type", builder.use("arg")),
                     builder.entry("source", inner_field(builder, "source")),
+                    builder.entry("raw_place", inner_field(builder, "raw_place")),
+                ),
+            ),
+        )
+    )
+    # Taken out of its place (values.atz's `element_take`): the same value, no longer a raw place.
+    inner_statements.append(
+        builder.implement_interface(
+            builder.use("llvm_value"),
+            builder.field(builder.use("values"), "taken"),
+            builder.entry(
+                "taken",
+                construct(
+                    builder,
+                    "llvm_value",
+                    builder.entry("type", inner_field(builder, "type")),
+                    builder.entry("source", inner_field(builder, "source")),
+                    builder.entry("raw_place", bool_false(builder)),
                 ),
             ),
         )
@@ -9072,6 +9143,18 @@ def module(builder):
         builder.record(builder.entry("xx", xx_type(builder)), builder.entry("type", eval_type(builder))),
         builder.module_builder.types_bool(),
     )
+    _function_definition(
+        builder,
+        inner_statements,
+        "host_memory_place",
+        builder.record(
+            builder.entry("xx", xx_type(builder)),
+            builder.entry("type", eval_type(builder)),
+            builder.entry("pointer", string_type(builder)),
+            builder.entry("within", builder.module_builder.types_bool()),
+        ),
+        _llvm_value_type(builder),
+    )
     _composite_definitions(builder, inner_statements)
     _union_definitions(builder, inner_statements)
     _function_definition(
@@ -9439,6 +9522,30 @@ def module(builder):
     # `host_holds_frame{xx, type}`: whether `type` is a coroutine frame type (`aspect_frame`) or an aggregate (a
     # struct's fields, a composite's elements, an array's element) with one somewhere inside: what `_frame_refuse` keeps
     # out of registers.
+    # A place of a type whose values drop reached through a pointer or a global, or a part of one, is a raw place:
+    # nothing tracks whether it holds a value, so reading it whole would move the value out while the place still holds
+    # it. `host_ssa` refuses; values.atz's `element_take` (the value out, through `taken`) and `element_use` (an access
+    # in place) are the operations.
+    function_implementation(
+        builder,
+        inner_statements,
+        "host_memory_place",
+        body(
+            builder,
+            builder.return_(
+                _llvm_value_memory_raw(
+                    builder,
+                    argument(builder, "type"),
+                    argument(builder, "pointer"),
+                    and_bool(
+                        builder,
+                        argument(builder, "within"),
+                        has_aspect_type(builder, xx(builder), argument(builder, "type"), drop_aspect(builder)),
+                    ),
+                )
+            ),
+        ),
+    )
     function_implementation(
         builder,
         inner_statements,
@@ -9550,6 +9657,26 @@ def module(builder):
             builder.if_only(
                 builder.not_(builder.field(builder.use("type_lookup"), "is_some")),
                 fail_error(builder, loc(builder), "not an llvm value"),
+            ),
+            # reading a raw place whole moves its value out while the place still holds it (`host_memory_place`)
+            builder.if_only(
+                builder.call_method(_llvm_value_of(builder, builder.use("settled")), "raw_place", builder.tuple()),
+                fail_error(
+                    builder,
+                    loc(builder),
+                    builder.concatenate(
+                        builder.string(
+                            "a raw place (a pointer's element, a global, a part of one) holding a value that drops"
+                            " cannot be read whole (here as "
+                        ),
+                        type_description(builder, code_value_value_type(builder, builder.use("settled"))),
+                        builder.string(
+                            "): nothing tracks whether the place holds the value, so the read would move it out while"
+                            " the place still holds it; use it in place with values.element_use or take it out with"
+                            " values.element_take"
+                        ),
+                    ),
+                ),
             ),
             builder.let(
                 "ssa_type",
@@ -12522,6 +12649,7 @@ def module(builder):
     )
     accessor(builder, inner_statements, "llvm_value", "type", eval_type(builder))
     accessor(builder, inner_statements, "llvm_value", "source", object_type(builder, "value_source"))
+    accessor(builder, inner_statements, "llvm_value", "raw_place", bool_type(builder))
     method(
         builder,
         inner_statements,
@@ -14942,7 +15070,7 @@ def module(builder):
                         append_code(
                             builder, builder.use("out"), code_value_code(builder, builder.use("element_pointer"))
                         ),
-                        # the element place: in memory at the gep's address
+                        # the element place: in memory at the gep's address, a raw place when its values drop
                         return_method(
                             builder,
                             ok_code_value(
@@ -14950,7 +15078,7 @@ def module(builder):
                                 code_value_of(
                                     builder,
                                     _code_of(builder, builder.use("out")),
-                                    _llvm_value_memory(
+                                    _raw_memory_place(
                                         builder,
                                         inner_field(builder, "pointee"),
                                         _value_reference(
@@ -15497,8 +15625,9 @@ def module(builder):
                             code_value_of(
                                 builder,
                                 _code_of(builder, builder.use("out")),
-                                _llvm_value_memory(
+                                _llvm_value_part_place(
                                     builder,
+                                    _llvm_value_of(builder, builder.use("addressable")),
                                     aspect_call(
                                         builder, xx(builder), inner_field(builder, "array"), "aspect_array", "element"
                                     ),
@@ -15739,13 +15868,24 @@ def module(builder):
                         ),
                     ),
                     append_code(builder, builder.use("out"), code_value_code(builder, builder.use("field_pointer"))),
+                    builder.let("field_value", _llvm_value_of(builder, builder.use("field_pointer"))),
                     builder.return_(
                         ok_code_value(
                             builder,
                             code_value_of(
                                 builder,
                                 _code_of(builder, builder.use("out")),
-                                _llvm_value_of(builder, builder.use("field_pointer")),
+                                # a field place (a tail's view is not one) is a part of the struct's place
+                                builder.if_else(
+                                    _value_is_memory(builder, builder.use("field_value")),
+                                    _llvm_value_part_place(
+                                        builder,
+                                        builder.use("struct_value"),
+                                        _value_type_of(builder, builder.use("field_value")),
+                                        _value_memory(builder, builder.use("field_value")),
+                                    ),
+                                    builder.use("field_value"),
+                                ),
                             ),
                         )
                     ),

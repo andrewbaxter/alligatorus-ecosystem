@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/raw_place_test_error_discard_own.atz",
+  "mode": "build_fail"
+}
