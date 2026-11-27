@@ -135,7 +135,7 @@ _CONSTRUCTORS = {"eresult", "option", "list", "map"}
 _NAMESPACES = {"types"}
 
 
-def _builtin_path(node):
+def builtin_path(node):
     """The path of the builtin `node` reads (`builtins.types.int` -> ["types", "int"]), else None."""
     path = []
     while _is_node(node) and _kind(node)[0] == "field":
@@ -166,7 +166,7 @@ def type_name(node):
         if None in names:
             return None
         return "_".join(names) if names else "tuple"
-    path = _builtin_path(node)
+    path = builtin_path(node)
     if path is None or len(path) != 2 or path[0] not in _NAMESPACES:
         return None
     return path[1] if path[0] == "types" else "eval_" + path[1]
@@ -175,7 +175,7 @@ def type_name(node):
 def constructor_name(function, argument):
     """The constant name of `function(argument)` when it is a builtin type constructor applied to builtin types, else
     None."""
-    path = _builtin_path(function)
+    path = builtin_path(function)
     if path is None or len(path) != 2 or path[0] != "types" or path[1] not in _CONSTRUCTORS:
         return None
     argument_name = type_name(argument)
