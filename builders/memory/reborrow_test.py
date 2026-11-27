@@ -49,7 +49,8 @@ it is consumed), `field_twice` one field of a record borrow as both mutable borr
 
 from ..source_builder import entry
 from ..llvm.app import fails_check, frame_dependency, module_function, llvm_setup, main_function
-from .counted import block_marker, marked_block
+from .. import target_builder
+from .counted import owned_block
 from ..root_mode import APP, root_mode_finish
 
 PLAIN_ERRORS = [
@@ -201,6 +202,18 @@ def module(builder, mode=APP):
             ),
         )
     )
+    top.append(builder.let("raw_key", builder.field(builder.use("destructor"), "raw_key")))
+    top.append(
+        builder.let(
+            "mark_pointer_function_type",
+            _function_type(builder, [builder.use("type_pointer_void")], builder.use("type_pointer_i32")),
+        )
+    )
+    top.append(
+        builder.let(
+            "new_block_function_type", _function_type(builder, [builder.use("type_i32")], builder.use("block_type"))
+        )
+    )
     top.append(builder.let("main_function_type", _function_type(builder, [], builder.use("type_i32"))))
 
     def lower_use(name):
@@ -213,7 +226,8 @@ def module(builder, mode=APP):
         return builder.module_builder.as_(builder.number(value), lower_use("type_i32"))
 
     def add(place, amount):
-        return builder.module_builder.set(place, builder.module_builder.operator_add(place, builder.number(amount)))
+        """`place` (a function making the place expression) increased by `amount`."""
+        return builder.module_builder.set(place(), builder.module_builder.operator_add(place(), builder.number(amount)))
 
     def coroutine(name, parameters, function_type, *statements):
         top.append(
@@ -267,7 +281,12 @@ def module(builder, mode=APP):
         )
 
     def marker(block):
-        return block_marker(builder, lower_use, block)
+        """The first i32 of the owned block `block` (an owner or a borrow of it), through its raw pointer: a place."""
+        return target_builder.pointer_at(
+            builder,
+            plain_call("mark_pointer", target_builder.sys_raw(builder, block, lower_use("raw_key"))),
+            builder.number(0),
+        )
 
     def land(value):
         """A labeled block whose result is `value` (the value lands at the block's landing)."""
@@ -275,14 +294,33 @@ def module(builder, mode=APP):
 
     def block():
         """Statements: a block `owned_block` owned by the coroutine, marked `value`."""
-        return marked_block(builder, lower_use, "owned_block", builder.use("value"))
+        return [builder.let("owned_block", plain_call("new_block", builder.use("value")))]
+
+    plain(
+        "mark_pointer",
+        ["raw"],
+        "mark_pointer_function_type",
+        builder.return_(
+            target_builder.convert(
+                builder, lower_use("pointer_cast"), builder.use("raw"), lower_use("type_pointer_i32")
+            )
+        ),
+    )
+    plain(
+        "new_block",
+        ["mark"],
+        "new_block_function_type",
+        builder.let("made_block", owned_block(builder, lower_use)),
+        builder.module_builder.set(marker(builder.use("made_block")), builder.use("mark")),
+        builder.return_(builder.use("made_block")),
+    )
 
     coroutine(
         "bump",
         ["borrow"],
         "mutable_function_type",
         suspend(),
-        add(builder.use("borrow"), 1),
+        add(lambda: builder.use("borrow"), 1),
         builder.return_(builder.module_builder.operator_add(builder.use("borrow"), builder.number(0))),
     )
     coroutine(
@@ -291,7 +329,7 @@ def module(builder, mode=APP):
         "mutable_function_type",
         builder.let("first_result", call("bump", builder.use("borrow"))),
         builder.let("second_result", call("bump", builder.use("borrow"))),
-        add(builder.use("borrow"), 10),
+        add(lambda: builder.use("borrow"), 10),
         builder.return_(builder.module_builder.operator_add(builder.use("borrow"), builder.number(0))),
     )
     coroutine(
@@ -299,16 +337,16 @@ def module(builder, mode=APP):
         ["first", "second"],
         "pair_function_type",
         suspend(),
-        add(builder.use("first"), 1),
-        add(builder.use("second"), 1),
+        add(lambda: builder.use("first"), 1),
+        add(lambda: builder.use("second"), 1),
         builder.return_(builder.module_builder.operator_add(builder.use("first"), builder.use("second"))),
     )
     plain(
         "plain_pair",
         ["first", "second"],
         "pair_function_type",
-        add(builder.use("first"), 1),
-        add(builder.use("second"), 1),
+        add(lambda: builder.use("first"), 1),
+        add(lambda: builder.use("second"), 1),
         builder.return_(builder.module_builder.operator_add(builder.use("first"), builder.use("second"))),
     )
 
@@ -324,7 +362,7 @@ def module(builder, mode=APP):
         ["block_borrow"],
         "block_function_type",
         suspend(),
-        add(marker(builder.use("block_borrow")), 1),
+        add(lambda: marker(builder.use("block_borrow")), 1),
         builder.return_(marker(builder.use("block_borrow"))),
     )
     coroutine(
@@ -333,7 +371,7 @@ def module(builder, mode=APP):
         "block_function_type",
         builder.let("first_result", call("mark_block", builder.use("block_borrow"))),
         builder.let("second_result", call("mark_block", builder.use("block_borrow"))),
-        add(marker(builder.use("block_borrow")), 10),
+        add(lambda: marker(builder.use("block_borrow")), 10),
         builder.return_(marker(builder.use("block_borrow"))),
     )
     if error == "twice_held":
@@ -397,7 +435,7 @@ def module(builder, mode=APP):
                         ),
                         builder.let("amount", builder.field(builder.use("borrow"), "mark")),
                         plain_call("plain_add", builder.use("borrow"), builder.use("amount")),
-                        add(builder.field(builder.use("borrow"), "mark"), 1),
+                        add(lambda: builder.field(builder.use("borrow"), "mark"), 1),
                         builder.module_builder.set(
                             builder.use("left"),
                             builder.module_builder.operator_sub(builder.use("left"), builder.number(1)),
@@ -418,7 +456,7 @@ def module(builder, mode=APP):
             builder.let("twice_result", call("twice", builder.use("first_local"))),
             local("second_local"),
             builder.let("pair_result", call("pair", builder.use("first_local"), builder.use("second_local"))),
-            add(builder.use("first_local"), 100),
+            add(lambda: builder.use("first_local"), 100),
             builder.let("record", record_local(i32(1), i32(2))),
             builder.let("field_total", call("coroutine_fields", builder.use("record"))),
             builder.return_(

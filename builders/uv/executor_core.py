@@ -178,6 +178,8 @@ TYPE_EXPORTS += [
     "abort_function_type",
 ]
 FUNCTION_EXPORTS = [
+    "executor_core_allocate",
+    "executor_core_copy",
     "executor_core_loop_check",
     "executor_core_loop_uv",
     "executor_core_now",
@@ -288,14 +290,7 @@ def module(builder):
         return kit.if_(kit.less(status, builder.number(0)), trap())
 
     def allocate(size):
-        return builder.module_builder.labeled(
-            "allocation",
-            sequence(
-                let("__pointer", libc_call("malloc", size)),
-                kit.if_(kit.is_null(use("__pointer")), trap()),
-                builder.module_builder.return_to("allocation", use("__pointer")),
-            ),
-        )
+        return call("executor_core_allocate", size)
 
     def free(pointer):
         return libc_call("free", pointer)
@@ -332,10 +327,10 @@ def module(builder):
         return call("atomic_store", address(place), i32(value))
 
     def thread_id_load(loop):
-        return call("atomic_load_thread_id", address(loop_field(loop, "thread_id"), "type_pointer_usize"))
+        return call("atomic_load_thread_id", address(kit.field(loop, "thread_id"), "type_pointer_usize"))
 
     def thread_id_store(loop, value):
-        return call("atomic_store_thread_id", address(loop_field(loop, "thread_id"), "type_pointer_usize"), value)
+        return call("atomic_store_thread_id", address(kit.field(loop, "thread_id"), "type_pointer_usize"), value)
 
     def task(pointer, name):
         return kit.field(kit.cast(pointer, "type_pointer_task"), name)
@@ -368,6 +363,28 @@ def module(builder):
     def operation_loop(operation):
         return kit.cast(operation_field(operation, "loop"), "type_pointer_loop")
 
+    # `size` bytes from malloc; out of memory traps
+    kit.dependency(
+        top,
+        "executor_core_allocate",
+        ["size"],
+        ["type_usize"],
+        "type_pointer_void",
+        let("pointer", libc_call("malloc", use("size"))),
+        kit.if_(kit.is_null(use("pointer")), trap()),
+        kit.return_(use("pointer")),
+    )
+    # a heap copy (`executor_core_allocate`) of the `size` bytes at `data`
+    kit.dependency(
+        top,
+        "executor_core_copy",
+        ["data", "size"],
+        ["type_pointer_void", "type_usize"],
+        "type_pointer_void",
+        let("copy", allocate(use("size"))),
+        libc_call("memcpy", use("copy"), use("data"), use("size")),
+        kit.return_(use("copy")),
+    )
     # --- tasks: the ready list, the inbox (what another thread hands a loop) ---
     kit.dependency(
         top,
@@ -377,17 +394,17 @@ def module(builder):
         "type_void",
         kit.if_(kit.is_null(use("task")), kit.return_()),
         # tasks being destroyed, and dead ones, are not run again
-        kit.if_(kit.not_equal(loop_field(use("loop"), "stopping"), builder.number(0)), kit.return_()),
+        kit.if_(kit.not_equal(kit.field(use("loop"), "stopping"), builder.number(0)), kit.return_()),
         kit.if_(kit.not_equal(task(use("task"), "dead"), builder.number(0)), kit.return_()),
         kit.if_(kit.not_equal(task(use("task"), "queued"), builder.number(0)), kit.return_()),
         kit.set(task(use("task"), "queued"), i32(1)),
         kit.set(task(use("task"), "next"), kit.null()),
         kit.if_else(
-            kit.is_null(loop_field(use("loop"), "tail")),
-            kit.set(loop_field(use("loop"), "head"), use("task")),
-            kit.set(task(loop_field(use("loop"), "tail"), "next"), use("task")),
+            kit.is_null(kit.field(use("loop"), "tail")),
+            kit.set(kit.field(use("loop"), "head"), use("task")),
+            kit.set(task(kit.field(use("loop"), "tail"), "next"), use("task")),
         ),
-        kit.set(loop_field(use("loop"), "tail"), use("task")),
+        kit.set(kit.field(use("loop"), "tail"), use("task")),
     )
     # A message for the loop `loop`: a task (fresh, or woken from another thread), counted as pending for the group
     # until the loop drains it.
@@ -397,17 +414,17 @@ def module(builder):
         ["loop", "task"],
         ["type_pointer_loop", "type_pointer_void"],
         "type_void",
-        atomic_add(group_field(loop_field(use("loop"), "group"), "pending"), 1),
-        lock(loop_field(use("loop"), "inbox_mutex")),
+        atomic_add(group_field(kit.field(use("loop"), "group"), "pending"), 1),
+        lock(kit.field(use("loop"), "inbox_mutex")),
         kit.set(task(use("task"), "inbox_next"), kit.null()),
         kit.if_else(
-            kit.is_null(loop_field(use("loop"), "inbox_tail")),
-            kit.set(loop_field(use("loop"), "inbox_head"), use("task")),
-            kit.set(task(loop_field(use("loop"), "inbox_tail"), "inbox_next"), use("task")),
+            kit.is_null(kit.field(use("loop"), "inbox_tail")),
+            kit.set(kit.field(use("loop"), "inbox_head"), use("task")),
+            kit.set(task(kit.field(use("loop"), "inbox_tail"), "inbox_next"), use("task")),
         ),
-        kit.set(loop_field(use("loop"), "inbox_tail"), use("task")),
-        unlock(loop_field(use("loop"), "inbox_mutex")),
-        checked(uv("uv_async_send", loop_field(use("loop"), "async"))),
+        kit.set(kit.field(use("loop"), "inbox_tail"), use("task")),
+        unlock(kit.field(use("loop"), "inbox_mutex")),
+        checked(uv("uv_async_send", kit.field(use("loop"), "async"))),
     )
     kit.dependency(
         top,
@@ -417,13 +434,13 @@ def module(builder):
         "type_void",
         kit.set(task(use("task"), "loop"), kit.cast(use("loop"), "type_pointer_void")),
         kit.set(task(use("task"), "all_previous"), kit.null()),
-        kit.set(task(use("task"), "all_next"), loop_field(use("loop"), "all")),
+        kit.set(task(use("task"), "all_next"), kit.field(use("loop"), "all")),
         kit.if_(
-            not_null(loop_field(use("loop"), "all")),
-            kit.set(task(loop_field(use("loop"), "all"), "all_previous"), use("task")),
+            not_null(kit.field(use("loop"), "all")),
+            kit.set(task(kit.field(use("loop"), "all"), "all_previous"), use("task")),
         ),
-        kit.set(loop_field(use("loop"), "all"), use("task")),
-        increment(loop_field(use("loop"), "live"), 1),
+        kit.set(kit.field(use("loop"), "all"), use("task")),
+        increment(kit.field(use("loop"), "live"), 1),
         call("executor_core_wake_local", use("loop"), use("task")),
     )
     kit.dependency(
@@ -460,11 +477,11 @@ def module(builder):
         ["loop", "running"],
         ["type_pointer_loop", "type_i1"],
         "type_void",
-        lock(loop_field(use("loop"), "inbox_mutex")),
-        let("task", loop_field(use("loop"), "inbox_head")),
-        kit.set(loop_field(use("loop"), "inbox_head"), kit.null()),
-        kit.set(loop_field(use("loop"), "inbox_tail"), kit.null()),
-        unlock(loop_field(use("loop"), "inbox_mutex")),
+        lock(kit.field(use("loop"), "inbox_mutex")),
+        let("task", kit.field(use("loop"), "inbox_head")),
+        kit.set(kit.field(use("loop"), "inbox_head"), kit.null()),
+        kit.set(kit.field(use("loop"), "inbox_tail"), kit.null()),
+        unlock(kit.field(use("loop"), "inbox_mutex")),
         kit.loop(
             "drain",
             kit.if_(kit.is_null(use("task")), kit.break_("drain")),
@@ -485,7 +502,7 @@ def module(builder):
                     ),
                 ),
             ),
-            atomic_subtract(group_field(loop_field(use("loop"), "group"), "pending"), 1),
+            atomic_subtract(group_field(kit.field(use("loop"), "group"), "pending"), 1),
             kit.set(use("task"), use("next_task")),
         ),
     )
@@ -509,11 +526,11 @@ def module(builder):
         kit.if_(
             kit.or_(
                 kit.less(use("index"), builder.number(0)),
-                kit.greater_equal(use("index"), group_field(use("group"), "count")),
+                kit.greater_equal(use("index"), kit.field(use("group"), "count")),
             ),
             trap(),
         ),
-        kit.return_(kit.add(kit.cast(group_field(use("group"), "loops"), "type_pointer_loop"), use("index"))),
+        kit.return_(kit.add(kit.cast(kit.field(use("group"), "loops"), "type_pointer_loop"), use("index"))),
     )
     kit.dependency(
         top,
@@ -544,41 +561,41 @@ def module(builder):
         ["type_pointer_loop", "type_pointer_group", "type_i32"],
         "type_void",
         *[
-            kit.set(loop_field(use("loop"), field_name), kit.null())
+            kit.set(kit.field(use("loop"), field_name), kit.null())
             for field_name, field_type in LOOP
             if field_type == "type_pointer_void"
         ],
         *[
-            kit.set(loop_field(use("loop"), field_name), i32(0))
+            kit.set(kit.field(use("loop"), field_name), i32(0))
             for field_name, field_type in LOOP
             if field_type == "type_i32"
         ],
         # loop 0 is the group's thread's from the start; the others are their threads' once those run
         # (`executor_core_thread_main`)
-        kit.set(loop_field(use("loop"), "thread_id"), kit.number(0, "type_usize")),
+        kit.set(kit.field(use("loop"), "thread_id"), kit.number(0, "type_usize")),
         kit.if_(
             kit.equal(use("index"), builder.number(0)),
-            kit.set(loop_field(use("loop"), "thread_id"), uv("uv_thread_self", builder.tuple())),
+            kit.set(kit.field(use("loop"), "thread_id"), uv("uv_thread_self", builder.tuple())),
         ),
-        kit.set(loop_field(use("loop"), "group"), kit.cast(use("group"), "type_pointer_void")),
-        kit.set(loop_field(use("loop"), "index"), use("index")),
-        kit.set(loop_field(use("loop"), "uv"), allocate(uv("uv_loop_size", builder.tuple()))),
-        checked(uv("uv_loop_init", loop_field(use("loop"), "uv"))),
-        kit.set(loop_field(use("loop"), "inbox_mutex"), allocate(kit.number(uv_constant("mutex_size"), "type_usize"))),
-        checked(uv("uv_mutex_init", loop_field(use("loop"), "inbox_mutex"))),
-        kit.set(loop_field(use("loop"), "async"), allocate(uv("uv_handle_size", uv_constant("handle_async")))),
+        kit.set(kit.field(use("loop"), "group"), kit.cast(use("group"), "type_pointer_void")),
+        kit.set(kit.field(use("loop"), "index"), use("index")),
+        kit.set(kit.field(use("loop"), "uv"), allocate(uv("uv_loop_size", builder.tuple()))),
+        checked(uv("uv_loop_init", kit.field(use("loop"), "uv"))),
+        kit.set(kit.field(use("loop"), "inbox_mutex"), allocate(kit.number(uv_constant("mutex_size"), "type_usize"))),
+        checked(uv("uv_mutex_init", kit.field(use("loop"), "inbox_mutex"))),
+        kit.set(kit.field(use("loop"), "async"), allocate(uv("uv_handle_size", uv_constant("handle_async")))),
         checked(
             uv(
                 "uv_async_init",
-                loop_field(use("loop"), "uv"),
-                loop_field(use("loop"), "async"),
+                kit.field(use("loop"), "uv"),
+                kit.field(use("loop"), "async"),
                 kit.function_pointer("executor_core_on_async"),
             )
         ),
-        uv("uv_handle_set_data", loop_field(use("loop"), "async"), kit.cast(use("loop"), "type_pointer_void")),
+        uv("uv_handle_set_data", kit.field(use("loop"), "async"), kit.cast(use("loop"), "type_pointer_void")),
         # the inbox's wakeup keeps no idle loop alive: `uv_run` returns when nothing else is pending
-        uv("uv_unref", loop_field(use("loop"), "async")),
-        kit.set(loop_field(use("loop"), "thread"), allocate(kit.number(uv_constant("thread_size"), "type_usize"))),
+        uv("uv_unref", kit.field(use("loop"), "async")),
+        kit.set(kit.field(use("loop"), "thread"), allocate(kit.number(uv_constant("thread_size"), "type_usize"))),
     )
     kit.dependency(
         top,
@@ -599,15 +616,15 @@ def module(builder):
             call("executor_core_stdio_hold"),
         ),
         let("group", kit.cast(allocate(size_of("type_pointer_group")), "type_pointer_group")),
-        kit.set(group_field(use("group"), "count"), use("count")),
+        kit.set(kit.field(use("group"), "count"), use("count")),
         *[
-            kit.set(group_field(use("group"), field_name), i32(0))
+            kit.set(kit.field(use("group"), field_name), i32(0))
             for field_name in ["waiting", "pending", "stopping", "stop_requested", "running", "handles"]
         ],
-        kit.set(group_field(use("group"), "mutex"), allocate(kit.number(uv_constant("mutex_size"), "type_usize"))),
-        checked(uv("uv_mutex_init", group_field(use("group"), "mutex"))),
+        kit.set(kit.field(use("group"), "mutex"), allocate(kit.number(uv_constant("mutex_size"), "type_usize"))),
+        checked(uv("uv_mutex_init", kit.field(use("group"), "mutex"))),
         kit.set(
-            group_field(use("group"), "loops"),
+            kit.field(use("group"), "loops"),
             allocate(kit.multiply(size_of("type_pointer_loop"), kit.numeric_cast(use("count"), "type_usize"))),
         ),
         kit.for_(
@@ -639,7 +656,7 @@ def module(builder):
         ["loop"],
         ["type_pointer_loop"],
         "type_pointer_void",
-        kit.return_(loop_field(use("loop"), "uv")),
+        kit.return_(kit.field(use("loop"), "uv")),
     )
     kit.dependency(
         top,
@@ -648,7 +665,7 @@ def module(builder):
         ["type_pointer_loop"],
         "type_u64",
         call("executor_core_loop_check", use("loop")),
-        kit.return_(uv("uv_now", loop_field(use("loop"), "uv"))),
+        kit.return_(uv("uv_now", kit.field(use("loop"), "uv"))),
     )
     # The handles the typed layer hands out for a loop are counted on its group (any thread's): a group torn down
     # while one is held is a bug.
@@ -658,7 +675,7 @@ def module(builder):
         ["loop"],
         ["type_pointer_loop"],
         "type_void",
-        atomic_add(group_field(loop_field(use("loop"), "group"), "handles"), 1),
+        atomic_add(group_field(kit.field(use("loop"), "group"), "handles"), 1),
     )
     kit.dependency(
         top,
@@ -666,7 +683,7 @@ def module(builder):
         ["loop"],
         ["type_pointer_loop"],
         "type_void",
-        atomic_subtract(group_field(loop_field(use("loop"), "group"), "handles"), 1),
+        atomic_subtract(group_field(kit.field(use("loop"), "group"), "handles"), 1),
     )
 
     # --- waking a task: on its own thread the ready list, from another its loop's inbox ---
@@ -743,10 +760,10 @@ def module(builder):
         kit.if_else(
             not_null(use("previous_task")),
             kit.set(task(use("previous_task"), "all_next"), use("next_task")),
-            kit.set(loop_field(use("loop"), "all"), use("next_task")),
+            kit.set(kit.field(use("loop"), "all"), use("next_task")),
         ),
         free(task(use("task"), "frame")),
-        increment(loop_field(use("loop"), "live"), -1),
+        increment(kit.field(use("loop"), "live"), -1),
         kit.set(task(use("task"), "dead"), i32(1)),
         kit.if_(
             kit.equal(atomic_load(task(use("task"), "in_flight")), builder.number(0)),
@@ -791,11 +808,11 @@ def module(builder):
         ["group"],
         ["type_pointer_group"],
         "type_void",
-        atomic_store(group_field(use("group"), "stopping"), 1),
+        atomic_store(kit.field(use("group"), "stopping"), 1),
         kit.for_(
             "i",
             0,
-            group_field(use("group"), "count"),
+            kit.field(use("group"), "count"),
             "loops",
             checked(uv("uv_async_send", loop_field(call("executor_core_loop_at", use("group"), use("i")), "async"))),
         ),
@@ -806,7 +823,7 @@ def module(builder):
         ["group"],
         ["type_pointer_group"],
         "type_void",
-        atomic_store(group_field(use("group"), "stop_requested"), 1),
+        atomic_store(kit.field(use("group"), "stop_requested"), 1),
         call("executor_core_group_stopping", use("group")),
     )
 
@@ -877,7 +894,7 @@ def module(builder):
         let("timer", operation_field(use("operation"), "timer")),
         kit.if_(kit.is_null(use("timer")), kit.return_()),
         kit.set(operation_field(use("operation"), "timer"), kit.null()),
-        increment(loop_field(operation_loop(use("operation")), "detached"), 1),
+        increment(kit.field(operation_loop(use("operation")), "detached"), 1),
         # (the closing timer names its loop, the operation may be gone when it closes)
         uv("uv_handle_set_data", use("timer"), operation_field(use("operation"), "loop")),
         uv("uv_close", use("timer"), kit.function_pointer("executor_core_timer_closed")),
@@ -892,7 +909,7 @@ def module(builder):
         # Released by its owner while pending: nobody waits, the operation goes once libuv is done with it.
         kit.if_(
             kit.not_equal(operation_field(use("operation"), "abandoned"), builder.number(0)),
-            increment(loop_field(operation_loop(use("operation")), "detached"), -1),
+            increment(kit.field(operation_loop(use("operation")), "detached"), -1),
             call("executor_core_operation_free", use("operation")),
             kit.return_(),
         ),
@@ -908,7 +925,7 @@ def module(builder):
         "type_i1",
         kit.if_(kit.not_equal(operation_field(use("operation"), "done"), builder.number(0)), kit.return_(true())),
         kit.if_(kit.not_equal(operation_field(use("operation"), "timed"), builder.number(0)), kit.return_(true())),
-        kit.set(operation_field(use("operation"), "task"), loop_field(operation_loop(use("operation")), "current")),
+        kit.set(operation_field(use("operation"), "task"), kit.field(operation_loop(use("operation")), "current")),
         kit.return_(false()),
     )
     kit.dependency(
@@ -948,7 +965,7 @@ def module(builder):
         # a deadline already set is replaced
         call("executor_core_operation_disarm", use("operation")),
         let("handle", allocate(uv("uv_handle_size", uv_constant("handle_timer")))),
-        checked(uv("uv_timer_init", loop_field(operation_loop(use("operation")), "uv"), use("handle"))),
+        checked(uv("uv_timer_init", kit.field(operation_loop(use("operation")), "uv"), use("handle"))),
         uv("uv_handle_set_data", use("handle"), kit.cast(use("operation"), "type_pointer_void")),
         kit.set(operation_field(use("operation"), "timer"), use("handle")),
         checked(
@@ -975,7 +992,7 @@ def module(builder):
             kit.return_(),
         ),
         kit.set(operation_field(use("operation"), "abandoned"), i32(1)),
-        increment(loop_field(operation_loop(use("operation")), "detached"), 1),
+        increment(kit.field(operation_loop(use("operation")), "detached"), 1),
         let("cancel", operation_field(use("operation"), "cancel")),
         kit.if_(
             not_null(use("cancel")),
@@ -995,7 +1012,7 @@ def module(builder):
         ["type_pointer_operation"],
         "type_i32",
         kit.set(
-            loop_field(operation_loop(use("operation")), "out_current"), kit.cast(use("operation"), "type_pointer_void")
+            kit.field(operation_loop(use("operation")), "out_current"), kit.cast(use("operation"), "type_pointer_void")
         ),
         let("buffer", kit.cast(operation_field(use("operation"), "auxiliary"), "type_pointer_uv_buf")),
         kit.set(
@@ -1013,19 +1030,19 @@ def module(builder):
             "status",
             uv(
                 "uv_fs_write",
-                loop_field(operation_loop(use("operation")), "uv"),
+                kit.field(operation_loop(use("operation")), "uv"),
                 operation_field(use("operation"), "request"),
                 i32(1),
                 use("buffer"),
                 kit.number(1, "type_u32"),
                 kit.number(-1, "type_i64"),
-                loop_field(operation_loop(use("operation")), "out_callback"),
+                kit.field(operation_loop(use("operation")), "out_callback"),
             ),
         ),
         kit.if_(
             kit.less(use("status"), builder.number(0)),
             uv("uv_fs_req_cleanup", operation_field(use("operation"), "request")),
-            kit.set(loop_field(operation_loop(use("operation")), "out_current"), kit.null()),
+            kit.set(kit.field(operation_loop(use("operation")), "out_current"), kit.null()),
         ),
         kit.return_(use("status")),
     )
@@ -1037,13 +1054,13 @@ def module(builder):
         "type_void",
         kit.loop(
             "pump",
-            kit.if_(not_null(loop_field(use("loop"), "out_current")), kit.break_("pump")),
-            let("next_operation", loop_field(use("loop"), "out_head")),
+            kit.if_(not_null(kit.field(use("loop"), "out_current")), kit.break_("pump")),
+            let("next_operation", kit.field(use("loop"), "out_head")),
             kit.if_(kit.is_null(use("next_operation")), kit.break_("pump")),
-            kit.set(loop_field(use("loop"), "out_head"), operation_field(as_operation(use("next_operation")), "next")),
+            kit.set(kit.field(use("loop"), "out_head"), operation_field(as_operation(use("next_operation")), "next")),
             kit.if_(
-                kit.is_null(loop_field(use("loop"), "out_head")),
-                kit.set(loop_field(use("loop"), "out_tail"), kit.null()),
+                kit.is_null(kit.field(use("loop"), "out_head")),
+                kit.set(kit.field(use("loop"), "out_tail"), kit.null()),
             ),
             let("status", call("executor_core_stdout_submit", as_operation(use("next_operation")))),
             kit.if_(
@@ -1067,7 +1084,7 @@ def module(builder):
         let("operation", as_operation(uv("uv_req_get_data", use("request")))),
         # (the loop read before the finish: an abandoned operation is freed by it)
         let("loop", operation_loop(use("operation"))),
-        kit.set(loop_field(use("loop"), "out_current"), kit.null()),
+        kit.set(kit.field(use("loop"), "out_current"), kit.null()),
         kit.if_else(
             kit.less(use("result"), builder.number(0)),
             call("executor_core_operation_finish", use("operation"), use("result")),
@@ -1110,13 +1127,13 @@ def module(builder):
         "type_void",
         kit.if_(
             kit.equal(
-                kit.to_integer(loop_field(operation_loop(use("operation")), "out_current")),
+                kit.to_integer(kit.field(operation_loop(use("operation")), "out_current")),
                 kit.to_integer(use("operation")),
             ),
             kit.return_(),
         ),
         let("previous", kit.null()),
-        let("current", loop_field(operation_loop(use("operation")), "out_head")),
+        let("current", kit.field(operation_loop(use("operation")), "out_head")),
         kit.loop(
             "unlink",
             kit.if_(kit.is_null(use("current")), kit.break_("unlink")),
@@ -1125,7 +1142,7 @@ def module(builder):
                 kit.if_else(
                     kit.is_null(use("previous")),
                     kit.set(
-                        loop_field(operation_loop(use("operation")), "out_head"),
+                        kit.field(operation_loop(use("operation")), "out_head"),
                         operation_field(use("operation"), "next"),
                     ),
                     kit.set(
@@ -1135,10 +1152,10 @@ def module(builder):
                 ),
                 kit.if_(
                     kit.equal(
-                        kit.to_integer(loop_field(operation_loop(use("operation")), "out_tail")),
+                        kit.to_integer(kit.field(operation_loop(use("operation")), "out_tail")),
                         kit.to_integer(use("operation")),
                     ),
-                    kit.set(loop_field(operation_loop(use("operation")), "out_tail"), use("previous")),
+                    kit.set(kit.field(operation_loop(use("operation")), "out_tail"), use("previous")),
                 ),
                 kit.break_("unlink"),
             ),
@@ -1155,7 +1172,7 @@ def module(builder):
         ["loop", "data", "length"],
         ["type_pointer_loop", "type_pointer_u8", "type_usize"],
         "type_pointer_operation",
-        kit.set(loop_field(use("loop"), "out_callback"), kit.function_pointer("executor_core_on_stdout")),
+        kit.set(kit.field(use("loop"), "out_callback"), kit.function_pointer("executor_core_on_stdout")),
         let("operation", call("executor_core_operation_new", use("loop"), uv("uv_req_size", uv_constant("req_fs")))),
         let("copy", allocate(use("length"))),
         libc_call("memcpy", use("copy"), kit.cast(use("data"), "type_pointer_void"), use("length")),
@@ -1172,18 +1189,18 @@ def module(builder):
         ),
         kit.set(operation_field(use("operation"), "cancel"), kit.function_pointer("executor_core_stdout_cancel")),
         kit.if_else(
-            kit.is_null(loop_field(operation_loop(use("operation")), "out_tail")),
+            kit.is_null(kit.field(operation_loop(use("operation")), "out_tail")),
             kit.set(
-                loop_field(operation_loop(use("operation")), "out_head"),
+                kit.field(operation_loop(use("operation")), "out_head"),
                 kit.cast(use("operation"), "type_pointer_void"),
             ),
             kit.set(
-                operation_field(as_operation(loop_field(operation_loop(use("operation")), "out_tail")), "next"),
+                operation_field(as_operation(kit.field(operation_loop(use("operation")), "out_tail")), "next"),
                 kit.cast(use("operation"), "type_pointer_void"),
             ),
         ),
         kit.set(
-            loop_field(operation_loop(use("operation")), "out_tail"), kit.cast(use("operation"), "type_pointer_void")
+            kit.field(operation_loop(use("operation")), "out_tail"), kit.cast(use("operation"), "type_pointer_void")
         ),
         call("executor_core_stdout_pump", use("loop")),
         kit.return_(use("operation")),
@@ -1200,13 +1217,13 @@ def module(builder):
             "settle",
             kit.if_(
                 kit.and_(
-                    kit.equal(loop_field(use("loop"), "detached"), builder.number(0)),
-                    kit.is_null(loop_field(use("loop"), "out_current")),
+                    kit.equal(kit.field(use("loop"), "detached"), builder.number(0)),
+                    kit.is_null(kit.field(use("loop"), "out_current")),
                 ),
                 kit.break_("settle"),
             ),
             kit.if_(
-                kit.equal(uv("uv_run", loop_field(use("loop"), "uv"), uv_constant("run_once")), builder.number(0)),
+                kit.equal(uv("uv_run", kit.field(use("loop"), "uv"), uv_constant("run_once")), builder.number(0)),
                 kit.break_("settle"),
             ),
         ),
@@ -1217,74 +1234,74 @@ def module(builder):
         ["loop"],
         ["type_pointer_loop"],
         "type_void",
-        let("group", kit.cast(loop_field(use("loop"), "group"), "type_pointer_group")),
-        kit.set(loop_field(use("loop"), "running"), i32(1)),
+        let("group", kit.cast(kit.field(use("loop"), "group"), "type_pointer_group")),
+        kit.set(kit.field(use("loop"), "running"), i32(1)),
         kit.loop(
             "run",
             kit.loop(
                 "drain",
-                let("task", loop_field(use("loop"), "head")),
+                let("task", kit.field(use("loop"), "head")),
                 kit.if_(kit.is_null(use("task")), kit.break_("drain")),
-                kit.set(loop_field(use("loop"), "head"), task(use("task"), "next")),
+                kit.set(kit.field(use("loop"), "head"), task(use("task"), "next")),
                 kit.if_(
-                    kit.is_null(loop_field(use("loop"), "head")), kit.set(loop_field(use("loop"), "tail"), kit.null())
+                    kit.is_null(kit.field(use("loop"), "head")), kit.set(kit.field(use("loop"), "tail"), kit.null())
                 ),
                 kit.set(task(use("task"), "queued"), i32(0)),
-                kit.set(loop_field(use("loop"), "current"), use("task")),
+                kit.set(kit.field(use("loop"), "current"), use("task")),
                 let(
                     "done",
                     builder.call(
                         kit.function_of(task(use("task"), "resume"), "resume_function_type"), task(use("task"), "frame")
                     ),
                 ),
-                kit.set(loop_field(use("loop"), "current"), kit.null()),
+                kit.set(kit.field(use("loop"), "current"), kit.null()),
                 kit.if_(use("done"), call("executor_core_task_end", use("loop"), use("task"))),
             ),
             kit.if_(
-                kit.not_equal(atomic_load(group_field(use("group"), "stopping")), builder.number(0)), kit.break_("run")
+                kit.not_equal(atomic_load(kit.field(use("group"), "stopping")), builder.number(0)), kit.break_("run")
             ),
-            let("active", uv("uv_run", loop_field(use("loop"), "uv"), uv_constant("run_once"))),
-            kit.if_(not_null(loop_field(use("loop"), "head")), kit.continue_("run")),
+            let("active", uv("uv_run", kit.field(use("loop"), "uv"), uv_constant("run_once"))),
+            kit.if_(not_null(kit.field(use("loop"), "head")), kit.continue_("run")),
             kit.if_(kit.not_equal(use("active"), builder.number(0)), kit.continue_("run")),
             # Nothing to do here: the last loop to find that, with no inbox message in flight, ends the group (the
             # remaining tasks wait for what never comes); any other waits for its inbox.
-            lock(group_field(use("group"), "mutex")),
-            increment(group_field(use("group"), "waiting"), 1),
+            lock(kit.field(use("group"), "mutex")),
+            increment(kit.field(use("group"), "waiting"), 1),
             let(
                 "all_waiting",
                 kit.and_(
-                    kit.equal(group_field(use("group"), "waiting"), group_field(use("group"), "count")),
-                    kit.equal(atomic_load(group_field(use("group"), "pending")), builder.number(0)),
+                    kit.equal(kit.field(use("group"), "waiting"), kit.field(use("group"), "count")),
+                    kit.equal(atomic_load(kit.field(use("group"), "pending")), builder.number(0)),
                 ),
             ),
-            unlock(group_field(use("group"), "mutex")),
+            unlock(kit.field(use("group"), "mutex")),
             kit.if_(use("all_waiting"), call("executor_core_group_stopping", use("group")), kit.break_("run")),
-            uv("uv_ref", loop_field(use("loop"), "async")),
-            uv("uv_run", loop_field(use("loop"), "uv"), uv_constant("run_once")),
-            uv("uv_unref", loop_field(use("loop"), "async")),
-            lock(group_field(use("group"), "mutex")),
-            increment(group_field(use("group"), "waiting"), -1),
-            unlock(group_field(use("group"), "mutex")),
+            uv("uv_ref", kit.field(use("loop"), "async")),
+            uv("uv_run", kit.field(use("loop"), "uv"), uv_constant("run_once")),
+            uv("uv_unref", kit.field(use("loop"), "async")),
+            lock(kit.field(use("group"), "mutex")),
+            increment(kit.field(use("group"), "waiting"), -1),
+            unlock(kit.field(use("group"), "mutex")),
         ),
         # the tasks left are destroyed: their frames' drop glue releases what they hold
-        kit.set(loop_field(use("loop"), "stuck"), loop_field(use("loop"), "live")),
+        kit.set(kit.field(use("loop"), "stuck"), kit.field(use("loop"), "live")),
         kit.if_(
-            kit.greater(loop_field(use("loop"), "live"), builder.number(0)),
-            kit.set(loop_field(use("loop"), "stopping"), i32(1)),
+            kit.greater(kit.field(use("loop"), "live"), builder.number(0)),
+            kit.set(kit.field(use("loop"), "stopping"), i32(1)),
             kit.loop(
                 "teardown",
-                let("task", loop_field(use("loop"), "all")),
+                let("task", kit.field(use("loop"), "all")),
                 kit.if_(kit.is_null(use("task")), kit.break_("teardown")),
                 call("executor_core_task_abort", use("loop"), use("task")),
             ),
-            kit.set(loop_field(use("loop"), "stopping"), i32(0)),
-            kit.set(loop_field(use("loop"), "head"), kit.null()),
-            kit.set(loop_field(use("loop"), "tail"), kit.null()),
+            kit.set(kit.field(use("loop"), "stopping"), i32(0)),
+            kit.set(kit.field(use("loop"), "head"), kit.null()),
+            kit.set(kit.field(use("loop"), "tail"), kit.null()),
         ),
         call("executor_core_settle", use("loop")),
         # messages that arrived meanwhile: wakes of tasks now gone are dropped, fresh tasks destroyed unrun
         call("executor_core_inbox_drain", use("loop"), false()),
-        kit.set(loop_field(use("loop"), "running"), i32(0)),
+        kit.set(kit.field(use("loop"), "running"), i32(0)),
     )
     kit.dependency(
         top,
@@ -1304,22 +1321,22 @@ def module(builder):
         ["type_pointer_group"],
         "type_i32",
         # from inside a task, while running, or from a thread other than the group's: a bug
-        kit.if_(kit.not_equal(group_field(use("group"), "running"), builder.number(0)), trap()),
+        kit.if_(kit.not_equal(kit.field(use("group"), "running"), builder.number(0)), trap()),
         call("executor_core_loop_check", call("executor_core_loop_at", use("group"), i32(0))),
-        kit.set(group_field(use("group"), "running"), i32(1)),
-        atomic_store(group_field(use("group"), "stopping"), 0),
-        atomic_store(group_field(use("group"), "stop_requested"), 0),
-        kit.set(group_field(use("group"), "waiting"), i32(0)),
+        kit.set(kit.field(use("group"), "running"), i32(1)),
+        atomic_store(kit.field(use("group"), "stopping"), 0),
+        atomic_store(kit.field(use("group"), "stop_requested"), 0),
+        kit.set(kit.field(use("group"), "waiting"), i32(0)),
         kit.for_(
             "i",
             1,
-            group_field(use("group"), "count"),
+            kit.field(use("group"), "count"),
             "start",
             let("loop", call("executor_core_loop_at", use("group"), use("i"))),
             checked(
                 uv(
                     "uv_thread_create",
-                    loop_field(use("loop"), "thread"),
+                    kit.field(use("loop"), "thread"),
                     kit.function_pointer("executor_core_thread_main"),
                     kit.cast(use("loop"), "type_pointer_void"),
                 )
@@ -1330,20 +1347,20 @@ def module(builder):
         kit.for_(
             "j",
             0,
-            group_field(use("group"), "count"),
+            kit.field(use("group"), "count"),
             "join",
             let("loop", call("executor_core_loop_at", use("group"), use("j"))),
             kit.if_(
                 kit.greater(use("j"), builder.number(0)),
-                checked(uv("uv_thread_join", loop_field(use("loop"), "thread"))),
+                checked(uv("uv_thread_join", kit.field(use("loop"), "thread"))),
             ),
-            kit.set(use("stuck"), kit.add(use("stuck"), loop_field(use("loop"), "stuck"))),
+            kit.set(use("stuck"), kit.add(use("stuck"), kit.field(use("loop"), "stuck"))),
         ),
         kit.if_(
-            kit.not_equal(atomic_load(group_field(use("group"), "stop_requested")), builder.number(0)),
+            kit.not_equal(atomic_load(kit.field(use("group"), "stop_requested")), builder.number(0)),
             kit.set(use("stuck"), i32(0)),
         ),
-        kit.set(group_field(use("group"), "running"), i32(0)),
+        kit.set(kit.field(use("group"), "running"), i32(0)),
         kit.return_(use("stuck")),
     )
     kit.dependency(
@@ -1352,28 +1369,28 @@ def module(builder):
         ["group"],
         ["type_pointer_group"],
         "type_void",
-        kit.if_(kit.not_equal(group_field(use("group"), "running"), builder.number(0)), trap()),
-        kit.if_(kit.not_equal(atomic_load(group_field(use("group"), "handles")), builder.number(0)), trap()),
+        kit.if_(kit.not_equal(kit.field(use("group"), "running"), builder.number(0)), trap()),
+        kit.if_(kit.not_equal(atomic_load(kit.field(use("group"), "handles")), builder.number(0)), trap()),
         kit.for_(
             "i",
             0,
-            group_field(use("group"), "count"),
+            kit.field(use("group"), "count"),
             "close",
             let("loop", call("executor_core_loop_at", use("group"), use("i"))),
-            kit.if_(kit.not_equal(loop_field(use("loop"), "live"), builder.number(0)), trap()),
-            uv("uv_close", loop_field(use("loop"), "async"), kit.null()),
-            uv("uv_run", loop_field(use("loop"), "uv"), uv_constant("run_default")),
+            kit.if_(kit.not_equal(kit.field(use("loop"), "live"), builder.number(0)), trap()),
+            uv("uv_close", kit.field(use("loop"), "async"), kit.null()),
+            uv("uv_run", kit.field(use("loop"), "uv"), uv_constant("run_default")),
             # a handle still open (a stream, a signal watch) fails the close: a bug
-            checked(uv("uv_loop_close", loop_field(use("loop"), "uv"))),
-            free(loop_field(use("loop"), "uv")),
-            free(loop_field(use("loop"), "async")),
-            uv("uv_mutex_destroy", loop_field(use("loop"), "inbox_mutex")),
-            free(loop_field(use("loop"), "inbox_mutex")),
-            free(loop_field(use("loop"), "thread")),
+            checked(uv("uv_loop_close", kit.field(use("loop"), "uv"))),
+            free(kit.field(use("loop"), "uv")),
+            free(kit.field(use("loop"), "async")),
+            uv("uv_mutex_destroy", kit.field(use("loop"), "inbox_mutex")),
+            free(kit.field(use("loop"), "inbox_mutex")),
+            free(kit.field(use("loop"), "thread")),
         ),
-        uv("uv_mutex_destroy", group_field(use("group"), "mutex")),
-        free(group_field(use("group"), "mutex")),
-        free(group_field(use("group"), "loops")),
+        uv("uv_mutex_destroy", kit.field(use("group"), "mutex")),
+        free(kit.field(use("group"), "mutex")),
+        free(kit.field(use("group"), "loops")),
         free(kit.cast(use("group"), "type_pointer_void")),
         uv("uv_library_shutdown", builder.tuple()),
     )
@@ -1386,14 +1403,14 @@ def module(builder):
         ["type_usize"],
         "type_pointer_channel",
         let("channel", kit.cast(allocate(size_of("type_pointer_channel")), "type_pointer_channel")),
-        kit.set(channel_field(use("channel"), "mutex"), allocate(kit.number(uv_constant("mutex_size"), "type_usize"))),
-        checked(uv("uv_mutex_init", channel_field(use("channel"), "mutex"))),
-        *[kit.set(channel_field(use("channel"), field_name), kit.null()) for field_name in ["head", "tail", "waiter"]],
-        kit.set(channel_field(use("channel"), "element_size"), use("element_size")),
+        kit.set(kit.field(use("channel"), "mutex"), allocate(kit.number(uv_constant("mutex_size"), "type_usize"))),
+        checked(uv("uv_mutex_init", kit.field(use("channel"), "mutex"))),
+        *[kit.set(kit.field(use("channel"), field_name), kit.null()) for field_name in ["head", "tail", "waiter"]],
+        kit.set(kit.field(use("channel"), "element_size"), use("element_size")),
         # the receiver alone holds it: senders are added (a channel with no sender reads as closed)
-        kit.set(channel_field(use("channel"), "senders"), i32(0)),
-        kit.set(channel_field(use("channel"), "references"), i32(1)),
-        kit.set(channel_field(use("channel"), "receiver"), i32(1)),
+        kit.set(kit.field(use("channel"), "senders"), i32(0)),
+        kit.set(kit.field(use("channel"), "references"), i32(1)),
+        kit.set(kit.field(use("channel"), "receiver"), i32(1)),
         kit.return_(use("channel")),
     )
     kit.dependency(
@@ -1404,7 +1421,7 @@ def module(builder):
         "type_pointer_void",
         let(
             "node",
-            allocate(kit.add(kit.number(NODE_HEADER, "type_usize"), channel_field(use("channel"), "element_size"))),
+            allocate(kit.add(kit.number(NODE_HEADER, "type_usize"), kit.field(use("channel"), "element_size"))),
         ),
         kit.set(kit.field(kit.cast(use("node"), "type_pointer_receive"), "channel"), kit.null()),
         kit.set(kit.field(kit.cast(use("node"), "type_pointer_receive"), "task"), kit.null()),
@@ -1437,9 +1454,9 @@ def module(builder):
         ["channel"],
         ["type_pointer_channel"],
         "type_void",
-        let("waiter", channel_field(use("channel"), "waiter")),
+        let("waiter", kit.field(use("channel"), "waiter")),
         kit.if_(kit.is_null(use("waiter")), kit.return_()),
-        kit.set(channel_field(use("channel"), "waiter"), kit.null()),
+        kit.set(kit.field(use("channel"), "waiter"), kit.null()),
         call("executor_core_wake", use("waiter")),
     )
     kit.dependency(
@@ -1448,21 +1465,21 @@ def module(builder):
         ["channel", "node"],
         ["type_pointer_channel", "type_pointer_void"],
         "type_i32",
-        lock(channel_field(use("channel"), "mutex")),
+        lock(kit.field(use("channel"), "mutex")),
         kit.if_(
-            kit.equal(channel_field(use("channel"), "receiver"), builder.number(0)),
-            unlock(channel_field(use("channel"), "mutex")),
+            kit.equal(kit.field(use("channel"), "receiver"), builder.number(0)),
+            unlock(kit.field(use("channel"), "mutex")),
             kit.return_(kit.number(uv_constant("e_canceled"), "type_i32")),
         ),
         kit.set(node_next(use("node")), kit.null()),
         kit.if_else(
-            kit.is_null(channel_field(use("channel"), "tail")),
-            kit.set(channel_field(use("channel"), "head"), use("node")),
-            kit.set(node_next(channel_field(use("channel"), "tail")), use("node")),
+            kit.is_null(kit.field(use("channel"), "tail")),
+            kit.set(kit.field(use("channel"), "head"), use("node")),
+            kit.set(node_next(kit.field(use("channel"), "tail")), use("node")),
         ),
-        kit.set(channel_field(use("channel"), "tail"), use("node")),
+        kit.set(kit.field(use("channel"), "tail"), use("node")),
         call("executor_core_channel_wake_waiter", use("channel")),
-        unlock(channel_field(use("channel"), "mutex")),
+        unlock(kit.field(use("channel"), "mutex")),
         kit.return_(i32(0)),
     )
     kit.dependency(
@@ -1471,17 +1488,17 @@ def module(builder):
         ["channel"],
         ["type_pointer_channel"],
         "type_pointer_void",
-        lock(channel_field(use("channel"), "mutex")),
-        let("node", channel_field(use("channel"), "head")),
+        lock(kit.field(use("channel"), "mutex")),
+        let("node", kit.field(use("channel"), "head")),
         kit.if_(
             not_null(use("node")),
-            kit.set(channel_field(use("channel"), "head"), node_next(use("node"))),
+            kit.set(kit.field(use("channel"), "head"), node_next(use("node"))),
             kit.if_(
-                kit.is_null(channel_field(use("channel"), "head")),
-                kit.set(channel_field(use("channel"), "tail"), kit.null()),
+                kit.is_null(kit.field(use("channel"), "head")),
+                kit.set(kit.field(use("channel"), "tail"), kit.null()),
             ),
         ),
-        unlock(channel_field(use("channel"), "mutex")),
+        unlock(kit.field(use("channel"), "mutex")),
         kit.return_(use("node")),
     )
     kit.dependency(
@@ -1490,8 +1507,8 @@ def module(builder):
         ["channel"],
         ["type_pointer_channel"],
         "type_void",
-        atomic_add(channel_field(use("channel"), "senders"), 1),
-        atomic_add(channel_field(use("channel"), "references"), 1),
+        atomic_add(kit.field(use("channel"), "senders"), 1),
+        atomic_add(kit.field(use("channel"), "references"), 1),
     )
     kit.dependency(
         top,
@@ -1500,11 +1517,11 @@ def module(builder):
         ["type_pointer_channel"],
         "type_void",
         kit.if_(
-            kit.not_equal(atomic_subtract(channel_field(use("channel"), "references"), 1), builder.number(1)),
+            kit.not_equal(atomic_subtract(kit.field(use("channel"), "references"), 1), builder.number(1)),
             kit.return_(),
         ),
-        uv("uv_mutex_destroy", channel_field(use("channel"), "mutex")),
-        free(channel_field(use("channel"), "mutex")),
+        uv("uv_mutex_destroy", kit.field(use("channel"), "mutex")),
+        free(kit.field(use("channel"), "mutex")),
         free(kit.cast(use("channel"), "type_pointer_void")),
     )
     kit.dependency(
@@ -1514,10 +1531,10 @@ def module(builder):
         ["type_pointer_channel"],
         "type_void",
         kit.if_(
-            kit.equal(atomic_subtract(channel_field(use("channel"), "senders"), 1), builder.number(1)),
-            lock(channel_field(use("channel"), "mutex")),
+            kit.equal(atomic_subtract(kit.field(use("channel"), "senders"), 1), builder.number(1)),
+            lock(kit.field(use("channel"), "mutex")),
             call("executor_core_channel_wake_waiter", use("channel")),
-            unlock(channel_field(use("channel"), "mutex")),
+            unlock(kit.field(use("channel"), "mutex")),
         ),
         call("executor_core_channel_release", use("channel")),
     )
@@ -1527,9 +1544,9 @@ def module(builder):
         ["channel"],
         ["type_pointer_channel"],
         "type_void",
-        lock(channel_field(use("channel"), "mutex")),
-        kit.set(channel_field(use("channel"), "receiver"), i32(0)),
-        unlock(channel_field(use("channel"), "mutex")),
+        lock(kit.field(use("channel"), "mutex")),
+        kit.set(kit.field(use("channel"), "receiver"), i32(0)),
+        unlock(kit.field(use("channel"), "mutex")),
     )
     kit.dependency(
         top,
@@ -1540,7 +1557,7 @@ def module(builder):
         let("receive", kit.cast(allocate(size_of("type_pointer_receive")), "type_pointer_receive")),
         kit.set(kit.field(use("receive"), "channel"), kit.cast(use("channel"), "type_pointer_void")),
         kit.set(kit.field(use("receive"), "task"), kit.null()),
-        kit.set(kit.field(use("receive"), "buffer"), allocate(channel_field(use("channel"), "element_size"))),
+        kit.set(kit.field(use("receive"), "buffer"), allocate(kit.field(use("channel"), "element_size"))),
         kit.return_(use("receive")),
     )
     kit.dependency(
@@ -1551,26 +1568,26 @@ def module(builder):
         "type_i1",
         call("executor_core_loop_check", use("loop")),
         let("channel", kit.cast(kit.field(use("receive"), "channel"), "type_pointer_channel")),
-        lock(channel_field(use("channel"), "mutex")),
+        lock(kit.field(use("channel"), "mutex")),
         let(
             "ready",
             kit.or_(
-                not_null(channel_field(use("channel"), "head")),
-                kit.equal(atomic_load(channel_field(use("channel"), "senders")), builder.number(0)),
+                not_null(kit.field(use("channel"), "head")),
+                kit.equal(atomic_load(kit.field(use("channel"), "senders")), builder.number(0)),
             ),
         ),
         kit.if_else(
             use("ready"),
             sequence(
-                kit.set(channel_field(use("channel"), "waiter"), kit.null()),
+                kit.set(kit.field(use("channel"), "waiter"), kit.null()),
                 kit.set(kit.field(use("receive"), "task"), kit.null()),
             ),
             sequence(
-                kit.set(kit.field(use("receive"), "task"), loop_field(use("loop"), "current")),
-                kit.set(channel_field(use("channel"), "waiter"), loop_field(use("loop"), "current")),
+                kit.set(kit.field(use("receive"), "task"), kit.field(use("loop"), "current")),
+                kit.set(kit.field(use("channel"), "waiter"), kit.field(use("loop"), "current")),
             ),
         ),
-        unlock(channel_field(use("channel"), "mutex")),
+        unlock(kit.field(use("channel"), "mutex")),
         kit.return_(use("ready")),
     )
     kit.dependency(
@@ -1586,7 +1603,7 @@ def module(builder):
             "memcpy",
             kit.field(use("receive"), "buffer"),
             call("executor_core_channel_node_element", use("node")),
-            channel_field(use("channel"), "element_size"),
+            kit.field(use("channel"), "element_size"),
         ),
         call("executor_core_channel_node_free", use("node")),
         kit.return_(kit.field(use("receive"), "buffer")),
@@ -1600,15 +1617,15 @@ def module(builder):
         let("channel", kit.cast(kit.field(use("receive"), "channel"), "type_pointer_channel")),
         kit.if_(
             not_null(kit.field(use("receive"), "task")),
-            lock(channel_field(use("channel"), "mutex")),
+            lock(kit.field(use("channel"), "mutex")),
             kit.if_(
                 kit.equal(
-                    kit.to_integer(channel_field(use("channel"), "waiter")),
+                    kit.to_integer(kit.field(use("channel"), "waiter")),
                     kit.to_integer(kit.field(use("receive"), "task")),
                 ),
-                kit.set(channel_field(use("channel"), "waiter"), kit.null()),
+                kit.set(kit.field(use("channel"), "waiter"), kit.null()),
             ),
-            unlock(channel_field(use("channel"), "mutex")),
+            unlock(kit.field(use("channel"), "mutex")),
         ),
         free(kit.field(use("receive"), "buffer")),
         free(kit.cast(use("receive"), "type_pointer_void")),

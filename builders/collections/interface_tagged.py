@@ -64,7 +64,6 @@ from ..target_builder import (
     function_type_of,
     fresh_unique,
     graft,
-    has_aspect,
     has_aspect_type,
     identifier_of,
     inner_field,
@@ -127,7 +126,10 @@ DECLARE_SPEC = (
 
 
 def _objects(builder, statements):
-    fields = [entry(field_name, field_type(builder)) for field_name, field_type in TYPE_FIELDS]
+    # each field's type bound once (the interface and the object both declare the fields)
+    for field_name, field_type in TYPE_FIELDS:
+        statements.append(builder.let("interface_type_" + field_name + "_type", field_type(builder)))
+    fields = [entry(field_name, builder.use("interface_type_" + field_name + "_type")) for field_name, _ in TYPE_FIELDS]
     define_interface(builder, statements, "interface_type_interface", *fields)
     define_object(builder, statements, "interface_type", "interface type", builder.record(*fields))
     define_empty_binding(builder, statements, "interface_method_binding", "interface method binding")
@@ -179,191 +181,208 @@ def _objects(builder, statements):
                     builder, xx(builder), inner_field(builder, "interface"), "interface_type_interface", "dispatch_type"
                 ),
             ),
-            # the receiver: converted to the interface when it is an implementation's value (an owned one moves
-            # in), else left as it is: what the dispatch takes already (a reference to a bound interface value, a
-            # borrow of one)
+            # the call's code value, by either way to the dispatch (`interface_called`): the receiver taken as it is,
+            # or an interface value bound for a borrow of it
             builder.let(
-                "interface_receiver",
-                builder.if_else(
-                    type_can_convert(
-                        builder,
-                        xx(builder),
-                        loc(builder),
-                        code_value_value_type(builder, builder.use("receiver")),
-                        inner_field(builder, "interface"),
-                    ),
-                    unwrap_code_value_method(
-                        builder,
-                        cast_value(
-                            builder,
-                            xx(builder),
-                            loc(builder),
-                            inner_field(builder, "interface"),
-                            builder.use("receiver"),
+                "interface_called_value",
+                builder.module_builder.labeled(
+                    "interface_called",
+                    builder.sequence(
+                        # the receiver: converted to the interface when it is an implementation's value (an owned
+                        # one moves in), else left as it is: what the dispatch takes already
+                        # (a reference to a bound interface value, a borrow of one)
+                        builder.let(
+                            "interface_receiver",
+                            builder.if_else(
+                                type_can_convert(
+                                    builder,
+                                    xx(builder),
+                                    loc(builder),
+                                    code_value_value_type(builder, builder.use("receiver")),
+                                    inner_field(builder, "interface"),
+                                ),
+                                unwrap_code_value_method(
+                                    builder,
+                                    cast_value(
+                                        builder,
+                                        xx(builder),
+                                        loc(builder),
+                                        inner_field(builder, "interface"),
+                                        builder.use("receiver"),
+                                    ),
+                                ),
+                                builder.use("receiver"),
+                            ),
                         ),
-                    ),
-                    builder.use("receiver"),
-                ),
-            ),
-            builder.if_only(
-                type_can_convert(
-                    builder,
-                    xx(builder),
-                    loc(builder),
-                    code_value_value_type(builder, builder.use("interface_receiver")),
-                    builder.use("dispatch_type"),
-                ),
-                builder.sequence(
-                    builder.let(
-                        "dispatch_receiver",
-                        unwrap_code_value_method(
-                            builder,
-                            cast_value(
+                        builder.if_only(
+                            type_can_convert(
                                 builder,
                                 xx(builder),
                                 loc(builder),
+                                code_value_value_type(builder, builder.use("interface_receiver")),
                                 builder.use("dispatch_type"),
-                                builder.use("interface_receiver"),
+                            ),
+                            builder.sequence(
+                                builder.let(
+                                    "dispatch_receiver",
+                                    unwrap_code_value_method(
+                                        builder,
+                                        cast_value(
+                                            builder,
+                                            xx(builder),
+                                            loc(builder),
+                                            builder.use("dispatch_type"),
+                                            builder.use("interface_receiver"),
+                                        ),
+                                    ),
+                                ),
+                                builder.module_builder.return_to(
+                                    "interface_called",
+                                    staged_in(
+                                        builder,
+                                        builder.call(
+                                            builder.lower(inner_field(builder, "function")),
+                                            graft(builder, builder.use("dispatch_receiver")),
+                                        ),
+                                    ),
+                                ),
                             ),
                         ),
-                    ),
-                    *call_result(
-                        builder,
-                        staged_in(
-                            builder,
-                            builder.call(
-                                builder.lower(inner_field(builder, "function")),
-                                graft(builder, builder.use("dispatch_receiver")),
+                        builder.if_only(
+                            builder.not_(
+                                is_equal(
+                                    builder,
+                                    xx(builder),
+                                    code_value_value_type(builder, builder.use("interface_receiver")),
+                                    inner_field(builder, "interface"),
+                                )
                             ),
-                        ),
-                    ),
-                ),
-            ),
-            builder.if_only(
-                builder.not_(
-                    is_equal(
-                        builder,
-                        xx(builder),
-                        code_value_value_type(builder, builder.use("interface_receiver")),
-                        inner_field(builder, "interface"),
-                    )
-                ),
-                return_method(
-                    builder,
-                    error_code_value(
-                        builder,
-                        loc(builder),
-                        builder.concatenate(
-                            builder.string("iface: the receiver, a "),
-                            type_description(
-                                builder, code_value_value_type(builder, builder.use("interface_receiver"))
-                            ),
-                            builder.string(", is not an implementation of "),
-                            type_description(builder, inner_field(builder, "interface")),
-                        ),
-                    ),
-                ),
-            ),
-            # an interface value where the dispatch takes a borrow of one: bound here (held in a cell, as an owned
-            # binding's drop holds its inner: no scope), borrowed for the call, and dropped after it (a temporary's
-            # payload is destroyed then)
-            builder.let(
-                "interface_bind_result",
-                unwrap_method(
-                    builder,
-                    interface_call(
-                        builder,
-                        builder.module_builder.eval_aspect_bind(),
-                        "bind",
-                        builder.field(
-                            aspect_lookup(
+                            return_method(
                                 builder,
-                                xx(builder),
-                                inner_field(builder, "interface"),
-                                builder.module_builder.eval_aspect_bind(),
+                                error_code_value(
+                                    builder,
+                                    loc(builder),
+                                    builder.concatenate(
+                                        builder.string("iface: the receiver, a "),
+                                        type_description(
+                                            builder, code_value_value_type(builder, builder.use("interface_receiver"))
+                                        ),
+                                        builder.string(", is not an implementation of "),
+                                        type_description(builder, inner_field(builder, "interface")),
+                                    ),
+                                ),
                             ),
-                            "value",
                         ),
-                        builder.record(
-                            entry("xx", xx(builder)),
-                            entry("loc", loc(builder)),
-                            entry("cv", builder.use("interface_receiver")),
+                        # an interface value where the dispatch takes a borrow of one: bound here (held in a cell, as an
+                        # owned binding's drop holds its inner: no scope), borrowed for the call, and dropped after it
+                        # (a temporary's payload is destroyed then)
+                        builder.let(
+                            "interface_bind_result",
+                            unwrap_method(
+                                builder,
+                                interface_call(
+                                    builder,
+                                    builder.module_builder.eval_aspect_bind(),
+                                    "bind",
+                                    builder.field(
+                                        aspect_lookup(
+                                            builder,
+                                            xx(builder),
+                                            inner_field(builder, "interface"),
+                                            builder.module_builder.eval_aspect_bind(),
+                                        ),
+                                        "value",
+                                    ),
+                                    builder.record(
+                                        entry("xx", xx(builder)),
+                                        entry("loc", loc(builder)),
+                                        entry("cv", builder.use("interface_receiver")),
+                                    ),
+                                ),
+                                code_value_type(builder),
+                            ),
+                        ),
+                        builder.let(
+                            "interface_cell",
+                            construct(
+                                builder,
+                                "binding_cell",
+                                entry("value", builder.field(builder.use("interface_bind_result"), "binding")),
+                            ),
+                        ),
+                        builder.let(
+                            "interface_use",
+                            unwrap_code_value_method(
+                                builder,
+                                consume_through_cell(
+                                    builder,
+                                    builder.field(builder.use("interface_bind_result"), "binding"),
+                                    builder.use("interface_cell"),
+                                ),
+                            ),
+                        ),
+                        builder.let(
+                            "dispatch_receiver",
+                            unwrap_code_value_method(
+                                builder,
+                                cast_value(
+                                    builder,
+                                    xx(builder),
+                                    loc(builder),
+                                    builder.use("dispatch_type"),
+                                    builder.use("interface_use"),
+                                ),
+                            ),
+                        ),
+                        builder.let(
+                            "interface_call",
+                            staged_in(
+                                builder,
+                                builder.call(
+                                    builder.lower(inner_field(builder, "function")),
+                                    graft(builder, builder.use("dispatch_receiver")),
+                                ),
+                            ),
+                        ),
+                        builder.let(
+                            "interface_drop_code",
+                            unwrap_method(
+                                builder,
+                                interface_call(
+                                    builder,
+                                    binding_type(builder),
+                                    "drop",
+                                    builder.call_method(builder.use("interface_cell"), "get", builder.tuple()),
+                                    builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
+                                ),
+                                code_value_type(builder),
+                            ),
+                        ),
+                        builder.let(
+                            "interface_code",
+                            codes(
+                                builder,
+                                builder.field(builder.use("interface_bind_result"), "code"),
+                                code_value_code(builder, builder.use("interface_call")),
+                                builder.use("interface_drop_code"),
+                            ),
+                        ),
+                        builder.module_builder.return_to(
+                            "interface_called",
+                            builder.if_else(
+                                code_value_has_value(builder, builder.use("interface_call")),
+                                code_value_of(
+                                    builder,
+                                    builder.use("interface_code"),
+                                    code_value_value(builder, builder.use("interface_call")),
+                                ),
+                                code_value_no_value(builder, builder.use("interface_code")),
+                            ),
                         ),
                     ),
-                    code_value_type(builder),
                 ),
             ),
-            builder.let(
-                "interface_cell",
-                construct(
-                    builder,
-                    "binding_cell",
-                    entry("value", builder.field(builder.use("interface_bind_result"), "binding")),
-                ),
-            ),
-            builder.let(
-                "interface_use",
-                unwrap_code_value_method(
-                    builder,
-                    consume_through_cell(
-                        builder,
-                        builder.field(builder.use("interface_bind_result"), "binding"),
-                        builder.use("interface_cell"),
-                    ),
-                ),
-            ),
-            builder.let(
-                "dispatch_receiver",
-                unwrap_code_value_method(
-                    builder,
-                    cast_value(
-                        builder, xx(builder), loc(builder), builder.use("dispatch_type"), builder.use("interface_use")
-                    ),
-                ),
-            ),
-            builder.let(
-                "interface_call",
-                staged_in(
-                    builder,
-                    builder.call(
-                        builder.lower(inner_field(builder, "function")),
-                        graft(builder, builder.use("dispatch_receiver")),
-                    ),
-                ),
-            ),
-            builder.let(
-                "interface_drop_code",
-                unwrap_method(
-                    builder,
-                    interface_call(
-                        builder,
-                        binding_type(builder),
-                        "drop",
-                        builder.call_method(builder.use("interface_cell"), "get", builder.tuple()),
-                        builder.record(entry("xx", xx(builder)), entry("loc", loc(builder))),
-                    ),
-                    code_value_type(builder),
-                ),
-            ),
-            builder.let(
-                "interface_code",
-                codes(
-                    builder,
-                    builder.field(builder.use("interface_bind_result"), "code"),
-                    code_value_code(builder, builder.use("interface_call")),
-                    builder.use("interface_drop_code"),
-                ),
-            ),
-            *call_result(
-                builder,
-                builder.if_else(
-                    code_value_has_value(builder, builder.use("interface_call")),
-                    code_value_of(
-                        builder, builder.use("interface_code"), code_value_value(builder, builder.use("interface_call"))
-                    ),
-                    code_value_no_value(builder, builder.use("interface_code")),
-                ),
-            ),
+            *call_result(builder, builder.use("interface_called_value")),
         ],
     )
 
@@ -377,14 +396,46 @@ def _objects(builder, statements):
         )
     )
 
-    def to_union(destination_type):
-        """Whether `destination_type` is the union itself (its type or view); not the borrow a dispatch takes when an
-        implementation drops: a borrow comes from a binding of the value (`interface_method`), never from the value
-        itself."""
-        return or_bool(
+    # `host_to_union{xx, destination, union_type, raw}`: whether `destination` is the union itself (its type
+    # `union_type` or view `raw`); not the borrow a dispatch takes when an implementation drops: a borrow comes from a
+    # binding of the value (`interface_method`), never from the value itself
+    target_builder.function_definition(
+        builder,
+        statements,
+        "iface",
+        "host_to_union",
+        builder.record(
+            entry("xx", target_builder.xx_type(builder)),
+            entry("destination", eval_type(builder)),
+            entry("union_type", eval_type(builder)),
+            entry("raw", eval_type(builder)),
+        ),
+        bool_type(builder),
+    )
+    target_builder.function_implementation(
+        builder,
+        statements,
+        "host_to_union",
+        body(
             builder,
-            is_equal(builder, xx(builder), destination_type, inner_field(builder, "union_type")),
-            is_equal(builder, xx(builder), destination_type, inner_field(builder, "raw")),
+            builder.return_(
+                or_bool(
+                    builder,
+                    is_equal(builder, xx(builder), argument(builder, "destination"), argument(builder, "union_type")),
+                    is_equal(builder, xx(builder), argument(builder, "destination"), argument(builder, "raw")),
+                )
+            ),
+        ),
+    )
+
+    def to_union(destination_type):
+        return target_builder.host_call_record(
+            builder,
+            "host_to_union",
+            entry("xx", xx(builder)),
+            entry("destination", destination_type),
+            entry("union_type", inner_field(builder, "union_type")),
+            entry("raw", inner_field(builder, "raw")),
         )
 
     self_type(
@@ -441,8 +492,9 @@ def _objects(builder, statements):
         ),
         body(
             builder,
+            builder.let("cv_type", code_value_value_type(builder, argument(builder, "cv"))),
             builder.if_only(
-                is_equal(builder, xx(builder), outer(builder), code_value_value_type(builder, argument(builder, "cv"))),
+                is_equal(builder, xx(builder), outer(builder), builder.use("cv_type")),
                 return_method(builder, ok_code_value(builder, argument(builder, "cv"))),
             ),
             # an implementation's value (or what converts to one: a reference to a bound owned value moves in, a
@@ -462,7 +514,7 @@ def _objects(builder, statements):
                             builder,
                             xx(builder),
                             builder.use("__self_type"),
-                            code_value_value_type(builder, argument(builder, "cv")),
+                            builder.use("cv_type"),
                         ),
                     ),
                     builder.let(
@@ -471,7 +523,7 @@ def _objects(builder, statements):
                             builder,
                             xx(builder),
                             loc(builder),
-                            code_value_value_type(builder, argument(builder, "cv")),
+                            builder.use("cv_type"),
                             builder.use("__self_type"),
                         ),
                     ),
@@ -523,7 +575,7 @@ def _objects(builder, statements):
                             builder.string("iface: only a value of an implementation converts to "),
                             type_description(builder, outer(builder)),
                             builder.string(", not a "),
-                            type_description(builder, code_value_value_type(builder, argument(builder, "cv"))),
+                            type_description(builder, builder.use("cv_type")),
                         ),
                     ),
                 ),
@@ -600,13 +652,27 @@ def _objects(builder, statements):
         ),
         body(
             builder,
+            builder.let(
+                "other_interface",
+                aspect_lookup(
+                    builder,
+                    xx(builder),
+                    argument(builder, "other"),
+                    target_builder.lowered_object_type(builder, "interface_type_interface"),
+                ),
+            ),
             builder.return_(
                 and_bool(
                     builder,
-                    has_aspect(builder, xx(builder), argument(builder, "other"), "interface_type_interface"),
+                    builder.field(builder.use("other_interface"), "is_some"),
                     builder.equal(
                         inner_field(builder, "id"),
-                        aspect_call(builder, xx(builder), argument(builder, "other"), "interface_type_interface", "id"),
+                        target_builder.lowered_interface_call_no_argument(
+                            builder,
+                            "interface_type_interface",
+                            "id",
+                            builder.field(builder.use("other_interface"), "value"),
+                        ),
                     ),
                 )
             ),
@@ -825,10 +891,13 @@ def _declare_parts(builder):
             "implemented_union",
             ["type", "ref"],
         ),
+        builder.let(
+            "implemented_union_make_value", field(builder, builder.use("implemented_union_record_fields"), "make")
+        ),
         *const_argument(
             builder,
             label,
-            field(builder, builder.use("implemented_union_record_fields"), "make"),
+            builder.use("implemented_union_make_value"),
             ("keyed", "wrapper"),
             "implemented_union_make",
         ),
@@ -913,14 +982,14 @@ def _declare_parts(builder):
                         builder.record(
                             entry(
                                 "name",
-                                builder.concatenate(
-                                    builder.string("interface_"),
-                                    identifier_of(
-                                        builder, target_builder.keys_joined(builder, builder.use("names"), "_")
-                                    ),
-                                    builder.string("_"),
-                                    identifier_of(
-                                        builder, target_builder.key_string(builder, builder.use("method_name"))
+                                # the prefix and separator are identifier bytes: one pass over the whole name
+                                identifier_of(
+                                    builder,
+                                    builder.concatenate(
+                                        builder.string("interface_"),
+                                        target_builder.keys_joined(builder, builder.use("names"), "_"),
+                                        builder.string("_"),
+                                        target_builder.key_string(builder, builder.use("method_name")),
                                     ),
                                 ),
                             ),

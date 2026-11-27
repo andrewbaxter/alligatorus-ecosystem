@@ -155,6 +155,11 @@ def module(builder, mode=APP):
     top.append(
         builder.let("take_function_type", _function_type(builder, [builder.use("block_type")], builder.use("type_i32")))
     )
+    top.append(
+        builder.let(
+            "new_block_function_type", _function_type(builder, [builder.use("type_i32")], builder.use("block_type"))
+        )
+    )
     top.append(builder.let("main_function_type", _function_type(builder, [], builder.use("type_i32"))))
 
     def lower_use(name):
@@ -177,7 +182,7 @@ def module(builder, mode=APP):
         return block_marker(builder, lower_use, block)
 
     def block(name, mark):
-        return marked_block(builder, lower_use, name, mark)
+        return [builder.let(name, plain_call("new_block", mark))]
 
     def rec_local(name):
         return builder.let(
@@ -262,16 +267,18 @@ def module(builder, mode=APP):
             None,
         )
 
-    blocks_a_b = [*block("first_block", i32(1)), *block("second_block", i32(2))]
+    def blocks_a_b():
+        return [*block("first_block", i32(1)), *block("second_block", i32(2))]
+
     # the landings, each binding the landing value `landing` over two blocks or the record
     bodies = {
         "pick": (
-            [*block("first_block", i32(1)), *block("second_block", i32(2))],
+            blocks_a_b(),
             builder.if_else(first(), block_ref("first_block"), block_ref("second_block")),
             True,
         ),
         "land": (
-            [*block("first_block", i32(1)), *block("second_block", i32(2))],
+            blocks_a_b(),
             landed("__landed", block_ref("first_block"), block_ref("second_block")),
             True,
         ),
@@ -285,9 +292,9 @@ def module(builder, mode=APP):
             builder.if_else(first(), field_ref("record", "value"), field_ref("record", "mark")),
             False,
         ),
-        "declared": (blocks_a_b, builder.if_else(first(), raw_ref("first_block"), block_ref("second_block")), True),
+        "declared": (blocks_a_b(), builder.if_else(first(), raw_ref("first_block"), block_ref("second_block")), True),
         "declared_mutable": (
-            blocks_a_b,
+            blocks_a_b(),
             builder.if_else(
                 first(),
                 raw_ref("first_block"),
@@ -295,8 +302,8 @@ def module(builder, mode=APP):
             ),
             True,
         ),
-        "finally": (blocks_a_b, fin_landed(block_ref("second_block")), True),
-        "caught": (blocks_a_b, caught_landing(block_ref("second_block")), True),
+        "finally": (blocks_a_b(), fin_landed(block_ref("second_block")), True),
+        "caught": (blocks_a_b(), caught_landing(block_ref("second_block")), True),
     }
     # the landings whose function declares the exception its landing catches
     throwing = {"caught"}
@@ -309,6 +316,13 @@ def module(builder, mode=APP):
     def function_type_of(name):
         return "throws_function_type" if name in throwing else "i32_function_type"
 
+    plain(
+        "new_block",
+        ["mark"],
+        "new_block_function_type",
+        *marked_block(builder, lower_use, "made_block", builder.use("mark")),
+        builder.return_(builder.use("made_block")),
+    )
     plain("take", ["owned"], "take_function_type", builder.return_(marker(builder.use("owned"))))
     check = fails_check(builder)
     if error is None:

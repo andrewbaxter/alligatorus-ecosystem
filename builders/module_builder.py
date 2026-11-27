@@ -9,6 +9,8 @@ import os
 import re
 import sys
 
+from . import constants
+
 _BUILDERS = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_BUILDERS)
 # Builder infrastructure frames are skipped in provenance: they build every module and name no particular one.
@@ -37,6 +39,15 @@ def _option(value):
 class ModuleBuilder:
     def __init__(self):
         self._next_id = 0
+        # The module constants by name: the function making each one's expression (constants.py).
+        self.constants = {}
+        # The module definitions by name: the function making the statements binding each one (constants.py).
+        self.definitions = {}
+        # The name of each read of a module definition, in the order the builders made them (a block's builder reads
+        # which definitions code built after a point uses, `definition_provided`).
+        self.definition_reads = []
+        # The staged method bodies of implementation records: stage node id -> method key (shared_bodies.py).
+        self.method_stages = {}
         # Bind node id -> the builder lines that constructed it (`merman-tool errors` names them).
         self.provenance = {}
 
@@ -78,7 +89,55 @@ class ModuleBuilder:
         """The binding named by the constant key expression `key`."""
         return self._node("scope_use", key)
 
+    def constant(self, name, make):
+        """The module constant `name`: the expression `make()` bound once in the module and read here by name at
+        whatever stage this is (constants.py)."""
+        known = self.constants.setdefault(name, make)
+        if known.__code__ is not make.__code__:
+            raise AssertionError("builders: two module constants are named " + name)
+        return self._node(constants.CONSTANT, name)
+
+    def definition(self, name, make):
+        """The module definition `name`: the statements `make()` binding `name`, placed once in the module before its
+        first use, read here by name at whatever stage this is (constants.py)."""
+        known = self.definitions.setdefault(name, make)
+        if known.__code__ is not make.__code__:
+            raise AssertionError("builders: two module definitions are named " + name)
+        self.definition_reads.append(name)
+        return self._node(constants.CONSTANT, name)
+
+    def definition_read(self, name):
+        """A read of the module definition `name` another builder already made (constants.py places it as any)."""
+        if name not in self.definitions:
+            raise AssertionError("builders: no module definition is named " + name)
+        self.definition_reads.append(name)
+        return self._node(constants.CONSTANT, name)
+
+    def definition_provided(self, name, value):
+        """A statement binding the module definition `name` to `value` (`let name = value`), the definition itself
+        made in a block this one does not see (a `lower` block exporting it): the block's uses after it read this
+        binding instead of placing the definition again (constants.py)."""
+        if name not in self.definitions:
+            raise AssertionError("builders: no module definition is named " + name)
+        return self._node(constants.PROVIDED, {"name": name, "value": value})
+
+    def copy(self, node):
+        """A copy of `node` with fresh ids."""
+        if isinstance(node, list):
+            return [self.copy(element) for element in node]
+        if not isinstance(node, dict):
+            return node
+        if set(node.keys()) == {"id", "variant"} and isinstance(node["variant"], dict):
+            return {"id": self._fresh_id(), "variant": self.copy(node["variant"])}
+        return {key: self.copy(element) for key, element in node.items()}
+
     def call(self, function, argument):
+        name = constants.constructor_name(function, argument)
+        if name is not None:
+            # A builtin type constructor applied to builtin types: the module constant of that type.
+            return self.constant(
+                name, lambda: self.copy({"id": -1, "variant": {"call": {"func": function, "arg": argument}}})
+            )
         return self._node("call", {"func": function, "arg": argument})
 
     def pipe(self, self_, function, argument):
@@ -565,6 +624,30 @@ def _encode(value, out):
             out.append('"' + key + '":')
             _encode(element, out)
         out.append("}")
+
+
+def renumber_reused(module_builder, exprs):
+    """`exprs` with every node placed more than once (a builder handing one node to two places) given its own fresh id
+    at each later place: a module's ids are unique, one per place. A renumbered bind keeps its provenance."""
+    seen = set()
+
+    def walk(value):
+        if isinstance(value, list):
+            return [walk(element) for element in value]
+        if not isinstance(value, dict):
+            return value
+        if set(value.keys()) == {"id", "variant"} and isinstance(value["variant"], dict):
+            node_id = value["id"]
+            if node_id in seen:
+                fresh = module_builder._fresh_id()
+                if node_id in module_builder.provenance:
+                    module_builder.provenance[fresh] = module_builder.provenance[node_id]
+                node_id = fresh
+            seen.add(node_id)
+            return {"id": node_id, "variant": walk(value["variant"])}
+        return {key: walk(element) for key, element in value.items()}
+
+    return walk(exprs)
 
 
 def module_json(exprs):

@@ -33,6 +33,7 @@ from .. import target_builder
 from ..source_builder import entry
 from ..core import values
 from ..memory import destructor
+from .record import type_argument
 from ..target_builder import (
     bind_value_aspects,
     drop_aspect,
@@ -52,7 +53,6 @@ from ..target_builder import (
     code_none,
     const_eval_in,
     const_function,
-    const_type_argument,
     convert,
     code_value_of,
     code_value_code,
@@ -468,7 +468,7 @@ def _declare(builder, statements):
                 "__methods_part_errors",
                 "method_argument_type",
                 eval_type(builder),
-                lambda fail: const_type_argument(
+                lambda fail: type_argument(
                     builder, "iface.declare", signature_get("arg", fail), "method_argument_type", fail
                 ),
             ),
@@ -477,7 +477,7 @@ def _declare(builder, statements):
                 "__methods_part_errors",
                 "method_result_type",
                 eval_type(builder),
-                lambda fail: const_type_argument(
+                lambda fail: type_argument(
                     builder, "iface.declare", signature_get("ret", fail), "method_result_type", fail
                 ),
             ),
@@ -680,7 +680,7 @@ def _implement(builder, statements):
             "interface_type",
             eval_type(builder),
             lambda fail: [
-                *const_type_argument(
+                *type_argument(
                     builder,
                     "iface.implement",
                     target_builder.unwrap_or(
@@ -713,7 +713,7 @@ def _implement(builder, statements):
             "__implementation_errors",
             "self_type",
             eval_type(builder),
-            lambda fail: const_type_argument(
+            lambda fail: type_argument(
                 builder,
                 "iface.implement",
                 target_builder.unwrap_or(

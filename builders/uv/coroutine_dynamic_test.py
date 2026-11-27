@@ -174,13 +174,10 @@ def module(builder, mode=APP):
     top.append(let("option_callback_type", builder.field(use("option_callback"), "type")))
     top.append(let("drive_function_type", kit.function_type(["type_loop", "option_callback_type"], "type_void")))
     top.append(let("main_function_type", kit.function_type([], "type_i32")))
-    kit.global_zeroed(top, "fails", "type_i32")
-
-    def fails():
-        return kit.at(kit.global_pointer("fails"))
+    fails = tasks.failure_count(builder, kit, top)
 
     def count(condition):
-        return kit.if_(builder.not_(condition), kit.set(fails(), kit.add(fails(), builder.number(1))))
+        return kit.call("count", condition)
 
     def await_(dynamic):
         return builder.call(kit.lower_use("dynamic_await"), dynamic)

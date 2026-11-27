@@ -505,14 +505,8 @@ def module(builder):
         return kit.if_(kit.less(status, builder.number(0)), trap())
 
     def allocate(size):
-        """`size` bytes from libc, or a trap when the allocation fails (target_builder's one allocate-or-trap)."""
-        return target_builder.allocate_or_trap(
-            builder,
-            libc_call("malloc", size),
-            kit.lower_field("llvm", "pointer_to_integer"),
-            kit.lower_use("type_isize"),
-            trap(),
-        )
+        """`size` bytes from libc, or a trap when the allocation fails (the core's `executor_core_allocate`)."""
+        return call("executor_core_allocate", size)
 
     def free(pointer):
         return libc_call("free", pointer)
@@ -585,6 +579,33 @@ def module(builder):
             kit.return_(builder.module_builder.as_(core_loop, kit.lower_use("own_loop"))),
         )
 
+    # the request of the operation `operation` pointing back at it (what a libuv request callback reads)
+    kit.dependency(
+        top,
+        "executor_request_data",
+        ["operation"],
+        ["type_pointer_operation"],
+        "type_void",
+        uv_call(
+            "uv_req_set_data",
+            operation_field(use("operation"), "request"),
+            kit.cast(use("operation"), "type_pointer_void"),
+        ),
+        kit.return_(),
+    )
+    # the one-element uv_buf array over `base` and `length` the operation `operation` owns as its auxiliary
+    kit.dependency(
+        top,
+        "executor_buffer_auxiliary",
+        ["operation", "base", "length"],
+        ["type_pointer_operation", "type_pointer_u8", "type_usize"],
+        "type_pointer_uv_buf",
+        let("buffer", kit.cast(allocate(size_of("type_pointer_uv_buf")), "type_pointer_uv_buf")),
+        kit.set(operation_field(use("operation"), "auxiliary"), kit.cast(use("buffer"), "type_pointer_void")),
+        kit.set(kit.field(use("buffer"), "base"), use("base")),
+        kit.set(kit.field(use("buffer"), "len"), use("length")),
+        kit.return_(use("buffer")),
+    )
     kit.dependency(
         top,
         "executor_group_make",
@@ -762,12 +783,7 @@ def module(builder):
     def buffer_auxiliary(base, length):
         """Statements: `operation`'s one-element uv_buf array over `base` (a `pointer(u8)`) and `length`, bound as
         `buffer`."""
-        return [
-            let("buffer", kit.cast(allocate(size_of("type_pointer_uv_buf")), "type_pointer_uv_buf")),
-            kit.set(operation_field(use("operation"), "auxiliary"), kit.cast(use("buffer"), "type_pointer_void")),
-            kit.set(kit.field(use("buffer"), "base"), base),
-            kit.set(kit.field(use("buffer"), "len"), length),
-        ]
+        return [let("buffer", call("executor_buffer_auxiliary", use("operation"), base, length))]
 
     def copied_space(length):
         """Statements: `length` heap bytes the operation `operation` owns, bound as `copy`."""
@@ -776,8 +792,7 @@ def module(builder):
     def copied(data, length):
         """Statements: a heap copy of `length` bytes at `data` the operation `operation` owns, bound as `copy`."""
         return [
-            let("copy", allocate(length)),
-            libc_call("memcpy", use("copy"), kit.cast(data, "type_pointer_void"), length),
+            let("copy", call("executor_core_copy", kit.cast(data, "type_pointer_void"), length)),
             kit.set(operation_field(use("operation"), "data"), use("copy")),
         ]
 
@@ -1206,11 +1221,7 @@ def module(builder):
         ),
         *copied(use("data"), use("length")),
         *buffer_auxiliary(kit.cast(use("copy"), "type_pointer_u8"), use("length")),
-        uv_call(
-            "uv_req_set_data",
-            operation_field(use("operation"), "request"),
-            kit.cast(use("operation"), "type_pointer_void"),
-        ),
+        call("executor_request_data", use("operation")),
         started(
             uv_call(
                 "uv_write",
@@ -1329,11 +1340,7 @@ def module(builder):
         ),
         kit.set(kit.field(use("buffers"), "base"), kit.cast(use("copy"), "type_pointer_u8")),
         kit.set(kit.field(use("buffers"), "len"), use("offset")),
-        uv_call(
-            "uv_req_set_data",
-            operation_field(use("operation"), "request"),
-            kit.cast(use("operation"), "type_pointer_void"),
-        ),
+        call("executor_request_data", use("operation")),
         started(
             uv_call(
                 "uv_write",
@@ -1401,11 +1408,7 @@ def module(builder):
         kit.set(operation_field(use("operation"), "data"), use("forgotten_buffer")),
         kit.set(operation_field(use("operation"), "data_drop"), kit.function_pointer("executor_buffer_drop")),
         *buffer_auxiliary(use("base"), use("length")),
-        uv_call(
-            "uv_req_set_data",
-            operation_field(use("operation"), "request"),
-            kit.cast(use("operation"), "type_pointer_void"),
-        ),
+        call("executor_request_data", use("operation")),
         started(
             uv_call(
                 "uv_write",
@@ -1432,11 +1435,7 @@ def module(builder):
                 uv_call("uv_req_size", uv_constant("req_shutdown")),
             ),
         ),
-        uv_call(
-            "uv_req_set_data",
-            operation_field(use("operation"), "request"),
-            kit.cast(use("operation"), "type_pointer_void"),
-        ),
+        call("executor_request_data", use("operation")),
         started(
             uv_call(
                 "uv_shutdown",
@@ -2079,11 +2078,7 @@ def module(builder):
                 "operation",
                 call("executor_core_operation_new", use("loop"), uv_call("uv_req_size", uv_constant("req_fs"))),
             ),
-            uv_call(
-                "uv_req_set_data",
-                operation_field(use("operation"), "request"),
-                kit.cast(use("operation"), "type_pointer_void"),
-            ),
+            call("executor_request_data", use("operation")),
             *copy,
             *before,
             *holds,
@@ -2268,11 +2263,7 @@ def module(builder):
             "operation",
             call("executor_core_operation_new", use("loop"), uv_call("uv_req_size", uv_constant("req_getaddrinfo"))),
         ),
-        uv_call(
-            "uv_req_set_data",
-            operation_field(use("operation"), "request"),
-            kit.cast(use("operation"), "type_pointer_void"),
-        ),
+        call("executor_request_data", use("operation")),
         let("hints", kit.cast(allocate(size_of("type_pointer_addrinfo")), "type_pointer_addrinfo")),
         libc_call("memset", kit.cast(use("hints"), "type_pointer_void"), i32(0), size_of("type_pointer_addrinfo")),
         kit.set(kit.field(use("hints"), "family"), kit.number(uv_constant("af_unspec"), "type_i32")),
@@ -2328,11 +2319,7 @@ def module(builder):
                 uv_call("uv_req_size", uv_constant("req_connect")),
             ),
         ),
-        uv_call(
-            "uv_req_set_data",
-            operation_field(use("operation"), "request"),
-            kit.cast(use("operation"), "type_pointer_void"),
-        ),
+        call("executor_request_data", use("operation")),
         started(
             uv_call(
                 "uv_tcp_connect",
@@ -2362,11 +2349,7 @@ def module(builder):
                 uv_call("uv_req_size", uv_constant("req_connect")),
             ),
         ),
-        uv_call(
-            "uv_req_set_data",
-            operation_field(use("operation"), "request"),
-            kit.cast(use("operation"), "type_pointer_void"),
-        ),
+        call("executor_request_data", use("operation")),
         let("path_terminated", call("executor_text_terminated", use("path"))),
         started(
             builder.if_else(
@@ -2554,7 +2537,8 @@ def module(builder):
     # --- task(co), task_local(co): the checked spawn of a coroutine ---
     top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
-    coroutine_type = coroutine_record_type(builder)
+    top.append(builder.let("coroutine_type", coroutine_record_type(builder)))
+    coroutine_type = builder.use("coroutine_type")
     # The spawn's body, staged in the host function: module-level names two stages up, the host's locals one. The
     # frame's bytes move from the caller's place into the task's block (never a frame value: the module's doc).
     host_kit = Kit(builder, depth=2)
@@ -2576,20 +2560,12 @@ def module(builder):
         return builder.sequence(
             let(
                 "frame_copy",
-                target_builder.allocate_or_trap(
-                    builder,
-                    host_kit.library_call("libc", "malloc", host_kit.size_of(frame_pointer_type)),
-                    host_kit.lower_field("llvm", "pointer_to_integer"),
-                    host_kit.lower_use("type_isize"),
-                    builder.call(host_kit.lower_field("llvm", "trap"), builder.tuple()),
+                host_kit.library_call(
+                    "core",
+                    "executor_core_copy",
+                    host_kit.cast_to(use("frame"), host_kit.lower_use("type_pointer_void")),
+                    host_kit.size_of(frame_pointer_type),
                 ),
-            ),
-            host_kit.library_call(
-                "libc",
-                "memcpy",
-                use("frame_copy"),
-                host_kit.cast_to(use("frame"), host_kit.lower_use("type_pointer_void")),
-                host_kit.size_of(frame_pointer_type),
             ),
             (
                 host_kit.library_call(
@@ -2741,9 +2717,23 @@ def module(builder):
         call("executor_core_receive_free", kit.cast(use("receive"), "type_pointer_receive")),
     )
     label = "executor_uv: channel"
-    channel_public_type = builder.record(
-        *[entry(name, builder.module_builder.eval_type()) for name in CHANNEL_TYPES],
-        *[entry(name, builder.module_builder.eval_value()) for name in CHANNEL_FUNCTIONS],
+    top.append(
+        builder.let(
+            "host_channel_public",
+            builder.record(
+                *[entry(name, builder.module_builder.eval_type()) for name in CHANNEL_TYPES],
+                *[entry(name, builder.module_builder.eval_value()) for name in CHANNEL_FUNCTIONS],
+            ),
+        )
+    )
+    top.append(
+        builder.let(
+            "host_channel_result",
+            builder.record(
+                entry("public", builder.use("host_channel_public")),
+                entry("receiver_own", builder.module_builder.eval_type()),
+            ),
+        )
     )
     target_builder.function_definition(
         builder,
@@ -2755,7 +2745,7 @@ def module(builder):
             entry("loc", loc_type(builder)),
             entry("element", builder.module_builder.eval_type()),
         ),
-        builder.record(entry("public", channel_public_type), entry("receiver_own", builder.module_builder.eval_type())),
+        builder.use("host_channel_result"),
     )
     target_builder.function_fails(builder, "host_channel")
     fail = target_builder.Fail(
@@ -3364,20 +3354,12 @@ def module(builder):
         host_kit.library_call("core", "executor_core_channel_sender_add", use("channel")),
         let(
             "frame_copy",
-            target_builder.allocate_or_trap(
-                builder,
-                host_kit.library_call("libc", "malloc", host_kit.size_of(frame_pointer_type)),
-                host_kit.lower_field("llvm", "pointer_to_integer"),
-                host_kit.lower_use("type_isize"),
-                builder.call(host_kit.lower_field("llvm", "trap"), builder.tuple()),
+            host_kit.library_call(
+                "core",
+                "executor_core_copy",
+                host_kit.cast_to(use("frame"), host_kit.lower_use("type_pointer_void")),
+                host_kit.size_of(frame_pointer_type),
             ),
-        ),
-        host_kit.library_call(
-            "libc",
-            "memcpy",
-            use("frame_copy"),
-            host_kit.cast_to(use("frame"), host_kit.lower_use("type_pointer_void")),
-            host_kit.size_of(frame_pointer_type),
         ),
         host_kit.library_call(
             "core",
@@ -3426,7 +3408,8 @@ def module(builder):
             coroutine_type,
             builder.option_type_some(
                 builder.record(
-                    entry("spawn", builder.module_builder.eval_value()), entry("channel", channel_public_type)
+                    entry("spawn", builder.module_builder.eval_value()),
+                    entry("channel", builder.use("host_channel_public")),
                 )
             ),
             builder.option_type_some(errors_type(builder)),

@@ -287,7 +287,71 @@ def _own_set(builder, owner_type):
 
 
 def _own_under(builder, owner_type):
-    return aspect_call(builder, xx(builder), owner_type, "lifetime_owner_interface", "under")
+    """The under type of the lifetime owner type `owner_type` (the module function `lifetime_owner_under`)."""
+
+    def make():
+        return body(
+            builder,
+            builder.return_(
+                aspect_call(builder, xx(builder), argument(builder, "type"), "lifetime_owner_interface", "under")
+            ),
+        )
+
+    function = target_builder.module_function(
+        builder,
+        "lifetime_owner_under",
+        [("xx", lambda: target_builder.xx_type(builder)), ("type", lambda: eval_type(builder))],
+        lambda: eval_type(builder),
+        make,
+    )
+    return target_builder.module_function_call(builder, function, entry("xx", xx(builder)), entry("type", owner_type))
+
+
+def _is_level_type_over(builder, type_, set_, under):
+    """Whether `type_` is a level type (any level) of the lifetime set `set_` over the type `under` (the module
+    function `is_level_type_over`)."""
+
+    def make():
+        return body(
+            builder,
+            builder.return_(
+                and_bool(
+                    builder,
+                    has_aspect(builder, xx(builder), argument(builder, "type"), "level_type_interface"),
+                    and_bool(
+                        builder,
+                        same_set(builder, argument(builder, "set"), _at_set(builder, argument(builder, "type"))),
+                        is_equal(
+                            builder,
+                            xx(builder),
+                            argument(builder, "under"),
+                            _at_under(builder, argument(builder, "type")),
+                        ),
+                    ),
+                )
+            ),
+        )
+
+    function = target_builder.module_function(
+        builder,
+        "is_level_type_over",
+        [
+            ("xx", lambda: target_builder.xx_type(builder)),
+            ("type", lambda: eval_type(builder)),
+            ("set", lambda: object_type(builder, "lifetime_set")),
+            ("under", lambda: eval_type(builder)),
+        ],
+        lambda: bool_type(builder),
+        make,
+    )
+    return target_builder.module_function_call(
+        builder,
+        function,
+        entry("xx", xx(builder)),
+        entry("type", type_),
+        entry("set", set_),
+        entry("under", under),
+    )
 
 
 def _at_set(builder, level_type):
@@ -447,6 +511,321 @@ def _borrow_functions(builder, out):
     )
 
 
+def _tracker_functions(builder, out):
+    """The tracker's host functions over root states, called by the set's borrow methods (`_set_borrow_methods`):
+    `host_root_state(binding)`, the state of a root binding (an option of one, the handle's `get`: an option);
+    `host_store({xx, loc, setter, binding, state})`, the root binding `binding` replaced through the handle `setter`
+    with the same binding holding `state` (`root_interface`'s `retracked`): false where the set is refused (the root
+    left its scope meanwhile); `host_stake_of({stakes, id})`, the stake of reservation `id`, an option;
+    `host_conflicts({stakes, root, path, kind, loc, excepts, what, via})`, the errors for every live stake (of the root
+    with id `root`) other than those in `excepts` (the user's own reservations) and those in `via` (the payload bindings
+    the user reaches the root through: it derives from their borrows) that conflicts with a `kind` use of `path` by
+    `what`; `host_stake_put({state, path, kind, id, loc, how})`, the state with reservation `id` staking `kind` on
+    `path` (a stake it already has there is replaced), registered at `loc` as `how`;
+    `host_stake_remove({state, id})`, the state without the stake of reservation `id`;
+    `host_path_concatenate({path, extension})`, `path` extended by the keys `extension`."""
+    state_type = root_state_type(builder)
+    option_binding = builder.call(builder.module_builder.types_option(), binding_type(builder))
+    function_definition(
+        builder,
+        out,
+        TARGET,
+        "host_root_state",
+        option_binding,
+        builder.call(builder.module_builder.types_option(), state_type),
+    )
+    function_implementation(
+        builder,
+        out,
+        "host_root_state",
+        body(
+            builder,
+            builder.return_(
+                builder.match_of(
+                    builder.use("arg"),
+                    "__root_binding",
+                    None,
+                    entry("none", builder.option_none(root_state_type(builder))),
+                    entry(
+                        "some",
+                        builder.option_some(
+                            root_state_type(builder),
+                            lowered_interface_call_no_argument(
+                                builder,
+                                "root_interface",
+                                "tracked",
+                                reinterpret(builder, builder.use("__root_binding"), "root_interface"),
+                            ),
+                        ),
+                    ),
+                )
+            ),
+        ),
+    )
+    function_definition(
+        builder,
+        out,
+        TARGET,
+        "host_store",
+        builder.record(
+            entry("xx", builder.types_expr_context()),
+            entry("loc", builder.types_loc()),
+            entry("setter", setter_type(builder)),
+            entry("binding", binding_type(builder)),
+            entry("state", state_type),
+        ),
+        bool_type(builder),
+    )
+    function_implementation(
+        builder,
+        out,
+        "host_store",
+        body(
+            builder,
+            builder.return_(
+                setter_set(
+                    builder,
+                    argument(builder, "setter"),
+                    borrows.retracked(builder, argument(builder, "binding"), argument(builder, "state")),
+                    builder.boolean(False),
+                )
+            ),
+        ),
+    )
+    stakes_type = builder.list_type(stake_type(builder))
+    function_definition(
+        builder,
+        out,
+        TARGET,
+        "host_stake_of",
+        builder.record(entry("stakes", stakes_type), entry("id", int_type(builder))),
+        builder.call(builder.module_builder.types_option(), stake_type(builder)),
+    )
+    function_implementation(
+        builder,
+        out,
+        "host_stake_of",
+        body(
+            builder,
+            *target_builder.find_in(
+                builder,
+                argument(builder, "stakes"),
+                lambda: stake_type(builder),
+                "__stake_of",
+                "__stake",
+                lambda stake: builder.equal(builder.field(stake, "id"), argument(builder, "id")),
+            ),
+            builder.return_(builder.field(builder.use("__stake_of"), "found")),
+        ),
+    )
+    stake = builder.use("__stake")
+    path = argument(builder, "path")
+    kind = argument(builder, "kind")
+    function_definition(
+        builder,
+        out,
+        TARGET,
+        "host_conflicts",
+        builder.record(
+            entry("stakes", stakes_type),
+            entry("root", int_type(builder)),
+            entry("path", path_type(builder)),
+            entry("kind", borrows.borrow_kind_type(builder)),
+            entry("loc", builder.types_loc()),
+            entry("excepts", builder.list_type(int_type(builder))),
+            entry("what", string_type(builder)),
+            entry("via", builder.list_type(int_type(builder))),
+        ),
+        target_builder.errors_type(builder),
+    )
+    function_implementation(
+        builder,
+        out,
+        "host_conflicts",
+        body(
+            builder,
+            target_builder.gather_let(builder, "__conflicts"),
+            builder.foreach(
+                argument(builder, "stakes"),
+                "__stake",
+                builder.if_only(
+                    and_bool(
+                        builder,
+                        builder.not_(
+                            or_bool(
+                                builder,
+                                target_builder.any_of(
+                                    builder,
+                                    argument(builder, "excepts"),
+                                    "__excepted",
+                                    builder.equal(builder.use("__excepted"), builder.field(stake, "id")),
+                                    "__excepted_list",
+                                ),
+                                target_builder.any_of(
+                                    builder,
+                                    argument(builder, "via"),
+                                    "__via",
+                                    builder.equal(builder.use("__via"), builder.field(stake, "id")),
+                                    "__via_list",
+                                ),
+                            )
+                        ),
+                        and_bool(
+                            builder,
+                            host_call_record(
+                                builder,
+                                "host_related",
+                                entry("first_path", builder.field(stake, "path")),
+                                entry("second_path", path),
+                            ),
+                            or_bool(
+                                builder,
+                                borrows.is_mutable(builder, kind),
+                                borrows.is_mutable(builder, builder.field(stake, "kind")),
+                            ),
+                        ),
+                    ),
+                    builder.sequence(
+                        _error_add(
+                            builder,
+                            "__conflicts",
+                            argument(builder, "loc"),
+                            builder.concatenate(
+                                builder.string("borrow: "),
+                                host_call(builder, "host_path_description", path),
+                                builder.string(" used "),
+                                _kind_description(builder, kind),
+                                builder.string(" while "),
+                                host_call(builder, "host_path_description", builder.field(stake, "path")),
+                                builder.string(" is borrowed "),
+                                _kind_description(builder, builder.field(stake, "kind")),
+                                builder.string(" (by "),
+                                argument(builder, "what"),
+                                builder.string(", root "),
+                                to_string(builder, argument(builder, "root")),
+                                builder.string(")"),
+                            ),
+                        ),
+                        _error_add(
+                            builder,
+                            "__conflicts",
+                            builder.field(stake, "loc"),
+                            builder.concatenate(
+                                builder.string("borrow: "),
+                                host_call(builder, "host_path_description", builder.field(stake, "path")),
+                                builder.string(" is borrowed here ("),
+                                builder.field(stake, "how"),
+                                builder.string(" id "),
+                                to_string(builder, builder.field(stake, "id")),
+                                builder.string("), still live at the conflicting use"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            builder.return_(builder.use("__conflicts")),
+        ),
+    )
+
+    def kept_stakes(new_stakes):
+        """Statements binding `new_stakes` to the stakes of `arg.state` other than reservation `arg.id`'s."""
+        return [
+            builder.let(new_stakes, builder.list_new(stake_type(builder))),
+            builder.foreach(
+                builder.field(argument(builder, "state"), "stakes"),
+                "__kept_stake",
+                builder.if_only(
+                    builder.not_(
+                        builder.equal(builder.field(builder.use("__kept_stake"), "id"), argument(builder, "id"))
+                    ),
+                    builder.push(builder.use(new_stakes), builder.use("__kept_stake")),
+                ),
+            ),
+        ]
+
+    function_definition(
+        builder,
+        out,
+        TARGET,
+        "host_stake_put",
+        builder.record(
+            entry("state", state_type),
+            entry("path", path_type(builder)),
+            entry("kind", borrows.borrow_kind_type(builder)),
+            entry("id", int_type(builder)),
+            entry("loc", builder.types_loc()),
+            entry("how", string_type(builder)),
+        ),
+        state_type,
+    )
+    function_implementation(
+        builder,
+        out,
+        "host_stake_put",
+        body(
+            builder,
+            *kept_stakes("__new_stakes"),
+            builder.push(
+                builder.use("__new_stakes"),
+                builder.record(
+                    entry("id", argument(builder, "id")),
+                    entry("kind", argument(builder, "kind")),
+                    entry("path", argument(builder, "path")),
+                    entry("loc", argument(builder, "loc")),
+                    entry("how", argument(builder, "how")),
+                ),
+            ),
+            builder.return_(builder.record(entry("stakes", builder.use("__new_stakes")))),
+        ),
+    )
+    function_definition(
+        builder,
+        out,
+        TARGET,
+        "host_stake_remove",
+        builder.record(entry("state", state_type), entry("id", int_type(builder))),
+        state_type,
+    )
+    function_implementation(
+        builder,
+        out,
+        "host_stake_remove",
+        body(
+            builder,
+            *kept_stakes("__remaining"),
+            builder.return_(builder.record(entry("stakes", builder.use("__remaining")))),
+        ),
+    )
+    function_definition(
+        builder,
+        out,
+        TARGET,
+        "host_path_concatenate",
+        builder.record(entry("path", path_type(builder)), entry("extension", path_type(builder))),
+        path_type(builder),
+    )
+    function_implementation(
+        builder,
+        out,
+        "host_path_concatenate",
+        body(
+            builder,
+            builder.let("__concatenated", builder.list_new(builder.module_builder.types_constkey())),
+            builder.foreach(
+                argument(builder, "path"),
+                "__path_key",
+                builder.push(builder.use("__concatenated"), builder.use("__path_key")),
+            ),
+            builder.foreach(
+                argument(builder, "extension"),
+                "__extension_key",
+                builder.push(builder.use("__concatenated"), builder.use("__extension_key")),
+            ),
+            builder.return_(builder.use("__concatenated")),
+        ),
+    )
+
+
 def _set_borrow_methods(builder, out):
     """The borrow tracker methods of the set (see the module doc). A root binding (`root_interface`) owns its state: the
     list of live stakes on it (`root_state_type`, a value), each a reservation id with the kind and path it holds. A
@@ -458,11 +837,6 @@ def _set_borrow_methods(builder, out):
     left with the root). `activations` are the receivers of calls mutating them that await their mutable borrow at the
     call (`activate`)."""
     eresult_int = builder.call(builder.module_builder.types_eresult(), builder.module_builder.types_int_box())
-    counter = [0]
-
-    def fresh(prefix):
-        counter[0] += 1
-        return prefix + str(counter[0])
 
     def ok_zero():
         return builder.module_builder.return_to(
@@ -486,30 +860,10 @@ def _set_borrow_methods(builder, out):
 
     def resolve(bind):
         """Statements binding `bind + "_binding"` to the root binding the handle of `arg.root` leads to in the method's
-        context (an option) and `bind` to its state (an option)."""
+        context (an option) and `bind` to its state (an option, `host_root_state`)."""
         return [
             builder.let(bind + "_binding", target_builder.setter_get(builder, argument(builder, "root", "setter"))),
-            builder.let(
-                bind,
-                builder.match_of(
-                    builder.use(bind + "_binding"),
-                    "__root_binding",
-                    None,
-                    entry("none", builder.option_none(root_state_type(builder))),
-                    entry(
-                        "some",
-                        builder.option_some(
-                            root_state_type(builder),
-                            lowered_interface_call_no_argument(
-                                builder,
-                                "root_interface",
-                                "tracked",
-                                reinterpret(builder, builder.use("__root_binding"), "root_interface"),
-                            ),
-                        ),
-                    ),
-                ),
-            ),
+            builder.let(bind, host_call(builder, "host_root_state", builder.use(bind + "_binding"))),
         ]
 
     def resolved(bind):
@@ -524,194 +878,95 @@ def _set_borrow_methods(builder, out):
 
     def stored(root_binding, new_state):
         """Expression: the root binding `root_binding` (what the handle of `arg.root` led to, `resolve`) replaced
-        through that handle with the same binding holding the state `new_state` (`root_interface`'s `retracked`):
-        where the next tracker method resolving the root finds it. False where the set is refused: the root left its
-        scope meanwhile."""
-        return setter_set(
+        through that handle with the same binding holding the state `new_state` (`host_store`)."""
+        return host_call_record(
             builder,
-            argument(builder, "root", "setter"),
-            borrows.retracked(builder, root_binding, new_state),
-            builder.boolean(False),
+            "host_store",
+            entry("xx", xx(builder)),
+            entry("loc", loc(builder)),
+            entry("setter", argument(builder, "root", "setter")),
+            entry("binding", root_binding),
+            entry("state", new_state),
         )
 
     def store(bind, new_state):
         """Statements replacing the root binding `bind + "_root"` (`resolved`) with the same binding holding the state
         `new_state` (`stored`), leaving (label `method`) with the error when the set is refused."""
-        stored_variable = fresh("__stored")
         return [
-            builder.let(stored_variable, stored(builder.use(bind + "_root"), new_state)),
-            builder.if_only(builder.not_(builder.use(stored_variable)), out_of_scope()),
+            builder.let("__stored", stored(builder.use(bind + "_root"), new_state)),
+            builder.if_only(builder.not_(builder.use("__stored")), out_of_scope()),
         ]
 
     def stakes(state):
         return builder.field(builder.use(state), "stakes")
 
     def stake_of(stake_list, id_, bind):
-        """Statements binding `bind.found` to the stake of reservation `id_` in `stake_list`, an option."""
-        return target_builder.find_in(
-            builder,
-            stake_list,
-            lambda: stake_type(builder),
-            bind,
-            fresh("__stake_scan"),
-            lambda stake: builder.equal(builder.field(stake, "id"), id_),
-        )
+        """Statements binding `bind` to the stake of reservation `id_` in `stake_list`, an option (`host_stake_of`)."""
+        return [
+            builder.let(
+                bind,
+                host_call_record(builder, "host_stake_of", entry("stakes", stake_list), entry("id", id_)),
+            )
+        ]
 
     def conflict_check(state, root, path, kind, location, excepts, what, via):
-        """Statements leaving the method (label `method`) with an error for every live stake of the state `state` (of
-        the root with id `root`) other than those in `excepts` (the user's own reservations) and those in `via` (the
-        payload bindings the user reaches the root through: it derives from their borrows) that conflicts with a `kind`
-        use of `path`."""
-        stake_variable = fresh("__stake")
-        errors_variable = fresh("__conflicts")
-        excepted_variable = fresh("__excepted")
-        via_variable = fresh("__via")
-        loop = builder.foreach(
-            stakes(state),
-            stake_variable,
-            builder.if_only(
-                and_bool(
+        """Statements leaving the method (label `method`) with the errors of `host_conflicts` over the state `state`
+        (of the root with id `root`), if any."""
+        return [
+            builder.let(
+                "__conflicts",
+                host_call_record(
                     builder,
-                    builder.not_(
-                        or_bool(
-                            builder,
-                            target_builder.any_of(
-                                builder,
-                                excepts,
-                                excepted_variable,
-                                builder.equal(
-                                    builder.use(excepted_variable), builder.field(builder.use(stake_variable), "id")
-                                ),
-                                excepted_variable + "_list",
-                            ),
-                            target_builder.any_of(
-                                builder,
-                                via,
-                                via_variable,
-                                builder.equal(
-                                    builder.use(via_variable), builder.field(builder.use(stake_variable), "id")
-                                ),
-                                via_variable + "_list",
-                            ),
-                        )
-                    ),
-                    and_bool(
-                        builder,
-                        host_call_record(
-                            builder,
-                            "host_related",
-                            entry("first_path", builder.field(builder.use(stake_variable), "path")),
-                            entry("second_path", path),
-                        ),
-                        or_bool(
-                            builder,
-                            borrows.is_mutable(builder, kind),
-                            borrows.is_mutable(builder, builder.field(builder.use(stake_variable), "kind")),
-                        ),
-                    ),
-                ),
-                builder.sequence(
-                    _error_add(
-                        builder,
-                        errors_variable,
-                        location,
-                        builder.concatenate(
-                            builder.string("borrow: "),
-                            host_call(builder, "host_path_description", path),
-                            builder.string(" used "),
-                            _kind_description(builder, kind),
-                            builder.string(" while "),
-                            host_call(
-                                builder, "host_path_description", builder.field(builder.use(stake_variable), "path")
-                            ),
-                            builder.string(" is borrowed "),
-                            _kind_description(builder, builder.field(builder.use(stake_variable), "kind")),
-                            builder.string(" (by "),
-                            what,
-                            builder.string(", root "),
-                            to_string(builder, root),
-                            builder.string(")"),
-                        ),
-                    ),
-                    _error_add(
-                        builder,
-                        errors_variable,
-                        builder.field(builder.use(stake_variable), "loc"),
-                        builder.concatenate(
-                            builder.string("borrow: "),
-                            host_call(
-                                builder, "host_path_description", builder.field(builder.use(stake_variable), "path")
-                            ),
-                            builder.string(" is borrowed here ("),
-                            builder.field(builder.use(stake_variable), "how"),
-                            builder.string(" id "),
-                            to_string(builder, builder.field(builder.use(stake_variable), "id")),
-                            builder.string("), still live at the conflicting use"),
-                        ),
-                    ),
+                    "host_conflicts",
+                    entry("stakes", stakes(state)),
+                    entry("root", root),
+                    entry("path", path),
+                    entry("kind", kind),
+                    entry("loc", location),
+                    entry("excepts", excepts),
+                    entry("what", what),
+                    entry("via", via),
                 ),
             ),
-        )
-        return [target_builder.gather_let(builder, errors_variable), loop, _errors_leave(builder, errors_variable)]
+            _errors_leave(builder, "__conflicts"),
+        ]
 
     def stake_put(state, path, kind, id_, location, how, into):
-        """Statements binding `into` to the state `state` with reservation `id_` staking `kind` on `path` (no conflict
-        check; a stake it already has there is replaced), registered at `location` as `how` (a Python string or a string
-        expression)."""
-        new_stakes_variable = fresh("__new_stakes")
-        stake_variable = fresh("__kept_stake")
+        """Statements binding `into` to the state `state` with reservation `id_` staking `kind` on `path`
+        (`host_stake_put`), registered at `location` as `how` (a Python string or a string expression)."""
         return [
-            builder.let(new_stakes_variable, builder.list_new(stake_type(builder))),
-            builder.foreach(
-                stakes(state),
-                stake_variable,
-                builder.if_only(
-                    builder.not_(builder.equal(builder.field(builder.use(stake_variable), "id"), id_)),
-                    builder.push(builder.use(new_stakes_variable), builder.use(stake_variable)),
-                ),
-            ),
-            builder.push(
-                builder.use(new_stakes_variable),
-                builder.record(
-                    entry("id", id_),
-                    entry("kind", kind),
+            builder.let(
+                into,
+                host_call_record(
+                    builder,
+                    "host_stake_put",
+                    entry("state", builder.use(state)),
                     entry("path", path),
+                    entry("kind", kind),
+                    entry("id", id_),
                     entry("loc", location),
                     entry("how", builder.string(how) if isinstance(how, str) else how),
                 ),
-            ),
-            builder.let(into, builder.record(entry("stakes", builder.use(new_stakes_variable)))),
+            )
         ]
 
     def stake_remove(state, id_, into):
-        """Statements binding `into` to the state `state` without the stake of reservation `id_` (the same stakes
-        when it has none)."""
-        remaining_variable = fresh("__remaining")
-        stake_variable = fresh("__remaining_stake")
+        """Statements binding `into` to the state `state` without the stake of reservation `id_`
+        (`host_stake_remove`)."""
         return [
-            builder.let(remaining_variable, builder.list_new(stake_type(builder))),
-            builder.foreach(
-                stakes(state),
-                stake_variable,
-                builder.if_only(
-                    builder.not_(builder.equal(builder.field(builder.use(stake_variable), "id"), id_)),
-                    builder.push(builder.use(remaining_variable), builder.use(stake_variable)),
-                ),
-            ),
-            builder.let(into, builder.record(entry("stakes", builder.use(remaining_variable)))),
+            builder.let(
+                into,
+                host_call_record(builder, "host_stake_remove", entry("state", builder.use(state)), entry("id", id_)),
+            )
         ]
 
     def path_concatenate(path, extension, bind):
         """Statements binding `bind` to the path `path` extended by the keys `extension`."""
-        key_variable = fresh("__path_key")
         return [
-            builder.let(bind, builder.list_new(builder.module_builder.types_constkey())),
-            builder.foreach(path, key_variable, builder.push(builder.use(bind), builder.use(key_variable))),
-            builder.foreach(
-                extension,
-                key_variable + "_extension",
-                builder.push(builder.use(bind), builder.use(key_variable + "_extension")),
-            ),
+            builder.let(
+                bind,
+                host_call_record(builder, "host_path_concatenate", entry("path", path), entry("extension", extension)),
+            )
         ]
 
     def xx_loc_fields():
@@ -724,7 +979,7 @@ def _set_borrow_methods(builder, out):
         "lifetime_set",
         "state_new",
         builder.tuple(),
-        root_state_type(builder, module=True),
+        root_state_type(builder),
         builder.record(entry("stakes", builder.list_new(stake_type(builder)))),
     )
     # state_merge({self, others}): the state of a merged root binding: the union of the branches' stakes by id; an id
@@ -737,10 +992,10 @@ def _set_borrow_methods(builder, out):
         "lifetime_set",
         "state_merge",
         builder.record(
-            entry("self", root_state_type(builder, module=True)),
-            entry("others", builder.list_type(root_state_type(builder, module=True))),
+            entry("self", root_state_type(builder)),
+            entry("others", builder.list_type(root_state_type(builder))),
         ),
-        root_state_type(builder, module=True),
+        root_state_type(builder),
         builder.sequence(
             builder.let("__states", builder.list_new(root_state_type(builder), argument(builder, "self"))),
             builder.foreach(
@@ -762,7 +1017,7 @@ def _set_borrow_methods(builder, out):
                             "__found",
                         ),
                         builder.if_else(
-                            builder.field(builder.use("__found"), "found", "is_some"),
+                            builder.field(builder.use("__found"), "is_some"),
                             builder.sequence(
                                 builder.let("__joined", builder.list_new(stake_type(builder))),
                                 builder.foreach(
@@ -978,10 +1233,10 @@ def _set_borrow_methods(builder, out):
                             stakes("root_state"), builder.field(argument(builder, "from"), "value"), "__from_stake"
                         ),
                         builder.if_only(
-                            builder.field(builder.use("__from_stake"), "found", "is_some"),
+                            builder.field(builder.use("__from_stake"), "is_some"),
                             builder.sequence(
                                 *path_concatenate(
-                                    builder.field(builder.use("__from_stake"), "found", "value", "path"),
+                                    builder.field(builder.use("__from_stake"), "value", "path"),
                                     argument(builder, "extension"),
                                     "extended_path",
                                 ),
@@ -1048,10 +1303,10 @@ def _set_borrow_methods(builder, out):
                             stakes("root_state"), builder.field(argument(builder, "from"), "value"), "__held_stake"
                         ),
                         builder.if_only(
-                            builder.field(builder.use("__held_stake"), "found", "is_some"),
+                            builder.field(builder.use("__held_stake"), "is_some"),
                             builder.module_builder.set(
                                 builder.field(builder.use("borrow_path"), "value"),
-                                builder.field(builder.use("__held_stake"), "found", "value", "path"),
+                                builder.field(builder.use("__held_stake"), "value", "path"),
                             ),
                         ),
                     ),
@@ -1249,10 +1504,8 @@ def _set_borrow_methods(builder, out):
         out,
         "lifetime_set",
         "unstake",
-        builder.record(
-            entry("state", root_state_type(builder, module=True)), entry("ids", builder.list_type(int_type(builder)))
-        ),
-        root_state_type(builder, module=True),
+        builder.record(entry("state", root_state_type(builder)), entry("ids", builder.list_type(int_type(builder)))),
+        root_state_type(builder),
         builder.sequence(
             builder.let("__remaining", builder.list_new(stake_type(builder))),
             builder.foreach(
@@ -1286,7 +1539,7 @@ def _set_borrow_methods(builder, out):
         "root_drop",
         builder.record(
             entry("loc", builder.types_loc()),
-            entry("state", root_state_type(builder, module=True)),
+            entry("state", root_state_type(builder)),
             entry("what", string_type(builder)),
         ),
         eresult_int,
@@ -1968,15 +2221,7 @@ def _owner_reference_object(builder, out):
         return _own_under(builder, inner_field(builder, "owner_type"))
 
     def is_at(destination):
-        return and_bool(
-            builder,
-            has_aspect(builder, xx(builder), destination, "level_type_interface"),
-            and_bool(
-                builder,
-                same_set(builder, _own_set(builder, inner_field(builder, "owner_type")), _at_set(builder, destination)),
-                is_equal(builder, xx(builder), under(), _at_under(builder, destination)),
-            ),
-        )
+        return _is_level_type_over(builder, destination, _own_set(builder, inner_field(builder, "owner_type")), under())
 
     out.append(
         builder.implement_interface(
@@ -2373,15 +2618,7 @@ def _level_type_object(builder, out):
 
     def same_level_type(type_):
         """Whether `type_` is a level type of this set and under (any level)."""
-        return and_bool(
-            builder,
-            has_aspect(builder, xx(builder), type_, "level_type_interface"),
-            and_bool(
-                builder,
-                same_set(builder, inner_field(builder, "set"), _at_set(builder, type_)),
-                is_equal(builder, xx(builder), under(), _at_under(builder, type_)),
-            ),
-        )
+        return _is_level_type_over(builder, type_, inner_field(builder, "set"), under())
 
     def to_level(destination):
         """Whether `destination` is a level type of this set and under at this level or a shorter-lived one (a higher
@@ -3212,7 +3449,7 @@ def _level_objects(builder, out):
     # an owner binding's root in the tracker: its state (the binding's alone: a reference or setter made from it reads
     # the state of the binding its handle leads to, never a copy) and id there
     tracker_fields = [entry("tracker_id", int_type(builder))]
-    root_fields = [entry("state", root_state_type(builder, module=True)), *tracker_fields]
+    root_fields = [entry("state", root_state_type(builder)), *tracker_fields]
     define_interface(
         builder,
         out,
@@ -3312,7 +3549,7 @@ def _level_objects(builder, out):
     for field_name, field_type in [
         ("inner", binding_type(builder)),
         ("level", borrows.optional_int_type(builder)),
-        ("state", root_state_type(builder, module=True)),
+        ("state", root_state_type(builder)),
         ("tracker_id", int_type(builder)),
     ]:
         out.append(
@@ -3362,6 +3599,8 @@ def module(builder, variant="public"):
                 builder.record(*[entry(name, builder.field(builder.use("sys"), name)) for name in PUBLIC_EXPORTS])
             ),
         ]
+    module_builder = builder.module_builder
+    set_reads_start = len(module_builder.definition_reads)
     set_statements = []
     set_statements.append(builder.let("values", builder.import_local("values", values.FILE)))
     set_statements.append(builder.let("elem_view", builder.import_local("elem_view", elem_view.FILE)))
@@ -3396,8 +3635,8 @@ def module(builder, variant="public"):
         builder,
         set_statements,
         "root_interface",
-        entry("tracked", root_state_type(builder, module=True)),
-        ("retracked", root_state_type(builder, module=True), binding_type(builder)),
+        entry("tracked", root_state_type(builder)),
+        ("retracked", root_state_type(builder), binding_type(builder)),
     )
     # A binding holding levels (an owner with a level, a level reference, a leveled owned binding): `levels`, the
     # set and level of each; a set's `release` scans the live scope for them.
@@ -3408,6 +3647,7 @@ def module(builder, variant="public"):
         entry("levels", builder.list_type(level_held_type(builder, module=True))),
     )
     _borrow_functions(builder, set_statements)
+    _tracker_functions(builder, set_statements)
     _set_object(builder, set_statements)
     _set_borrow_methods(builder, set_statements)
     # The set and type factories as const functions (constants in, constants out); the host functions (`host_set`...)
@@ -3428,28 +3668,26 @@ def module(builder, variant="public"):
         ],
     )
     set_statements.append(builder.finish(builder.use("definer")))
-    set_statements.append(
-        builder.return_(
-            builder.record(
-                entry("set", builder.field(builder.use("set_definition"), "func")),
-                entry("host_set", builder.use("host_set")),
-                entry("host_common_path", builder.use("host_common_path")),
-                entry("level_type_interface", object_type(builder, "level_type_interface")),
-                entry("level_type_interface_id", builder.use("level_type_interface_id")),
-                entry("root_interface", object_type(builder, "root_interface")),
-                entry("holder_interface", object_type(builder, "holder_interface")),
-                entry("lifetime_set", object_type(builder, "lifetime_set")),
-            )
-        )
-    )
+    set_reads = set(module_builder.definition_reads[set_reads_start:])
+    set_exports = [
+        entry("set", builder.field(builder.use("set_definition"), "func")),
+        entry("host_set", builder.use("host_set")),
+        entry("host_common_path", builder.use("host_common_path")),
+        entry("level_type_interface", object_type(builder, "level_type_interface")),
+        entry("level_type_interface_id", builder.use("level_type_interface_id")),
+        entry("root_interface", object_type(builder, "root_interface")),
+        entry("holder_interface", object_type(builder, "holder_interface")),
+        entry("lifetime_set", object_type(builder, "lifetime_set")),
+    ]
     # The borrow checking, one level above the sets: the tracker every root and borrow binding registers with (a set
     # whose levels are unused: one) is made with the finished set constructor, and the borrow objects (borrows.py)
     # are defined over it.
+    top_reads_start = len(module_builder.definition_reads)
     out = []
     out.append(builder.let("values", builder.import_local("values", values.FILE)))
     out.append(builder.let("elem_view", builder.import_local("elem_view", elem_view.FILE)))
     bind_value_aspects(builder, out)
-    out.append(builder.let("sets_module", builder.lower(builder.module_builder.sequence(set_statements))))
+    sets_at = len(out)
     for name in ["set", "level_type_interface_id", "host_set", "host_common_path"]:
         out.append(builder.let(name, builder.field(builder.use("sets_module"), name)))
     # the level interface and the set type, as the sets' module names them (`t(e, name)`)
@@ -3542,5 +3780,22 @@ def module(builder, variant="public"):
             )
         )
     )
-
+    # The module definitions both the sets and the code above them use: the sets' module defines and returns them,
+    # this level binds what it returns.
+    shared_definitions = sorted(set_reads & set(module_builder.definition_reads[top_reads_start:]))
+    set_statements.append(
+        builder.return_(
+            builder.record(
+                *set_exports,
+                *[entry(name, module_builder.definition_read(name)) for name in shared_definitions],
+            )
+        )
+    )
+    out[sets_at:sets_at] = [
+        builder.let("sets_module", builder.lower(module_builder.sequence(set_statements))),
+        *[
+            module_builder.definition_provided(name, builder.field(builder.use("sets_module"), name))
+            for name in shared_definitions
+        ],
+    ]
     return out

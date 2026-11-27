@@ -99,8 +99,10 @@ def module(builder):
     app.implement(
         "tool",
         "canvas.canvas_child_type",
-        [("down", "pointer", "pointer_type", logged)]
-        + [(method, "pointer", "pointer_type", builder.sequence()) for method in ["move", "up", "dblclick"]],
+        [
+            (["down"], "pointer", "pointer_type", logged),
+            (["move", "up", "dblclick"], "pointer", "pointer_type", builder.sequence()),
+        ],
     )
     start = builder.sequence(
         # a canvas made and dropped CHURN times (in a scratch element) leaves no handle behind: the difference is

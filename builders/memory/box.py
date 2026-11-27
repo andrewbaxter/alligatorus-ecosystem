@@ -152,6 +152,17 @@ def _count(builder, block):
     return header_cell(builder, block, 0, "pointer_i32", BODY_MODULE)
 
 
+def _count_bound(builder):
+    """Staged statement binding `count_pointer` to the address of the count of the block bound as `block`: a body
+    reading and writing the count binds it once (`_counted`)."""
+    return builder.let("count_pointer", _count_pointer(builder, builder.use("block")))
+
+
+def _counted(builder):
+    """The count cell at `count_pointer` (`_count_bound`)."""
+    return target_builder.pointer_at(builder, builder.use("count_pointer"), builder.number(0))
+
+
 def _count_pointer(builder, block):
     """The address of the count of the block `block`, a `pointer_i32` (the atomic operations' operand)."""
     return convert(
@@ -294,14 +305,12 @@ def _free_body(builder, target, variant):
         return builder.stage(last)
     return builder.stage(
         builder.sequence(
-            builder.let(
-                "remaining",
-                builder.module_builder.operator_sub(_count(builder, builder.use("block")), builder.number(1)),
-            ),
+            _count_bound(builder),
+            builder.let("remaining", builder.module_builder.operator_sub(_counted(builder), builder.number(1))),
             builder.if_else(
                 builder.equal(builder.use("remaining"), builder.number(0)),
                 last,
-                builder.module_builder.set(_count(builder, builder.use("block")), builder.use("remaining")),
+                builder.module_builder.set(_counted(builder), builder.use("remaining")),
             ),
         )
     )
@@ -318,9 +327,11 @@ def _clone_body(builder, variant):
             builder.module_builder.as_(builder.number(1), lower_times(builder, builder.use("i32"), BODY_MODULE)),
         )
     else:
-        count = builder.module_builder.set(
-            _count(builder, builder.use("block")),
-            builder.module_builder.operator_add(_count(builder, builder.use("block")), builder.number(1)),
+        count = builder.sequence(
+            _count_bound(builder),
+            builder.module_builder.set(
+                _counted(builder), builder.module_builder.operator_add(_counted(builder), builder.number(1))
+            ),
         )
     return builder.sequence(
         builder.let(
@@ -354,25 +365,25 @@ def _guard_body(builder, kind):
     writer, traps: the element is borrowed against the guard's kind) and taken, and the block as the guard (an owner
     holding a loan on `cell`, so it cannot outlive the cell). lock(cell): over a borrow of a mutex, the OS mutex taken
     (blocking until it is free), and the block as the guard."""
-    state = _count(builder, builder.use("block"))
     if kind == "lock":
         take = [_uv(builder, "uv_mutex_lock", builder.use("block"))]
         guard = "mutex_guard"
     else:
         if kind == "read":
-            conflict = builder.equal(state, builder.number(WRITTEN))
-            taken = builder.module_builder.operator_add(state, builder.number(1))
+            conflict = builder.equal(_counted(builder), builder.number(WRITTEN))
+            taken = builder.module_builder.operator_add(_counted(builder), builder.number(1))
         else:
-            conflict = builder.not_(builder.equal(state, builder.number(0)))
+            conflict = builder.not_(builder.equal(_counted(builder), builder.number(0)))
             taken = builder.number(WRITTEN)
         take = [
+            _count_bound(builder),
             builder.if_only(
                 conflict,
                 builder.call(
                     lower_times(builder, builder.field(builder.use("lib"), "trap"), BODY_MODULE), builder.tuple()
                 ),
             ),
-            builder.module_builder.set(state, taken),
+            builder.module_builder.set(_counted(builder), taken),
         ]
         guard = "reader_guard" if kind == "read" else "writer_guard"
     return builder.sequence(
@@ -409,12 +420,13 @@ def _release_body(builder, kind):
     """A guard's drop: one reader less, no writer, or the OS mutex unlocked."""
     if kind == "lock":
         return builder.sequence(_uv(builder, "uv_mutex_unlock", builder.use("block")))
-    state = _count(builder, builder.use("block"))
+    if kind == "write":
+        return builder.sequence(builder.module_builder.set(_count(builder, builder.use("block")), builder.number(0)))
     return builder.sequence(
+        _count_bound(builder),
         builder.module_builder.set(
-            state,
-            builder.module_builder.operator_sub(state, builder.number(1)) if kind == "read" else builder.number(0),
-        )
+            _counted(builder), builder.module_builder.operator_sub(_counted(builder), builder.number(1))
+        ),
     )
 
 
@@ -478,27 +490,59 @@ def _handle(builder, out, object_name, description, kinds, suspend_refused=None,
             )
         )
 
-    def method_body(kind):
+    def element_get():
         # the element's place, used through its type's element aspect (host: the code value itself)
-        return unwrap_code_value_method(
+        return body(
             builder,
-            builder.call(
-                builder.lower(builder.field(builder.use("values"), "element_use_function")),
-                builder.record(
-                    entry("xx", xx(builder)),
-                    entry("loc", loc(builder)),
-                    entry(
-                        "cv",
-                        staged_in(
-                            builder,
-                            target_builder.pointer_at(
+            *[
+                builder.let(name, argument(builder, name))
+                for name in ["receiver", "pointer_void", "dependency_element"]
+            ],
+            builder.return_(
+                builder.call(
+                    builder.lower(builder.field(builder.use("values"), "element_use_function")),
+                    builder.record(
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry(
+                            "cv",
+                            staged_in(
                                 builder,
-                                builder.call(builder.lower(builder.use("dependency_element")), self_value(builder)),
-                                builder.number(0),
+                                target_builder.pointer_at(
+                                    builder,
+                                    builder.call(builder.lower(builder.use("dependency_element")), self_value(builder)),
+                                    builder.number(0),
+                                ),
                             ),
                         ),
                     ),
-                ),
+                )
+            ),
+        )
+
+    element_get_function = target_builder.module_function(
+        builder,
+        "box_element_get",
+        [
+            ("xx", lambda: target_builder.xx_type(builder)),
+            ("loc", lambda: target_builder.loc_type(builder)),
+            ("receiver", lambda: code_value_type(builder)),
+            ("pointer_void", lambda: eval_type(builder)),
+            ("dependency_element", builder.module_builder.eval_value),
+        ],
+        lambda: builder.module_builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
+        element_get,
+    )
+
+    def method_body(kind):
+        return unwrap_code_value_method(
+            builder,
+            target_builder.module_function_call(
+                builder,
+                element_get_function,
+                *[entry(name, builder.use(name)) for name in ["receiver", "pointer_void", "dependency_element"]],
+                entry("xx", xx(builder)),
+                entry("loc", loc(builder)),
             ),
         )
 

@@ -40,10 +40,8 @@ from ..target_builder import (
     argument,
     interface_call_no_argument,
     body,
-    call_result,
     const_eval_in,
     const_function,
-    const_type_argument,
     convert,
     code_value_value_type,
     code_value_value,
@@ -65,14 +63,14 @@ from ..target_builder import (
     xx,
 )
 from . import interface, record
-from .record import BODY_MODULE, allocate
+from .record import BODY_MODULE, allocate, type_argument
 
 FILE = "closure_llvm.atz"
 
 
 def _closure_constructors(builder, statements, target):
-    """The callable constructor types: `closure_constructor_make` (the record, then the pair of its pointer and the
-    vtable's address, as the callable type `raw`) and `closure_constructor_of` (the pair over a null pointer).
+    """The callable constructor type `closure_constructor`, of the kinds `make` (the record, then the pair of its
+    pointer and the vtable's address, as the callable type `raw`) and `of` (the pair over a null pointer).
     """
 
     def pair():
@@ -93,8 +91,9 @@ def _closure_constructors(builder, statements, target):
         )
 
     make_statements = [
-        *call_result(
+        *record.call_result_of(
             builder,
+            "closure_call_result",
             staged_in(
                 builder,
                 builder.module_builder.labeled(
@@ -114,8 +113,9 @@ def _closure_constructors(builder, statements, target):
         )
     ]
     of_statements = [
-        *call_result(
+        *record.call_result_of(
             builder,
+            "closure_call_result",
             staged_in(
                 builder,
                 builder.module_builder.labeled(
@@ -137,13 +137,16 @@ def _closure_constructors(builder, statements, target):
         ("store", builder.module_builder.eval_value()),
     ]
     record.constructor_type(
-        builder, statements, "closure_constructor_make", "closure constructor make", make_statements, extra_fields
-    )
-    record.constructor_type(
-        builder, statements, "closure_constructor_of", "closure constructor of", of_statements, extra_fields
+        builder,
+        statements,
+        "closure_constructor",
+        [("make", "closure constructor make"), ("of", "closure constructor of")],
+        extra_fields,
+        record.kind_dispatch(builder, [("make", make_statements)], of_statements),
     )
 
 
+LAYOUT_FIELDS = ["raw", "store", "destroy"]
 CALLABLE_TYPES = ["owned_callable_type", "raw", "method_argument_type", "method_result_type", "pair_type"]
 
 
@@ -160,21 +163,38 @@ def _callable_lets(builder):
     ]
 
 
-def _callable_part(builder, label, collector):
-    """The statement binding `callable_types_o` to an option (none when it failed, its errors added to the expr_err list
-    `collector`) of the record of `CALLABLE_TYPES`: `owned_callable_type` (the argument's `callable`, the owned callable
-    type), `raw` (its callable interface type), the method's `method_argument_type` and `method_result_type`, and
-    `pair_type`.
-    """
+def _callable_function(builder, statements):
+    """The host function `closure_callable_types({xx, loc, label, callable})`: the record of `CALLABLE_TYPES` of the
+    code value `callable` (a const function's `callable` field): `owned_callable_type` (the owned callable type it
+    holds), `raw` (its callable interface type), the method's `method_argument_type` and `method_result_type`, and
+    `pair_type`; else an error (prefixed by `label`, the const function's name)."""
+    statements.append(
+        builder.let(
+            "closure_callable_types_type",
+            builder.record(*[entry(name, eval_type(builder)) for name in CALLABLE_TYPES]),
+        )
+    )
+    result_inner = builder.lower(builder.use("closure_callable_types_type"))
+    target_builder.function_definition(
+        builder,
+        statements,
+        "closure",
+        "closure_callable_types",
+        builder.record(
+            entry("xx", target_builder.xx_type(builder)),
+            entry("loc", target_builder.loc_type(builder)),
+            entry("label", builder.module_builder.types_string()),
+            entry("callable", target_builder.code_value_type(builder)),
+        ),
+        builder.call(builder.module_builder.types_eresult(), builder.use("closure_callable_types_type")),
+    )
 
-    def statements(fail):
+    def callable_statements(label, fail):
         return [
-            *const_type_argument(
+            *type_argument(
                 builder,
                 label,
-                target_builder.unwrap_or(
-                    builder, builder.call_method(builder.use("fields"), "get", builder.string("callable")), fail
-                ),
+                argument(builder, "callable"),
                 "owned_callable_type",
                 fail,
             ),
@@ -264,12 +284,57 @@ def _callable_part(builder, label, collector):
             ),
         ]
 
+    target_builder.function_implementation(
+        builder,
+        statements,
+        "closure_callable_types",
+        body(
+            builder,
+            builder.let("owned_interface", builder.lower(builder.field(builder.use("destructor"), "owned_interface"))),
+            builder.let(
+                "interface_value_interface",
+                builder.lower(builder.field(builder.use("iface"), "interface_value_interface")),
+            ),
+            *callable_statements("", record.labeled_fail(builder, result_inner)),
+            builder.return_(builder.eresult_ok(result_inner, builder.use("callable_types"))),
+        ),
+    )
+
+
+def _callable_part(builder, label, collector):
+    """The statement binding `callable_types_option` to an option (none when it failed, its errors added to the
+    expr_err list `collector`) of the record of `CALLABLE_TYPES` of the argument's `callable`
+    (`closure_callable_types`).
+    """
     return target_builder.part_option(
         builder,
         collector,
         "callable_types",
-        builder.record(*[entry(name, eval_type(builder)) for name in CALLABLE_TYPES]),
-        statements,
+        builder.lower(builder.use("closure_callable_types_type")),
+        lambda fail: [
+            builder.let(
+                "callable_code_value",
+                target_builder.unwrap_or(
+                    builder, builder.call_method(builder.use("fields"), "get", builder.string("callable")), fail
+                ),
+            ),
+            builder.let(
+                "callable_types",
+                target_builder.unwrap_or(
+                    builder,
+                    builder.call(
+                        builder.lower(builder.use("closure_callable_types")),
+                        builder.record(
+                            entry("xx", xx(builder)),
+                            entry("loc", loc(builder)),
+                            entry("label", builder.string(label)),
+                            entry("callable", builder.use("callable_code_value")),
+                        ),
+                    ),
+                    fail,
+                ),
+            ),
+        ],
     )
 
 
@@ -315,8 +380,9 @@ def _owning_constructor(builder, constructor, call_dependency, destroy_dependenc
     inner = target_builder.lower_wrapper(
         builder,
         builder.call(
-            builder.lower(builder.field(builder.use("closure_constructor_" + constructor), "new")),
+            builder.lower(builder.field(builder.use("closure_constructor"), "new")),
             builder.record(
+                record.kind_entry(builder, constructor),
                 entry("size", builder.use("size")),
                 entry("record_handle", builder.use("record_handle_type")),
                 *[
@@ -371,8 +437,72 @@ def _layout_macro(builder, label, fields_expression, fail):
                 fail,
             ),
         ),
-        *target_builder.macro_fields(builder, label, "layout", ["raw"], ["store", "destroy"], fail),
+        builder.let(
+            "layout_fields",
+            target_builder.unwrap_or(
+                builder,
+                builder.call(
+                    builder.lower(builder.use("closure_layout_fields")),
+                    builder.record(
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry("label", builder.string(label)),
+                        entry("layout", builder.use("layout_code_value")),
+                    ),
+                ),
+                fail,
+            ),
+        ),
+        *[builder.let("layout_" + name, builder.field(builder.use("layout_fields"), name)) for name in LAYOUT_FIELDS],
     ]
+
+
+def _layout_function(builder, statements):
+    """The host function `closure_layout_fields({xx, loc, label, layout})`: the fields of `record.over`'s result, the
+    code value `layout`: `raw` (the handle type), `store` (the store constructor) and `destroy` (the record's staged
+    destroy body), as a `closure_layout_type`; else an error (prefixed by `label`, the const function's name)."""
+    statements.append(
+        builder.let(
+            "closure_layout_type",
+            builder.record(
+                entry("raw", eval_type(builder)),
+                entry("store", builder.module_builder.eval_value()),
+                entry("destroy", builder.module_builder.eval_value()),
+            ),
+        )
+    )
+    result_inner = builder.lower(builder.use("closure_layout_type"))
+    target_builder.function_definition(
+        builder,
+        statements,
+        "closure",
+        "closure_layout_fields",
+        builder.record(
+            entry("xx", target_builder.xx_type(builder)),
+            entry("loc", target_builder.loc_type(builder)),
+            entry("label", builder.module_builder.types_string()),
+            entry("layout", target_builder.code_value_type(builder)),
+        ),
+        builder.call(builder.module_builder.types_eresult(), builder.use("closure_layout_type")),
+    )
+    target_builder.function_implementation(
+        builder,
+        statements,
+        "closure_layout_fields",
+        body(
+            builder,
+            builder.let("layout_code_value", argument(builder, "layout")),
+            *target_builder.macro_fields(
+                builder, "", "layout", ["raw"], ["store", "destroy"], record.labeled_fail(builder, result_inner)
+            ),
+            builder.return_(
+                builder.eresult_ok(
+                    result_inner,
+                    builder.record(*[entry(name, builder.use("layout_" + name)) for name in LAYOUT_FIELDS]),
+                )
+            ),
+        ),
+    )
 
 
 def _layout_rest(builder):
@@ -410,7 +540,7 @@ def _callable(builder, statements):
                 "__callable_errors",
                 bind,
                 eval_type(builder),
-                lambda fail, name=name, bind=bind: const_type_argument(
+                lambda fail, name=name, bind=bind: type_argument(
                     builder,
                     "closure.callable",
                     target_builder.unwrap_or(
@@ -473,17 +603,12 @@ def _new(builder, statements):
     # the callable, the captures' layout and the body: the errors of all of them together
     parts.append(target_builder.gather_let(builder, "__new_errors"))
     parts.append(_callable_part(builder, "closure.new", "__new_errors"))
-    layout_type = builder.record(
-        entry("raw", eval_type(builder)),
-        entry("store", builder.module_builder.eval_value()),
-        entry("destroy", builder.module_builder.eval_value()),
-    )
     parts.append(
         target_builder.part_option(
             builder,
             "__new_errors",
             "layout",
-            layout_type,
+            builder.lower(builder.use("closure_layout_type")),
             lambda fail: [
                 builder.let(
                     "capture_code_value",
@@ -492,15 +617,7 @@ def _new(builder, statements):
                     ),
                 ),
                 *_layout_macro(builder, "closure.new", graft(builder, builder.use("capture_code_value")), fail),
-                builder.let(
-                    "layout",
-                    builder.record(
-                        *[
-                            entry(field_name, builder.use("layout_" + field_name))
-                            for field_name in ["raw", "store", "destroy"]
-                        ]
-                    ),
-                ),
+                builder.let("layout", builder.use("layout_fields")),
             ],
         )
     )
@@ -1018,7 +1135,10 @@ def module(builder):
             ),
         )
     )
+    record.call_result_function(builder, statements, "closure", "closure_call_result")
     _closure_constructors(builder, statements, target)
+    _callable_function(builder, statements)
+    _layout_function(builder, statements)
     _callable(builder, statements)
     _new(builder, statements)
     _of(builder, statements)

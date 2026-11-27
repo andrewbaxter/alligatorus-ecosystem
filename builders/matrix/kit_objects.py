@@ -76,6 +76,11 @@ class Body:
     def parameter(self, name):
         return self.builder.use(name)
 
+    def operands(self, name, record):
+        """The statements naming the operand record `record()` the checks share, and a function making a use of it:
+        none here, the record is made at each use (target code holds no operand values)."""
+        return [], record
+
     def fail(self, index, message):
         return self.builder.call(
             self._lowered("exit"),

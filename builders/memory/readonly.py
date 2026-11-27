@@ -86,10 +86,49 @@ TARGET = "readonly"
 
 
 def _wrapper_casts(builder, under):
-    """can_cast_from / cast_from / can_cast_to / cast_to for a wrapper that reads as `under`."""
+    """can_cast_from / cast_from / can_cast_to / cast_to for a wrapper that reads as `under()`: the module functions
+    `wrapper_can_cast_from`, `wrapper_cast_from`, `wrapper_can_cast_to`, `wrapper_cast_to` (`_wrapper_cast_bodies`)."""
+
+    def eresult_code_value():
+        return builder.call(builder.module_builder.types_eresult(), code_value_type(builder))
+
+    def boolean():
+        return bool_type(builder)
+
+    out = []
+    for i, (name, arguments, result_type) in enumerate(
+        [
+            ("wrapper_can_cast_from", ["xx", "loc", "source_type"], boolean),
+            ("wrapper_cast_from", ["xx", "loc", "cv"], eresult_code_value),
+            ("wrapper_can_cast_to", ["xx", "loc", "dest_type"], boolean),
+            ("wrapper_cast_to", ["xx", "loc", "cv", "dest_type"], eresult_code_value),
+        ]
+    ):
+
+        def make(i=i):
+            return _wrapper_cast_bodies(builder)[i]()
+
+        out.append(
+            body(
+                builder,
+                builder.return_(
+                    target_builder.method_function(builder, name, arguments, result_type, make, [("under", under())])
+                ),
+            )
+        )
+    return out
+
+
+def _wrapper_cast_bodies(builder):
+    """The bodies of can_cast_from / cast_from / can_cast_to / cast_to for a wrapper (`outer`) that reads as the type
+    `under` (both bound in the module functions running them, `_wrapper_casts`)."""
+
+    def under():
+        return builder.use("under")
+
     return [
         # An `under` value casts to the wrapper (wrapping it); a wrapped value is its own type.
-        body(
+        lambda: body(
             builder,
             builder.return_(
                 or_bool(
@@ -99,7 +138,7 @@ def _wrapper_casts(builder, under):
                 )
             ),
         ),
-        body(
+        lambda: body(
             builder,
             builder.if_only(
                 is_equal(builder, xx(builder), outer(builder), code_value_value_type(builder, argument(builder, "cv"))),
@@ -125,22 +164,27 @@ def _wrapper_casts(builder, under):
         ),
         # A wrapped value converts to `under` itself (unwrapping it: the wrapper's identity is its own, so the under
         # type does not take the wrapped value for its own) and to whatever `under` converts to.
-        builder.if_else(
-            or_bool(
-                builder,
-                is_equal(builder, xx(builder), outer(builder), argument(builder, "dest_type")),
-                is_equal(builder, xx(builder), under(), argument(builder, "dest_type")),
-            ),
-            builder.module_builder.as_(builder.boolean(True), bool_type(builder)),
-            interface_call(
-                builder,
-                builder.module_builder.eval_type(),
-                "can_cast_to",
-                under(),
-                record_xx_loc(builder, entry("dest_type", argument(builder, "dest_type"))),
+        lambda: body(
+            builder,
+            builder.return_(
+                builder.if_else(
+                    or_bool(
+                        builder,
+                        is_equal(builder, xx(builder), outer(builder), argument(builder, "dest_type")),
+                        is_equal(builder, xx(builder), under(), argument(builder, "dest_type")),
+                    ),
+                    builder.module_builder.as_(builder.boolean(True), bool_type(builder)),
+                    interface_call(
+                        builder,
+                        builder.module_builder.eval_type(),
+                        "can_cast_to",
+                        under(),
+                        record_xx_loc(builder, entry("dest_type", argument(builder, "dest_type"))),
+                    ),
+                )
             ),
         ),
-        body(
+        lambda: body(
             builder,
             builder.if_only(
                 is_equal(builder, xx(builder), outer(builder), argument(builder, "dest_type")),
@@ -171,20 +215,50 @@ def _wrapper_casts(builder, under):
 
 
 def _drops_dispatch(builder, under):
-    """The rest of a wrapper's aspect dispatch: the drop aspect (`_under_drop`) when the under type drops (a wrapper
-    over a type that does not drop does not either), every other aspect the under type's."""
-    return builder.module_builder.if_of(
+    """The rest of a wrapper's aspect dispatch, the module function `wrapper_aspect`: the drop aspect (`_under_drop`)
+    when the under type `under()` drops (a wrapper over a type that does not drop does not either), every other aspect
+    the under type's."""
+
+    def make():
+        return body(
+            builder,
+            builder.return_(
+                builder.module_builder.if_of(
+                    [
+                        (
+                            and_bool(
+                                builder,
+                                builder.equal(argument(builder, "key"), drop_aspect_id(builder)),
+                                has_aspect_type(builder, xx(builder), argument(builder, "under"), drop_aspect(builder)),
+                            ),
+                            builder.option_some(builder.module_builder.types_aspect(), argument(builder, "drop")),
+                        )
+                    ],
+                    type_aspect(builder, xx(builder), argument(builder, "under"), argument(builder, "key")),
+                )
+            ),
+        )
+
+    function = target_builder.module_function(
+        builder,
+        "wrapper_aspect",
         [
-            (
-                and_bool(
-                    builder,
-                    builder.equal(argument(builder, "key"), drop_aspect_id(builder)),
-                    has_aspect_type(builder, xx(builder), under(), drop_aspect(builder)),
-                ),
-                builder.option_some(builder.module_builder.types_aspect(), outer(builder)),
-            )
+            ("xx", lambda: target_builder.xx_type(builder)),
+            ("key", builder.module_builder.types_unique),
+            ("under", lambda: eval_type(builder)),
+            # the wrapper itself as the drop aspect it implements
+            ("drop", builder.module_builder.types_aspect),
         ],
-        type_aspect(builder, xx(builder), under(), argument(builder, "key")),
+        lambda: builder.call(builder.module_builder.types_option(), builder.module_builder.types_aspect()),
+        make,
+    )
+    return target_builder.module_function_call(
+        builder,
+        function,
+        entry("xx", xx(builder)),
+        entry("key", argument(builder, "key")),
+        entry("under", under()),
+        entry("drop", outer(builder)),
     )
 
 
@@ -218,11 +292,29 @@ def _under_drop(builder, out, object_name):
 
 def _holds(builder, inner):
     """Host expression (where the method has a `loc`): whether the binding `inner` holds lifetime levels (lifetimes'
-    `holder_interface`): a wrapper records it when it is made, so its `levels` (no `loc`) can forward."""
-    return builder.field(
-        target_builder.reinterpret_option(builder, inner, lowered_object_type(builder, "holder_interface"), "__holder"),
-        "is_some",
+    `holder_interface`), the module function `binding_holds`: a wrapper records it when it is made, so its `levels`
+    (no `loc`) can forward."""
+    function = target_builder.module_function(
+        builder,
+        "binding_holds",
+        [("loc", lambda: target_builder.loc_type(builder)), ("inner", builder.module_builder.eval_binding)],
+        lambda: bool_type(builder),
+        lambda: body(
+            builder,
+            builder.return_(
+                builder.field(
+                    target_builder.reinterpret_option(
+                        builder,
+                        argument(builder, "inner"),
+                        lowered_object_type(builder, "holder_interface"),
+                        "__holder",
+                    ),
+                    "is_some",
+                )
+            ),
+        ),
     )
+    return target_builder.module_function_call(builder, function, entry("loc", loc(builder)), entry("inner", inner))
 
 
 def _tracker_forwards(builder, out, object_name, make):
@@ -650,7 +742,23 @@ def _sealed(builder, out):
 
     # the reference: acts as `under`; `set` assigns until sealed; `.seal()` seals the binding
     def reference_under():
-        return aspect_call(builder, xx(builder), inner_field(builder, "sealed"), "sealed_interface", "under")
+        """The sealed type's under (the module function `sealed_under`)."""
+        return target_builder.module_function_call(
+            builder, sealed_under, entry("xx", xx(builder)), entry("sealed", inner_field(builder, "sealed"))
+        )
+
+    sealed_under = target_builder.module_function(
+        builder,
+        "sealed_under",
+        [("xx", lambda: target_builder.xx_type(builder)), ("sealed", lambda: eval_type(builder))],
+        lambda: eval_type(builder),
+        lambda: body(
+            builder,
+            builder.return_(
+                aspect_call(builder, xx(builder), argument(builder, "sealed"), "sealed_interface", "under")
+            ),
+        ),
+    )
 
     out.append(
         builder.implement_interface(
