@@ -3533,11 +3533,14 @@ def _object_exporter(builder, out):
 
 def _member_type(builder):
     """A host object's member: its key (a constkey: how a field is looked up), its js name (the host property: how
-    the code reads it) and its type."""
-    return builder.record(
-        builder.entry("key", builder.module_builder.types_constkey()),
-        builder.entry("name", string_type(builder)),
-        builder.entry("type", eval_type(builder)),
+    the code reads it) and its type (the module constant `type_js_member`)."""
+    return builder.module_builder.constant(
+        "type_js_member",
+        lambda: builder.record(
+            builder.entry("key", builder.module_builder.types_constkey()),
+            builder.entry("name", string_type(builder)),
+            builder.entry("type", eval_type(builder)),
+        ),
     )
 
 
