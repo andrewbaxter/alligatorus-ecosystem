@@ -7,7 +7,8 @@ Exports, by the spec's names (spec.py): every function (a function dependency, d
 implemented, taking its parameters as a tuple, one as itself; a fallible one returns its result union), every
 struct's type, every enum (`{type, <variant>...}`, payload-less variants), `error` and the result unions `result_<ty>`
 (`{type, <variant>...}`), and `text_from_string`, `text_to_string` (a `text` from and to a js string: the result
-union `result_text`, the error `text_invalid_utf8` when the bytes are not UTF-8).
+union `result_text`, the error `text_invalid_utf8` when the bytes are not UTF-8), and the types `type_text`,
+`type_bytes`, `type_text_buffer` and `type_bytes_buffer`.
 
 Text (spec.KIT_TYPES): a `text` is a `Uint8Array` of UTF-8 bytes (js.atz's `uint8array`; binary data, `bytes`, is a
 `Uint8Array` too, taken as itself by the exported functions) and a `sink` the object `JiffSink`, a growable byte buffer
@@ -277,20 +278,8 @@ def _tzdb_data(builder, statements):
 
 def _dependency(builder, statements, bind, name, parameter_names, type_, code):
     """The js function dependency `bind` (declared, then given the staged body `code`)."""
-    declared = builder.record(
-        entry("name", builder.string(name)),
-        entry("parameters", builder.tuple(*[builder.string(name) for name in parameter_names])),
-        entry("type", type_),
-    )
-    statements.append(builder.let(bind, builder.call(_js(builder, "function_declare"), declared)))
-    statements.append(
-        builder.let(
-            bind,
-            builder.call(
-                _js(builder, "function_implementation"),
-                builder.record(entry("dependency", builder.use(bind)), entry("body", builder.stage(code))),
-            ),
-        )
+    kit.function_dependency(
+        builder, statements, lambda function: _js(builder, function), bind, name, parameter_names, type_, code
     )
 
 
@@ -707,6 +696,7 @@ def module(builder):
     ]
     exports += [entry(name, builder.use(name)) for name in ["text_from_string", "text_to_string"]]
     exports += [entry("tzdb", builder.use("type_tzdb"))]
+    exports += [entry("type_" + type_, builder.use("type_" + type_)) for type_ in spec.BUFFER_TYPES + ["text", "bytes"]]
     exports += [
         entry(struct.name, builder.use("struct_" + struct.name)) for struct in spec.structs_for(REPRESENTATION, KIT)
     ]

@@ -113,6 +113,12 @@ def fixture_of(data):
     return name
 
 
+def fixture_bound(name):
+    """The fixture a root binds for the fixture `name`: the first registered holding the same bytes (fixtures of one
+    content are bound once)."""
+    return next(other for other, data in FIXTURES.items() if data == FIXTURES[name])
+
+
 # The kits (table.KITS), each building the functions of the areas whose `KITS` names it.
 KITS = ["dynamic", "llvm", "js"]
 # The kits of a dynamic-only area.

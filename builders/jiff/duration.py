@@ -6,7 +6,8 @@ panicking on a bad float (`from_secs_f64`, `mul_f64`, `div_f64`) fail with the e
 unwrap. The i128 totals and constructors use int128.py's functions. jiff's f32 methods aren't ported (no f32 prim).
 
 The statement helpers here (`signed_duration_add`, `balance`, `add_overflows`, ...) are shared with offset.py and
-timestamp.py, which do signed duration arithmetic inside their own bodies (with their own errors)."""
+timestamp.py, which do signed duration arithmetic inside their own bodies (with their own errors); a sum is the call of
+`signed_duration_checked_add` (or `signed_duration_add_unchecked` where it can't overflow)."""
 
 from .spec import I64_MAX, I64_MIN, NANOSECONDS_PER_SECOND, Case, error, function, option, struct
 
@@ -104,9 +105,22 @@ def seconds_is_min(context, duration):
 
 
 def signed_duration_add(context, left, right, overflow, done):
+    """Statements adding the signed durations `left()`, `right()` (thunks) into the local `__sum`
+    (`signed_duration_sum`), then `done()`: the call of `signed_duration_checked_add`, `overflow()` (a statement leaving
+    the body) when it overflows, or (`overflow` None: the sum can't overflow) of `signed_duration_add_unchecked`."""
+    if overflow is None:
+        return context.sequence(
+            context.let("__sum", context.call("signed_duration_add_unchecked", left(), right())), done()
+        )
+    return context.match(
+        context.call("signed_duration_checked_add", left(), right()), [("some", done()), ("none", overflow())], "__sum"
+    )
+
+
+def _sum_statements(context, left, right, overflow, done):
     """Statements adding the signed durations `left()`, `right()` (jiff's `checked_add`) into the locals
-    `__sum_seconds`, `__sum_nanoseconds`, then `done()`. On overflow, `overflow()` (a statement leaving the body);
-    `overflow` None: the sum can't overflow."""
+    `__sum_seconds`, `__sum_nanoseconds` (`_sum_value`), then `done()`. On overflow, `overflow()` (a statement leaving
+    the body); `overflow` None: the sum can't overflow."""
     seconds, nanoseconds = (lambda: context.use("__sum_seconds")), (lambda: context.use("__sum_nanoseconds"))
     left_seconds, right_seconds = (lambda: context.get(left(), "secs")), (lambda: context.get(right(), "secs"))
     checks = [] if overflow is None else [context.if_(add_overflows(context, left_seconds, right_seconds), overflow())]
@@ -151,6 +165,11 @@ def signed_duration_add(context, left, right, overflow, done):
 
 
 def signed_duration_sum(context):
+    """The sum `signed_duration_add` made."""
+    return context.use("__sum")
+
+
+def _sum_value(context):
     return signed_duration_value(context, context.use("__sum_seconds"), context.use("__sum_nanoseconds"))
 
 
@@ -402,9 +421,14 @@ def _left_right(context):
 @function("signed_duration_checked_add", [("lhs", SIGNED_DURATION), ("rhs", SIGNED_DURATION)], OPTION_SIGNED_DURATION)
 def signed_duration_checked_add(context):
     left, right = _left_right(context)
-    return signed_duration_add(
-        context, left, right, lambda: _none(context), lambda: _some(context, signed_duration_sum(context))
-    )
+    return _sum_statements(context, left, right, lambda: _none(context), lambda: _some(context, _sum_value(context)))
+
+
+@function("signed_duration_add_unchecked", [("lhs", SIGNED_DURATION), ("rhs", SIGNED_DURATION)], SIGNED_DURATION)
+def signed_duration_add_unchecked(context):
+    """`lhs + rhs` where the caller knows the sum fits (jiff's `+`)."""
+    left, right = _left_right(context)
+    return _sum_statements(context, left, right, None, lambda: context.return_(_sum_value(context)))
 
 
 def _saturated(context, negative):
@@ -412,7 +436,12 @@ def _saturated(context, negative):
     return context.return_(context.if_(negative, signed_duration_minimum(context), signed_duration_maximum(context)))
 
 
-@function("signed_duration_saturating_add", [("lhs", SIGNED_DURATION), ("rhs", SIGNED_DURATION)], SIGNED_DURATION)
+@function(
+    "signed_duration_saturating_add",
+    [("lhs", SIGNED_DURATION), ("rhs", SIGNED_DURATION)],
+    SIGNED_DURATION,
+    calls=["signed_duration_checked_add"],
+)
 def signed_duration_saturating_add(context):
     left, right = _left_right(context)
     return signed_duration_add(
@@ -424,22 +453,26 @@ def signed_duration_saturating_add(context):
     )
 
 
-@function("signed_duration_checked_sub", [("lhs", SIGNED_DURATION), ("rhs", SIGNED_DURATION)], OPTION_SIGNED_DURATION)
+@function(
+    "signed_duration_checked_sub",
+    [("lhs", SIGNED_DURATION), ("rhs", SIGNED_DURATION)],
+    OPTION_SIGNED_DURATION,
+    calls=["signed_duration_checked_add"],
+)
 def signed_duration_checked_sub(context):
     left, right = _left_right(context)
     return context.sequence(
         context.if_(seconds_is_min(context, right), _none(context)),
-        signed_duration_add(
-            context,
-            left,
-            lambda: signed_duration_negate(context, right),
-            lambda: _none(context),
-            lambda: _some(context, signed_duration_sum(context)),
-        ),
+        context.return_(context.call("signed_duration_checked_add", left(), signed_duration_negate(context, right))),
     )
 
 
-@function("signed_duration_saturating_sub", [("lhs", SIGNED_DURATION), ("rhs", SIGNED_DURATION)], SIGNED_DURATION)
+@function(
+    "signed_duration_saturating_sub",
+    [("lhs", SIGNED_DURATION), ("rhs", SIGNED_DURATION)],
+    SIGNED_DURATION,
+    calls=["signed_duration_checked_add"],
+)
 def signed_duration_saturating_sub(context):
     left, right = _left_right(context)
 

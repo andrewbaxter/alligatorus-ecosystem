@@ -194,3 +194,42 @@ def managed_bodies(builder, return_, struct, parameter):
                 )
             )
     return out
+
+
+class BoundTypes:
+    """Types bound once each (`<prefix><i>`), by a key naming them (a function's parameter and return types): `lets`
+    binds them, before their first use."""
+
+    def __init__(self, builder, prefix):
+        self.builder = builder
+        self.prefix = prefix
+        self._names = {}
+        self.lets = []
+
+    def type_of(self, key, make):
+        """The type of the key `key`, `make()` making it first."""
+        if key not in self._names:
+            self._names[key] = self.prefix + str(len(self._names))
+            self.lets.append(self.builder.let(self._names[key], make()))
+        return self.builder.use(self._names[key])
+
+
+def function_dependency(builder, statements, library_function, bind, name, parameter_names, type_, code):
+    """Appends to `statements` the target function `name` of the type `type_` over the parameters `parameter_names`,
+    bound as `bind`: declared, then given the staged body `code`, through the target library's
+    `library_function(name)` (`function_declare`/`function_implementation`)."""
+    declared = builder.record(
+        entry("name", builder.string(name)),
+        entry("parameters", builder.tuple(*[builder.string(parameter) for parameter in parameter_names])),
+        entry("type", type_),
+    )
+    statements.append(builder.let(bind, builder.call(library_function("function_declare"), declared)))
+    statements.append(
+        builder.let(
+            bind,
+            builder.call(
+                library_function("function_implementation"),
+                builder.record(entry("dependency", builder.use(bind)), entry("body", builder.stage(code))),
+            ),
+        )
+    )

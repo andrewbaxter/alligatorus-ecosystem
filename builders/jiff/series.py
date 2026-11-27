@@ -19,7 +19,6 @@ state after it (the state is a value: the caller keeps the item's to go on); `<t
   yields its start forever."""
 
 from . import duration, span
-from .round import call_result
 from .civil import DATE, DATETIME, TIME, date, jiff_date
 from .spec import I64_MAX, Case, function, option, struct
 from .spec import case_timestamp, case_utc
@@ -84,7 +83,7 @@ def _stepped(context, type_, add, accept):
         [context.return_(context.some(option_item, item()))] if accept is None else accept(lambda: context.use("value"))
     )
     added = context.match(
-        call_result(context, "span_checked_mul", _series_field(context, "period"), context.use("step")),
+        context.call_result("span_checked_mul", _series_field(context, "period"), context.use("step")),
         [
             ("err", context.return_(context.none(option_item))),
             (
@@ -96,7 +95,7 @@ def _stepped(context, type_, add, accept):
                     ),
                     context.set(context.use("step"), context.add(context.use("step"), context.constant_i64(1))),
                     context.match(
-                        call_result(context, add, context.use("start"), context.use("span")),
+                        context.call_result(add, context.use("start"), context.use("span")),
                         [("err", context.return_(context.none(option_item))), ("ok", context.sequence(*on_value))],
                         bind="value",
                     ),
@@ -276,7 +275,7 @@ def timestamp_series(context):
 
     return context.return_(
         context.match(
-            call_result(context, "span_to_signed_duration", context.parameter("period")),
+            context.call_result("span_to_signed_duration", context.parameter("period")),
             [
                 ("ok", made(context.some(OPTION_SIGNED_DURATION, context.use("signed_duration")))),
                 ("err", made(context.none(OPTION_SIGNED_DURATION))),
@@ -307,7 +306,7 @@ def timestamp_series_next(context):
         )
 
     added = context.match(
-        call_result(context, "timestamp_checked_add", _series_field(context, "ts"), context.use("duration")),
+        context.call_result("timestamp_checked_add", _series_field(context, "ts"), context.use("duration")),
         [("err", context.none(option_item)), ("ok", context.some(option_item, item()))],
         bind="next",
     )

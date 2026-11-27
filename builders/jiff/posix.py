@@ -334,60 +334,78 @@ def _parsed(context, struct_, name, value):
     return context.return_(context.new(struct_, **{name: value, "position": _position(context)}))
 
 
+def _sided(context, side, first, second, body):
+    """The statements `body` (a list) inside the block `failure`, which yields the error payload of a failed parse;
+    that payload's error is `second` when the bool parameter `side` is true, else `first`."""
+    return context.sequence(
+        context.let("failure", context.block("failure", *body)),
+        context.if_(context.parameter(side), context.fail(second, context.use("failure"))),
+        context.fail(first, context.use("failure")),
+    )
+
+
 # --- abbreviations ---
 
 
-def _abbreviation_function(name, top):
-    """The function `name` parsing an abbreviation (`parse_abbreviation`) at the position `position` of `text`, failing
-    with the error variant `top`."""
+@function(
+    "posix_parse_abbreviation",
+    [("text", TEXT), ("position", "i64"), ("dst", "bool")],
+    PARSED_TEXT,
+    fallible=True,
+    calls=PARSE_CALLS + ["text_slice"],
+)
+def posix_parse_abbreviation(context):
+    """Parses an abbreviation (`parse_abbreviation`) at the position `position` of `text`, failing with
+    `posix_abbreviation_std` (`posix_abbreviation_dst` when `dst`)."""
 
-    @function(
-        name, [("text", TEXT), ("position", "i64")], PARSED_TEXT, fallible=True, calls=PARSE_CALLS + ["text_slice"]
-    )
-    def gen(context):
-        def fail(kind, variant):
-            enum_ = QUOTED_ERROR if kind == "quoted" else UNQUOTED_ERROR
-            return context.fail(top, context.enum(ABBREVIATION_ERROR, kind, context.enum(enum_, variant)))
+    def fail(kind, variant):
+        enum_ = QUOTED_ERROR if kind == "quoted" else UNQUOTED_ERROR
+        return context.yield_("failure", context.enum(ABBREVIATION_ERROR, kind, context.enum(enum_, variant)))
 
-        def scan(kind, predicate):
-            """The loop over the abbreviation's bytes from `start`."""
-            label = "scan_" + kind
-            return context.loop(
-                label,
-                context.if_(context.not_(predicate(lambda: _byte(context))), context.break_(label)),
-                context.if_(
-                    context.greater_or_equal(
-                        context.subtract(_position(context), context.use("start")),
-                        context.constant_i64(ABBREVIATION_MAX),
-                    ),
-                    fail(kind, "too_long"),
+    def scan(kind, predicate):
+        """The loop over the abbreviation's bytes from `start`."""
+        label = "scan_" + kind
+        return context.loop(
+            label,
+            context.if_(context.not_(predicate(lambda: _byte(context))), context.break_(label)),
+            context.if_(
+                context.greater_or_equal(
+                    context.subtract(_position(context), context.use("start")),
+                    context.constant_i64(ABBREVIATION_MAX),
                 ),
-                _bump(context),
-                context.if_(_is_done(context), context.break_(label)),
-            )
-
-        def short(kind):
-            return context.if_(
-                context.less(context.subtract(context.use("end"), context.use("start")), context.constant_i64(3)),
-                fail(kind, "too_short"),
-            )
-
-        def abbrev():
-            return context.call("text_slice", context.parameter("text"), context.use("start"), context.use("end"))
-
-        quoted = context.sequence(
+                fail(kind, "too_long"),
+            ),
             _bump(context),
-            context.if_(_is_done(context), fail("quoted", "unexpected_end_after_opening")),
-            context.let("start", _position(context)),
-            scan("quoted", _is_quoted_byte(context)),
-            context.let("end", _position(context)),
-            context.if_(_is_done(context), fail("quoted", "unexpected_end")),
-            context.if_(context.not_equal(_byte(context), byte(context, ">")), fail("quoted", "unexpected_last_byte")),
-            _bump(context),
-            short("quoted"),
-            _parsed(context, PARSED_TEXT, "text", abbrev()),
+            context.if_(_is_done(context), context.break_(label)),
         )
-        return context.sequence(
+
+    def short(kind):
+        return context.if_(
+            context.less(context.subtract(context.use("end"), context.use("start")), context.constant_i64(3)),
+            fail(kind, "too_short"),
+        )
+
+    def abbrev():
+        return context.call("text_slice", context.parameter("text"), context.use("start"), context.use("end"))
+
+    quoted = context.sequence(
+        _bump(context),
+        context.if_(_is_done(context), fail("quoted", "unexpected_end_after_opening")),
+        context.let("start", _position(context)),
+        scan("quoted", _is_quoted_byte(context)),
+        context.let("end", _position(context)),
+        context.if_(_is_done(context), fail("quoted", "unexpected_end")),
+        context.if_(context.not_equal(_byte(context), byte(context, ">")), fail("quoted", "unexpected_last_byte")),
+        _bump(context),
+        short("quoted"),
+        _parsed(context, PARSED_TEXT, "text", abbrev()),
+    )
+    return _sided(
+        context,
+        "dst",
+        "posix_abbreviation_std",
+        "posix_abbreviation_dst",
+        [
             *_start(context),
             context.if_(context.equal(_byte(context), byte(context, "<")), quoted),
             context.let("start", _position(context)),
@@ -395,26 +413,33 @@ def _abbreviation_function(name, top):
             context.let("end", _position(context)),
             short("unquoted"),
             _parsed(context, PARSED_TEXT, "text", abbrev()),
-        )
-
-
-_abbreviation_function("posix_parse_abbreviation_std", "posix_abbreviation_std")
-_abbreviation_function("posix_parse_abbreviation_dst", "posix_abbreviation_dst")
+        ],
+    )
 
 
 # --- offsets ---
 
 
-def _offset_function(name, top):
-    """The function `name` parsing an offset (`parse_posix_offset`) at the position `position` of `text` into its
-    seconds, failing with the error variant `top`."""
+@function(
+    "posix_parse_offset",
+    [("text", TEXT), ("position", "i64"), ("dst", "bool")],
+    PARSED_I32,
+    fallible=True,
+    calls=PARSE_CALLS,
+)
+def posix_parse_offset(context):
+    """Parses an offset (`parse_posix_offset`) at the position `position` of `text` into its seconds, failing with
+    `posix_offset_std` (`posix_offset_dst` when `dst`)."""
 
-    @function(name, [("text", TEXT), ("position", "i64")], PARSED_I32, fallible=True, calls=PARSE_CALLS)
-    def gen(context):
-        def fail(variant, payload=None):
-            return context.fail(top, context.enum(OFFSET_ERROR, variant, payload))
+    def fail(variant, payload=None):
+        return context.yield_("failure", context.enum(OFFSET_ERROR, variant, payload))
 
-        return context.sequence(
+    return _sided(
+        context,
+        "dst",
+        "posix_offset_std",
+        "posix_offset_dst",
+        [
             *_start(context),
             context.let("sign", context.constant_i32(0)),
             *_optional_sign(context, "sign", lambda variant: fail("optional_sign", context.enum(SIGN_ERROR, variant))),
@@ -425,11 +450,8 @@ def _offset_function(name, top):
                 context.set(context.use("offset"), context.negate(context.use("offset"))),
             ),
             _parsed(context, PARSED_I32, "value", context.use("offset")),
-        )
-
-
-_offset_function("posix_parse_offset_std", "posix_offset_std")
-_offset_function("posix_parse_offset_dst", "posix_offset_dst")
+        ],
+    )
 
 
 # --- transition rules ---
@@ -521,60 +543,58 @@ def _date(context, fail):
     )
 
 
-def _datetime_function(name, side):
-    """The function `name` parsing a transition's date and time (`parse_posix_datetime`) at the position `position` of
-    `text`, failing with `posix_rule` of the rule error `side` (`datetime_start`, `datetime_end`)."""
+@function(
+    "posix_parse_datetime",
+    [("text", TEXT), ("position", "i64"), ("end", "bool")],
+    PARSED_DAY_TIME,
+    fallible=True,
+    calls=PARSE_CALLS,
+)
+def posix_parse_datetime(context):
+    """Parses a transition's date and time (`parse_posix_datetime`) at the position `position` of `text`, failing with
+    `posix_rule` of the rule error `datetime_start` (`datetime_end` when `end`)."""
 
-    @function(name, [("text", TEXT), ("position", "i64")], PARSED_DAY_TIME, fallible=True, calls=PARSE_CALLS)
-    def gen(context):
-        def fail(variant, payload=None):
-            return context.fail(
-                "posix_rule", context.enum(RULE_ERROR, side, context.enum(DATETIME_ERROR, variant, payload))
-            )
+    def fail(variant, payload=None):
+        return context.yield_("failure", context.enum(DATETIME_ERROR, variant, payload))
 
-        def time_fail(variant, payload=None):
-            return fail("time", context.enum(TIME_ERROR, variant, payload))
+    def time_fail(variant, payload=None):
+        return fail("time", context.enum(TIME_ERROR, variant, payload))
 
-        time = context.sequence(
-            _bump(context),
-            context.if_(_is_done(context), fail("expected_time")),
-            context.let("sign", context.constant_i32(0)),
-            *_optional_sign(
-                context, "sign", lambda variant: time_fail("optional_sign", context.enum(SIGN_ERROR, variant))
+    time = context.sequence(
+        _bump(context),
+        context.if_(_is_done(context), fail("expected_time")),
+        context.let("sign", context.constant_i32(0)),
+        *_optional_sign(context, "sign", lambda variant: time_fail("optional_sign", context.enum(SIGN_ERROR, variant))),
+        *_hms(context, "time_magnitude", time_fail, 3, 167, "hour_iana"),
+        context.set(context.use("time"), context.multiply(context.use("time_magnitude"), context.use("sign"))),
+    )
+    parse = [
+        *_start(context),
+        context.let("day", _date(context, lambda payload: fail("date", payload))),
+        context.let("time", context.constant_i32(TIME_DEFAULT)),
+        context.if_(_byte_is(context, _is(context, "/")), time),
+        _parsed(
+            context,
+            PARSED_DAY_TIME,
+            "day_time",
+            context.new(
+                DAY_TIME, date=context.use("day"), time=context.new(TRANSITION_TIME, second=context.use("time"))
             ),
-            *_hms(context, "time_magnitude", time_fail, 3, 167, "hour_iana"),
-            context.set(context.use("time"), context.multiply(context.use("time_magnitude"), context.use("sign"))),
-        )
-        return context.sequence(
-            *_start(context),
-            context.let("day", _date(context, lambda payload: fail("date", payload))),
-            context.let("time", context.constant_i32(TIME_DEFAULT)),
-            context.if_(_byte_is(context, _is(context, "/")), time),
-            _parsed(
-                context,
-                PARSED_DAY_TIME,
-                "day_time",
-                context.new(
-                    DAY_TIME, date=context.use("day"), time=context.new(TRANSITION_TIME, second=context.use("time"))
-                ),
-            ),
-        )
-
-
-_datetime_function("posix_parse_datetime_start", "datetime_start")
-_datetime_function("posix_parse_datetime_end", "datetime_end")
+        ),
+    ]
+    return context.sequence(
+        context.let("failure", context.block("failure", *parse)),
+        context.if_(
+            context.parameter("end"),
+            context.fail("posix_rule", context.enum(RULE_ERROR, "datetime_end", context.use("failure"))),
+        ),
+        context.fail("posix_rule", context.enum(RULE_ERROR, "datetime_start", context.use("failure"))),
+    )
 
 
 # --- time zones ---
 
-PARTS = [
-    "posix_parse_abbreviation_std",
-    "posix_parse_abbreviation_dst",
-    "posix_parse_offset_std",
-    "posix_parse_offset_dst",
-    "posix_parse_datetime_start",
-    "posix_parse_datetime_end",
-]
+PARTS = ["posix_parse_abbreviation", "posix_parse_offset", "posix_parse_datetime"]
 
 
 @function("posix_tz_parse_prefix", [("text", TEXT)], TZ_PREFIX, fallible=True, calls=PARSE_CALLS + PARTS)
@@ -582,9 +602,13 @@ def posix_tz_parse_prefix(context):
     """jiff-core's `TimeZone::parse_prefix` (`parse_posix_time_zone`, `parse_posix_dst`, `parse_rule`): the time
     zone at the start of `text` and the length it takes."""
 
-    def part(local, name):
+    def part(local, name, second):
+        """`name` of the text at the position (its second side when `second`)."""
         return [
-            context.let(local, context.call(name, context.parameter("text"), _position(context))),
+            context.let(
+                local,
+                context.call(name, context.parameter("text"), _position(context), context.constant(second, "bool")),
+            ),
             context.set(_position(context), context.get(context.use(local), "position")),
         ]
 
@@ -606,7 +630,7 @@ def posix_tz_parse_prefix(context):
         context, lambda byte_value: context.or_(_is_alpha(context)(byte_value), _is(context, "<")(byte_value))
     )
     dst_offset = context.sequence(
-        *part("dst_offset", "posix_parse_offset_dst"),
+        *part("dst_offset", "posix_parse_offset", True),
         context.set(context.use("dst_seconds"), context.get(context.use("dst_offset"), "value")),
         context.if_(_is_done(context), context.fail("posix_found_dst_no_rule_with_offset")),
     )
@@ -623,10 +647,10 @@ def posix_tz_parse_prefix(context):
         context.let("position", context.constant_i64(0)),
         context.let("length", context.call("text_length", context.parameter("text"))),
         context.if_(_is_done(context), context.fail("posix_empty")),
-        *part("std_abbrev", "posix_parse_abbreviation_std"),
-        *part("std_offset", "posix_parse_offset_std"),
+        *part("std_abbrev", "posix_parse_abbreviation", False),
+        *part("std_offset", "posix_parse_offset", False),
         context.if_(context.not_(has_dst), tz(context.none(option(DST)))),
-        *part("dst_abbrev", "posix_parse_abbreviation_dst"),
+        *part("dst_abbrev", "posix_parse_abbreviation", True),
         context.if_(_is_done(context), context.fail("posix_found_dst_no_rule")),
         # the default: an hour ahead of standard time (parsed offsets are at most 24:59:59, so it fits)
         context.let(
@@ -638,14 +662,14 @@ def posix_tz_parse_prefix(context):
         ),
         _bump(context),
         context.if_(_is_done(context), context.fail("posix_found_end_after_comma")),
-        *part("start", "posix_parse_datetime_start"),
+        *part("start", "posix_parse_datetime", False),
         context.if_(
             context.not_(_byte_is(context, _is(context, ","))),
             context.fail("posix_rule", context.enum(RULE_ERROR, "expected_end")),
         ),
         _bump(context),
         context.if_(_is_done(context), context.fail("posix_rule", context.enum(RULE_ERROR, "expected_end"))),
-        *part("end", "posix_parse_datetime_end"),
+        *part("end", "posix_parse_datetime", True),
         tz(context.some(option(DST), dst)),
     )
 

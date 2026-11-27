@@ -86,7 +86,7 @@ def time_new(context):
 
 
 # (name, hour, minute, second, subsecond nanosecond) of the constant times
-TIME_CONSTANTS = [("time_min", 0, 0, 0, 0), ("time_midnight", 0, 0, 0, 0), ("time_max", 23, 59, 59, 999_999_999)]
+TIME_CONSTANTS = [("time_min", 0, 0, 0, 0), ("time_max", 23, 59, 59, 999_999_999)]
 
 
 def _time_constant(name, *parts):
@@ -99,6 +99,12 @@ def _time_constant(name, *parts):
 
 for _constant in TIME_CONSTANTS:
     _time_constant(*_constant)
+
+
+@function("time_midnight", [], TIME, calls=["time_min"])
+def time_midnight(context):
+    """Midnight is the minimum time."""
+    return context.return_(context.call("time_min"))
 
 
 def _subsec_part(name, divisor, modulus):
@@ -273,10 +279,17 @@ def _civil_day_unit(unit, primitive, parts):
         amount reduced first, so nothing overflows)."""
         per_day = SECONDS_PER_CIVIL_DAY if unit == "second" else NANOSECONDS_PER_CIVIL_DAY
         constant = constant_of(context, "i64")
-        end = context.call("time_" + unit + "_to_time", context.wrap(context.use("end"), primitive))
+
+        def end_time():
+            return context.call("time_" + unit + "_to_time", context.wrap(context.use("end"), primitive))
+
+        end = end_time()
         if unit == "second":
             end = builder_keep(
-                context, TIME, "time", **{field: context.get(end, field) for field in ["hour", "minute", "second"]}
+                context,
+                TIME,
+                "time",
+                **{field: context.get(end_time(), field) for field in ["hour", "minute", "second"]},
             )
         return context.sequence(
             context.let(
@@ -637,7 +650,7 @@ for arguments in [(0, 0, 0, 0), (23, 59, 59, 999_999_999), (24, 0, 0, 0), (-1, 0
     case("time_new", *arguments)
 for arguments in [(0, 0, 60, 0), (0, 0, -1, 0), (0, 0, 0, 1_000_000_000), (0, 0, 0, -1), (12, 30, 45, 123_456_789)]:
     case("time_new", *arguments)
-for name, *_ in TIME_CONSTANTS + DATETIME_CONSTANTS:
+for name in ["time_min", "time_midnight", "time_max"] + [name for name, *_ in DATETIME_CONSTANTS]:
     case(name)
 for case_time in TIMES:
     for function_name in [

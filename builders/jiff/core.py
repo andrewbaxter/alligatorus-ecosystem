@@ -140,14 +140,19 @@ def operations(function, representation):
     only those."""
     key = export_name(function, representation)
     if key not in _OPERATIONS:
-        context = Context(SourceBuilder("jiff", None), function)
-        spec.generators_of(function)[representation](context)
-        context.parameter_lets()
-        _OPERATIONS[key] = [name for name in _all_operations(function) if name in context.used] + sorted(
-            name for name in context.used if is_text_operation(name)
-        )
-        unused = {"function_" + callee for callee in function.calls} - context.used
+        used = {}
+        for each in spec.generators_of(function):
+            context = Context(SourceBuilder("jiff", None), function)
+            spec.generators_of(function)[each](context)
+            context.parameter_lets()
+            used[each] = context.used
+        # a call one representation's body makes is declared (`f.calls`) for the function
+        unused = {"function_" + callee for callee in function.calls} - set().union(*used.values())
         assert not unused, (function.name, "declares calls it doesn't make", sorted(unused))
+        for each, each_used in used.items():
+            _OPERATIONS[export_name(function, each)] = [
+                name for name in _all_operations(function) if name in each_used
+            ] + sorted(name for name in each_used if is_text_operation(name))
     return _OPERATIONS[key]
 
 
@@ -463,10 +468,19 @@ class Context:
             self.builder.entry("err", self._leave(self._result("err", self.builder.use(result)))),
         )
 
+    def call_result(self, name, *arguments):
+        """The call of the fallible function `name` (one of `f.calls`) as its result union, unmatched (`call` returns an
+        error at once; this lets the caller handle it)."""
+        assert name in self.function.calls and spec.function_named(name).fallible, (self.function.name, name)
+        return self.builder.call(
+            self.operation("function_" + name), arguments[0] if len(arguments) == 1 else self.builder.tuple(*arguments)
+        )
+
     def _result(self, variant, value):
-        result = self.operation(spec.result_name(self.function.return_type))
+        name = spec.result_name(self.function.return_type)
         return self.module_builder.as_(
-            self.builder.call(self.builder.field(result, variant), value), self.builder.field(result, "type")
+            self.builder.call(self.builder.field(self.operation(name), variant), value),
+            self.builder.field(self.operation(name), "type"),
         )
 
     def _leave(self, value):
@@ -492,11 +506,11 @@ class Context:
         """An error value of the variant `variant`."""
         declaration = spec.error_named(variant)
         assert (payload is None) == (declaration.payload is None), variant
-        error_union = self.operation(ERROR_OPERATION)
         made = self.builder.call(
-            self.builder.field(error_union, variant), self.builder.tuple() if payload is None else payload
+            self.builder.field(self.operation(ERROR_OPERATION), variant),
+            self.builder.tuple() if payload is None else payload,
         )
-        return self.module_builder.as_(made, self.builder.field(error_union, "type"))
+        return self.module_builder.as_(made, self.builder.field(self.operation(ERROR_OPERATION), "type"))
 
     def fail(self, variant, payload=None):
         """Returns the error of the variant `variant` (the function is fallible)."""

@@ -301,10 +301,9 @@ _binary("subtract", lambda context, left, right: context.subtract(left, right), 
 _binary("multiply", lambda context, left, right: context.multiply(left, right), _multiply_limbs)
 
 
-def _division_limbs(context, want):
-    """Truncating division of the limbs `left` by `right`: the quotient (`want` "quotient") or
-    remainder ("remainder"), by long
-    division of the magnitudes (unsigned, so `i128::MIN`'s magnitude 2^127 is exact), one bit per step."""
+def _division_limbs(context):
+    """Truncating division of the limbs `left` by `right`: the quotient, by long division of the magnitudes (unsigned,
+    so `i128::MIN`'s magnitude 2^127 is exact), one bit per step."""
     use = context.use
     left_high, _ = _limb_uses(context, "left")
     right_high, _ = _limb_uses(context, "right")
@@ -386,7 +385,6 @@ def _division_limbs(context, want):
         ),
         context.set(use("i"), context.subtract(i(), context.constant_i64(1))),
     )
-    negative = (lambda: context.not_equal(negative_left(), negative_right())) if want == "quotient" else negative_left
     return [
         *magnitude("dividend_magnitude", "left", negative_left),
         *magnitude("divisor_magnitude", "right", negative_right),
@@ -397,25 +395,38 @@ def _division_limbs(context, want):
         context.let("i", context.constant_i64(127)),
         step,
         context.if_(
-            negative(),
+            context.not_equal(negative_left(), negative_right()),
             context.sequence(
-                *_negate_into(context, want + "_negated", want),
-                context.return_(_limbs(context, use(want + "_negated_high"), use(want + "_negated_low"))),
+                *_negate_into(context, "quotient_negated", "quotient"),
+                context.return_(_limbs(context, use("quotient_negated_high"), use("quotient_negated_low"))),
             ),
         ),
-        context.return_(_limbs(context, use(want + "_high"), use(want + "_low"))),
+        context.return_(_limbs(context, use("quotient_high"), use("quotient_low"))),
     ]
 
 
-_binary(
-    "divide",
-    lambda context, left, right: context.divide(left, right),
-    lambda context: _division_limbs(context, "quotient"),
-)
-_binary(
-    "remainder",
-    lambda context, left, right: context.remainder(left, right),
-    lambda context: _division_limbs(context, "remainder"),
+_binary("divide", lambda context, left, right: context.divide(left, right), _division_limbs)
+
+
+def _remainder_native(context):
+    return context.return_(context.remainder(context.parameter("left"), context.parameter("right")))
+
+
+def _remainder_limbs(context):
+    """`left - (left / right) * right`: the truncating division's remainder (wrapping, as `i128::MIN % -1` is 0)."""
+    left, right = context.parameter("left"), context.parameter("right")
+    quotient = context.call("i128_divide", left, context.parameter("right"))
+    return context.return_(
+        context.call("i128_subtract", context.parameter("left"), context.call("i128_multiply", quotient, right))
+    )
+
+
+representation_function(
+    "i128_remainder",
+    [("left", "i128"), ("right", "i128")],
+    "i128",
+    {"native": _remainder_native, "limbs": _remainder_limbs},
+    calls=["i128_divide", "i128_multiply", "i128_subtract"],
 )
 
 

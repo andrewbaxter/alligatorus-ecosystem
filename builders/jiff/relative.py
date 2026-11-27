@@ -136,7 +136,7 @@ def _sign_of(context, value, primitive):
 
 
 def _context_let(context, local, call, variant, payload=None):
-    """Binds `local` to the value of the fallible call `call` (round.call_result's union), failing with the error
+    """Binds `local` to the value of the fallible call `call` (Context.call_result's union), failing with the error
     `variant` (jiff's context) when it fails."""
     result_name = context.fresh("call_result")
     arms = [("ok", context.use(result_name)), ("err", context.fail(variant, payload() if payload else None))]
@@ -295,9 +295,7 @@ def _by_relative(context, unit, invariant, body):
     def start_statement(variant=None):
         if variant is None:
             return context.let("start", context.call("relative_civil_new", datetime()))
-        return _context_let(
-            context, "start", round_area.call_result(context, "relative_civil_new", datetime()), variant
-        )
+        return _context_let(context, "start", context.call_result("relative_civil_new", datetime()), variant)
 
     return context.match(
         context.parameter("relative"),
@@ -444,7 +442,7 @@ UTC_CALLS = ["offset_utc", "offset_to_timestamp"]
 def _utc(context, local, datetime):
     """Binds `local` to the UTC timestamp of the datetime `datetime` (an expression), failing as jiff's
     `ConvertDateTimeToTimestamp`."""
-    call = round_area.call_result(context, "offset_to_timestamp", context.call("offset_utc"), datetime)
+    call = context.call_result("offset_to_timestamp", context.call("offset_utc"), datetime)
     return _context_let(context, local, call, "span_relative_datetime_to_timestamp")
 
 
@@ -496,8 +494,7 @@ def relative_civil_until(context):
         datetime=context.get(context.parameter("other"), "datetime"),
         round=_round_default(context, "trunc", "nanosecond", context.parameter("largest")),
     )
-    call = round_area.call_result(
-        context,
+    call = context.call_result(
         "datetime_difference_until_with_largest_unit",
         difference,
         context.get(context.parameter("relative"), "datetime"),
@@ -555,16 +552,13 @@ def _timestamp_duration(context, relative_civil):
     "relative_duration_add",
     [("left", duration_area.SIGNED_DURATION), ("right", duration_area.SIGNED_DURATION)],
     duration_area.SIGNED_DURATION,
+    calls=["signed_duration_add_unchecked"],
 )
 def relative_duration_add(context):
     """`lhs + rhs` of the durations of relative references and their differences (jiff's panicking `+`, never
     overflowing here: every value lies within a few times the span of all timestamps)."""
-    return duration_area.signed_duration_add(
-        context,
-        lambda: context.parameter("left"),
-        lambda: context.parameter("right"),
-        None,
-        lambda: context.return_(duration_area.signed_duration_sum(context)),
+    return context.return_(
+        context.call("signed_duration_add_unchecked", context.parameter("left"), context.parameter("right"))
     )
 
 
@@ -572,17 +566,12 @@ def relative_duration_add(context):
     "relative_duration_sub",
     [("left", duration_area.SIGNED_DURATION), ("right", duration_area.SIGNED_DURATION)],
     duration_area.SIGNED_DURATION,
+    calls=["signed_duration_add_unchecked"],
 )
 def relative_duration_sub(context):
     """`left - right` (as `relative_duration_add`; `right` is never `SignedDuration::MIN`)."""
-    negated = lambda: duration_area.signed_duration_negate(context, lambda: context.parameter("right"))  # noqa: E731
-    return duration_area.signed_duration_add(
-        context,
-        lambda: context.parameter("left"),
-        negated,
-        None,
-        lambda: context.return_(duration_area.signed_duration_sum(context)),
-    )
+    negated = duration_area.signed_duration_negate(context, lambda: context.parameter("right"))
+    return context.return_(context.call("signed_duration_add_unchecked", context.parameter("left"), negated))
 
 
 def unit_start_and_end_function(kind):
@@ -629,17 +618,35 @@ unit_start_and_end_function(CIVIL)
 TIME_OVERFLOW_CALLS = ["span_to_invariant_duration", "time_to_nanosecond", "time_nanosecond_to_time", "i128_as_i64"]
 
 
-def _calendar_units_check(context, span_field):
-    """Fails as jiff's `smallest_non_time_non_zero_unit_error` when the span `span_field` (a field reader) has calendar
-    units (the largest)."""
-    out = context.sequence()
-    for field in reversed(CALENDAR):
-        out = context.if_(
-            context.not_equal(span_field(field), context.constant(0, span_area.PRIMITIVE_OF[field])),
-            context.fail("span_calendar_units_not_allowed", _unit(context, span_area.UNIT_OF[field])),
-            out,
-        )
-    return out
+@function("span_calendar_unit", [("span", SPAN)], option(UNIT))
+def span_calendar_unit(context):
+    """The largest calendar unit the span has (jiff's `smallest_non_time_non_zero_unit_error`'s unit), none when it has
+    time units only."""
+    return context.sequence(
+        *[
+            context.if_(
+                context.not_equal(
+                    context.get(context.parameter("span"), field), context.constant(0, span_area.PRIMITIVE_OF[field])
+                ),
+                context.return_(context.some(option(UNIT), _unit(context, span_area.UNIT_OF[field]))),
+            )
+            for field in CALENDAR
+        ],
+        context.return_(context.none(option(UNIT))),
+    )
+
+
+def _calendar_units_check(context):
+    """Fails as jiff's `smallest_non_time_non_zero_unit_error` when the span parameter `span` has calendar units (the
+    largest; `span_calendar_unit` in the calls)."""
+    return context.match(
+        context.call("span_calendar_unit", context.parameter("span")),
+        [
+            ("some", context.fail("span_calendar_units_not_allowed", context.use("calendar_unit"))),
+            ("none", context.sequence()),
+        ],
+        bind="calendar_unit",
+    )
 
 
 def _time_nanos_i128(context, time):
@@ -651,13 +658,13 @@ def _time_nanos_i128(context, time):
     [("time", TIME), ("span", SPAN)],
     TIME_SPAN_OVERFLOW,
     fallible=True,
-    calls=TIME_OVERFLOW_CALLS + DIV_EUCLID_CALLS + ["i128_multiply", "span_new", "span_try_days"],
+    calls=TIME_OVERFLOW_CALLS + DIV_EUCLID_CALLS + ["i128_multiply", "span_new", "span_try_days", "span_calendar_unit"],
 )
 def time_overflowing_add(context):
     """jiff's `Time::overflowing_add`: the time plus the span's (time) units, and the whole days overflowing."""
     invariant = lambda: context.use("invariant_duration")  # noqa: E731
     return context.sequence(
-        _calendar_units_check(context, _parameter_field(context, "span")),
+        _calendar_units_check(context),
         context.let("invariant_duration", context.call("span_to_invariant_duration", context.parameter("span"))),
         context.let(
             "sum",
@@ -838,7 +845,7 @@ def arithmetic_functions(type_name, type_, parameter_name, parameter_type, satur
         )
         def saturating_add(context):
             """jiff's `saturating_add`: the extreme value on the argument's side when the addition fails."""
-            result = round_area.call_result(context, add_function, parameter(context), context.parameter(argument))
+            result = context.call_result(add_function, parameter(context), context.parameter(argument))
             return context.match(
                 result,
                 [
@@ -1632,13 +1639,13 @@ def datetime_checked_add(context):
     time_empty = _all_zero(context, span_field, TIME_FIELDS)
 
     def add_date(local, date, span, variant):
-        return _context_let(context, local, round_area.call_result(context, "date_checked_add", date, span), variant)
+        return _context_let(context, local, context.call_result("date_checked_add", date, span), variant)
 
     def add_time(span):
         return _context_let(
             context,
             "overflow",
-            round_area.call_result(context, "time_overflowing_add", datetime_field("time"), span),
+            context.call_result("time_overflowing_add", datetime_field("time"), span),
             "datetime_add_span_time_failed",
         )
 
@@ -1692,7 +1699,7 @@ def datetime_checked_add_duration(context):
     """jiff's `DateTime::checked_add` of a signed duration: to the time, its overflowing days to the date."""
     datetime_field = _parameter_field(context, "datetime")
     overflowing = _local_field(context, "overflow")
-    call = round_area.call_result(context, "date_checked_add_duration", datetime_field("date"), overflowing("duration"))
+    call = context.call_result("date_checked_add_duration", datetime_field("date"), overflowing("duration"))
     return context.sequence(
         context.let(
             "overflow",
@@ -1903,9 +1910,7 @@ def span_nudge_relative_invariant(context):
     kept)."""
     balanced = _parameter_field(context, "balanced")
     rounded_nanos, balanced_nanos = (lambda: context.use("rounded_nanos")), (lambda: context.use("balanced_nanos"))
-    call = round_area.call_result(
-        context, "span_from_invariant_duration", context.parameter("largest"), rounded_nanos()
-    )
+    call = context.call_result("span_from_invariant_duration", context.parameter("largest"), rounded_nanos())
 
     def days(value):
         return context.divide(context.get(value(), "secs"), context.constant_i64(SECONDS_PER_CIVIL_DAY))
@@ -2558,9 +2563,7 @@ def _to_duration_relative_function(kind):
 
         def body(start_statement, start):
             into = kind_name(kind, "relative_civil_into_relative_span")
-            balanced = round_area.call_result(
-                context, into, start(), _unit(context, "second"), context.parameter("span")
-            )
+            balanced = context.call_result(into, start(), _unit(context, "second"), context.parameter("span"))
             return [
                 start_statement(failed),
                 _context_let(context, "relative_span", balanced, failed),

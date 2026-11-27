@@ -557,13 +557,32 @@ def module(builder, which):
                 )
             )
 
+    # each function's argument and return types, and the no-exception type, bound once (`type_kit_<i>`)
+    types = kit.BoundTypes(builder, "type_kit_")
+    implementations = []
+
     def return_type_of(function, type_, public=False):
+        """The bound `option(type).some` of the function's return type (`type_` when infallible)."""
         if function.fallible:
             name = (
                 spec.PRINTER_RESULT if public and spec.is_printer(function) else spec.result_name(function.return_type)
             )
-            return builder.field(builder.use("union_definition_" + name), "type")
-        return type_
+            return types.type_of(
+                ("union", name),
+                lambda: builder.module_builder.option_some_type(
+                    builder.field(builder.use("union_definition_" + name), "type")
+                ),
+            )
+        key = "string" if public and spec.is_printer(function) else function.return_type
+        return types.type_of(("type", key), lambda: builder.module_builder.option_some_type(type_))
+
+    def argument_of(parameters, public, type_):
+        """The bound argument type `type_` of the parameters `parameters` ((name, ty))."""
+        key = tuple("string" if public and ty == "text" else ty for _, ty in parameters)
+        return types.type_of(("argument", key), lambda: type_)
+
+    def no_exceptions():
+        return types.type_of(("no_exceptions",), builder.module_builder.option_none_type)
 
     for function in functions:
         argument_type, parameters = _argument(builder, top, function.parameters, kit.type_of)
@@ -572,36 +591,36 @@ def module(builder, which):
             code = _kit_body(builder, Body(builder, parameters), function)
         else:
             code = kit.core_call(builder, Body(builder, parameters), function, REPRESENTATION)
-        statements.append(
+        implementations.append(
             builder.function_implementation(
                 builder.use("function_definition_" + function.name),
-                argument_type,
-                builder.module_builder.option_some_type(return_type),
-                builder.module_builder.option_none_type(),
+                argument_of(function.parameters, False, argument_type),
+                return_type,
+                no_exceptions(),
                 builder.stage(code),
             )
         )
     for function in public:
         if not kit.public(function):
             continue
-        argument_type, parameters = _argument(
-            builder, top, [(name, type_) for name, type_ in function.parameters if type_ != "sink"], _public_type
-        )
+        public_parameters = [(name, type_) for name, type_ in function.parameters if type_ != "sink"]
+        argument_type, parameters = _argument(builder, top, public_parameters, _public_type)
         return_type = return_type_of(
             function,
             string_type(builder) if spec.is_printer(function) else kit.type_of(top, function.return_type),
             public=True,
         )
         code = _public_code(builder, function, parameters)
-        statements.append(
+        implementations.append(
             builder.function_implementation(
                 builder.use("function_definition_public_" + function.name),
-                argument_type,
-                builder.module_builder.option_some_type(return_type),
-                builder.module_builder.option_none_type(),
+                argument_of(public_parameters, True, argument_type),
+                return_type,
+                no_exceptions(),
                 builder.stage(code),
             )
         )
+    statements += types.lets + implementations
     statements.append(builder.finish(builder.use("definitions")))
     exports = [
         builder.entry(

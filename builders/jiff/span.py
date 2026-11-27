@@ -550,7 +550,7 @@ def _largest_of_both(context):
     [("span", SPAN), ("other", SPAN), DAYS_ARE_24_HOURS],
     SPAN,
     fallible=True,
-    calls=INVARIANT_CALLS + ["span_from_invariant_duration"],
+    calls=INVARIANT_CALLS + ["span_from_invariant_duration", "signed_duration_add_unchecked"],
 )
 def span_checked_add(context):
     """jiff's `Span::checked_add` of a span (no relative date: invariant units, up to the largest of both)."""
@@ -579,7 +579,7 @@ def span_checked_add(context):
     [("span", SPAN), ("duration", duration_area.SIGNED_DURATION), DAYS_ARE_24_HOURS],
     SPAN,
     fallible=True,
-    calls=INVARIANT_CALLS + ["span_from_invariant_duration"],
+    calls=INVARIANT_CALLS + ["span_from_invariant_duration", "signed_duration_checked_add"],
 )
 def span_checked_add_duration(context):
     """jiff's `Span::checked_add` of a signed duration (the sum's overflow is jiff's panic)."""
@@ -823,7 +823,7 @@ def span_round(context):
         _relative_checks(context, existing, "option_largest_in_span"),
     ]
     days_are_24_hours_payload = context.new(RELATIVE_ERROR, context=context.enum(SPAN_CONTEXT, "none"), unit=maximum())
-    converted = round_area.call_result(context, "span_from_invariant_duration", largest(), context.use("rounded"))
+    converted = context.call_result("span_from_invariant_duration", largest(), context.use("rounded"))
     return context.sequence(
         context.let("existing", context.call("span_largest_unit", context.parameter("span"))),
         context.let(
