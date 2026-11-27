@@ -1309,7 +1309,7 @@ def reference_materialize_eresult(builder, under, code_value, kind):
 REFERENCE_FUNCTIONS = ["host_reference_make", "host_reference_read", "host_reference_materialize"]
 # The tracker releases (`{xx, loc, origin, held}`, `{xx, loc, loans}`, yielding `()`): `_unreserve`,
 # `_loans_release_statement`.
-RELEASE_FUNCTIONS = ["host_unreserve", "host_loans_release"]
+RELEASE_FUNCTIONS = ["host_unreserve", "host_loans_release", "host_release_all"]
 # The borrow type predicates (`{xx, type}`; `{xx, loc, under, type}` for `host_is_borrow_type_over`): defined with the
 # reference functions, implemented after the borrow type (`_borrow_type_implementation`).
 PREDICATE_FUNCTIONS = ["host_is_borrow_type", "host_is_borrow_type_over"]
@@ -1394,6 +1394,18 @@ def _reference_functions(builder, out):
             "host_loans_release",
             [entry("loans", builder.list_type(loan_type(builder)))],
             lambda: _loans_release_statement(builder, argument(builder, "loans")),
+        ),
+        (
+            "host_release_all",
+            [
+                entry("origin", optional_origin_type(builder)),
+                entry("held", optional_int_type(builder)),
+                entry("loans", builder.list_type(loan_type(builder))),
+            ],
+            lambda: builder.sequence(
+                _unreserve(builder, argument(builder, "origin"), argument(builder, "held")),
+                _loans_release_statement(builder, argument(builder, "loans")),
+            ),
         ),
     ]:
         function_definition(builder, out, TARGET, name, builder.record(*xx_loc, *fields), builder.tuple())
@@ -2913,7 +2925,20 @@ def _borrow_type_implementation(builder, out):
     def release_all():
         """Statements: the reservation and the loans end (the value is dropped, or consumed as a plain value: a
         conversion to the under, a host import's argument, an assignment through it, a dynamic operand)."""
-        return builder.sequence(release(), loans_release(builder, inner_field(builder, "loans")))
+        return builder.sequence(
+            builder.let(
+                "__released_all",
+                host_call_record(
+                    builder,
+                    "host_release_all",
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry("origin", inner_field(builder, "origin")),
+                    entry("held", inner_field(builder, "held")),
+                    entry("loans", inner_field(builder, "loans")),
+                ),
+            )
+        )
 
     def same_borrow_type(other):
         """Whether `other` is a borrow type of this kind over this under (its provenance aside)."""
@@ -4679,33 +4704,17 @@ def _borrow_type_implementation(builder, out):
                             ),
                         ),
                     ),
+                    # a dropping place (the owner's when the under has one, read as the owner type) is replaced in
+                    # the place itself
                     builder.if_only(
-                        has_owned(builder, inner_field(builder, "owned")),
-                        builder.sequence(
-                            *target_builder.replace_in_place(
-                                builder,
-                                retag_in_method(
-                                    builder,
-                                    reference_read_in_method(
-                                        builder,
-                                        under(),
-                                        argument(builder, "target"),
-                                        inner_field(builder, "kind"),
-                                        code_value_type(builder),
-                                    ),
-                                    builder.field(inner_field(builder, "owned"), "value"),
-                                    code_value_type(builder),
-                                ),
-                                argument(builder, "value"),
-                                assigned,
-                            )
+                        or_bool(
+                            builder,
+                            has_owned(builder, inner_field(builder, "owned")),
+                            has_aspect_type(builder, xx(builder), under(), drop_aspect(builder)),
                         ),
-                    ),
-                    builder.if_only(
-                        has_aspect_type(builder, xx(builder), under(), drop_aspect(builder)),
                         builder.sequence(
-                            *target_builder.replace_in_place(
-                                builder,
+                            builder.let(
+                                "__replaced_read",
                                 reference_read_in_method(
                                     builder,
                                     under(),
@@ -4713,9 +4722,23 @@ def _borrow_type_implementation(builder, out):
                                     inner_field(builder, "kind"),
                                     code_value_type(builder),
                                 ),
-                                argument(builder, "value"),
-                                assigned,
-                            )
+                            ),
+                            builder.let(
+                                "__replaced_place",
+                                builder.if_else(
+                                    has_owned(builder, inner_field(builder, "owned")),
+                                    retag_in_method(
+                                        builder,
+                                        builder.use("__replaced_read"),
+                                        builder.field(inner_field(builder, "owned"), "value"),
+                                        code_value_type(builder),
+                                    ),
+                                    builder.use("__replaced_read"),
+                                ),
+                            ),
+                            *target_builder.replace_in_place(
+                                builder, builder.use("__replaced_place"), argument(builder, "value"), assigned
+                            ),
                         ),
                     ),
                     # any other place is replaced through the reference (the aspect's `write`: the target's store,
@@ -5862,6 +5885,73 @@ def _derive_functions(builder, out):
     the reference reads as its under; any other type: as itself); `lifetimes.ref_type(T)` / `lifetimes.mut_type(T)`: the
     same as constant functions, for a module's own bindings (`ropt_ref = lt.ref_type(ropt_t)`: a borrow type of a plain
     record, a union or an owner, declared where the module declares its types)."""
+
+    def borrow_type_of():
+        """The module function both host functions run: the borrow type of kind `kind` of `type`."""
+        return target_builder.module_function(
+            builder,
+            "borrow_type_of",
+            [
+                ("xx", builder.types_expr_context),
+                ("loc", builder.types_loc),
+                ("type", lambda: eval_type(builder)),
+                ("kind", lambda: borrow_kind_type(builder)),
+            ],
+            lambda: eval_type(builder),
+            lambda: (
+                body(
+                    builder,
+                    builder.let("__ho", has_aspect(builder, xx(builder), argument(builder, "type"), "owner_interface")),
+                    # the under: the end of the chain of owners (an owned union's view is an owner over its tuple)
+                    builder.let("__under", builder.record(entry("value", argument(builder, "type")))),
+                    builder.module_builder.labeled(
+                        "__ch",
+                        builder.module_builder.loop(
+                            builder.sequence(
+                                builder.if_only(
+                                    builder.not_(
+                                        has_aspect(
+                                            builder,
+                                            xx(builder),
+                                            builder.field(builder.use("__under"), "value"),
+                                            "owner_interface",
+                                        )
+                                    ),
+                                    builder.module_builder.return_label("__ch"),
+                                ),
+                                builder.module_builder.set(
+                                    builder.field(builder.use("__under"), "value"),
+                                    aspect_call(
+                                        builder,
+                                        xx(builder),
+                                        builder.field(builder.use("__under"), "value"),
+                                        "owner_interface",
+                                        "under",
+                                    ),
+                                ),
+                            )
+                        ),
+                    ),
+                    builder.return_(
+                        borrow_type(
+                            builder,
+                            argument(builder, "kind"),
+                            builder.field(builder.use("__under"), "value"),
+                            builder.if_else(
+                                builder.use("__ho"),
+                                builder.option_some(eval_type(builder), argument(builder, "type")),
+                                builder.option_none(eval_type(builder)),
+                            ),
+                            builder.boolean(True),
+                            no_origin(builder),
+                            empty_path(builder),
+                            builder.option_none(int_type(builder)),
+                        )
+                    ),
+                )
+            ),
+        )
+
     for name, mutable in [("host_reference", False), ("host_mutable", True)]:
         function_definition(
             builder,
@@ -5881,51 +5971,14 @@ def _derive_functions(builder, out):
             name,
             body(
                 builder,
-                builder.let("__ho", has_aspect(builder, xx(builder), argument(builder, "type"), "owner_interface")),
-                # the under: the end of the chain of owners (an owned union's view is an owner over its tuple)
-                builder.let("__under", builder.record(entry("value", argument(builder, "type")))),
-                builder.module_builder.labeled(
-                    "__ch",
-                    builder.module_builder.loop(
-                        builder.sequence(
-                            builder.if_only(
-                                builder.not_(
-                                    has_aspect(
-                                        builder,
-                                        xx(builder),
-                                        builder.field(builder.use("__under"), "value"),
-                                        "owner_interface",
-                                    )
-                                ),
-                                builder.module_builder.return_label("__ch"),
-                            ),
-                            builder.module_builder.set(
-                                builder.field(builder.use("__under"), "value"),
-                                aspect_call(
-                                    builder,
-                                    xx(builder),
-                                    builder.field(builder.use("__under"), "value"),
-                                    "owner_interface",
-                                    "under",
-                                ),
-                            ),
-                        )
-                    ),
-                ),
                 builder.return_(
-                    borrow_type(
+                    target_builder.module_function_call(
                         builder,
-                        borrow_kind(builder, mutable),
-                        builder.field(builder.use("__under"), "value"),
-                        builder.if_else(
-                            builder.use("__ho"),
-                            builder.option_some(eval_type(builder), argument(builder, "type")),
-                            builder.option_none(eval_type(builder)),
-                        ),
-                        builder.boolean(True),
-                        no_origin(builder),
-                        empty_path(builder),
-                        builder.option_none(int_type(builder)),
+                        borrow_type_of(),
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry("type", argument(builder, "type")),
+                        entry("kind", borrow_kind(builder, mutable)),
                     )
                 ),
             ),

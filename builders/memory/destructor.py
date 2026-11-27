@@ -741,26 +741,58 @@ def _reference_under(builder):
 
 def _level_type_destination(builder, destination, under):
     """Whether `destination` is a level type (lifetimes' `L<i>(T)`) over the reference's under `under` or a type it
-    converts to."""
-    return and_bool(
-        builder,
-        has_aspect(builder, xx(builder), destination, "level_type_interface"),
-        or_bool(
+    converts to: the module function `level_type_destination`."""
+
+    def make():
+        return body(
             builder,
-            is_equal(
-                builder,
-                xx(builder),
-                under,
-                aspect_call(builder, xx(builder), destination, "level_type_interface", "under"),
+            builder.return_(
+                and_bool(
+                    builder,
+                    has_aspect(builder, xx(builder), argument(builder, "destination"), "level_type_interface"),
+                    or_bool(
+                        builder,
+                        is_equal(
+                            builder,
+                            xx(builder),
+                            argument(builder, "under"),
+                            aspect_call(
+                                builder, xx(builder), argument(builder, "destination"), "level_type_interface", "under"
+                            ),
+                        ),
+                        type_can_convert(
+                            builder,
+                            xx(builder),
+                            loc(builder),
+                            argument(builder, "under"),
+                            aspect_call(
+                                builder, xx(builder), argument(builder, "destination"), "level_type_interface", "under"
+                            ),
+                        ),
+                    ),
+                )
             ),
-            type_can_convert(
-                builder,
-                xx(builder),
-                loc(builder),
-                under,
-                aspect_call(builder, xx(builder), destination, "level_type_interface", "under"),
-            ),
-        ),
+        )
+
+    function = target_builder.module_function(
+        builder,
+        "level_type_destination",
+        [
+            ("xx", lambda: target_builder.xx_type(builder)),
+            ("loc", lambda: target_builder.loc_type(builder)),
+            ("destination", lambda: eval_type(builder)),
+            ("under", lambda: eval_type(builder)),
+        ],
+        lambda: bool_type(builder),
+        make,
+    )
+    return target_builder.module_function_call(
+        builder,
+        function,
+        entry("xx", xx(builder)),
+        entry("loc", loc(builder)),
+        entry("destination", destination),
+        entry("under", under),
     )
 
 
