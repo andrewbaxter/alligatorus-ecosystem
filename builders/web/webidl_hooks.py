@@ -1997,6 +1997,10 @@ def module(builder, part="hooks"):
                     ),
                     builder.let("result_handle", variant_is(builder, builder.use("result_kind"), "handle", "str")),
                     builder.let(
+                        "result_wasm_type",
+                        _kind_type(builder, builder.use("result_kind"), WASM_RESULT_TYPES, "result"),
+                    ),
+                    builder.let(
                         "result_type",
                         builder.if_else(
                             builder.use("result_out"),
@@ -2005,10 +2009,10 @@ def module(builder, part="hooks"):
                                 builder.list_new(
                                     eval_type(builder),
                                     builder.module_builder.as_(builder.lower_use("type_i32"), eval_type(builder)),
-                                    _kind_type(builder, builder.use("result_kind"), WASM_RESULT_TYPES, "result"),
+                                    builder.use("result_wasm_type"),
                                 ),
                             ),
-                            _kind_type(builder, builder.use("result_kind"), WASM_RESULT_TYPES, "result"),
+                            builder.use("result_wasm_type"),
                         ),
                     ),
                     builder.let(
@@ -2148,15 +2152,11 @@ def module(builder, part="hooks"):
                                     builder.record(
                                         entry(
                                             "type",
-                                            _kind_type(
-                                                builder, builder.use("result_kind"), WASM_RESULT_TYPES, "result"
-                                            ),
+                                            builder.use("result_wasm_type"),
                                         ),
                                         entry(
                                             "own",
-                                            _kind_type(
-                                                builder, builder.use("result_kind"), WASM_RESULT_TYPES, "result"
-                                            ),
+                                            builder.use("result_wasm_type"),
                                         ),
                                         *[
                                             entry(
@@ -2170,12 +2170,7 @@ def module(builder, part="hooks"):
                                                         entry("loc", loc(builder)),
                                                         entry(
                                                             "type",
-                                                            _kind_type(
-                                                                builder,
-                                                                builder.use("result_kind"),
-                                                                WASM_RESULT_TYPES,
-                                                                "result",
-                                                            ),
+                                                            builder.use("result_wasm_type"),
                                                         ),
                                                     ),
                                                 ),
