@@ -191,11 +191,47 @@ BASES = {
 # fixed-size bases: their byte count
 SIZES = {"i16": 2, "i32": 4, "i64": 8, "u32": 8, "f32": 4, "f64": 8, "bool": 1, "time": 8, "fixed": 8}
 SHAPES = ["", "opt_", "arr_", "arr_opt_"]
+# a shape's key in `base_codecs`' result
+SHAPE_KEYS = {"": "plain", "opt_": "opt", "arr_": "arr", "arr_opt_": "arr_opt"}
 CODEC_NAMES = [shape + base for base in BASES for shape in SHAPES]
 CODEC_SPEC = (
     "record",
     [("parameter", "type"), ("result", "type"), ("encode", "wrapper"), ("decode", "wrapper"), ("oid", "int")],
 )
+# `base_codecs`' argument: a base's names (`base_<name>`) and the dynamic record's members its codecs use
+BASE_CODECS_SPEC = [
+    ("base_name", "string"),
+    ("base_oid", "int"),
+    ("base_array_oid", "int"),
+    *[(name, "wrapper") for name in ["base_put", "base_get", "base_accepts", "base_accepts_array"]],
+    *[
+        (name, "type")
+        for name in ["base_parameter_type", "base_value_type", "base_option_parameter", "base_option_type"]
+    ],
+    ("base_option_some", "wrapper"),
+    ("base_option_none", "wrapper"),
+    ("base_vec_ref", "type"),
+    ("base_vec_type", "type"),
+    ("base_vec_new", "wrapper"),
+    ("base_vec_option_ref", "type"),
+    ("base_vec_option_type", "type"),
+    ("base_vec_option_new", "wrapper"),
+    *[(name, "type") for name in ["postgres_buffer_ref", "postgres_type_Column", "result_ref", "error"]],
+    *[
+        (name, "wrapper")
+        for name in [
+            "postgres_buffer_new",
+            "postgres_column_value",
+            "postgres_column_null",
+            "big_endian_get",
+            "big_endian_put",
+            "text_copy",
+            "error_null",
+            "error_array",
+            "error_oid",
+        ]
+    ],
+]
 # the good-ormning prim -> the codec base
 PRIMITIVE_BASES = {
     "any_float": "f64",
@@ -376,16 +412,17 @@ def _function_type(builder, parameters, return_type):
     )
 
 
-def _dependency(builder, statements, name, parameters, return_type, body_, coroutine=False):
-    """A dependency of the dynamic record (a function, labeled `function`; or a coroutine): `parameters` (name, type
-    binding) pairs."""
+def _dependency(builder, statements, name, parameters, return_type, body_, coroutine=False, symbol=None):
+    """A dependency of the dynamic record (a function, labeled `function`; or a coroutine), bound as `name`:
+    `parameters` (name, type binding) pairs; `symbol` the host string expression of its name (default
+    `good_ormning_pg_uv_<name>`)."""
     statements.append(
         builder.let(
             name,
             builder.call(
                 builder.field(builder.use("lib"), "coroutine_dependency" if coroutine else "function_dependency"),
                 builder.record(
-                    entry("name", builder.string("good_ormning_pg_uv_" + name)),
+                    entry("name", builder.string("good_ormning_pg_uv_" + name) if symbol is None else symbol),
                     entry(
                         "parameters",
                         builder.tuple(
@@ -561,12 +598,12 @@ def _get_body(generator, base):
     return builder.sequence(*statements)
 
 
-def _element_put(generator, base, buffer, element):
+def _element_put(generator, buffer, element):
     """Statements: the array element `element` (its length, then its bytes) pushed onto `buffer`."""
     builder = generator.builder
     return [
         builder.let("__element_bytes", generator.call("postgres_buffer_new", builder.tuple())),
-        generator.call("put_" + base, builder.use("__element_bytes"), element),
+        generator.call("base_put", builder.use("__element_bytes"), element),
         generator.big_endian_put(
             buffer, generator.kit.wrap(builder.field(builder.use("__element_bytes"), "len"), "type_u64"), 4
         ),
@@ -577,8 +614,8 @@ def _element_put(generator, base, buffer, element):
     ]
 
 
-def _encode_body(generator, shape, base):
-    """The body of `encode_<shape><base>(value)`: the parameter `value` as a `Column`."""
+def _encode_body(generator, shape):
+    """The body of `encode_<shape><base>(value)` in `base_codecs`: the parameter `value` as a `Column`."""
     builder = generator.builder
     kit = generator.kit
     use = builder.use
@@ -586,31 +623,31 @@ def _encode_body(generator, shape, base):
     new_buffer = builder.let("buffer", generator.call("postgres_buffer_new", builder.tuple()))
     done = kit.return_(generator.call("postgres_column_value", builder.call_method_no_argument(buffer, "move")))
     if shape == "":
-        return builder.sequence(new_buffer, generator.call("put_" + base, buffer, use("value")), done)
+        return builder.sequence(new_buffer, generator.call("base_put", buffer, use("value")), done)
     if shape == "opt_":
         return builder.match_of(
             use("value"),
             "some_value",
             None,
             ("none", kit.return_(generator.call("postgres_column_null", builder.tuple()))),
-            ("some", builder.sequence(new_buffer, generator.call("put_" + base, buffer, use("some_value")), done)),
+            ("some", builder.sequence(new_buffer, generator.call("base_put", buffer, use("some_value")), done)),
         )
     element = builder.call(builder.field(use("value"), "at"), use("i"))
     if shape == "arr_":
-        put_element = builder.sequence(*_element_put(generator, base, buffer, element))
+        put_element = builder.sequence(*_element_put(generator, buffer, element))
     else:
         put_element = builder.match_of(
             element,
             "element_value",
             None,
             ("none", generator.big_endian_put(buffer, kit.number(4294967295, "type_u64"), 4)),
-            ("some", builder.sequence(*_element_put(generator, base, buffer, use("element_value")))),
+            ("some", builder.sequence(*_element_put(generator, buffer, use("element_value")))),
         )
 
     def u64(value):
         return kit.number(value, "type_u64")
 
-    element_oid = u64(BASES[base][2])
+    element_oid = kit.number(builder.lower(use("base_oid")), "type_u64")
     return builder.sequence(
         new_buffer,
         builder.let("count", builder.field(use("value"), "len")),
@@ -638,7 +675,7 @@ def _encode_body(generator, shape, base):
     )
 
 
-def _decode_array(generator, shape, base, get):
+def _decode_array(generator, shape, get):
     """The decoding of an array column (`column_value`, its bytes) into a vec."""
     builder = generator.builder
     kit = generator.kit
@@ -654,10 +691,10 @@ def _decode_array(generator, shape, base, get):
     if shape == "arr_opt_":
 
         def some(value):
-            return generator.call("option_" + base + "_some", value)
+            return generator.call("base_option_some", value)
 
         element_null = builder.call(
-            builder.field(use("out"), "push"), generator.call("option_" + base + "_none", builder.tuple())
+            builder.field(use("out"), "push"), generator.call("base_option_none", builder.tuple())
         )
     else:
 
@@ -671,7 +708,7 @@ def _decode_array(generator, shape, base, get):
         builder.let("dimensions", i32_at(generator.usize(0))),
         builder.let("element_oid", i32_at(generator.usize(8))),
         builder.let(
-            "out", generator.call(("vec_option_" if shape == "arr_opt_" else "vec_") + base + "_new", builder.tuple())
+            "out", generator.call("base_vec_option_new" if shape == "arr_opt_" else "base_vec_new", builder.tuple())
         ),
         kit.if_(kit.equal(use("dimensions"), i32(0)), kit.return_(builder.call_method_no_argument(use("out"), "move"))),
         kit.if_(
@@ -679,7 +716,7 @@ def _decode_array(generator, shape, base, get):
             generator.throw_at("array"),
         ),
         kit.if_(
-            builder.not_(generator.equals_any(use("element_oid"), BASES[base][4])),
+            builder.not_(generator.call("base_accepts", use("element_oid"))),
             generator.throw_at("oid", oid=use("element_oid")),
         ),
         builder.let("element_count", i32_at(generator.usize(12))),
@@ -714,17 +751,17 @@ def _decode_array(generator, shape, base, get):
     )
 
 
-def _decode_body(generator, shape, base):
-    """The body of `decode_<shape><base>(result, row, column, sql)`: column `column` of row `row` of the result `result`
-    (of the query `sql`)."""
+def _decode_body(generator, shape):
+    """The body of `decode_<shape><base>(result, row, column, sql)` in `base_codecs`: column `column` of row `row` of
+    the result `result` (of the query `sql`)."""
     builder = generator.builder
     kit = generator.kit
     use = builder.use
 
     def get(at, value):
-        return generator.call("get_" + base, use("column_value"), at, value, use("sql"), use("column"))
+        return generator.call("base_get", use("column_value"), at, value, use("sql"), use("column"))
 
-    accepted_oids = BASES[base][5] if shape.startswith("arr") else BASES[base][4]
+    accepts = "base_accepts_array" if shape.startswith("arr") else "base_accepts"
     column = builder.call(
         builder.field(
             builder.field(
@@ -735,16 +772,16 @@ def _decode_body(generator, shape, base):
         use("column"),
     )
     null = (
-        kit.return_(generator.call("option_" + base + "_none", builder.tuple()))
+        kit.return_(generator.call("base_option_none", builder.tuple()))
         if shape == "opt_"
         else generator.throw_at("null")
     )
     whole = get(generator.usize(0), builder.field(use("column_value"), "len"))
     value = {
         "": lambda: kit.return_(whole),
-        "opt_": lambda: kit.return_(generator.call("option_" + base + "_some", whole)),
-        "arr_": lambda: _decode_array(generator, shape, base, get),
-        "arr_opt_": lambda: _decode_array(generator, shape, base, get),
+        "opt_": lambda: kit.return_(generator.call("base_option_some", whole)),
+        "arr_": lambda: _decode_array(generator, shape, get),
+        "arr_opt_": lambda: _decode_array(generator, shape, get),
     }[shape]()
     return builder.sequence(
         builder.let(
@@ -754,11 +791,65 @@ def _decode_body(generator, shape, base):
             ),
         ),
         kit.if_(
-            builder.not_(generator.equals_any(use("field_type"), accepted_oids)),
+            builder.not_(generator.call(accepts, use("field_type"))),
             generator.throw_at("oid", oid=use("field_type")),
         ),
         builder.match_of(column, "column_value", None, ("null", null), ("value", value)),
     )
+
+
+def _base_codecs_body(builder):
+    """`base_codecs(BASE_CODECS_SPEC record)` (a host function the dynamic record's body calls per base): the encoder
+    and decoder dependencies of the base's four shapes, the record of their codecs by `SHAPE_KEYS`."""
+    generator = _Generator(builder)
+    use = builder.use
+    statements = [builder.let("lib", builder.lower(use("lib")))]
+    for name in ["i32", "u64", "usize"]:
+        statements.append(builder.let("type_" + name, builder.field(use("lib"), name)))
+    for name, _ in BASE_CODECS_SPEC:
+        statements.append(builder.let(name, argument(builder, name)))
+    codecs = []
+    for shape in SHAPES:
+        parameter, result = {
+            "": ("base_parameter_type", "base_value_type"),
+            "opt_": ("base_option_parameter", "base_option_type"),
+            "arr_": ("base_vec_ref", "base_vec_type"),
+            "arr_opt_": ("base_vec_option_ref", "base_vec_option_type"),
+        }[shape]
+        for direction, parameters, return_type, body_ in [
+            ("encode_", [("value", parameter)], "postgres_type_Column", _encode_body(generator, shape)),
+            (
+                "decode_",
+                [
+                    ("result", "result_ref"),
+                    ("row", "type_usize"),
+                    ("column", "type_usize"),
+                    ("sql", "postgres_buffer_ref"),
+                ],
+                result,
+                _decode_body(generator, shape),
+            ),
+        ]:
+            _dependency(
+                builder,
+                statements,
+                direction + SHAPE_KEYS[shape],
+                parameters,
+                return_type,
+                body_,
+                symbol=builder.concatenate(builder.string("good_ormning_pg_uv_" + direction + shape), use("base_name")),
+            )
+        oid = "base_array_oid" if shape.startswith("arr") else "base_oid"
+        fields = [
+            ("parameter", use(parameter)),
+            ("result", use(result)),
+            ("encode", use("encode_" + SHAPE_KEYS[shape])),
+            ("decode", use("decode_" + SHAPE_KEYS[shape])),
+            ("oid", use(oid)),
+        ]
+        codecs.append(entry(SHAPE_KEYS[shape], builder.record(*[entry(key, value) for key, value in fields])))
+    statements.append(builder.return_(builder.record(*codecs)))
+    return statements
 
 
 def _library_type(builder, binding, factory, factory_argument):
@@ -770,7 +861,7 @@ def _dynamic_body(builder):
     generator = _Generator(builder)
     kit = generator.kit
     use = builder.use
-    statements = [builder.let(name, builder.lower(builder.use(name))) for name in IMPORTS]
+    statements = [builder.let(name, builder.lower(builder.use(name))) for name in [*IMPORTS, "base_codecs"]]
     statements += const_argument(
         builder, LABEL + ".dynamic", argument(builder, "argument"), ("record", POSTGRES_SPEC), "postgres", "postgres"
     )
@@ -997,45 +1088,53 @@ def _dynamic_body(builder):
         _dependency(
             builder, statements, "get_" + base, get_parameters, "value_type_" + base, _get_body(generator, base)
         )
+        for accepts, oids in [("accepts_", BASES[base][4]), ("accepts_array_", BASES[base][5])]:
+            _dependency(
+                builder,
+                statements,
+                accepts + base,
+                [("oid", "type_i32")],
+                "type_i1",
+                kit.return_(generator.equals_any(use("oid"), oids)),
+            )
         owned = BASES[base][1]
+        base_fields = {
+            "base_name": builder.string(base),
+            "base_oid": builder.int_of(BASES[base][2]),
+            "base_array_oid": builder.int_of(BASES[base][3]),
+            "base_put": use("put_" + base),
+            "base_get": use("get_" + base),
+            "base_accepts": use("accepts_" + base),
+            "base_accepts_array": use("accepts_array_" + base),
+            "base_parameter_type": use("parameter_type_" + base),
+            "base_value_type": use("value_type_" + base),
+            "base_option_parameter": use(f"option_{base}_ref" if owned else f"option_{base}_type"),
+            "base_option_type": use(f"option_{base}_type"),
+            "base_option_some": use(f"option_{base}_some"),
+            "base_option_none": use(f"option_{base}_none"),
+            "base_vec_ref": use(f"vec_{base}_ref"),
+            "base_vec_type": use(f"vec_{base}_type"),
+            "base_vec_new": use(f"vec_{base}_new"),
+            "base_vec_option_ref": use(f"vec_option_{base}_ref"),
+            "base_vec_option_type": use(f"vec_option_{base}_type"),
+            "base_vec_option_new": use(f"vec_option_{base}_new"),
+        }
+        statements.append(
+            builder.let(
+                "codecs_" + base,
+                builder.call(
+                    use("base_codecs"),
+                    builder.record(
+                        *[
+                            entry(name, base_fields[name] if name in base_fields else use(name))
+                            for name, _ in BASE_CODECS_SPEC
+                        ]
+                    ),
+                ),
+            )
+        )
         for shape in SHAPES:
-            codec_name = shape + base
-            parameter, result = {
-                "": ("parameter_type_" + base, "value_type_" + base),
-                "opt_": (f"option_{base}_ref" if owned else f"option_{base}_type", f"option_{base}_type"),
-                "arr_": (f"vec_{base}_ref", f"vec_{base}_type"),
-                "arr_opt_": (f"vec_option_{base}_ref", f"vec_option_{base}_type"),
-            }[shape]
-            _dependency(
-                builder,
-                statements,
-                "encode_" + codec_name,
-                [("value", parameter)],
-                "postgres_type_Column",
-                _encode_body(generator, shape, base),
-            )
-            decode_parameters = [
-                ("result", "result_ref"),
-                ("row", "type_usize"),
-                ("column", "type_usize"),
-                ("sql", "postgres_buffer_ref"),
-            ]
-            _dependency(
-                builder,
-                statements,
-                "decode_" + codec_name,
-                decode_parameters,
-                result,
-                _decode_body(generator, shape, base),
-            )
-            oid = BASES[base][3] if shape.startswith("arr") else BASES[base][2]
-            fields = [
-                ("parameter", use(parameter)),
-                ("result", use(result)),
-                ("encode", use("encode_" + codec_name)),
-                ("decode", use("decode_" + codec_name)),
-            ]
-            codecs.append(entry(codec_name, builder.record(*fields, entry("oid", builder.int_of(oid)))))
+            codecs.append(entry(shape + base, builder.field(use("codecs_" + base), SHAPE_KEYS[shape])))
     statements.append(builder.let("codecs", builder.record(*codecs)))
     return statements, [name for name, _ in DYNAMIC_SPEC]
 
@@ -1313,7 +1412,6 @@ def _queries_body(builder):
         ]
 
     one = builder.sequence(
-        *row_lets(),
         stage_push(
             kit.if_(
                 kit.not_equal(rows_length, generator.usize(1)),
@@ -1324,7 +1422,6 @@ def _queries_body(builder):
         finish(use("row_type")),
     )
     maybe_one = builder.sequence(
-        *row_lets(),
         builder.let("row_option", builder.call(builder.field(use("option"), "type"), use("row_type"))),
         stage_push(
             builder.return_(
@@ -1338,7 +1435,6 @@ def _queries_body(builder):
         finish(builder.field(use("row_option"), "type")),
     )
     many = builder.sequence(
-        *row_lets(),
         builder.let("row_vec", builder.call(builder.field(use("vec"), "type"), use("row_type"))),
         stage_push(
             builder.let("__rows", builder.call(builder.lower(builder.field(use("row_vec"), "new")), builder.tuple()))
@@ -1453,11 +1549,18 @@ def _queries_body(builder):
         builder.match_of(
             builder.field(use("built"), "res_count"),
             "__result_count",
-            None,
+            builder.sequence(
+                *row_lets(),
+                builder.match_of(
+                    builder.field(use("built"), "res_count"),
+                    "__result_count",
+                    None,
+                    ("one", one),
+                    ("maybe_one", maybe_one),
+                    ("many", many),
+                ),
+            ),
             ("none", finish(use("type_void"))),
-            ("one", one),
-            ("maybe_one", maybe_one),
-            ("many", many),
         ),
     ]
     failed_statement = _fail(
@@ -1952,6 +2055,15 @@ def module(builder):
     top.append(builder.let("good_ormning_pg", builder.import_local("good_ormning_pg", pg.FILE)))
     top.append(builder.let("definer", builder.define()))
     top.append(builder.option_type_let())
+    set_function(
+        builder,
+        top,
+        LABEL,
+        "base_codecs",
+        spec_type(builder, ("record", BASE_CODECS_SPEC)),
+        spec_type(builder, ("record", [(SHAPE_KEYS[shape], CODEC_SPEC) for shape in SHAPES])),
+        builder.sequence(*_base_codecs_body(builder)),
+    )
     statements, members = _dynamic_body(builder)
     const_function(
         builder,

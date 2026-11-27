@@ -36,6 +36,34 @@ PRIMITIVES = {
 }
 
 
+def _spec_name(spec):
+    """A name of the type spec `spec` (`Library.type_`'s aliases)."""
+    if isinstance(spec, tuple):
+        return spec[0] + "_" + "_".join(_spec_name(element) for element in spec[1:]) + "_end"
+    return "unit" if spec == "()" else spec
+
+
+def _bound_names(statements):
+    """The names the statements `statements` bind, at any depth."""
+    names = set()
+
+    def walk(node):
+        if isinstance(node, dict):
+            variant = node.get("variant")
+            if isinstance(variant, dict) and "bind" in variant:
+                literal = variant["bind"]["name"]["variant"].get("literal")
+                if literal is not None:
+                    names.add(literal["str"])
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(statements)
+    return names
+
+
 class Library:
     def __init__(self, builder, prefix):
         self.builder = builder
@@ -48,6 +76,8 @@ class Library:
         self.shapes = []
         self.bodies = []
         self.label_count = 0
+        # type alias name -> (spec, type expression): the module-level bindings of the primitive and container types
+        self.type_aliases = {}
 
     # ---- declarations
 
@@ -213,16 +243,34 @@ class Library:
         out = [builder.let("definer", builder.define()), builder.option_type_let()]
         out += self.declaration_types
         out += self.declaration_functions
+        defined = []
         for shape in self.shapes:
-            out += shape()
-        out += [body() for body in self.bodies]
+            defined += shape()
+        defined += [body() for body in self.bodies]
+        clashes = sorted(_bound_names(defined) & set(self.type_aliases))
+        if clashes:
+            raise ValueError("type aliases bound again: " + ", ".join(clashes))
+        out += [builder.let(name, type_expr) for name, (_, type_expr) in self.type_aliases.items()]
+        out += defined
         out.append(builder.finish(builder.use("definer")))
         return out
 
     # ---- types
 
     def type_(self, spec, lowered=False):
-        """The type of `spec`; `lowered`: inside a body (declared types lowered)."""
+        """The type of `spec`; `lowered`: inside a body (declared types lowered). A primitive or container type is
+        the module-level alias `spec_type_<name>` (`emit` binds them after the declarations)."""
+        builder = self.builder
+        if isinstance(spec, tuple) or spec in PRIMITIVES:
+            name = "spec_type_" + _spec_name(spec)
+            if name not in self.type_aliases:
+                self.type_aliases[name] = (spec, self._type_expression(spec))
+            elif self.type_aliases[name][0] != spec:
+                raise ValueError("the type alias " + name + " names two specs")
+            return builder.lower(builder.use(name)) if lowered else builder.use(name)
+        return self._type_expression(spec, lowered)
+
+    def _type_expression(self, spec, lowered=False):
         builder, module_builder = self.builder, self.module_builder
         if isinstance(spec, tuple):
             kind = spec[0]
