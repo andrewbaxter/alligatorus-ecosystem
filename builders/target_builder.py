@@ -1100,13 +1100,14 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
     element type expression)` (a constant tuple, bound as a host list), `("record", [(field, spec), ...])` or `("map",
     spec)` (a map from names to values of `spec`, bound as the host map: a record argument's fields by name, or a
     constant map's entries; the names are string keys), `("keyed", spec)` (the same keyed by the constkeys themselves:
-    any kind of key). A constant is recognised by the aspect the spec
+    any kind of key), `("parsed", function, type)` (the value of `type` the host function `function` parses the code
+    value into: `function({xx, loc, argument})` -> eresult(`type`), a part several const functions take parsed once). A constant is recognised by the aspect the spec
     asks for (a register's type, the dynamic form, has none of them); a missing value, or one of another shape, is
     the const function's error (`fail(message)`, a statement leaving with it; the error result by default).
     """
     shown = shown or bind
     fail = fail or fail_return(builder)
-    # The argument's code value, bound once: every check below reads it.
+    # the argument's code value, bound once: every check below reads it
     out = [builder.let(bind + "_code_value", code_value)]
     code_value = builder.use(bind + "_code_value")
     out.append(
@@ -1319,6 +1320,12 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
                 ),
             ),
         ]
+    if spec[0] == "parsed":
+        # a part another host function parses: `spec[1]`({xx, loc, argument}) -> eresult(`spec[2]`)
+        parsed = builder.call(
+            spec[1], builder.record(entry("xx", xx(builder)), entry("loc", loc(builder)), entry("argument", code_value))
+        )
+        return out + [builder.let(bind, unwrap_or(builder, parsed, fail))]
     if spec[0] == "record":
         fields = spec[1]
         record_aspect = aspect_interface(builder, "record")
@@ -1822,6 +1829,8 @@ def spec_type(builder, spec):
         return spec[1]
     if spec[0] == "tuple":
         return builder.list_type(spec[2])
+    if spec[0] == "parsed":
+        return spec[2]
     if spec[0] == "record":
         return builder.record(
             *[entry(field_name, spec_type(builder, field_spec)) for field_name, field_spec in spec[1]]
@@ -5465,7 +5474,7 @@ def part_option(builder, collector, bind, type_, statements):
     `statements(fail)` bind: none when they failed, their errors added to the expr_err list `collector` (`fail` is their
     `fail_collect`). Read `(bind + "_option").value` once `fail_gathered` passed."""
     label = bind + "_option_part"
-    # The value's type, bound once at the block's start: both options name it.
+    # the value's type, bound once at the block's start: both options name it
     type_let = builder.let(bind + "_part_type", type_)
     type_ = builder.use(bind + "_part_type")
     fail = fail_collect(builder, collector, builder.module_builder.return_to(label, builder.option_none(type_)))
