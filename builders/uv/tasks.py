@@ -80,6 +80,72 @@ def coroutine(builder, kit, top, name, parameters, function_type, body, spawned=
         )
 
 
+def failure_count(builder, kit, top):
+    """Binds the zeroed i32 global `fails` and the function `count(passed)` (an i1) adding one to `fails` when `passed`
+    is false; returns the function emitting the address-read `fails` (an i32)."""
+    kit.global_zeroed(top, "fails", "type_i32")
+
+    def fails():
+        return kit.at(kit.global_pointer("fails"))
+
+    kit.dependency(
+        top,
+        "count",
+        ["passed"],
+        ["type_bool"],
+        "type_void",
+        kit.if_(builder.not_(builder.use("passed")), kit.set(fails(), kit.add(fails(), builder.number(1)))),
+        kit.return_(),
+    )
+    return fails
+
+
+def failure_check(builder, kit, top, io, text):
+    """Binds the coroutine `check(loop, passed)` (`awaited_coroutine`, after `failure_count`): when `passed` (an i1) is
+    false, `count` it and print the text dependency `text`; returns the function emitting a check of a condition."""
+    return awaited_coroutine(
+        builder,
+        kit,
+        top,
+        io,
+        "check",
+        ["passed"],
+        ["type_bool"],
+        kit.if_(builder.not_(builder.use("passed")), kit.call("count", kit.boolean(False)), io.print_(text)),
+    )
+
+
+def awaited_coroutine(builder, kit, top, io, name, parameters, parameter_types, body, result="type_void", throws=None):
+    """Binds the coroutine `name(loop, *parameters)` (`<name>_function_type` over the loop type `type_loop` and the
+    type bindings `parameter_types`, yielding the type binding `result`, throwing the type binding `throws` when
+    given) with `body`; returns the function emitting its `call` (awaited in place, the frame the caller's; its
+    result) in a coroutine body over `io`'s loop handle, on a clone of the handle and the arguments."""
+    if throws is None:
+        function_type = kit.function_type(["type_loop", *parameter_types], result)
+    else:
+        function_type = builder.call(
+            kit.llvm("function_throws"),
+            builder.record(
+                entry(
+                    "parameters",
+                    builder.tuple(*[builder.use(type_name) for type_name in ["type_loop", *parameter_types]]),
+                ),
+                entry("return_type", builder.use(result)),
+                entry("throws", builder.use(throws)),
+            ),
+        )
+    top.append(builder.let(name + "_function_type", function_type))
+    coroutine(builder, kit, top, name, ["loop", *parameters], name + "_function_type", body, spawned=False)
+
+    def awaited(*arguments):
+        return builder.call(
+            kit.lower_field(name, "call"),
+            builder.tuple(io.executor_call("loop_clone", io.loop_handle()), *arguments),
+        )
+
+    return awaited
+
+
 def spawn(builder, kit, name, loop, *arguments):
     """Spawns the coroutine `name` onto the loop handle `loop` (an expression: a binding of an `executor.loop`,
     borrowed) with `arguments`: its frame made in the caller's function (`new`, a place), its address
@@ -282,6 +348,7 @@ class Http:
         "bytes_ref",
         "bytes_mut",
         "bytes_new",
+        "headers",
         "headers_new",
         "header",
         "text_u64",
@@ -295,6 +362,8 @@ class Http:
         self.builder = builder
         self.kit = kit
         self.io = io
+        self.top = None
+        self.header_lists = set()
 
     def texts(self, top, reasons):
         """Registers the response texts: `string_http11` and `string_reason_<status>` for each status of `reasons`
@@ -305,10 +374,12 @@ class Http:
 
     def dependencies(self, top):
         """The dependencies: `push_u64(destination, number)`, the decimal digits of `n` (a u64) pushed onto the byte vec
-        `destination`."""
+        `destination`; `bytes_of_text(data, length)`, a new owned byte vec of the `length` (usize) bytes at `data` (a
+        `pointer(u8)`)."""
         builder = self.builder
         kit = self.kit
         use = builder.use
+        self.top = top
         kit.dependency(
             top,
             "push_u64",
@@ -336,6 +407,14 @@ class Http:
                 kit.set(use("divisor"), kit.divide(use("divisor"), builder.number(10))),
             ),
             kit.return_(),
+        )
+        kit.dependency(
+            top,
+            "bytes_of_text",
+            ["data", "length"],
+            ["type_pointer_u8", "type_usize"],
+            "bytes",
+            kit.return_(self.io.bytes_of(use("data"), use("length"))),
         )
 
     # --- the library's calls ---
@@ -377,8 +456,9 @@ class Http:
         return self.kit.call("push_u64", bytes_, number)
 
     def text(self, name):
-        """A new owned byte vec of the text dependency `name` (no NUL)."""
-        return self.io.text_buffer(name)
+        """A new owned byte vec of the text dependency `name` (no NUL): a `bytes_of_text` call."""
+        kit = self.kit
+        return kit.call("bytes_of_text", kit.c_string(name), kit.c_string_length(name))
 
     def decimal(self, number):
         """A new owned byte vec of the decimal digits of `number` (a u64)."""
@@ -431,18 +511,26 @@ class Http:
         return self.kit.call_method(header_list, "push", self.library_call("header", self.text(name), value))
 
     def headers(self, *pairs):
-        """A new owned header list of the (name text, value text) `pairs`."""
+        """A new owned header list of the (name text, value text) `pairs`: none is `headers_new`, else a call of the
+        dependency `headers_<name>_<value>...` (the texts' names without `string_`) building it, defined (into the
+        `dependencies` list) at its first use."""
         builder = self.builder
-        return builder.module_builder.labeled(
-            "__headers",
-            builder.sequence(
-                builder.let("__header_list", self.library_call("headers_new", builder.tuple())),
-                *[self.push_header(builder.use("__header_list"), name, self.text(value)) for name, value in pairs],
-                builder.module_builder.return_to(
-                    "__headers", builder.call_method_no_argument(builder.use("__header_list"), "move")
-                ),
-            ),
-        )
+        if not pairs:
+            return self.library_call("headers_new", builder.tuple())
+        name = "headers_" + "_".join(text.removeprefix("string_") for pair in pairs for text in pair)
+        if name not in self.header_lists:
+            self.header_lists.add(name)
+            self.kit.dependency(
+                self.top,
+                name,
+                [],
+                [],
+                "headers",
+                builder.let("header_list", self.library_call("headers_new", builder.tuple())),
+                *[self.push_header(builder.use("header_list"), key, self.text(value)) for key, value in pairs],
+                self.kit.return_(builder.call_method_no_argument(builder.use("header_list"), "move")),
+            )
+        return self.kit.call(name, builder.tuple())
 
     def response(self, status, header_list):
         """The response `status` (its reason the text `string_reason_<status>`, `texts`) with the owned header list

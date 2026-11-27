@@ -596,13 +596,16 @@ def lib_body(builder, instrumented):
         return sub_slice(span_bytes(buffer()), from_, to)
 
     def unread():
-        return kit.subtract(state_field("end"), state_field("start"))
+        """The connection `connection`'s buffered bytes not yet taken (`unread`, usize)."""
+        return kit.call("unread", use("connection"))
 
     def remaining(loop=None):
         """What is left until the deadline `deadline` (an absolute executor time, `executor.now`'s u64 milliseconds: the
         connection's stream's loop's, or the loop handle `loop` where there is no connection yet): 0 past it, so a
         wait given it times out at once."""
-        now = io.executor_call("stream_now", stream()) if loop is None else io.executor_call("now", use(loop))
+        if loop is None:
+            return kit.call("remaining", use("connection"), use("deadline"))
+        now = io.executor_call("now", use(loop))
         return builder.if_else(kit.greater_equal(now, use("deadline")), u64(0), kit.subtract(use("deadline"), now))
 
     def timed(operation):
@@ -669,13 +672,7 @@ def lib_body(builder, instrumented):
         return [
             kit.call_method(spans_vec, "clear"),
             *[kit.call_method(spans_vec, "push", span) for span in spans],
-            let(
-                "__written",
-                io.await_operation(
-                    timed(io.executor_call("write_gather", stream(), kit.call_method(spans_vec, "slice")))
-                ),
-            ),
-            kit.if_(kit.less(use("__written"), builder.number(0)), throw("io", code=use("__written"))),
+            builder.call(kit.lower_field("spans_write", "call"), builder.tuple(use("connection"), use("deadline"))),
         ]
 
     def text_write(name):
@@ -705,6 +702,29 @@ def lib_body(builder, instrumented):
             use(name + "_function_type"),
             builder.module_builder.labeled("function", builder.sequence(*statements)),
         )
+
+    # unread(connection): the connection's buffered bytes not yet taken (usize; the connection lent shared)
+    dependency(
+        "unread",
+        ["connection"],
+        ["connection_ref"],
+        "type_usize",
+        kit.return_(kit.subtract(state_field("end"), state_field("start"))),
+    )
+
+    # remaining(connection, deadline): `remaining` on the connection's stream's loop
+    def now():
+        return io.executor_call("stream_now", stream())
+
+    dependency(
+        "remaining",
+        ["connection", "deadline"],
+        ["connection_ref", "type_u64"],
+        "type_u64",
+        kit.return_(
+            builder.if_else(kit.greater_equal(now(), use("deadline")), u64(0), kit.subtract(use("deadline"), now()))
+        ),
+    )
 
     def loop_over(label, variable, start, limit, *statements):
         """`variable` from `start` while below `limit`, `statements` each round."""
@@ -1149,13 +1169,11 @@ def lib_body(builder, instrumented):
         `chunked` in it), a `Content-Length` beside it `refuse`d first (RFC 9112 6.3: a message with both is refused,
         never one of them believed)."""
         return kit.if_(
-            found(kit.call("header_index", use("lines"), span_text("string_transfer_encoding"))),
+            kit.call("transfer_encoded", use("lines")),
             kit.if_(found(use("length")), refuse),
             let(
                 "codings",
-                kit.call(
-                    "list_count", use("lines"), span_text("string_transfer_encoding"), span_text("string_chunked")
-                ),
+                kit.call("transfer_codings", use("lines")),
             ),
             *statements,
         )
@@ -1185,28 +1203,53 @@ def lib_body(builder, instrumented):
         """Statement: `version_1_0`, whether the message's `version` (`HTTP/1.<digit>`: the codec checks) is 1.0."""
         return let("version_1_0", kit.equal(at(use("version"), usize(VERSION_MINOR_AT)), builder.number(ord("0"))))
 
+    # keep_alive_of(lines, mode, version_1_0): whether the connection stays open after the message of the headers
+    # `lines` whose read `mode` and `version_1_0` these are: HTTP/1.1 unless `Connection` lists `close`; HTTP/1.0 only
+    # when it lists `keep-alive` and not `close`; never after a body running until close, nor a chunked HTTP/1.0 one
+    # (RFC 9112 6.1)
+    dependency(
+        "keep_alive_of",
+        ["lines", "mode", "version_1_0"],
+        ["headers_ref", "read_mode_type", "type_i1"],
+        "type_i1",
+        kit.if_(
+            either(
+                kit.equal(use("mode"), read_mode("until_close")),
+                both(use("version_1_0"), kit.equal(use("mode"), read_mode("chunked"))),
+            ),
+            kit.return_(false()),
+        ),
+        # 1.0 closes unless asked, later versions keep unless asked
+        kit.return_(
+            builder.if_else(
+                connection_has("string_close"),
+                false(),
+                builder.if_else(use("version_1_0"), connection_has("string_keep_alive"), true()),
+            )
+        ),
+    )
+    # transfer_codings(lines): `list_count` of `chunked` in the headers `lines`' `Transfer-Encoding`
+    dependency(
+        "transfer_codings",
+        ["lines"],
+        ["headers_ref"],
+        "type_counts",
+        kit.return_(
+            kit.call("list_count", use("lines"), span_text("string_transfer_encoding"), span_text("string_chunked"))
+        ),
+    )
+    # transfer_encoded(lines): whether the headers `lines` hold a `Transfer-Encoding`
+    dependency(
+        "transfer_encoded",
+        ["lines"],
+        ["headers_ref"],
+        "type_i1",
+        kit.return_(found(kit.call("header_index", use("lines"), span_text("string_transfer_encoding")))),
+    )
+
     def keep_alive_let():
-        """Statements: `keep_alive`, whether the connection stays open after the message whose read `mode` and
-        `version_1_0` these are: HTTP/1.1 unless `Connection` lists `close`; HTTP/1.0 only when it lists `keep-alive`
-        and not `close`; never after a body running until close, nor a chunked HTTP/1.0 one (RFC 9112 6.1)."""
-        return [
-            # 1.0 closes unless asked, later versions keep unless asked
-            let(
-                "keep_alive",
-                builder.if_else(
-                    connection_has("string_close"),
-                    false(),
-                    builder.if_else(use("version_1_0"), connection_has("string_keep_alive"), true()),
-                ),
-            ),
-            kit.if_(
-                either(
-                    kit.equal(use("mode"), read_mode("until_close")),
-                    both(use("version_1_0"), kit.equal(use("mode"), read_mode("chunked"))),
-                ),
-                kit.set(use("keep_alive"), false()),
-            ),
-        ]
+        """Statement: `keep_alive` (`keep_alive_of` the headers `lines`, the read `mode` and `version_1_0`)."""
+        return [let("keep_alive", kit.call("keep_alive_of", use("lines"), use("mode"), use("version_1_0")))]
 
     def framed_read():
         """The `type_framing_read` of the locals `mode`, `left`, `keep_alive` and `expect`, returned."""
@@ -1348,9 +1391,7 @@ def lib_body(builder, instrumented):
             refuse_malformed,
         ),
         kit.if_(
-            both(
-                use("version_1_0"), found(kit.call("header_index", use("lines"), span_text("string_transfer_encoding")))
-            ),
+            both(use("version_1_0"), kit.call("transfer_encoded", use("lines"))),
             refuse_malformed,
         ),
         let("mode", read_mode("none")),
@@ -1401,7 +1442,7 @@ def lib_body(builder, instrumented):
             builder.sequence(
                 *length_let(refuse_malformed),
                 kit.if_else(
-                    found(kit.call("header_index", use("lines"), span_text("string_transfer_encoding"))),
+                    kit.call("transfer_encoded", use("lines")),
                     transfer_coded(
                         refuse_malformed,
                         kit.if_(
@@ -1472,6 +1513,27 @@ def lib_body(builder, instrumented):
             builder.module_builder.labeled("function", builder.sequence(*statements)),
         )
 
+    # spans_write(connection, deadline): the connection's span vec written to its stream as one write
+    # (`executor.write_gather`), a failure thrown
+    coroutine(
+        "spans_write",
+        ["connection", "deadline"],
+        ["connection_mut", "type_u64"],
+        "type_void",
+        let(
+            "written",
+            io.await_operation(
+                timed(
+                    io.executor_call(
+                        "write_gather", stream(), kit.call_method(builder.field(use("connection"), "spans"), "slice")
+                    )
+                )
+            ),
+        ),
+        kit.if_(kit.less(use("written"), builder.number(0)), throw("io", code=use("written"))),
+        kit.return_(),
+    )
+
     # fill(connection, what, deadline) -> i64: more bytes from the peer into the buffer (what is unread moved to its
     # start when the end is reached): their count, 0 at the end of the stream; a full buffer holding one unfinished
     # message (`what`, a `too_large_what`) is `too_large`
@@ -1512,11 +1574,15 @@ def lib_body(builder, instrumented):
             kit.lower_field("fill", "call"), builder.tuple(use("connection"), use("what"), use("deadline"))
         )
 
-    def more_read():
-        """Statement: when the local `more` says so (a loop round found too few bytes: `needed`, the stream ending
-        first `io {uv.e_eof}`; or a body running until close: `until_close`, the stream ending the body), the
-        buffer filled first. The one place a loop fills (inline code: each copy of it is big)."""
-        return kit.if_(
+    # more_read(connection, more, what, deadline): when `more` says so (a loop round found too few bytes: `needed`, the
+    # stream ending first `io {uv.e_eof}`; or a body running until close: `until_close`, the stream ending the body),
+    # the buffer filled (`fill` over `what`). The one place a loop fills.
+    coroutine(
+        "more_read",
+        ["connection", "more", "what", "deadline"],
+        ["connection_mut", "more_type", "too_large_what_type", "type_u64"],
+        "type_void",
+        kit.if_(
             kit.not_equal(use("more"), more("none")),
             kit.if_(
                 kit.equal(fill(), builder.number(0)),
@@ -1525,6 +1591,18 @@ def lib_body(builder, instrumented):
                     throw("io", code=kit.numeric_cast(uv_constant("e_eof"), "type_i64")),
                 ),
                 kit.set(state_field("read_mode"), read_mode("none")),
+            ),
+        ),
+        kit.return_(),
+    )
+
+    def more_read():
+        """Statements, in a coroutine taking `connection` and `deadline`, over the locals `more` and `what`:
+        `more_read` awaited in place, then `more` none."""
+        return builder.sequence(
+            builder.call(
+                kit.lower_field("more_read", "call"),
+                builder.tuple(use("connection"), use("more"), use("what"), use("deadline")),
             ),
             kit.set(use("more"), more("none")),
         )
@@ -1558,6 +1636,59 @@ def lib_body(builder, instrumented):
             kit.set(state_field("scan"), usize(0)),
         )
 
+    # terminator_scan(connection, lines): the length of the buffered message up to its terminator (`terminator_find`
+    # from the connection's `scan`, a head's empty line when `lines`, else a chunk line's CRLF), the next search
+    # starting at 0; none before it has arrived: every position a terminator could begin at with the bytes there was
+    # looked at, the next search starts at the last byte (a CRLF's first byte may be the last one there)
+    dependency(
+        "terminator_scan",
+        ["connection", "lines"],
+        ["connection_mut", "type_i1"],
+        "type_option_usize",
+        let("count", unread()),
+        let(
+            "head_length",
+            builder.match_of(
+                kit.call(
+                    "terminator_find",
+                    buffered(state_field("start"), state_field("end")),
+                    state_field("scan"),
+                    use("lines"),
+                ),
+                "__found",
+                None,
+                entry("some", use("__found")),
+                entry(
+                    "none",
+                    builder.sequence(
+                        let(
+                            "__next",
+                            builder.if_else(
+                                kit.greater(use("count"), builder.number(0)),
+                                kit.subtract(use("count"), builder.number(1)),
+                                usize(0),
+                            ),
+                        ),
+                        kit.if_(
+                            kit.greater(use("__next"), state_field("scan")),
+                            *counted("scanned", wire(kit.subtract(use("__next"), state_field("scan")))),
+                            kit.set(state_field("scan"), use("__next")),
+                        ),
+                        kit.return_(none_usize()),
+                    ),
+                ),
+            ),
+        ),
+        # positions up to the terminator's start looked at
+        *counted(
+            "scanned",
+            wire(kit.subtract(kit.subtract(use("head_length"), builder.number(CRLF_LENGTH - 1)), state_field("scan"))),
+        ),
+        kit.set(state_field("scan"), usize(0)),
+        *counted("parses", u64(1)),
+        kit.return_(some_usize(use("head_length"))),
+    )
+
     def parse(label, prefix, again, *on_value):
         """A loop parsing the message `prefix` in place from the buffered bytes: `on_value` statements over `parsed`
         (`{value, position}`), which leave the loop. The codec runs once, over the bytes up to the message's terminator
@@ -1576,33 +1707,13 @@ def lib_body(builder, instrumented):
             let(
                 "head_length",
                 builder.match_of(
-                    kit.call(
-                        "terminator_find",
-                        buffered(state_field("start"), state_field("end")),
-                        state_field("scan"),
-                        false() if prefix == "chunk" else true(),
-                    ),
+                    kit.call("terminator_scan", use("connection"), false() if prefix == "chunk" else true()),
                     "__found",
                     None,
                     entry("some", use("__found")),
                     entry(
                         "none",
                         builder.sequence(
-                            # every position a terminator could begin at with the bytes there was looked at: the next
-                            # search starts at the last byte (a CRLF's first byte may be the last one there)
-                            let(
-                                "__next",
-                                builder.if_else(
-                                    kit.greater(use("count"), builder.number(0)),
-                                    kit.subtract(use("count"), builder.number(1)),
-                                    usize(0),
-                                ),
-                            ),
-                            kit.if_(
-                                kit.greater(use("__next"), state_field("scan")),
-                                *counted("scanned", wire(kit.subtract(use("__next"), state_field("scan")))),
-                                kit.set(state_field("scan"), use("__next")),
-                            ),
                             kit.set(use("more"), more("needed")),
                             kit.set(use("what"), too_large_what(TOO_LARGE_WHAT[prefix])),
                             kit.continue_(again),
@@ -1610,15 +1721,6 @@ def lib_body(builder, instrumented):
                     ),
                 ),
             ),
-            # positions up to the terminator's start looked at
-            *counted(
-                "scanned",
-                wire(
-                    kit.subtract(kit.subtract(use("head_length"), builder.number(CRLF_LENGTH - 1)), state_field("scan"))
-                ),
-            ),
-            kit.set(state_field("scan"), usize(0)),
-            *counted("parses", u64(1)),
             let("head", buffered(state_field("start"), kit.add(state_field("start"), use("head_length")))),
             # the read alone is guarded (a guard has one exception type)
             let(
@@ -1802,17 +1904,21 @@ def lib_body(builder, instrumented):
             ),
         )
 
-    def body_loop(done, take, taken):
-        """The loop reading the current body: `done` when it is over, `take(*limit)` statements taking buffered
-        bytes (at most `limit`, a wire count, when given), binding their count `count` (usize) and taking them off
-        the buffer, `taken` after a take."""
-        return builder.sequence(
+    # body_next(connection, deadline) -> option(u64): the current body read on until bytes of it are buffered: the most
+    # of them a take may have (`read_left` of a declared body, the buffered bytes of one running until close; a take
+    # then `body_taken`), none when the body is over
+    coroutine(
+        "body_next",
+        ["connection", "deadline"],
+        ["connection_mut", "type_u64"],
+        "type_option_u64",
+        builder.sequence(
             continued(),
             let("more", more("none")),
             let("what", too_large_what("chunk_line")),
             kit.loop(
                 "body",
-                kit.if_(in_state("none"), done),
+                kit.if_(in_state("none"), kit.return_(none_of("u64"))),
                 more_read(),
                 # declared bytes: a length's, or a chunk's data
                 kit.if_(
@@ -1822,17 +1928,7 @@ def lib_body(builder, instrumented):
                         kit.set(use("more"), more("needed")),
                         kit.continue_("body"),
                     ),
-                    *take(state_field("read_left")),
-                    kit.set(state_field("read_left"), kit.subtract(state_field("read_left"), wire(use("count")))),
-                    kit.if_(
-                        kit.equal(state_field("read_left"), builder.number(0)),
-                        kit.if_else(
-                            in_state("length"),
-                            kit.set(state_field("read_mode"), read_mode("none")),
-                            kit.set(state_field("read_chunk"), chunk_step("crlf")),
-                        ),
-                    ),
-                    taken,
+                    kit.return_(some_of("u64", state_field("read_left"))),
                 ),
                 # the CRLF after a chunk's data
                 kit.if_(
@@ -1895,9 +1991,45 @@ def lib_body(builder, instrumented):
                     kit.set(use("more"), more("until_close")),
                     kit.continue_("body"),
                 ),
-                *take(),
-                taken,
+                kit.return_(some_of("u64", wire(unread()))),
             ),
+        ),
+    )
+    # body_taken(connection, count): `count` (usize) bytes of the current body taken off the buffer (after
+    # `body_next`): what is left of a declared body counted down, its end the next state
+    dependency(
+        "body_taken",
+        ["connection", "count"],
+        ["connection_mut", "type_usize"],
+        "type_void",
+        kit.if_(
+            either(in_state("length"), in_state("chunked", "data")),
+            kit.set(state_field("read_left"), kit.subtract(state_field("read_left"), wire(use("count")))),
+            kit.if_(
+                kit.equal(state_field("read_left"), builder.number(0)),
+                kit.if_else(
+                    in_state("length"),
+                    kit.set(state_field("read_mode"), read_mode("none")),
+                    kit.set(state_field("read_chunk"), chunk_step("crlf")),
+                ),
+            ),
+        ),
+        kit.return_(),
+    )
+
+    def body_take(on_none, take, taken):
+        """Statements: `body_next` awaited in place; none is `on_none`, else `take(limit)` statements taking at most
+        `limit` (a wire count) buffered bytes, binding their count `count` (usize) and taking them off the buffer,
+        `body_taken` of them, then `taken`."""
+        return builder.match_of(
+            builder.call(kit.lower_field("body_next", "call"), builder.tuple(use("connection"), use("deadline"))),
+            "limit",
+            None,
+            entry(
+                "some",
+                builder.sequence(*take(use("limit")), kit.call("body_taken", use("connection"), use("count")), taken),
+            ),
+            entry("none", on_none),
         )
 
     def limited(limit):
@@ -1919,7 +2051,7 @@ def lib_body(builder, instrumented):
         # a range of no bytes could not tell bytes from the body's end
         kit.if_(kit.greater_equal(use("at"), byte_length(use("buffer"))), misuse()),
         let("room", kit.subtract(byte_length(use("buffer")), use("at"))),
-        body_loop(
+        body_take(
             kit.return_(none_usize()),
             lambda *limit: [
                 let("count", min_(use("room"), unread())),
@@ -1941,14 +2073,17 @@ def lib_body(builder, instrumented):
         ["connection", "deadline"],
         ["connection_mut", "type_u64"],
         "type_void",
-        body_loop(
-            kit.return_(),
-            lambda *limit: [
-                let("count", unread()),
-                *limited(limit),
-                kit.set(state_field("start"), kit.add(state_field("start"), use("count"))),
-            ],
-            kit.continue_("body"),
+        kit.loop(
+            "body",
+            body_take(
+                kit.return_(),
+                lambda *limit: [
+                    let("count", unread()),
+                    *limited(limit),
+                    kit.set(state_field("start"), kit.add(state_field("start"), use("count"))),
+                ],
+                kit.continue_("body"),
+            ),
         ),
     )
 

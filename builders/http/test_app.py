@@ -76,6 +76,7 @@ INJECTED = "a\r\nX-Injected: b"
 INVALID_HOST = "nonexistent.invalid"
 # the fields of the library the app binds under the same names (the glue's, then its own)
 LIB_NAMES = tasks.Http.LIB_NAMES + [
+    "connection_mut",
     "type_Request",
     *[name for name in http.COROUTINES if name not in tasks.Http.LIB_NAMES],
     "connection_new",
@@ -267,13 +268,25 @@ def module(builder, mode=APP, instrumented=False):
             http_glue.print_("__say"),
         ]
 
-    def check(condition, check_number):
-        """The check `check_number` of the client: a failure counts and is printed."""
-        return kit.if_(
-            builder.not_(condition),
+    # check(loop, passed, number): the check `number` (a u64) of the client: a failure counts and is printed
+    checked = tasks.awaited_coroutine(
+        builder,
+        kit,
+        top,
+        io,
+        "check",
+        ["passed", "number"],
+        ["type_bool", "type_u64"],
+        kit.if_(
+            builder.not_(use("passed")),
             kit.set(fails(), kit.add(fails(), builder.number(1))),
-            *say("string_fail", u64(check_number)),
-        )
+            *say("string_fail", use("number")),
+        ),
+    )
+
+    def check(condition, check_number):
+        """The check `check_number` of the client (`check`, awaited)."""
+        return checked(condition, u64(check_number))
 
     def raw_data(bytes_):
         """The raw storage of the byte vec `bytes_` (a `ptr(u8)`; vec_llvm_sys.atz's `data_key`)."""
@@ -321,22 +334,39 @@ def module(builder, mode=APP, instrumented=False):
             kit.lower_use("type_Request"),
         )
 
-    def read_body(connection, buffer, total):
-        """Statements: the body of `connection` read into `buffer` from its start, `total` (usize, bound before) its
-        length; a body past the buffer is read up to it."""
-        return [
+    # read_body(loop, connection, buffer, start, deadline): the body of `connection` read into `buffer` from `start`
+    # (usize); the length read up to (a body past the buffer is read up to its end)
+    body_read = tasks.awaited_coroutine(
+        builder,
+        kit,
+        top,
+        io,
+        "read_body",
+        ["connection", "buffer", "start", "deadline"],
+        ["connection_mut", "bytes_mut", "type_usize", "type_u64"],
+        builder.sequence(
+            let("total", use("start")),
             kit.loop(
                 "read_body",
-                kit.if_(kit.greater_equal(use(total), byte_length(use(buffer))), kit.break_("read_body")),
+                kit.if_(kit.greater_equal(use("total"), byte_length(use("buffer"))), kit.break_("read_body")),
                 builder.match_of(
-                    awaited("body_read", use(connection), use(buffer), use(total), use("deadline")),
+                    awaited("body_read", use("connection"), use("buffer"), use("total"), use("deadline")),
                     "__received",
                     None,
-                    entry("some", kit.set(use(total), kit.add(use(total), use("__received")))),
+                    entry("some", kit.set(use("total"), kit.add(use("total"), use("__received")))),
                     entry("none", kit.break_("read_body")),
                 ),
-            )
-        ]
+            ),
+            builder.return_(use("total")),
+        ),
+        result="type_usize",
+        throws="error",
+    )
+
+    def read_body(connection, buffer, total):
+        """Statements: the body of `connection` read into `buffer` from `total` (usize, bound before), then its length
+        (`read_body`, awaited)."""
+        return [kit.set(use(total), body_read(use(connection), use(buffer), use(total), use("deadline")))]
 
     send = http_glue.send
 
@@ -666,11 +696,23 @@ def module(builder, mode=APP, instrumented=False):
             awaited("connect", use("loop"), text_bytes(host), port16("peer"), usize(CAPACITY), use("deadline")),
         )
 
+    # error_kind(caught): the number of the error `caught`'s kind (`ERROR_KINDS`)
+    kit.dependency(
+        top,
+        "error_kind",
+        ["caught"],
+        ["error"],
+        "type_i32",
+        kit.return_(
+            builder.match_of(
+                use("caught"), "__pl", None, *[entry(kind, i32(ordinal)) for ordinal, kind in enumerate(ERROR_KINDS)]
+            )
+        ),
+    )
+
     def kind_of():
-        """The number of the error `caught`'s kind (`ERROR_KINDS`)."""
-        return builder.match_of(
-            use("caught"), "__pl", None, *[entry(kind, i32(ordinal)) for ordinal, kind in enumerate(ERROR_KINDS)]
-        )
+        """The number of the error `caught`'s kind (`error_kind`: the error moved into it)."""
+        return kit.call("error_kind", use("caught"))
 
     def expect_error(kind, check_number, *statements):
         """The check `check_number`: `statements` fail with an error of `kind`."""

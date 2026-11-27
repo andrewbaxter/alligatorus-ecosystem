@@ -762,7 +762,9 @@ def module(builder):
         ),
         *node_functions.declarations,
     ]
-    mirror = Mirror(builder, NAME, node_functions.names)
+    # each node function's staged body bound once in the setup, the schema's uses naming it
+    function_lets = [builder.let("node_" + name, staged) for name, staged in node_functions.names.items()]
+    mirror = Mirror(builder, NAME, {name: builder.use("node_" + name) for name in node_functions.names})
     statements = mirror.run(schema)
     context_entries = [entry("xx", xx(builder)), entry("loc", loc(builder))]
 
@@ -781,6 +783,7 @@ def module(builder):
     lowered_statements = [
         builder.let("themodel", builder.lower(builder.use("themodel"))),
         builder.let("inarybay", builder.lower(builder.use("inarybay"))),
+        *function_lets,
         *statements,
         builder.let("g_http", host("themodel_llvm", "build_host", entry("model", builder.use(f"{NAME}_model")))),
         builder.let(
