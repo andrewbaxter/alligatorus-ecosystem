@@ -60,6 +60,7 @@ from ..target_builder import (
 )
 from .assembler_tables import ACCESS, HANDLE_KINDS
 from .java_core import (
+    call_arguments_converted,
     push_opcode,
     DEPENDENCY,
     ERROR,
@@ -1789,14 +1790,10 @@ def _method_call(
         ),
         False,
         instructions_new=lambda: instructions_new(builder),
-        append_code=lambda out, code: append_code(builder, out, code),
         code_of=lambda instructions: code_of(builder, instructions),
         current_module=lambda: current_module(builder),
+        call_arguments_converted=lambda: call_arguments_converted(builder),
         operand_value_type=code_value_type(builder),
-        operand_value_of=lambda code_value: code_value,
-        operand=lambda xx_, loc_, module, type_, code_value: target_builder.must_ok(
-            builder, cast_value(builder, xx_, loc_, type_, code_value)
-        ),
         variadic=None,
         is_void=lambda type_: has_aspect(builder, xx(builder), type_, "aspect_void"),
         call_void=lambda: (
@@ -2281,14 +2278,10 @@ def host_new_type(builder, statements, shorthands):
         ],
         False,
         instructions_new=lambda: instructions_new(builder),
-        append_code=lambda out, code: append_code(builder, out, code),
         code_of=lambda instructions: code_of(builder, instructions),
         current_module=lambda: current_module(builder),
+        call_arguments_converted=lambda: call_arguments_converted(builder),
         operand_value_type=code_value_type(builder),
-        operand_value_of=lambda code_value: code_value,
-        operand=lambda xx_, loc_, module, type_, code_value: target_builder.must_ok(
-            builder, cast_value(builder, xx_, loc_, type_, code_value)
-        ),
         variadic=None,
         is_void=lambda type_: bool_false(builder),
         call_void=lambda: [],

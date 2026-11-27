@@ -1580,6 +1580,23 @@ def _frame_refuse(builder, type_):
     )
 
 
+def _call_arguments_converted(builder):
+    """The module function `llvm_call_arguments`: a call's argument converted to its parameters
+    (`target_builder.call_arguments_function`; llvm has variadic and foreign calls), each operand the converted
+    value's llvm value."""
+    return target_builder.call_arguments_function(
+        builder,
+        "llvm",
+        lambda: target_builder.object_type(builder, "llvm_module"),
+        lambda: target_builder.object_type(builder, "instruction"),
+        lambda: target_builder.object_type(builder, "llvm_value"),
+        lambda out, code: append_code(builder, out, code),
+        lambda xx_, loc_, module_, type_, code_value: _operand(builder, xx_, loc_, module_, type_, code_value),
+        lambda code_value: _llvm_value_of(builder, code_value),
+        True,
+    )
+
+
 def _operand(builder, xx_, loc_, module_, type_, code_value):
     return host_call_record(
         builder,
@@ -6835,12 +6852,10 @@ def _function_call_implementation(
         callee,
         boundary,
         instructions_new=lambda: _instructions_new(builder),
-        append_code=lambda out, code: append_code(builder, out, code),
         code_of=lambda instructions: _code_of(builder, instructions),
         current_module=lambda: _current_module(builder),
+        call_arguments_converted=lambda: _call_arguments_converted(builder),
         operand_value_type=lowered_object_type(builder, "llvm_value"),
-        operand_value_of=lambda code_value: _llvm_value_of(builder, code_value),
-        operand=lambda xx_, loc_, module_, type_, code_value: _operand(builder, xx_, loc_, module_, type_, code_value),
         variadic=variadic,
         is_void=lambda type_: has_aspect(builder, xx(builder), type_, "aspect_void"),
         call_void=call_void,

@@ -253,6 +253,24 @@ def instructions_new(builder):
     return builder.list_new(builder.lower(builder.use("java_instruction_type")))
 
 
+def call_arguments_converted(builder):
+    """The module function `java_call_arguments`: a call's argument converted to its parameters
+    (`target_builder.call_arguments_function`), each operand the converted code value itself."""
+    return target_builder.call_arguments_function(
+        builder,
+        "java",
+        lambda: target_builder.object_type(builder, "java_module"),
+        lambda: builder.use("java_instruction_type"),
+        functools.partial(code_value_type, builder),
+        lambda out, code: append_code(builder, out, code),
+        lambda xx_, loc_, module, type_, code_value: target_builder.must_ok(
+            builder, target_builder.cast_value(builder, xx_, loc_, type_, code_value)
+        ),
+        lambda code_value: code_value,
+        False,
+    )
+
+
 def java_value(builder, type_, operand, temporary=False, place=False):
     """A java value: its type and where it is (`src`). `temp`: a fresh local of its own (a binding reuses it);
     `place`: it can be assigned to (a local binding, a field, an array element)."""

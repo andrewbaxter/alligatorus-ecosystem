@@ -361,6 +361,24 @@ def _js_value_expr(builder, code_value):
     )
 
 
+def _call_arguments_converted(builder):
+    """The module function `js_call_arguments`: a call's argument converted to its parameters
+    (`target_builder.call_arguments_function`), each operand the converted value's expression text."""
+    return target_builder.call_arguments_function(
+        builder,
+        "js",
+        lambda: target_builder.object_type(builder, "js_module"),
+        lambda: target_builder.object_type(builder, "js_instruction"),
+        functools.partial(string_type, builder),
+        lambda out, code: _append_code(builder, out, code),
+        lambda xx_, loc_, module_, type_, code_value: target_builder.must_ok(
+            builder, cast_value(builder, xx_, loc_, type_, code_value)
+        ),
+        lambda code_value: _js_value_expr(builder, code_value),
+        False,
+    )
+
+
 def _append_code(builder, out, code):
     return host_call_record(builder, "host_append", builder.entry("out", out), builder.entry("code", code))
 
@@ -5351,14 +5369,10 @@ def _function_call_implementation(
         callee,
         False,
         instructions_new=lambda: _instructions_new(builder),
-        append_code=lambda out, code: _append_code(builder, out, code),
         code_of=lambda instructions: _code_of(builder, instructions),
         current_module=lambda: _current_module(builder),
+        call_arguments_converted=lambda: _call_arguments_converted(builder),
         operand_value_type=string_type(builder),
-        operand_value_of=lambda code_value: _js_value_expr(builder, code_value),
-        operand=lambda xx_, loc_, module_, type_, code_value: target_builder.must_ok(
-            builder, cast_value(builder, xx_, loc_, type_, code_value)
-        ),
         variadic=None,
         is_void=lambda type_: has_aspect(builder, xx(builder), type_, "aspect_void"),
         call_void=lambda: [

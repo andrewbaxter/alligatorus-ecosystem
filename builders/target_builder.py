@@ -5960,59 +5960,237 @@ def function_result_check(builder, xx_, loc_, result, fail):
     )
 
 
-def call_arguments(builder, parameters, variadic, receiver):
-    """Host statements of a callable type's `call`: the parameter types `parameters` indexed in `call_parameter_types`
-    (`parameter_count` their count), the call's argument split into `argument_elements`: the one argument itself when
-    there is one parameter (and no variadic), else the elements of the argument tuple; with `receiver` (a method
-    reference: its argument is the flat tuple of the receiver and the arguments, the receiver its first parameter)
-    always the elements; `call_argument_index.value` counts the elements converted so far.
+def call_arguments_function(
+    builder, prefix, module_type, instruction_type, operand_type, append_code, operand, operand_value_of, foreign
+):
+    """The target's module function `<prefix>_call_arguments`: a call's argument converted to the parameter types
+    (`function_call_implementation`), over the record of `xx`, `loc`, the target's module `module` (a `module_type()`),
+    the call's instruction list `out` (of `instruction_type()`), its operand list `args` (of `operand_type()`), its
+    expr_err list `errors`, the call's `argument`, the parameter types `parameters` and the bool `receiver` (a method
+    reference's argument: always the flat tuple of the receiver and the arguments), with `foreign` (a target with
+    variadic and foreign calls) also the bools `variadic` (the arguments past the parameters are taken as they are) and
+    `boundary` (the callee is foreign, `boundary_argument`). The argument is split into its elements (the one argument
+    itself when there is one parameter, no variadic and no receiver, else the elements of the argument tuple); a tuple
+    argument's own code is appended to `out` first, then each element converted to its parameter type
+    (`operand(xx, loc, module, type, cv)`), its code appended (`append_code(out, code)`) and its operand
+    (`operand_value_of(cv)`) pushed to `args`, a converted borrow held for the call; every conversion's errors (and the
+    count's) are pushed to `errors`, each part leaving on its own; the holds end once every argument is converted. An
+    eresult: the argument elements (their loans end after the call), a malformed argument its error.
     """
-    return [
-        builder.let("call_parameter_types", builder.map_new(string_type(builder), eval_type(builder))),
-        builder.let("parameter_count", builder.record(entry("value", builder.int_of(0)))),
-        builder.foreach(
-            parameters,
-            "call_parameter_type",
-            builder.sequence(
-                builder.call_method(
-                    builder.use("call_parameter_types"),
-                    "put",
-                    builder.tuple(
-                        to_string(builder, builder.field(builder.use("parameter_count"), "value")),
-                        builder.use("call_parameter_type"),
+    argument_fail = fail_collect(builder, "__argument_errors", builder.module_builder.return_label("__argument_part"))
+    variadic = argument(builder, "variadic") if foreign else bool_false(builder)
+    elements_type = builder.call(builder.module_builder.types_list(), builder.module_builder.types_code_value())
+    # a variadic argument (past the parameters) is taken as an ssa value of the target; a target without variadic
+    # calls has no `host_ssa`
+    extra_argument = (
+        [
+            builder.let(
+                "converted_argument",
+                unwrap_or(
+                    builder,
+                    as_eresult(
+                        builder,
+                        ssa(
+                            builder,
+                            xx(builder),
+                            loc(builder),
+                            builder.use("call_module"),
+                            builder.use("passed_argument"),
+                        ),
+                        code_value_type(builder),
+                    ),
+                    argument_fail,
+                ),
+            ),
+            append_code(builder.use("out"), code_value_code(builder, builder.use("converted_argument"))),
+            push(builder, builder.use("args"), operand_value_of(builder.use("converted_argument"))),
+        ]
+        if foreign
+        else []
+    )
+
+    def converted():
+        return body(
+            builder,
+            builder.let("call_module", argument(builder, "module")),
+            builder.let("out", argument(builder, "out")),
+            builder.let("args", argument(builder, "args")),
+            builder.let("__argument_errors", argument(builder, "errors")),
+            argument_holds_let(builder),
+            builder.let("call_parameter_types", builder.map_new(string_type(builder), eval_type(builder))),
+            builder.let("parameter_count", builder.record(entry("value", builder.int_of(0)))),
+            builder.foreach(
+                argument(builder, "parameters"),
+                "call_parameter_type",
+                builder.sequence(
+                    builder.call_method(
+                        builder.use("call_parameter_types"),
+                        "put",
+                        builder.tuple(
+                            to_string(builder, builder.field(builder.use("parameter_count"), "value")),
+                            builder.use("call_parameter_type"),
+                        ),
+                    ),
+                    builder.increment(builder.field(builder.use("parameter_count"), "value")),
+                ),
+            ),
+            builder.let(
+                "single",
+                and_bool(
+                    builder,
+                    builder.not_(argument(builder, "receiver")),
+                    and_bool(
+                        builder,
+                        builder.equal(builder.field(builder.use("parameter_count"), "value"), number(builder, 1)),
+                        builder.not_(variadic),
                     ),
                 ),
-                builder.increment(builder.field(builder.use("parameter_count"), "value")),
             ),
-        ),
-        builder.let(
-            "single",
-            (
-                bool_false(builder)
-                if receiver
-                else and_bool(
+            builder.let(
+                "argument_elements",
+                unwrap_method(
                     builder,
-                    builder.equal(builder.field(builder.use("parameter_count"), "value"), number(builder, 1)),
-                    builder.not_(variadic),
-                )
-            ),
-        ),
-        builder.let(
-            "argument_elements",
-            unwrap_code_value_method(
-                builder,
-                module_function_call(
-                    builder,
-                    _call_argument_elements(builder),
-                    entry("xx", xx(builder)),
-                    entry("loc", loc(builder)),
-                    entry("argument", argument(builder, "argument")),
-                    entry("single", builder.use("single")),
+                    module_function_call(
+                        builder,
+                        _call_argument_elements(builder),
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry("argument", argument(builder, "argument")),
+                        entry("single", builder.use("single")),
+                    ),
+                    builder.lower(elements_type),
                 ),
             ),
-        ),
-        builder.let("call_argument_index", builder.record(entry("value", builder.int_of(0)))),
+            builder.let("call_argument_index", builder.record(entry("value", builder.int_of(0)))),
+            # a tuple argument's own code first (the compiler hoists its parts' code into the literal: a tuple a host
+            # function builds and hands to the call still carries it; a call expression's argument arrives code-free,
+            # its code emitted by the call site), then each part's
+            builder.if_only(
+                builder.not_(builder.use("single")),
+                append_code(builder.use("out"), code_value_code(builder, argument(builder, "argument"))),
+            ),
+            builder.foreach(
+                builder.use("argument_elements"),
+                "argument_element",
+                builder.sequence(
+                    builder.module_builder.labeled(
+                        "__argument_part",
+                        builder.sequence(
+                            builder.let(
+                                "passed_argument",
+                                (
+                                    builder.if_else(
+                                        argument(builder, "boundary"),
+                                        boundary_argument(builder, builder.use("argument_element"), argument_fail),
+                                        builder.use("argument_element"),
+                                    )
+                                    if foreign
+                                    else builder.use("argument_element")
+                                ),
+                            ),
+                            builder.if_only(
+                                builder.module_builder.operator_lt(
+                                    builder.field(builder.use("call_argument_index"), "value"),
+                                    builder.field(builder.use("parameter_count"), "value"),
+                                ),
+                                builder.sequence(
+                                    builder.let(
+                                        "converted_argument",
+                                        unwrap_or(
+                                            builder,
+                                            as_eresult(
+                                                builder,
+                                                operand(
+                                                    xx(builder),
+                                                    loc(builder),
+                                                    builder.use("call_module"),
+                                                    builder.call_method(
+                                                        builder.use("call_parameter_types"),
+                                                        "get",
+                                                        to_string(
+                                                            builder,
+                                                            builder.field(builder.use("call_argument_index"), "value"),
+                                                        ),
+                                                    ),
+                                                    builder.use("passed_argument"),
+                                                ),
+                                                code_value_type(builder),
+                                            ),
+                                            argument_fail,
+                                        ),
+                                    ),
+                                    append_code(
+                                        builder.use("out"),
+                                        code_value_code(builder, builder.use("converted_argument")),
+                                    ),
+                                    push(
+                                        builder,
+                                        builder.use("args"),
+                                        operand_value_of(builder.use("converted_argument")),
+                                    ),
+                                    *argument_hold_statements(builder, "converted_argument", argument_fail.errors),
+                                ),
+                            ),
+                            builder.if_only(
+                                builder.module_builder.operator_ge(
+                                    builder.field(builder.use("call_argument_index"), "value"),
+                                    builder.field(builder.use("parameter_count"), "value"),
+                                ),
+                                builder.sequence(
+                                    builder.if_only(
+                                        builder.not_(variadic),
+                                        builder.sequence(
+                                            # the first argument past the parameters reports the count once
+                                            builder.if_only(
+                                                builder.equal(
+                                                    builder.field(builder.use("call_argument_index"), "value"),
+                                                    builder.field(builder.use("parameter_count"), "value"),
+                                                ),
+                                                argument_fail("too many call arguments"),
+                                            ),
+                                            builder.module_builder.return_label("__argument_part"),
+                                        ),
+                                    ),
+                                    *extra_argument,
+                                ),
+                            ),
+                        ),
+                    ),
+                    builder.increment(builder.field(builder.use("call_argument_index"), "value")),
+                ),
+            ),
+            builder.if_only(
+                builder.module_builder.operator_lt(
+                    builder.field(builder.use("call_argument_index"), "value"),
+                    builder.field(builder.use("parameter_count"), "value"),
+                ),
+                builder.sequence(*error_push(builder, "__argument_errors", "too few call arguments")),
+            ),
+            argument_holds_release(builder),
+            builder.return_(builder.eresult_ok(builder.lower(elements_type), builder.use("argument_elements"))),
+        )
+
+    fields = [
+        ("xx", functools.partial(xx_type, builder)),
+        ("loc", functools.partial(loc_type, builder)),
+        ("module", module_type),
+        ("out", lambda: builder.list_type(instruction_type())),
+        ("args", lambda: builder.list_type(operand_type())),
+        ("errors", lambda: builder.list_type(builder.module_builder.builtin("types", "expr_err"))),
+        ("argument", functools.partial(code_value_type, builder)),
+        ("parameters", lambda: builder.list_type(eval_type(builder))),
+        ("receiver", functools.partial(bool_type, builder)),
     ]
+    if foreign:
+        fields.append(("variadic", functools.partial(bool_type, builder)))
+        fields.append(("boundary", functools.partial(bool_type, builder)))
+    return module_function(
+        builder,
+        prefix + "_call_arguments",
+        fields,
+        lambda: builder.call(builder.module_builder.types_eresult(), elements_type),
+        converted,
+    )
 
 
 def _call_argument_elements(builder):
@@ -6082,12 +6260,10 @@ def function_call_implementation(
     boundary,
     *,
     instructions_new,
-    append_code,
     code_of,
     current_module,
+    call_arguments_converted,
     operand_value_type,
-    operand_value_of,
-    operand,
     variadic,
     is_void,
     call_void,
@@ -6098,14 +6274,15 @@ def function_call_implementation(
 ):
     """The `function` aspect of a callable target type `object_name`: the call's argument (one element, or a tuple of
     them; with `receiver`, a method reference's: always the tuple of the receiver and the arguments) converted to
-    `parameters` (`call_arguments`), the rest as they are when `variadic` (a bool expression; none: the target has no
-    variadic calls, so no argument past the parameters is ever taken), then the call yielding a value of `return_type`.
+    `parameters` (`call_arguments_function`), the rest as they are when `variadic` (a bool expression; none: the
+    target has no variadic calls, so no argument past the parameters is ever taken), then the call yielding a value of
+    `return_type`.
     `callee` are the statements that append the callee's code to `out` and bind `fnv`; `boundary`: the callee is foreign
-    (`boundary_argument`). The target supplies its instruction list (`instructions_new`, `append_code`, `code_of`), its
-    module (`current_module`, read once into `call_module`), its operand value type `operand_value_type` and reader
-    `operand_value_of(cv)`, the conversion `operand(xx, loc, module, type, cv)` of an argument to a parameter type,
-    `is_void(type)`, the statements of a void call `call_void()` and `call_valued()`: the statements of a valued call
-    and the value they bind; `exception_type` is the aspect's `exception_type` expression (the exception the callee
+    (`boundary_argument`). The target supplies its instruction list (`instructions_new`, `code_of`), its module
+    (`current_module`, read once into `call_module`), its argument conversion `call_arguments_converted()` (its module
+    function `call_arguments_function`), its operand value type `operand_value_type`, `is_void(type)`, the
+    statements of a void call `call_void()` and `call_valued()`: the statements of a valued call and the value they
+    bind; `exception_type` is the aspect's `exception_type` expression (the exception the callee
     throws; none by default). The call's errors are gathered in the expr_err list `__argument_errors` (open before
     `callee` runs, so a callee that converts a value adds its errors there, by `fail_collect`, and binds `fnv` in
     `callee_bind`, statements run once every error was gathered). A converted argument that is a tracked borrow is held
@@ -6113,35 +6290,10 @@ def function_call_implementation(
     mutable one and any other of a related path) are refused; the holds end once the call has its arguments.
     """
     valued_statements, valued_value = call_valued()
-    argument_fail = fail_collect(builder, "__argument_errors", builder.module_builder.return_label("__argument_part"))
-    varargs_boolean = bool_false(builder) if variadic is None else variadic
-    # a variadic argument (past the parameters) is taken as an ssa value of the target; a target without variadic
-    # calls has no `host_ssa`
-    extra_argument = (
-        []
-        if variadic is None
-        else [
-            builder.let(
-                "converted_argument",
-                unwrap_or(
-                    builder,
-                    as_eresult(
-                        builder,
-                        ssa(
-                            builder,
-                            xx(builder),
-                            loc(builder),
-                            builder.use("call_module"),
-                            builder.use("passed_argument"),
-                        ),
-                        code_value_type(builder),
-                    ),
-                    argument_fail,
-                ),
-            ),
-            append_code(builder.use("out"), code_value_code(builder, builder.use("converted_argument"))),
-            push(builder, builder.use("args"), operand_value_of(builder.use("converted_argument"))),
-        ]
+    if variadic is None and boundary:
+        raise AssertionError("builders: a target without variadic calls has no foreign callee")
+    foreign_fields = (
+        [] if variadic is None else [entry("variadic", variadic), entry("boundary", builder.boolean(boundary))]
     )
     out.append(
         builder.implement_interface(
@@ -6159,113 +6311,26 @@ def function_call_implementation(
                     gather_let(builder, "__argument_errors"),
                     *callee,
                     builder.let("args", builder.list_new(operand_value_type)),
-                    argument_holds_let(builder),
-                    *call_arguments(builder, parameters, varargs_boolean, receiver),
-                    # a tuple argument's own code first (the compiler hoists its parts' code into the literal: a
-                    # tuple a host function builds and hands to the call still carries it; a call expression's
-                    # argument arrives code-free, its code emitted by the call site), then each part's
-                    builder.if_only(
-                        builder.not_(builder.use("single")),
-                        append_code(builder.use("out"), code_value_code(builder, argument(builder, "argument"))),
-                    ),
-                    builder.foreach(
-                        builder.use("argument_elements"),
-                        "argument_element",
-                        builder.sequence(
-                            builder.module_builder.labeled(
-                                "__argument_part",
-                                builder.sequence(
-                                    builder.let(
-                                        "passed_argument",
-                                        (
-                                            boundary_argument(builder, builder.use("argument_element"), argument_fail)
-                                            if boundary
-                                            else builder.use("argument_element")
-                                        ),
-                                    ),
-                                    builder.if_only(
-                                        builder.module_builder.operator_lt(
-                                            builder.field(builder.use("call_argument_index"), "value"),
-                                            builder.field(builder.use("parameter_count"), "value"),
-                                        ),
-                                        builder.sequence(
-                                            builder.let(
-                                                "converted_argument",
-                                                unwrap_or(
-                                                    builder,
-                                                    as_eresult(
-                                                        builder,
-                                                        operand(
-                                                            xx(builder),
-                                                            loc(builder),
-                                                            builder.use("call_module"),
-                                                            builder.call_method(
-                                                                builder.use("call_parameter_types"),
-                                                                "get",
-                                                                to_string(
-                                                                    builder,
-                                                                    builder.field(
-                                                                        builder.use("call_argument_index"), "value"
-                                                                    ),
-                                                                ),
-                                                            ),
-                                                            builder.use("passed_argument"),
-                                                        ),
-                                                        code_value_type(builder),
-                                                    ),
-                                                    argument_fail,
-                                                ),
-                                            ),
-                                            append_code(
-                                                builder.use("out"),
-                                                code_value_code(builder, builder.use("converted_argument")),
-                                            ),
-                                            push(
-                                                builder,
-                                                builder.use("args"),
-                                                operand_value_of(builder.use("converted_argument")),
-                                            ),
-                                            *argument_hold_statements(
-                                                builder, "converted_argument", argument_fail.errors
-                                            ),
-                                        ),
-                                    ),
-                                    builder.if_only(
-                                        builder.module_builder.operator_ge(
-                                            builder.field(builder.use("call_argument_index"), "value"),
-                                            builder.field(builder.use("parameter_count"), "value"),
-                                        ),
-                                        builder.sequence(
-                                            builder.if_only(
-                                                builder.not_(varargs_boolean),
-                                                builder.sequence(
-                                                    # the first argument past the parameters reports the count once
-                                                    builder.if_only(
-                                                        builder.equal(
-                                                            builder.field(builder.use("call_argument_index"), "value"),
-                                                            builder.field(builder.use("parameter_count"), "value"),
-                                                        ),
-                                                        argument_fail("too many call arguments"),
-                                                    ),
-                                                    builder.module_builder.return_label("__argument_part"),
-                                                ),
-                                            ),
-                                            *extra_argument,
-                                        ),
-                                    ),
-                                ),
+                    builder.let(
+                        "argument_elements",
+                        unwrap_code_value_method(
+                            builder,
+                            module_function_call(
+                                builder,
+                                call_arguments_converted(),
+                                entry("xx", xx(builder)),
+                                entry("loc", loc(builder)),
+                                entry("module", builder.use("call_module")),
+                                entry("out", builder.use("out")),
+                                entry("args", builder.use("args")),
+                                entry("errors", builder.use("__argument_errors")),
+                                entry("argument", argument(builder, "argument")),
+                                entry("parameters", parameters),
+                                entry("receiver", builder.boolean(receiver)),
+                                *foreign_fields,
                             ),
-                            builder.increment(builder.field(builder.use("call_argument_index"), "value")),
                         ),
                     ),
-                    builder.if_only(
-                        builder.module_builder.operator_lt(
-                            builder.field(builder.use("call_argument_index"), "value"),
-                            builder.field(builder.use("parameter_count"), "value"),
-                        ),
-                        builder.sequence(*error_push(builder, "__argument_errors", "too few call arguments")),
-                    ),
-                    argument_holds_release(builder),
                     fail_gathered(builder, "__argument_errors", fail_return(builder)),
                     *callee_bind,
                     # the arguments' loans end (theirs and their parts'): the call borrows them for its duration only
