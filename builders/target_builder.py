@@ -2,6 +2,7 @@
 
 import functools
 
+from . import constants
 from . import fails
 from .constants import CONSTANT
 from . import fails as fails_module
@@ -2963,7 +2964,7 @@ def module_function(builder, name, fields, result_type, body_expression, argumen
             builder.let(name + "_definition", builder.define_function(builder.use("definer"), "module." + name)),
             builder.function_implementation(
                 builder.use(name + "_definition"),
-                record_type() if argument_type is None else builder.module_builder.constant(argument_type, record_type),
+                _module_function_argument_type(builder, fields, record_type, argument_type),
                 (
                     builder.call_method(option_type, "none", module_builder.tuple_of())
                     if result is None
@@ -2980,6 +2981,21 @@ def module_function(builder, name, fields, result_type, body_expression, argumen
         ]
 
     return builder.module_builder.definition(name, make)
+
+
+def _module_function_argument_type(builder, fields, record_type, argument_type):
+    """The argument record type of a module function: the module constant `argument_type` when named; else, when every
+    field's type is a builtin type or a module constant, the module constant of that record type (named by its fields
+    and their types, shared by every function over the same fields); else the record type itself."""
+    if argument_type is not None:
+        return builder.module_builder.constant(argument_type, record_type)
+    names = [constants.type_name(field_type()) for _, field_type in fields]
+    if not fields or None in names:
+        return record_type()
+    return builder.module_builder.constant(
+        "type_record_" + "_".join(field_name + "_" + type_name for (field_name, _), type_name in zip(fields, names)),
+        record_type,
+    )
 
 
 # The types of the method argument fields a body shared by many methods reads (`method_function`).
