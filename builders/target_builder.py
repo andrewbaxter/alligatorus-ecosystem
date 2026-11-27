@@ -1116,6 +1116,24 @@ def _const_field(builder, label, fields, field_name, spec, bind, fail):
     """`const_argument` of the field `field_name` of a record argument (its taken fields `fields`), bound to `bind`:
     of a scalar spec (`CONST_ARGUMENT_SCALARS`) the call of its module function `const_argument_<spec>` (one parse for
     every const function's field of that spec), else inline."""
+    if fail.checks and not isinstance(spec, str):
+        # a compound part of a check: the module function checking its spec (one for every check with a part of it);
+        # `bind` is the part's code value
+        return [
+            builder.let(bind, unwrap_or(builder, builder.call_method(fields, "get", builder.string(field_name)), fail)),
+            builder.if_only(
+                builder.not_(
+                    module_function_call(
+                        builder,
+                        _const_check(builder, spec),
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry("argument", builder.use(bind)),
+                    )
+                ),
+                fail(_said(builder, label, field_name, " is not constant")),
+            ),
+        ]
     if not isinstance(spec, str) or spec not in CONST_ARGUMENT_SCALARS:
         return const_argument(
             builder,
@@ -2174,6 +2192,7 @@ def _const_check(builder, argument_spec):
             ),
             False,
         )
+        not_const.checks = True
         return body(
             builder,
             builder.return_(
@@ -5982,6 +6001,8 @@ class Fail:
         self.message = message
         self.errors = errors
         self.aggregates = aggregates
+        # a `_const_check`'s: only whether every part is constant matters, not the parts' values
+        self.checks = False
 
     def __call__(self, message):
         return self.message(message)
@@ -6094,7 +6115,8 @@ def parts_each(builder, fail, bind, loop):
     afterwards (an expr_err list `bind + "_part_errors"`, each part a block labeled `bind + "_part"`); else the
     first failing part leaves by `fail` at once."""
     if not fail.aggregates:
-        return [loop(Part(fail, builder.sequence))]
+        # a part's value goes into its container, of the part's type: a check's part is parsed, not checked whole
+        return [loop(Part(Fail(fail.message, fail.errors, False) if fail.checks else fail, builder.sequence))]
     collector = bind + "_part_errors"
     label = bind + "_part"
     return [
