@@ -148,6 +148,7 @@ from .borrows import (
     bind_wrapping,
     binding_type,
     binding_use,
+    borrow_kind_type,
     borrow_kind,
     branch_check,
     cast_held,
@@ -196,7 +197,6 @@ from .borrows import (
     setter_type,
     slot_retagged,
     tracker,
-    use_in_method,
     wrap_in_method,
 )
 
@@ -793,6 +793,64 @@ def _level_type_destination(builder, destination, under):
         entry("loc", loc(builder)),
         entry("destination", destination),
         entry("under", under),
+    )
+
+
+def _owner_use(builder, kind):
+    """Expression in an `owned_reference` method: the eresult of the borrow check of a temporary `kind` use of the
+    owned binding by its owner (host_use over the binding's root, no reservation held), the module function
+    `owner_use`."""
+
+    def make():
+        return body(
+            builder,
+            builder.return_(
+                as_eresult(
+                    builder,
+                    host_call_record(
+                        builder,
+                        "host_use",
+                        entry("xx", xx(builder)),
+                        entry("loc", loc(builder)),
+                        entry(
+                            "origin",
+                            origin_of(
+                                builder, root_reference(builder, argument(builder, "id"), argument(builder, "setter"))
+                            ),
+                        ),
+                        entry("path", empty_path(builder)),
+                        entry("kind", argument(builder, "kind")),
+                        entry("held", builder.option_none(int_type(builder))),
+                        entry("what", builder.string("owner use")),
+                    ),
+                    builder.module_builder.types_int_box(),
+                )
+            ),
+        )
+
+    function = target_builder.module_function(
+        builder,
+        "owner_use",
+        [
+            ("xx", lambda: target_builder.xx_type(builder)),
+            ("loc", lambda: target_builder.loc_type(builder)),
+            ("id", lambda: int_type(builder)),
+            ("setter", lambda: setter_type(builder)),
+            ("kind", lambda: borrow_kind_type(builder)),
+        ],
+        lambda: builder.module_builder.call(
+            builder.module_builder.types_eresult(), builder.module_builder.types_int_box()
+        ),
+        make,
+    )
+    return target_builder.module_function_call(
+        builder,
+        function,
+        entry("xx", xx(builder)),
+        entry("loc", loc(builder)),
+        entry("id", inner_field(builder, "id")),
+        entry("setter", inner_field(builder, "setter")),
+        entry("kind", kind),
     )
 
 
@@ -2462,15 +2520,7 @@ def _owned_reference(builder, out):
     )
 
     def use_(kind, result_inner_type):
-        return use_in_method(
-            builder,
-            origin_of(builder, root_reference(builder, inner_field(builder, "id"), inner_field(builder, "setter"))),
-            empty_path(builder),
-            kind,
-            builder.option_none(int_type(builder)),
-            result_inner_type,
-            "owner use",
-        )
+        return unwrap_method(builder, _owner_use(builder, kind), result_inner_type)
 
     out.append(
         builder.implement_interface(
@@ -2629,7 +2679,7 @@ def _owned_reference(builder, out):
                     ),
                     *_moving(
                         builder,
-                        lambda field_name: inner_field(builder, field_name),
+                        inner_field(builder, "setter"),
                         argument(builder, "cv"),
                         inner_field(builder, "owned"),
                         code_value_type(builder),
@@ -3259,13 +3309,10 @@ def _owned_reference(builder, out):
                     builder,
                     *_moving(
                         builder,
-                        lambda field_name: inner_field(builder, field_name),
+                        inner_field(builder, "setter"),
                         argument(builder, "cv"),
                         inner_field(builder, "owned"),
                         bind_result_type,
-                        lambda message: return_method(
-                            builder, builder.eresult_error(bind_result_type, loc(builder), builder.string(message))
-                        ),
                     ),
                     builder.let(
                         "bind_aspect",
@@ -3312,69 +3359,113 @@ def _owned_reference(builder, out):
         _move_like(builder, out, object_name, description, result, no, drop, ends_loans)
 
 
-def _moving(builder, field, code_value, result, result_type, fail=None, ends_loans=False):
-    """Statements moving an owned binding out through its reference: `field(name)` reads the reference's fields (its
-    `setter`, the handle to the binding), `code_value` is the value moved; the binding as the handle leads to it now
-    (`__moving`: its moved flag, tracker state and levels are the binding's, not the reference's) is marked moved (its
-    levels released first, ending the borrows of itself they hold, then the binding read again as the releases left
-    it; refused while borrowed) and `moved_value` is
-    `code_value` retagged to `result` (`result_type` the method's result type, for the errors; `fail(message)` the
-    error leaving it, a code-value error by default)."""
-    fail = fail or (lambda message: return_method(builder, error_code_value(builder, loc(builder), message)))
-
-    def moving(name):
-        return builder.call_method(builder.use("__moving"), name, builder.tuple())
-
-    def released(name):
-        return builder.call_method(builder.use("__moving_released"), name, builder.tuple())
-
+def _moving(builder, setter, code_value, result, result_type, ends_loans=False):
+    """Statements moving an owned binding out through its reference, `setter` the handle to the binding, `code_value`
+    the value moved (the module function `owned_moving`, `owned_moving_ending_loans` where the move ends the loans the
+    owned value holds): `owned` is the binding's owned type, `moved_value` is `code_value` retagged to `result` (an
+    expression that may read `owned`), their errors leaving the method with an eresult of `result_type`."""
     return [
         builder.let(
-            "__moving",
-            builder.match_of(
-                target_builder.setter_get(builder, field("setter")),
-                "__moving_found",
-                None,
-                entry("none", fail("owned value moved out of a binding that is no longer in scope")),
-                entry("some", reinterpret(builder, builder.use("__moving_found"), "owned_binding")),
-            ),
-        ),
-        builder.if_only(moving("moved"), fail("owned value already moved")),
-        builder.let("owned", moving("owned")),
-        builder.let("id", moving("id")),
-        builder.let("level_records", moving("level_records")),
-        *([_loans_release(builder, builder.use("owned"))] if ends_loans else []),
-        _levels_release(builder, builder.use("level_records"), fail_result(builder, result_type)),
-        # the binding again, as the releases left it (a tracker registration or release in them lands in the binding
-        # through its handle, never in `__moving`): what is marked moved is that
-        builder.let(
-            "__moving_released",
-            reinterpret(
-                builder, builder.field(target_builder.setter_get(builder, field("setter")), "value"), "owned_binding"
-            ),
-        ),
-        # the binding's tracker state without the borrows of itself its levels hold
-        builder.let("moving_state", _levels_unstaked(builder, builder.use("level_records"), released("state"))),
-        builder.let("__root_drop", root_drop_in_method(builder, builder.use("moving_state"), "moved", result_type)),
-        builder.let(
-            "__moved",
-            setter_set(
+            "owned",
+            unwrap_method(
                 builder,
-                field("setter"),
-                _owned_binding(
+                target_builder.module_function_call(
                     builder,
-                    released("inner"),
-                    builder.use("owned"),
-                    builder.boolean(True),
-                    builder.use("moving_state"),
-                    builder.use("id"),
-                    _levels_none(builder),
+                    _owned_moving(builder, ends_loans),
+                    entry("xx", xx(builder)),
+                    entry("loc", loc(builder)),
+                    entry("setter", setter),
                 ),
-                builder.boolean(True),
+                result_type,
             ),
         ),
         builder.let("moved_value", retag_in_method(builder, code_value, result, result_type)),
     ]
+
+
+def _owned_moving(builder, ends_loans):
+    """The module function moving an owned binding out through its reference (`_moving`): the binding as the handle
+    `setter` leads to it now (`__moving`: its moved flag, tracker state and levels are the binding's, not the
+    reference's) is marked moved (its levels released first, ending the borrows of itself they hold, then the binding
+    read again as the releases left it; refused while borrowed); the result is the binding's owned type."""
+
+    def make():
+        def fail(message):
+            return return_method(
+                builder, builder.eresult_error(eval_type(builder), loc(builder), builder.string(message))
+            )
+
+        def moving(name):
+            return builder.call_method(builder.use("__moving"), name, builder.tuple())
+
+        def released(name):
+            return builder.call_method(builder.use("__moving_released"), name, builder.tuple())
+
+        return body(
+            builder,
+            builder.let(
+                "__moving",
+                builder.match_of(
+                    target_builder.setter_get(builder, argument(builder, "setter")),
+                    "__moving_found",
+                    None,
+                    entry("none", fail("owned value moved out of a binding that is no longer in scope")),
+                    entry("some", reinterpret(builder, builder.use("__moving_found"), "owned_binding")),
+                ),
+            ),
+            builder.if_only(moving("moved"), fail("owned value already moved")),
+            builder.let("owned", moving("owned")),
+            builder.let("id", moving("id")),
+            builder.let("level_records", moving("level_records")),
+            *([_loans_release(builder, builder.use("owned"))] if ends_loans else []),
+            _levels_release(builder, builder.use("level_records"), fail_result(builder, eval_type(builder))),
+            # the binding again, as the releases left it (a tracker registration or release in them lands in the
+            # binding through its handle, never in `__moving`): what is marked moved is that
+            builder.let(
+                "__moving_released",
+                reinterpret(
+                    builder,
+                    builder.field(target_builder.setter_get(builder, argument(builder, "setter")), "value"),
+                    "owned_binding",
+                ),
+            ),
+            # the binding's tracker state without the borrows of itself its levels hold
+            builder.let("moving_state", _levels_unstaked(builder, builder.use("level_records"), released("state"))),
+            builder.let(
+                "__root_drop",
+                root_drop_in_method(builder, builder.use("moving_state"), "moved", eval_type(builder)),
+            ),
+            builder.let(
+                "__moved",
+                setter_set(
+                    builder,
+                    argument(builder, "setter"),
+                    _owned_binding(
+                        builder,
+                        released("inner"),
+                        builder.use("owned"),
+                        builder.boolean(True),
+                        builder.use("moving_state"),
+                        builder.use("id"),
+                        _levels_none(builder),
+                    ),
+                    builder.boolean(True),
+                ),
+            ),
+            builder.return_(builder.eresult_ok(eval_type(builder), builder.use("owned"))),
+        )
+
+    return target_builder.module_function(
+        builder,
+        "owned_moving_ending_loans" if ends_loans else "owned_moving",
+        [
+            ("xx", lambda: target_builder.xx_type(builder)),
+            ("loc", lambda: target_builder.loc_type(builder)),
+            ("setter", lambda: setter_type(builder)),
+        ],
+        lambda: builder.module_builder.call(builder.module_builder.types_eresult(), eval_type(builder)),
+        make,
+    )
 
 
 def _move_like(builder, out, object_name, description, result, no, drop, ends_loans):
@@ -3401,8 +3492,8 @@ def _move_like(builder, out, object_name, description, result, no, drop, ends_lo
                     builder.let("reference", inner_field(builder, "ref")),
                     *_moving(
                         builder,
-                        lambda field_name: aspect_call(
-                            builder, xx(builder), builder.use("reference"), "owned_reference_interface", field_name
+                        aspect_call(
+                            builder, xx(builder), builder.use("reference"), "owned_reference_interface", "setter"
                         ),
                         inner_field(builder, "self"),
                         result,

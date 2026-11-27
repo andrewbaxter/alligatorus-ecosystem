@@ -307,6 +307,53 @@ def _own_under(builder, owner_type):
     return target_builder.module_function_call(builder, function, entry("xx", xx(builder)), entry("type", owner_type))
 
 
+def _is_level_type_over(builder, type_, set_, under):
+    """Whether `type_` is a level type (any level) of the lifetime set `set_` over the type `under` (the module
+    function `is_level_type_over`)."""
+
+    def make():
+        return body(
+            builder,
+            builder.return_(
+                and_bool(
+                    builder,
+                    has_aspect(builder, xx(builder), argument(builder, "type"), "level_type_interface"),
+                    and_bool(
+                        builder,
+                        same_set(builder, argument(builder, "set"), _at_set(builder, argument(builder, "type"))),
+                        is_equal(
+                            builder,
+                            xx(builder),
+                            argument(builder, "under"),
+                            _at_under(builder, argument(builder, "type")),
+                        ),
+                    ),
+                )
+            ),
+        )
+
+    function = target_builder.module_function(
+        builder,
+        "is_level_type_over",
+        [
+            ("xx", lambda: target_builder.xx_type(builder)),
+            ("type", lambda: eval_type(builder)),
+            ("set", lambda: object_type(builder, "lifetime_set")),
+            ("under", lambda: eval_type(builder)),
+        ],
+        lambda: bool_type(builder),
+        make,
+    )
+    return target_builder.module_function_call(
+        builder,
+        function,
+        entry("xx", xx(builder)),
+        entry("type", type_),
+        entry("set", set_),
+        entry("under", under),
+    )
+
+
 def _at_set(builder, level_type):
     return aspect_call(builder, xx(builder), level_type, "level_type_interface", "set")
 
@@ -2174,15 +2221,7 @@ def _owner_reference_object(builder, out):
         return _own_under(builder, inner_field(builder, "owner_type"))
 
     def is_at(destination):
-        return and_bool(
-            builder,
-            has_aspect(builder, xx(builder), destination, "level_type_interface"),
-            and_bool(
-                builder,
-                same_set(builder, _own_set(builder, inner_field(builder, "owner_type")), _at_set(builder, destination)),
-                is_equal(builder, xx(builder), under(), _at_under(builder, destination)),
-            ),
-        )
+        return _is_level_type_over(builder, destination, _own_set(builder, inner_field(builder, "owner_type")), under())
 
     out.append(
         builder.implement_interface(
@@ -2579,15 +2618,7 @@ def _level_type_object(builder, out):
 
     def same_level_type(type_):
         """Whether `type_` is a level type of this set and under (any level)."""
-        return and_bool(
-            builder,
-            has_aspect(builder, xx(builder), type_, "level_type_interface"),
-            and_bool(
-                builder,
-                same_set(builder, inner_field(builder, "set"), _at_set(builder, type_)),
-                is_equal(builder, xx(builder), under(), _at_under(builder, type_)),
-            ),
-        )
+        return _is_level_type_over(builder, type_, inner_field(builder, "set"), under())
 
     def to_level(destination):
         """Whether `destination` is a level type of this set and under at this level or a shorter-lived one (a higher
