@@ -234,8 +234,8 @@ def _output_type_check_body(renderer, argument):
     builder = renderer.builder
     use = builder.use
     built_type = builder.field(use("built_type"), "type")
-    built_prim = builder.field(use("built_type"), "type", "type")
-    built_custom = builder.field(use("built_type"), "type", "custom")
+    built_prim = builder.field(built_type, "type", "type")
+    built_custom = builder.field(built_type, "type", "custom")
     has_custom = builder.field(built_custom, "is_some")
     custom = builder.field(argument, "custom")
     base = builder.match_of(

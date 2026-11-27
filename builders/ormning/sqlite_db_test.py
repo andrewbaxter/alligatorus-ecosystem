@@ -130,16 +130,17 @@ def _query_texts_body(renderer, argument):
 
 
 def _query_texts_function(builder, renderer):
-    """`query_texts{label, result, names}`: the texts of a built query (`_query_texts_body`)."""
+    """`query_texts{label, result, names}`: the texts of a built query (`_query_texts_body`), defined in a block one
+    stage up (a function is called one stage above its definition; the block imports the library itself)."""
     string_type = builder.module_builder.types_string()
-    return test_common.functions(
+    definition = test_common.functions(
         renderer,
         [
             (
                 "query_texts",
                 builder.record(
                     builder.entry("label", string_type),
-                    builder.entry("result", renderer.library("query_res", "type")),
+                    builder.entry("result", builder.field(builder.use("library"), "query_res", "type")),
                     builder.entry("names", builder.list_type(builder.module_builder.types_string())),
                 ),
                 builder.list_type(builder.module_builder.types_string()),
@@ -147,6 +148,16 @@ def _query_texts_function(builder, renderer):
                 lambda argument: _query_texts_body(renderer, argument),
             )
         ],
+    )
+    return builder.let(
+        "query_texts",
+        builder.lower(
+            builder.sequence(
+                builder.let("library", builder.import_local("library", sqlite.FILE)),
+                *definition,
+                builder.return_(builder.use("query_texts")),
+            )
+        ),
     )
 
 
@@ -262,7 +273,7 @@ def module(builder, case_name):
     top.append(builder.let("sqlite", builder.import_local("sqlite", SQLITE_FILE)))
     top.append(builder.let("library", builder.import_local("library", sqlite.FILE)))
     library_end = len(top)
-    top += _query_texts_function(builder, renderer)
+    top.append(_query_texts_function(builder, renderer))
     top.append(builder.let("rarray", builder.import_local("sqlite", RARRAY_FILE)))
     top.append(
         builder.let(

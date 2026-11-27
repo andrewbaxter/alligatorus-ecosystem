@@ -620,7 +620,7 @@ def migration(self, name, versions):
                 ),
             )
         )
-    out.append(builder.call(builder.use("report_migration"), builder.use("versions")))
+    out.append(builder.call(builder.field(builder.use("report"), "report_migration"), builder.use("versions")))
     return builder.sequence(*out)
 
 
@@ -666,7 +666,7 @@ def query_case(self, name, ops, spec):
     out = builder.sequence(
         self.log(self.text("== " + name)),
         builder.call(
-            builder.use("report_query"),
+            builder.field(builder.use("report"), "report_query"),
             builder.call(self.library("build_query"), builder.tuple(self.schema_use("version"), self.query(spec))),
         ),
     )
@@ -732,15 +732,32 @@ def functions(self, functions):
     return out
 
 
-def report_functions(self):
-    """`report_query` (a built query's parts or errors, `report_query_body`) and `report_migration`
-    (`report_migration_body`)."""
-    return functions(
+def report_functions(self, library_file):
+    """`report = {report_query, report_migration}`: `report_query` (a built query's parts or errors,
+    `report_query_body`) and `report_migration` (`report_migration_body`), defined in a block one stage up (a function
+    is called one stage above its definition; the block imports the library itself)."""
+    builder = self.builder
+    module_builder = self.module_builder
+    query_type = builder.field(builder.use("library"), "query_res", "type")
+    version_type = builder.field(builder.use("library"), "version", "type")
+    versions = builder.list_type(builder.tuple(module_builder.types_long(), version_type))
+    names = ["report_query", "report_migration"]
+    block = functions(
         self,
         [
-            ("report_query", self.library("query_res", "type"), None, None, self.report_query_body),
-            ("report_migration", versions_type(self), None, None, self.report_migration_body),
+            ("report_query", query_type, None, None, self.report_query_body),
+            ("report_migration", versions, None, None, self.report_migration_body),
         ],
+    )
+    return builder.let(
+        "report",
+        builder.lower(
+            builder.sequence(
+                builder.let("library", builder.import_local("library", library_file)),
+                *block,
+                builder.return_(builder.record(*[entry(name, builder.use(name)) for name in names])),
+            )
+        ),
     )
 
 
@@ -748,7 +765,7 @@ def module(builder, case, library_file, spec):
     """The test module: the library as `library`, the report functions, then the spec's migrations, a schema constant
     per distinct version of its queries, and the queries on the case `case`."""
     top = [builder.let("library", builder.import_local("library", library_file))]
-    top += case.report_functions()
+    top.append(case.report_functions(library_file))
     for name, versions in spec.migrations():
         top.append(case.migration(name, versions))
     case.schemas = {}

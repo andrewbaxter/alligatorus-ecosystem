@@ -113,6 +113,7 @@ from ..target_builder import (
     argument,
     and_bool,
     body,
+    bound_type,
     const_argument,
     const_eval_in,
     convert,
@@ -134,6 +135,7 @@ from ..target_builder import (
     type_description,
     unwrap_code_value_method,
     lower_times,
+    wrapper_data,
     xx,
 )
 from ..uv import tasks
@@ -203,7 +205,7 @@ BASE_CODECS_SPEC = [
     ("base_name", "string"),
     ("base_oid", "int"),
     ("base_array_oid", "int"),
-    *[(name, "wrapper") for name in ["base_put", "base_get", "base_accepts", "base_accepts_array"]],
+    *[(name, "value") for name in ["base_put", "base_get", "base_accepts", "base_accepts_array"]],
     *[
         (name, "type")
         for name in ["base_parameter_type", "base_value_type", "base_option_parameter", "base_option_type"]
@@ -217,8 +219,10 @@ BASE_CODECS_SPEC = [
     ("base_vec_option_type", "type"),
     ("base_vec_option_new", "wrapper"),
     *[(name, "type") for name in ["postgres_buffer_ref", "postgres_type_Column", "result_ref", "error"]],
+    # the dynamic record's own dependencies and the postgres record's wrappers are values, the error union's
+    # constructors lowering wrappers
     *[
-        (name, "wrapper")
+        (name, "value")
         for name in [
             "postgres_buffer_new",
             "postgres_column_value",
@@ -226,11 +230,9 @@ BASE_CODECS_SPEC = [
             "big_endian_get",
             "big_endian_put",
             "text_copy",
-            "error_null",
-            "error_array",
-            "error_oid",
         ]
     ],
+    *[(name, "wrapper") for name in ["error_null", "error_array", "error_oid"]],
 ]
 # the good-ormning prim -> the codec base
 PRIMITIVE_BASES = {
@@ -1098,6 +1100,12 @@ def _dynamic_body(builder):
                 kit.return_(generator.equals_any(use("oid"), oids)),
             )
         owned = BASES[base][1]
+
+        def constructor(name, owned=owned):
+            """An option or vec constructor as `base_codecs` takes it (a lowering wrapper's data): an owned element's
+            is a wrapper value."""
+            return wrapper_data(builder, use(name)) if owned else use(name)
+
         base_fields = {
             "base_name": builder.string(base),
             "base_oid": builder.int_of(BASES[base][2]),
@@ -1110,14 +1118,14 @@ def _dynamic_body(builder):
             "base_value_type": use("value_type_" + base),
             "base_option_parameter": use(f"option_{base}_ref" if owned else f"option_{base}_type"),
             "base_option_type": use(f"option_{base}_type"),
-            "base_option_some": use(f"option_{base}_some"),
-            "base_option_none": use(f"option_{base}_none"),
+            "base_option_some": constructor(f"option_{base}_some"),
+            "base_option_none": constructor(f"option_{base}_none"),
             "base_vec_ref": use(f"vec_{base}_ref"),
             "base_vec_type": use(f"vec_{base}_type"),
-            "base_vec_new": use(f"vec_{base}_new"),
+            "base_vec_new": constructor(f"vec_{base}_new"),
             "base_vec_option_ref": use(f"vec_option_{base}_ref"),
             "base_vec_option_type": use(f"vec_option_{base}_type"),
-            "base_vec_option_new": use(f"vec_option_{base}_new"),
+            "base_vec_option_new": constructor(f"vec_option_{base}_new"),
         }
         statements.append(
             builder.let(
@@ -1545,7 +1553,8 @@ def _queries_body(builder):
                 builder.increment(builder.field(use("output_index"), "value")),
             ),
         ),
-        # the result staged by res count, then the coroutine of that result type (none: no result, no row)
+        # the result staged by res count, then the coroutine of that result type (none: no result, no row; the
+        # others share the row's lets, then many is what is left)
         builder.match_of(
             builder.field(use("built"), "res_count"),
             "__result_count",
@@ -1554,10 +1563,9 @@ def _queries_body(builder):
                 builder.match_of(
                     builder.field(use("built"), "res_count"),
                     "__result_count",
-                    None,
+                    many,
                     ("one", one),
                     ("maybe_one", maybe_one),
-                    ("many", many),
                 ),
             ),
             ("none", finish(use("type_void"))),
@@ -2061,8 +2069,9 @@ def module(builder):
         LABEL,
         "base_codecs",
         spec_type(builder, ("record", BASE_CODECS_SPEC)),
-        spec_type(builder, ("record", [(SHAPE_KEYS[shape], CODEC_SPEC) for shape in SHAPES])),
+        bound_type(builder, ("record", [(SHAPE_KEYS[shape], CODEC_SPEC) for shape in SHAPES])),
         builder.sequence(*_base_codecs_body(builder)),
+        exception_type=errors_type(builder),
     )
     statements, members = _dynamic_body(builder)
     const_function(
