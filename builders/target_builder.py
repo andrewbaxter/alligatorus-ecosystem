@@ -1090,7 +1090,108 @@ def reinterpret_option(builder, value, type_, name):
     )
 
 
-def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None):
+def _said(builder, label, shown, text):
+    """The message `<label>: <shown><text>` (`label` and `shown` strings or string expressions): a string when both
+    are strings, else the string expression."""
+    if isinstance(label, str) and isinstance(shown, str):
+        return label + ": " + shown + text
+    parts = [part if not isinstance(part, str) else builder.string(part) for part in (label, ": ", shown, text)]
+    return builder.concatenate(*parts)
+
+
+def _said_expression(builder, message):
+    """The string expression of the message `message` (`_said`)."""
+    return builder.string(message) if isinstance(message, str) else message
+
+
+# Field specs a module function `const_argument_<spec>` parses (their host values are builtin types); a record's
+# field of one is that function's call. Composite specs (records, maps, tuples) and host-typed ones stay inline.
+CONST_ARGUMENT_SCALARS = ("type", "string", "int", "bool", "expr", "value", "code", "key", "wrapper")
+# The scalar specs whose host values an eresult holds boxed: their boxed types.
+_CONST_ARGUMENT_BOXED = {"int": "int_box", "bool": "bool_box"}
+
+
+def _const_field(builder, label, fields, field_name, spec, bind, fail):
+    """`const_argument` of the field `field_name` of a record argument (its taken fields `fields`), bound to `bind`:
+    of a scalar spec (`CONST_ARGUMENT_SCALARS`) the call of its module function `const_argument_<spec>` (one parse for
+    every const function's field of that spec), else inline."""
+    if not isinstance(spec, str) or spec not in CONST_ARGUMENT_SCALARS:
+        return const_argument(
+            builder,
+            label,
+            unwrap_or(builder, builder.call_method(fields, "get", builder.string(field_name)), fail),
+            spec,
+            bind,
+            field_name,
+            fail,
+        )
+    parsed = unwrap_or(
+        builder,
+        module_function_call(
+            builder,
+            _const_argument_scalar(builder, spec),
+            entry("xx", xx(builder)),
+            entry("loc", loc(builder)),
+            entry("fields", fields),
+            entry("field", builder.string(field_name)),
+            entry("label", _said_expression(builder, label)),
+            entry("named", builder.string(bind)),
+        ),
+        fail,
+    )
+    # an int or a bool arrives boxed (`_const_argument_scalar`)
+    if spec in _CONST_ARGUMENT_BOXED:
+        parsed = builder.module_builder.as_(parsed, spec_type(builder, spec))
+    return [builder.let(bind, parsed)]
+
+
+def _const_argument_scalar(builder, spec):
+    """The module function: the host value (`bound_type`; an int or a bool boxed) of the scalar spec `spec` the field
+    `field` of the taken record fields `fields` holds (its type named `named` in messages), an argument of the const
+    function `label`; else the error."""
+
+    def result_type():
+        # an eresult holds an int or a bool boxed
+        if spec in _CONST_ARGUMENT_BOXED:
+            return builder.module_builder.builtin("types", _CONST_ARGUMENT_BOXED[spec])
+        return bound_type(builder, spec)
+
+    def parse():
+        fail = fail_eresult(builder, result_type(), loc(builder))
+        return body(
+            builder,
+            *const_argument(
+                builder,
+                argument(builder, "label"),
+                unwrap_or(
+                    builder, builder.call_method(argument(builder, "fields"), "get", argument(builder, "field")), fail
+                ),
+                spec,
+                "__argument",
+                argument(builder, "field"),
+                fail,
+                named=argument(builder, "named"),
+            ),
+            builder.return_(builder.eresult_ok(result_type(), builder.use("__argument"))),
+        )
+
+    return module_function(
+        builder,
+        "const_argument_" + spec,
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            ("fields", functools.partial(_record_fields_type, builder)),
+            ("field", functools.partial(string_type, builder)),
+            ("label", functools.partial(string_type, builder)),
+            ("named", functools.partial(string_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), result_type()),
+        parse,
+    )
+
+
+def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None, named=None):
     """Host statements in a const function binding `bind` to the host value of the constant code value `code_value` as
     `spec` describes it: `"type"` (a type value), `"string"`, `"int"`, `"bool"`, `"expr"` (a staged body), `"value"` (a
     constant host object of any type, as the `eval.value` it is), `"code"` (any code value, taken as it is: an
@@ -1113,11 +1214,11 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
     code_value = builder.use(bind + "_code_value")
     out.append(
         builder.if_only(
-            builder.not_(code_value_has_value(builder, code_value)), fail(label + ": " + shown + " has no value")
+            builder.not_(code_value_has_value(builder, code_value)), fail(_said(builder, label, shown, " has no value"))
         )
     )
     if spec == "type":
-        return out + const_type_argument(builder, label, code_value, bind, fail)
+        return out + const_type_argument(builder, label, code_value, bind, fail, named)
     if spec == "expr":
         # a constant staged body: the constant form of `types.expr` (its `const_dynamic` aspect names that form)
         return out + [
@@ -1151,7 +1252,7 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
                 ),
                 fail(
                     builder.concatenate(
-                        builder.string(label + ": " + shown + " must be a staged body, not a "),
+                        _said_expression(builder, _said(builder, label, shown, " must be a staged body, not a ")),
                         type_description(builder, code_value_value_type(builder, code_value)),
                     )
                 ),
@@ -1172,7 +1273,7 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
                     builder.module_builder.as_(builder.boolean(False), bool_type(builder)),
                     builder.module_builder.as_(builder.boolean(True), bool_type(builder)),
                 ),
-                fail(label + ": " + shown + " must be a constant object"),
+                fail(_said(builder, label, shown, " must be a constant object")),
             ),
             builder.let(bind, code_value_value(builder, code_value)),
         ]
@@ -1191,7 +1292,7 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
                 builder.not_(builder.field(builder.use(bind + "_key_option"), "is_some")),
                 fail(
                     builder.concatenate(
-                        builder.string(label + ": " + shown + " must be a constant key, not a "),
+                        _said_expression(builder, _said(builder, label, shown, " must be a constant key, not a ")),
                         type_description(builder, code_value_value_type(builder, code_value)),
                     )
                 ),
@@ -1202,12 +1303,18 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
         return out + [
             builder.if_only(
                 builder.not_(is_wrapper(builder, xx(builder), code_value_value(builder, code_value))),
-                fail(label + ": " + shown + " must be a declaration, dependency or constructor (a lowering wrapper)"),
+                fail(
+                    _said(
+                        builder, label, shown, " must be a declaration, dependency or constructor (a lowering wrapper)"
+                    )
+                ),
             ),
             builder.let(bind, code_value_value(builder, code_value)),
         ]
     if spec == "int":
-        return out + const_int(builder, code_value, bind, fail(label + ": " + shown + " must be a constant integer"))
+        return out + const_int(
+            builder, code_value, bind, fail(_said(builder, label, shown, " must be a constant integer"))
+        )
     if spec == "bool":
         return out + [
             builder.let(
@@ -1221,7 +1328,7 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
             ),
             builder.if_only(
                 builder.not_(builder.field(builder.use(bind + "_bool_aspect"), "is_some")),
-                fail(label + ": " + shown + " must be a constant bool"),
+                fail(_said(builder, label, shown, " must be a constant bool")),
             ),
             builder.let(
                 bind,
@@ -1247,7 +1354,7 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
             ),
             builder.if_only(
                 builder.not_(builder.field(builder.use(bind + "_string_aspect"), "is_some")),
-                fail(label + ": " + shown + " must be a constant string"),
+                fail(_said(builder, label, shown, " must be a constant string")),
             ),
             builder.let(
                 bind,
@@ -1272,7 +1379,7 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
             ),
             builder.if_only(
                 builder.not_(builder.field(builder.use(bind + "_object_option"), "is_some")),
-                fail(label + ": " + shown + " must be a constant object"),
+                fail(_said(builder, label, shown, " must be a constant object")),
             ),
             builder.let(
                 bind + "_data_option",
@@ -1285,7 +1392,7 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
             ),
             builder.if_only(
                 builder.not_(builder.field(builder.use(bind + "_data_option"), "is_some")),
-                fail(label + ": " + shown + " is a constant object of another kind"),
+                fail(_said(builder, label, shown, " is a constant object of another kind")),
             ),
             builder.let(bind, builder.field(builder.use(bind + "_data_option"), "value")),
         ]
@@ -1294,7 +1401,7 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
         return out + [
             *tuple_elements_any(
                 builder,
-                label + ": " + shown + " must be a constant tuple",
+                _said(builder, label, shown, " must be a constant tuple"),
                 code_value,
                 bind + "_elements",
                 fail,
@@ -1333,23 +1440,19 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
             builder.let(bind + "_taken_option", record_taken(builder, code_value)),
             builder.if_only(
                 builder.not_(builder.field(builder.use(bind + "_taken_option"), "is_some")),
-                fail(label + ": " + shown + " must be a record"),
+                fail(_said(builder, label, shown, " must be a record")),
             ),
             builder.let(bind + "_taken_fields", builder.field(builder.use(bind + "_taken_option"), "value")),
         ]
         if not fail.aggregates:
             for field_name, field_spec in fields:
-                out += const_argument(
+                out += _const_field(
                     builder,
                     label,
-                    unwrap_or(
-                        builder,
-                        builder.call_method(builder.use(bind + "_taken_fields"), "get", builder.string(field_name)),
-                        fail,
-                    ),
+                    builder.use(bind + "_taken_fields"),
+                    field_name,
                     field_spec,
                     bind + "_" + field_name,
-                    field_name,
                     fail,
                 )
             return out + [
@@ -1370,17 +1473,13 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
                     collector,
                     bind + "_" + field_name,
                     bound_type(builder, field_spec),
-                    lambda field_fail, field_name=field_name, field_spec=field_spec: const_argument(
+                    lambda field_fail, field_name=field_name, field_spec=field_spec: _const_field(
                         builder,
                         label,
-                        unwrap_or(
-                            builder,
-                            builder.call_method(builder.use(bind + "_taken_fields"), "get", builder.string(field_name)),
-                            field_fail,
-                        ),
+                        builder.use(bind + "_taken_fields"),
+                        field_name,
                         field_spec,
                         bind + "_" + field_name,
-                        field_name,
                         field_fail,
                     ),
                 )
@@ -1460,7 +1559,7 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
                     ),
                     builder.if_only(
                         builder.not_(builder.field(builder.use(bind + "_object_option"), "is_some")),
-                        fail(label + ": " + shown + " must be a record or a map"),
+                        fail(_said(builder, label, shown, " must be a record or a map")),
                     ),
                     builder.let(
                         bind + "_data_option",
@@ -1475,7 +1574,7 @@ def const_argument(builder, label, code_value, spec, bind, shown=None, fail=None
                     ),
                     builder.if_only(
                         builder.not_(builder.field(builder.use(bind + "_data_option"), "is_some")),
-                        fail(label + ": " + shown + " is a map of another kind"),
+                        fail(_said(builder, label, shown, " is a map of another kind")),
                     ),
                     builder.foreach(
                         builder.field(builder.use(bind + "_data_option"), "value"),
@@ -4529,14 +4628,7 @@ def _identifier_of_body(builder):
     )
 
 
-def _label_text(builder, label, text):
-    """The string expressions of a message `text` after the label `label` (a string, or a string expression)."""
-    if isinstance(label, str):
-        return [builder.string(label + text)]
-    return [label, builder.string(text)]
-
-
-def const_type_argument(builder, label, code_value, bind, fail=None):
+def const_type_argument(builder, label, code_value, bind, fail=None, named=None):
     """Binds `bind` to the type the code-value `code_value` holds, else errors out of the const function
     (`fail(message)`, the error result by default): a constant type value (its type has the `type` aspect; what
     `const_result` and `macro_types` yield too). `label` names the const function in messages (a string, or a string
@@ -4553,7 +4645,10 @@ def const_type_argument(builder, label, code_value, bind, fail=None):
             builder.not_(builder.field(builder.use(bind + "_type_aspect"), "is_some")),
             fail(
                 builder.concatenate(
-                    *_label_text(builder, label, ": " + bind + " must be a constant type, not a "),
+                    _said_expression(
+                        builder,
+                        _said(builder, label, bind if named is None else named, " must be a constant type, not a "),
+                    ),
                     type_description(builder, code_value_value_type(builder, code_value)),
                 )
             ),
