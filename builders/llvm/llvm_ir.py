@@ -6967,6 +6967,79 @@ def _call_exception_check(builder):
     )
 
 
+def _option_llvm_value_type(builder):
+    """The type `option(llvm_value)` at the definition level (a module function's signature)."""
+    return builder.call(builder.module_builder.types_option(), object_type(builder, "llvm_value"))
+
+
+def _call_value_result(builder):
+    """The module function `llvm_call_value_result`: the register a call of a callee returning `return_type` yields
+    its value into (fresh in `module`), none for a void callee."""
+    llvm_value_type = lowered_object_type(builder, "llvm_value")
+    return target_builder.module_function(
+        builder,
+        "llvm_call_value_result",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("module", functools.partial(_llvm_module_type, builder)),
+            ("return_type", functools.partial(eval_type, builder)),
+        ],
+        functools.partial(_option_llvm_value_type, builder),
+        lambda: body(
+            builder,
+            builder.return_(
+                builder.if_else(
+                    has_aspect(builder, xx(builder), argument(builder, "return_type"), "aspect_void"),
+                    builder.option_none(llvm_value_type),
+                    builder.option_some(
+                        llvm_value_type,
+                        _llvm_value_new(
+                            builder, argument(builder, "return_type"), _fresh(builder, argument(builder, "module"))
+                        ),
+                    ),
+                )
+            ),
+        ),
+    )
+
+
+def _call_result(builder):
+    """The module function `llvm_call_result`: the register the call instruction yields into: a throwing callee's
+    (`throws` some) ABI aggregate, fresh in `module`, else the value's `call_value_result`."""
+    llvm_value_type = lowered_object_type(builder, "llvm_value")
+    return target_builder.module_function(
+        builder,
+        "llvm_call_result",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("module", functools.partial(_llvm_module_type, builder)),
+            ("return_type", functools.partial(eval_type, builder)),
+            ("throws", lambda: builder.call(builder.module_builder.types_option(), eval_type(builder))),
+            ("call_value_result", functools.partial(_option_llvm_value_type, builder)),
+        ],
+        functools.partial(_option_llvm_value_type, builder),
+        lambda: body(
+            builder,
+            builder.return_(
+                builder.if_else(
+                    builder.field(argument(builder, "throws"), "is_some"),
+                    builder.option_some(
+                        llvm_value_type,
+                        _llvm_value_new(
+                            builder,
+                            exception.abi_result(
+                                builder, xx(builder), argument(builder, "return_type"), argument(builder, "throws")
+                            ),
+                            _fresh(builder, argument(builder, "module")),
+                        ),
+                    ),
+                    argument(builder, "call_value_result"),
+                )
+            ),
+        ),
+    )
+
+
 def _function_call_implementation(
     builder, statements, object_name, parameters, return_type, variadic, throws, callee, boundary, call_instruction=None
 ):
@@ -7002,32 +7075,27 @@ def _function_call_implementation(
         register: none for a void callee) receives the value; a throwing callee's call yields the aggregate
         `call_result`, its flag and exception checked and its value extracted into `call_value_result`."""
         throwing = builder.field(throws, "is_some")
-        llvm_value_type = lowered_object_type(builder, "llvm_value")
         return [
             builder.let(
                 "call_value_result",
-                builder.if_else(
-                    has_aspect(builder, xx(builder), return_type, "aspect_void"),
-                    builder.option_none(llvm_value_type),
-                    builder.option_some(
-                        llvm_value_type,
-                        _llvm_value_new(builder, return_type, _fresh(builder, builder.use("call_module"))),
-                    ),
+                target_builder.module_function_call(
+                    builder,
+                    _call_value_result(builder),
+                    builder.entry("xx", xx(builder)),
+                    builder.entry("module", builder.use("call_module")),
+                    builder.entry("return_type", return_type),
                 ),
             ),
             builder.let(
                 "call_result",
-                builder.if_else(
-                    throwing,
-                    builder.option_some(
-                        llvm_value_type,
-                        _llvm_value_new(
-                            builder,
-                            exception.abi_result(builder, xx(builder), return_type, throws),
-                            _fresh(builder, builder.use("call_module")),
-                        ),
-                    ),
-                    builder.use("call_value_result"),
+                target_builder.module_function_call(
+                    builder,
+                    _call_result(builder),
+                    builder.entry("xx", xx(builder)),
+                    builder.entry("module", builder.use("call_module")),
+                    builder.entry("return_type", return_type),
+                    builder.entry("throws", throws),
+                    builder.entry("call_value_result", builder.use("call_value_result")),
                 ),
             ),
             push(builder, builder.use("out"), call_instruction(builder.use("call_result"))),
