@@ -567,6 +567,30 @@ def _encode(value, out):
         out.append("}")
 
 
+def renumber_reused(module_builder, exprs):
+    """`exprs` with every node placed more than once (a builder handing one node to two places) given its own fresh id
+    at each later place: a module's ids are unique, one per place. A renumbered bind keeps its provenance."""
+    seen = set()
+
+    def walk(value):
+        if isinstance(value, list):
+            return [walk(element) for element in value]
+        if not isinstance(value, dict):
+            return value
+        if set(value.keys()) == {"id", "variant"} and isinstance(value["variant"], dict):
+            node_id = value["id"]
+            if node_id in seen:
+                fresh = module_builder._fresh_id()
+                if node_id in module_builder.provenance:
+                    module_builder.provenance[fresh] = module_builder.provenance[node_id]
+                node_id = fresh
+            seen.add(node_id)
+            return {"id": node_id, "variant": walk(value["variant"])}
+        return {key: walk(element) for key, element in value.items()}
+
+    return walk(exprs)
+
+
 def module_json(exprs):
     """Compact SourceModule JSON matching the Java codec output."""
     out = []
