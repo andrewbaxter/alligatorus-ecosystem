@@ -1289,13 +1289,7 @@ def _integer_hash_body(builder):
             "hash_input",
             unwrap_code_value_method(
                 builder,
-                as_eresult(
-                    builder,
-                    target_builder.ssa(
-                        builder, xx(builder), loc(builder), _current_module(builder), argument(builder, "cv")
-                    ),
-                    code_value_type(builder),
-                ),
+                _ssa_current(builder, argument(builder, "cv")),
             ),
         ),
         builder.let(
@@ -1775,18 +1769,25 @@ def _emit(builder, line, key, loc_option):
 
 
 def _emit_at(builder, line):
-    """`_emit` at the location of the instruction `i0` being rendered (the `ii`th; structural when it has none)."""
-    loc_option = builder.call_method(builder.use("current_instruction"), "loc", builder.tuple())
-    return _emit(
-        builder,
-        line,
-        builder.if_else(
-            builder.field(loc_option, "is_some"),
-            builder.field(builder.use("instruction_index"), "value"),
-            builder.int_of(-1),
+    """`_emit` at the location of the instruction being rendered (`current_loc`, its run `current_key`:
+    `_current_location_lets`)."""
+    return _emit(builder, line, builder.use("current_key"), builder.use("current_loc"))
+
+
+def _current_location_lets(builder):
+    """The location of the instruction `current_instruction` being rendered (the `instruction_index`th) and the key of
+    its run: the index, or -1 (structural) when it has none."""
+    return [
+        builder.let("current_loc", builder.call_method(builder.use("current_instruction"), "loc", builder.tuple())),
+        builder.let(
+            "current_key",
+            builder.if_else(
+                builder.field(builder.use("current_loc"), "is_some"),
+                builder.field(builder.use("instruction_index"), "value"),
+                builder.int_of(-1),
+            ),
         ),
-        loc_option,
-    )
+    ]
 
 
 def _emit_bare(builder, line):
@@ -2026,42 +2027,71 @@ def _signed_operator(builder, signed, unsigned):
     )
 
 
-def _convert(builder, operator_, source, target_type):
-    """The llvm conversion `operator_` of `source` to `target_type` in the current module (the module function
-    `llvm_convert`): its code value, or the errors."""
-    return target_builder.module_function_call(
+def _host_current(builder, host_function, *fields):
+    """The failing host function `host_function` (`host_<name>`) over `xx`, `loc`, the current module and `fields`
+    ((name, type function, value) triples), as an eresult(code value): the module function `llvm_<name>_current`
+    reading the module itself."""
+    function = target_builder.module_function(
         builder,
-        target_builder.module_function(
+        "llvm_" + host_function[len("host_") :] + "_current",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            *[(name, type_function) for name, type_function, _ in fields],
+        ],
+        functools.partial(eresult_code_value_type, builder),
+        lambda: body(
             builder,
-            "llvm_convert",
-            [
-                ("xx", functools.partial(xx_type, builder)),
-                ("loc", functools.partial(loc_type, builder)),
-                ("op", functools.partial(string_type, builder)),
-                ("a", functools.partial(code_value_type, builder)),
-                ("to", functools.partial(eval_type, builder)),
-            ],
-            functools.partial(eresult_code_value_type, builder),
-            lambda: body(
-                builder,
-                builder.return_(
-                    target_builder.host_operator_code_value(
-                        builder,
-                        "host_convert",
-                        _current_module(builder),
-                        builder.entry("op", argument(builder, "op")),
-                        builder.entry("a", argument(builder, "a")),
-                        builder.entry("to", argument(builder, "to")),
-                    )
-                ),
+            builder.return_(
+                target_builder.host_operator_code_value(
+                    builder,
+                    host_function,
+                    _current_module(builder),
+                    *[builder.entry(name, argument(builder, name)) for name, _, _ in fields],
+                )
             ),
         ),
+    )
+    return target_builder.module_function_call(
+        builder,
+        function,
         builder.entry("xx", xx(builder)),
         builder.entry("loc", loc(builder)),
-        builder.entry("op", operator_),
-        builder.entry("a", source),
-        builder.entry("to", target_type),
+        *[builder.entry(name, value) for name, _, value in fields],
     )
+
+
+def _convert(builder, operator_, source, target_type):
+    """The llvm conversion `operator_` of `source` to `target_type` in the current module: its code value, or the
+    errors."""
+    return _host_current(
+        builder,
+        "host_convert",
+        ("op", functools.partial(string_type, builder), operator_),
+        ("a", functools.partial(code_value_type, builder), source),
+        ("to", functools.partial(eval_type, builder), target_type),
+    )
+
+
+def _ssa_current(builder, code_value):
+    """`code_value` as a fresh ssa value of the current module (`host_ssa`): its code value, or the errors."""
+    return _host_current(builder, "host_ssa", ("cv", functools.partial(code_value_type, builder), code_value))
+
+
+def _operand_current(builder, type_, code_value):
+    """`code_value` as an operand of `type_` in the current module (`host_operand`): its code value, or the errors."""
+    return _host_current(
+        builder,
+        "host_operand",
+        ("type", functools.partial(eval_type, builder), type_),
+        ("cv", functools.partial(code_value_type, builder), code_value),
+    )
+
+
+def _getelementptr_index_current(builder, key):
+    """The index `key` of a getelementptr in the current module (`host_getelementptr_index`): its code value, or the
+    errors."""
+    return _host_current(builder, "host_getelementptr_index", ("key", functools.partial(code_value_type, builder), key))
 
 
 def _retag(builder, code_value, type_):
@@ -12052,18 +12082,7 @@ def module(builder, part="target"):
                 "operand",
                 unwrap_code_value_method(
                     builder,
-                    as_eresult(
-                        builder,
-                        _operand(
-                            builder,
-                            xx(builder),
-                            loc(builder),
-                            _current_module(builder),
-                            argument(builder, "element"),
-                            argument(builder, "cv"),
-                        ),
-                        code_value_type(builder),
-                    ),
+                    _operand_current(builder, argument(builder, "element"), argument(builder, "cv")),
                 ),
             ),
             builder.let(
@@ -13370,6 +13389,7 @@ def module(builder, part="target"):
                     builder.let(
                         "current_kind", builder.call_method(builder.use("current_instruction"), "kind", builder.tuple())
                     ),
+                    *_current_location_lets(builder),
                     builder.if_only(
                         builder.equal(
                             builder.match_of(
@@ -15220,33 +15240,12 @@ def module(builder, part="target"):
                                 builder.if_else(
                                     has_aspect(builder, xx(builder), inner_field(builder, "pointee"), "aspect_void"),
                                     error_code_value(builder, loc(builder), "cannot index a void pointer"),
-                                    as_eresult(
-                                        builder,
-                                        target_builder.ssa(
-                                            builder,
-                                            xx(builder),
-                                            loc(builder),
-                                            _current_module(builder),
-                                            argument(builder, "value"),
-                                        ),
-                                        code_value_type(builder),
-                                    ),
+                                    _ssa_current(builder, argument(builder, "value")),
                                 ),
                             ),
                             (
                                 "index_value",
-                                as_eresult(
-                                    builder,
-                                    host_call_record(
-                                        builder,
-                                        "host_getelementptr_index",
-                                        builder.entry("xx", xx(builder)),
-                                        builder.entry("loc", loc(builder)),
-                                        builder.entry("module", _current_module(builder)),
-                                        builder.entry("key", argument(builder, "key")),
-                                    ),
-                                    code_value_type(builder),
-                                ),
+                                _getelementptr_index_current(builder, argument(builder, "key")),
                             ),
                         ),
                         builder.let("out", _instructions_new(builder)),
@@ -15357,17 +15356,7 @@ def module(builder, part="target"):
                         builder.module_builder.types_code_value(),
                         (
                             "base_pointer",
-                            as_eresult(
-                                builder,
-                                target_builder.ssa(
-                                    builder,
-                                    xx(builder),
-                                    loc(builder),
-                                    _current_module(builder),
-                                    argument(builder, "base"),
-                                ),
-                                code_value_type(builder),
-                            ),
+                            _ssa_current(builder, argument(builder, "base")),
                         ),
                         (
                             "offset",
@@ -15394,17 +15383,7 @@ def module(builder, part="target"):
                                         builder.match_eresult(
                                             builder.if_else(
                                                 _is_llvm(builder, xx(builder), builder.use("offset_reference")),
-                                                as_eresult(
-                                                    builder,
-                                                    target_builder.ssa(
-                                                        builder,
-                                                        xx(builder),
-                                                        loc(builder),
-                                                        _current_module(builder),
-                                                        builder.use("offset_reference"),
-                                                    ),
-                                                    code_value_type(builder),
-                                                ),
+                                                _ssa_current(builder, builder.use("offset_reference")),
                                                 cast_value(
                                                     builder,
                                                     xx(builder),
@@ -15599,17 +15578,8 @@ def module(builder, part="target"):
                                 "element_value",
                                 target_builder.unwrap_or(
                                     builder,
-                                    as_eresult(
-                                        builder,
-                                        _operand(
-                                            builder,
-                                            xx(builder),
-                                            loc(builder),
-                                            _current_module(builder),
-                                            inner_field(builder, "element"),
-                                            builder.use("element_code"),
-                                        ),
-                                        code_value_type(builder),
+                                    _operand_current(
+                                        builder, inner_field(builder, "element"), builder.use("element_code")
                                     ),
                                     array_failures,
                                 ),
@@ -15773,18 +15743,7 @@ def module(builder, part="target"):
                         ),
                         (
                             "index",
-                            as_eresult(
-                                builder,
-                                host_call_record(
-                                    builder,
-                                    "host_getelementptr_index",
-                                    builder.entry("xx", xx(builder)),
-                                    builder.entry("loc", loc(builder)),
-                                    builder.entry("module", _current_module(builder)),
-                                    builder.entry("key", argument(builder, "argument")),
-                                ),
-                                code_value_type(builder),
-                            ),
+                            _getelementptr_index_current(builder, argument(builder, "argument")),
                         ),
                     ),
                     builder.let("pointer", _value_memory(builder, _llvm_value_of(builder, builder.use("addressable")))),
@@ -15949,17 +15908,10 @@ def module(builder, part="target"):
                             "operand",
                             target_builder.unwrap_or(
                                 builder,
-                                as_eresult(
+                                _operand_current(
                                     builder,
-                                    _operand(
-                                        builder,
-                                        xx(builder),
-                                        loc(builder),
-                                        _current_module(builder),
-                                        builder.call_method(builder.use("struct_field"), "type", builder.tuple()),
-                                        builder.use("field_code_value"),
-                                    ),
-                                    code_value_type(builder),
+                                    builder.call_method(builder.use("struct_field"), "type", builder.tuple()),
+                                    builder.use("field_code_value"),
                                 ),
                                 struct_failures,
                             ),
@@ -17510,17 +17462,7 @@ def module(builder, part="target"):
                     "__operand",
                     unwrap_code_value_method(
                         builder,
-                        as_eresult(
-                            builder,
-                            target_builder.ssa(
-                                builder,
-                                xx(builder),
-                                loc(builder),
-                                _current_module(builder),
-                                builder.use("__base_value"),
-                            ),
-                            code_value_type(builder),
-                        ),
+                        _ssa_current(builder, builder.use("__base_value")),
                     ),
                 ),
                 builder.let("__source_type", code_value_value_type(builder, value)),

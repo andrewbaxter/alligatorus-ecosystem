@@ -189,6 +189,16 @@ def host_definitions(builder, statements):
         ),
         instruction_type,
     )
+    llvm_ir._function_definition(
+        builder,
+        statements,
+        "host_coroutine_substitute_value",
+        builder.record(
+            entry("value", object_type(builder, "llvm_value")),
+            entry("mapping", builder.map_type(string_type(builder), string_type(builder))),
+        ),
+        object_type(builder, "llvm_value"),
+    )
     out = builder.use("out")
 
     def references(value):
@@ -380,6 +390,11 @@ def host_definitions(builder, statements):
         )
 
     def substitute_value(value):
+        return host_call_record(
+            builder, "host_coroutine_substitute_value", entry("value", value), entry("mapping", mapping)
+        )
+
+    def substituted_value(value):
         return construct(
             builder,
             "llvm_value",
@@ -423,6 +438,12 @@ def host_definitions(builder, statements):
             builder, builder.call_method(argument(builder, "instruction"), "loc", builder.tuple()), tag, *fields
         )
 
+    function_implementation(
+        builder,
+        statements,
+        "host_coroutine_substitute_value",
+        body(builder, builder.return_(substituted_value(argument(builder, "value")))),
+    )
     function_implementation(
         builder,
         statements,
