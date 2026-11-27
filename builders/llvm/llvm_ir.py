@@ -5874,7 +5874,7 @@ def _define_atomic_type(builder, statements):
                         loc(builder),
                         "cmpxchg",
                         builder.entry("result", builder.field(result, "value")),
-                        builder.entry("aggregate", _fresh(builder, _current_module(builder))),
+                        builder.entry("aggregate", _fresh(builder, builder.use("call_module"))),
                         builder.entry("ptr", _value_reference(builder, argument_at(0))),
                         builder.entry("compare", argument_at(1)),
                         builder.entry("new", argument_at(2)),
@@ -6598,7 +6598,7 @@ def _function_call_implementation(
             builder.let("abi", exception.abi_result(builder, xx(builder), return_type, throws)),
             builder.let(
                 "aggregate_value",
-                _llvm_value_new(builder, builder.use("abi"), _fresh(builder, _current_module(builder))),
+                _llvm_value_new(builder, builder.use("abi"), _fresh(builder, builder.use("call_module"))),
             ),
             push(
                 builder,
@@ -6609,7 +6609,7 @@ def _function_call_implementation(
             ),
             builder.let(
                 "flag_value",
-                _llvm_value_new(builder, _integer_type(builder, "i1"), _fresh(builder, _current_module(builder))),
+                _llvm_value_new(builder, _integer_type(builder, "i1"), _fresh(builder, builder.use("call_module"))),
             ),
             push(
                 builder,
@@ -6618,7 +6618,7 @@ def _function_call_implementation(
             ),
             builder.let(
                 "exception_value",
-                _llvm_value_new(builder, builder.field(throws, "value"), _fresh(builder, _current_module(builder))),
+                _llvm_value_new(builder, builder.field(throws, "value"), _fresh(builder, builder.use("call_module"))),
             ),
             push(
                 builder,
@@ -6663,7 +6663,7 @@ def _function_call_implementation(
     def call_valued():
         return [
             builder.let(
-                "result_value", _llvm_value_new(builder, return_type, _fresh(builder, _current_module(builder)))
+                "result_value", _llvm_value_new(builder, return_type, _fresh(builder, builder.use("call_module")))
             ),
             builder.if_else(
                 builder.field(throws, "is_some"),
