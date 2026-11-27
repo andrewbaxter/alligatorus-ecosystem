@@ -43,6 +43,7 @@ CONSTANT_FUNCTIONS = [
     "generate_read_node",
     "generate_write_node",
     "generate_stream_node",
+    "generate_scan_loop",
     "generate_arguments",
     "generate_results",
     "generate_parameters",

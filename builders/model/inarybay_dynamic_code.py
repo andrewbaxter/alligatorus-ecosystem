@@ -11,6 +11,7 @@ from ..target_builder import body, cast_value, code_type, graft, loc, record_tar
 from .inarybay_dynamic_codec import dynamic_call, cell_get, cell_set, throw
 from .gen import constant_function_implementation
 from .inarybay_snippets import (
+    keyed_let,
     constant_call,
     snippet,
     arguments,
@@ -297,37 +298,46 @@ class NodeGenerator:
         self.io = graft(builder, builder.use("io"))
         self.state = graft(builder, builder.use("state"))
 
-    def value(self, port_variable, state=None, scope_variable="scope"):
+    def value(self, port_variable, state=None, scope_variable="scope", port_key=None):
+        """`port_key`: the port's key in the snippet when `port_variable` is bound without it (`lower_key`)."""
         builder = self.builder
         return constant_call(
             builder,
             "generate_value",
             lower_use(builder, "codec"),
-            lower_key(builder, scope_variable),
-            lower_key(builder, port_variable),
+            lower_bound_key(builder, scope_variable),
+            lower_bound_key(builder, port_variable) if port_key is None else port_key,
             self.state if state is None else state,
         )
 
-    def assign(self, port_variable, value, write, state=None, scope_variable="scope"):
+    def assign(self, port_variable, value, write, state=None, scope_variable="scope", port_key=None):
+        """`port_key`: as `value`'s."""
         builder = self.builder
         return constant_call(
             builder,
             "generate_assign",
             lower_use(builder, "codec"),
-            lower_key(builder, scope_variable),
-            lower_key(builder, port_variable),
+            lower_bound_key(builder, scope_variable),
+            lower_bound_key(builder, port_variable) if port_key is None else port_key,
             self.state if state is None else state,
             value,
             builder.boolean(bool(write)),
         )
 
-    def nest_state(self, element_variable, init_code_variable, offset=None):
+    def init(self, scope_variable):
+        """In a snippet: a fresh state of the scope bound (with its key) as `scope_variable` (`generate_init`)."""
+        builder = self.builder
+        return constant_call(
+            builder, "generate_init", lower_use(builder, "codec"), lower_bound_key(builder, scope_variable)
+        )
+
+    def nest_state(self, element_variable, offset=None):
         """Snippet statements binding `__element_state`: a fresh state of the element scope, its parent this scope's
         state, its offsets this scope's offset (or `offset`)."""
         builder = self.builder
         start_offset = _offset(builder, self.state) if offset is None else offset
         return [
-            builder.let("__element_state", graft(builder, builder.use(init_code_variable))),
+            builder.let("__element_state", self.init(element_variable)),
             builder.push(
                 builder.module_builder.field(builder.use("__element_state"), builder.string("parent")), self.state
             ),
@@ -337,12 +347,12 @@ class NodeGenerator:
             ),
         ]
 
-    def nest_write_state(self, init_code_variable):
+    def nest_write_state(self, element_variable):
         """Writing: a fresh state of the element scope with this scope's as its parent (offsets 0: the element
         writes into its own buffer)."""
         builder = self.builder
         return [
-            builder.let("__element_state", graft(builder, builder.use(init_code_variable))),
+            builder.let("__element_state", self.init(element_variable)),
             builder.push(
                 builder.module_builder.field(builder.use("__element_state"), builder.string("parent")), self.state
             ),
@@ -354,7 +364,7 @@ class NodeGenerator:
             builder,
             "generate_scope",
             lower_use(builder, "codec"),
-            lower_key(builder, element_variable),
+            lower_bound_key(builder, element_variable),
             io,
             builder.use("__element_state"),
             builder.boolean(bool(write)),
@@ -365,18 +375,11 @@ class NodeGenerator:
 
 
 def element_lets(builder, library, element_expression):
-    """Host lets for a nested scope: `element`, its `initial_state` code, its root port `root_port`,
+    """Host lets for a nested scope: `element`, its root port `root_port`,
     `parent_state_type` (this scope's state type)."""
     return [
-        builder.let("element", element_expression),
-        builder.let(
-            "initial_state",
-            snippet(
-                builder,
-                constant_call(builder, "generate_init", lower_use(builder, "codec"), lower_key(builder, "element")),
-            ),
-        ),
-        builder.let("root_port", inarybay_call(builder, "root_port", builder.use("element"))),
+        *keyed_let(builder, "element", element_expression),
+        *keyed_let(builder, "root_port", inarybay_call(builder, "root_port", builder.use("element"))),
         builder.let("parent_state_type", builder.call_method(builder.use("codec"), "state", builder.use("scope"))),
     ]
 

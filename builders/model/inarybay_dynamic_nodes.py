@@ -5,6 +5,7 @@ inarybay_dynamic.py."""
 
 from ..source_builder import entry
 from ..target_builder import (
+    variant_is,
     body,
     cast_value,
     code_type,
@@ -35,6 +36,7 @@ from .inarybay_dynamic_code import (
 from .inarybay_dynamic_codec import dynamic_call, cell_get, cell_set, throw
 from .gen import by_constant_value, constant_function_implementation, modes_any
 from .inarybay_snippets import (
+    keyed_let,
     constant_call,
     snippet,
     arguments,
@@ -83,7 +85,8 @@ def _kind_arms(builder, names_bodies):
 
 
 def _port(builder, variable, name):
-    return builder.let(variable, inarybay_call(builder, "port_named", builder.use("node"), builder.string(name)))
+    """Host lets: the node's port `name` as `variable`, with its key (`keyed_let`)."""
+    return keyed_let(builder, variable, inarybay_call(builder, "port_named", builder.use("node"), builder.string(name)))
 
 
 def _net_type(builder, library, port_variable, bind):
@@ -237,7 +240,7 @@ def read_node(builder, library, top):
 
     def nest_read(io_expression, offset=None):
         return [
-            *generator.nest_state("element", "initial_state", offset),
+            *generator.nest_state("element", offset),
             generator.run("element", io_expression, False),
         ]
 
@@ -281,8 +284,8 @@ def read_node(builder, library, top):
         (
             "dynamic_bytes",
             builder.sequence(
-                _port(builder, "port_length", "len"),
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_length", "len"),
+                *_port(builder, "port_output", "output"),
                 code_snippet(
                     builder,
                     builder.sequence(
@@ -298,7 +301,7 @@ def read_node(builder, library, top):
             "delimited_bytes",
             builder.sequence(
                 builder.let("delimiter", builder.field(kind_payload, "delimiter")),
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_output", "output"),
                 code_snippet(
                     builder,
                     builder.sequence(
@@ -331,7 +334,7 @@ def read_node(builder, library, top):
         (
             "remaining_bytes",
             builder.sequence(
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_output", "output"),
                 code_snippet(
                     builder,
                     builder.sequence(
@@ -345,7 +348,7 @@ def read_node(builder, library, top):
         (
             "varint",
             builder.sequence(
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_output", "output"),
                 _net_type(builder, library, "port_output", "output_type"),
                 builder.let("zigzag", builder.field(kind_payload, "zigzag")),
                 code_snippet(
@@ -385,8 +388,8 @@ def read_node(builder, library, top):
         (
             "option",
             builder.sequence(
-                _port(builder, "port_present", "present"),
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_present", "present"),
+                *_port(builder, "port_output", "output"),
                 *element_lets(builder, library, element),
                 _net_type(builder, library, "root_port", "element_type"),
                 code_snippet(
@@ -432,8 +435,8 @@ def read_node(builder, library, top):
         (
             "captured",
             builder.sequence(
-                _port(builder, "port_bytes", "bytes"),
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_bytes", "bytes"),
+                *_port(builder, "port_output", "output"),
                 *element_lets(builder, library, element),
                 code_snippet(
                     builder,
@@ -467,7 +470,7 @@ def read_node(builder, library, top):
         (
             "call",
             builder.sequence(
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_output", "output"),
                 builder.let(
                     "function_read",
                     builder.call_method(
@@ -490,7 +493,7 @@ def read_node(builder, library, top):
         (
             "serial_custom",
             builder.sequence(
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_output", "output"),
                 builder.let("function_read", builder.field(kind_payload, "read")),
                 code_snippet(
                     builder,
@@ -512,7 +515,7 @@ def read_node(builder, library, top):
         (
             "custom",
             builder.sequence(
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_output", "output"),
                 builder.let("function_read", builder.field(kind_payload, "read")),
                 code_snippet(
                     builder,
@@ -526,7 +529,7 @@ def read_node(builder, library, top):
         (
             "derive",
             builder.sequence(
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_output", "output"),
                 builder.let("function_code", builder.field(kind_payload, "code")),
                 code_snippet(
                     builder,
@@ -554,8 +557,8 @@ def read_node(builder, library, top):
         (
             "assert_eq",
             builder.sequence(
-                _port(builder, "port_a", "a"),
-                _port(builder, "port_b", "b"),
+                *_port(builder, "port_a", "a"),
+                *_port(builder, "port_b", "b"),
                 builder.let(
                     "net_key",
                     key(builder, builder.field(inarybay_call(builder, "net_of", builder.use("port_a")), "uid")),
@@ -585,7 +588,7 @@ def read_node(builder, library, top):
         (
             "const_",
             builder.sequence(
-                _port(builder, "port_input", "input"),
+                *_port(builder, "port_input", "input"),
                 builder.let("tag_value", builder.field(kind_payload, "value")),
                 by_constant_value(
                     builder,
@@ -608,8 +611,8 @@ def read_node(builder, library, top):
         (
             "bool_",
             builder.sequence(
-                _port(builder, "port_input", "int"),
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_input", "int"),
+                *_port(builder, "port_output", "output"),
                 code_snippet(
                     builder,
                     builder.sequence(
@@ -628,8 +631,8 @@ def read_node(builder, library, top):
         (
             "string_utf8",
             builder.sequence(
-                _port(builder, "port_input", "bytes"),
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_input", "bytes"),
+                *_port(builder, "port_output", "output"),
                 code_snippet(
                     builder,
                     builder.sequence(
@@ -704,14 +707,14 @@ def _read_array(builder, library, generator, kind_payload, element, nest_read):
         return code_snippet(builder, builder.sequence(start, *loop, *finish))
 
     return builder.sequence(
-        _port(builder, "port_output", "output"),
+        *_port(builder, "port_output", "output"),
         *element_lets(builder, library, element),
         _net_type(builder, library, "root_port", "element_type"),
         builder.let("mode", builder.field(kind_payload, "mode")),
         builder.if_only(
             builder.equal(builder.use("mode"), builder.int_of(0)),
             builder.sequence(
-                _port(builder, "port_length", "len"),
+                *_port(builder, "port_length", "len"),
                 code(
                     builder.let("__length", _wrap_int(builder, generator.value("port_length"))),
                     library.for_range("__loop", "__index", builder.use("__length"), *step),
@@ -730,7 +733,8 @@ def _read_array(builder, library, generator, kind_payload, element, nest_read):
             code(library.while_("__loop", builder.not_(builder.call_method_no_argument(io, "at_eof")), *step)),
         ),
         # until: the element scope's stop predicate, read after each element (that element included)
-        builder.let(
+        *keyed_let(
+            builder,
             "port_stop",
             inarybay_call(
                 builder,
@@ -757,7 +761,7 @@ def _read_enum(builder, library, generator, kind_payload):
     def arm(with_dummy):
         statements = [
             builder.let("__tag", generator.value("port_tag")),
-            *generator.nest_state("variant_scope", "initial_state"),
+            *generator.nest_state("variant_scope"),
         ]
         if with_dummy:
             statements.append(
@@ -785,22 +789,13 @@ def _read_enum(builder, library, generator, kind_payload):
 
     def variant_scope_lets(variant_scope_expression):
         return [
-            builder.let("variant_scope", variant_scope_expression),
-            builder.let(
-                "initial_state",
-                snippet(
-                    builder,
-                    constant_call(
-                        builder, "generate_init", lower_use(builder, "codec"), lower_key(builder, "variant_scope")
-                    ),
-                ),
-            ),
-            builder.let("variant_root_port", inarybay_call(builder, "root_port", builder.use("variant_scope"))),
+            *keyed_let(builder, "variant_scope", variant_scope_expression),
+            *keyed_let(builder, "variant_root_port", inarybay_call(builder, "root_port", builder.use("variant_scope"))),
         ]
 
     return builder.sequence(
-        _port(builder, "port_tag", "tag"),
-        _port(builder, "port_output", "output"),
+        *_port(builder, "port_tag", "tag"),
+        *_port(builder, "port_output", "output"),
         builder.let("parent_state_type", builder.call_method(builder.use("codec"), "state", builder.use("scope"))),
         builder.let("rest", library.new_list(builder.module_builder.types_code_value())),
         builder.if_else(
@@ -809,7 +804,8 @@ def _read_enum(builder, library, generator, kind_payload):
                 builder.let("default_variant", library.first(builder.field(builder.use("node"), "default"))),
                 *variant_scope_lets(builder.field(builder.use("default_variant"), "element")),
                 builder.let("variant_handle", builder.field(builder.use("default_variant"), "variant")),
-                builder.let(
+                *keyed_let(
+                    builder,
                     "port_dummy",
                     inarybay_call(
                         builder,
@@ -912,8 +908,8 @@ def _read_sized(builder, library, generator, element, nest_read):
 
     nested_reader = builder.use("__nested_reader")
     return builder.sequence(
-        _port(builder, "port_length", "len"),
-        _port(builder, "port_output", "output"),
+        *_port(builder, "port_length", "len"),
+        *_port(builder, "port_output", "output"),
         *element_lets(builder, library, element),
         builder.if_else(
             inarybay_call(builder, "seeks_from_end", builder.use("element")),
@@ -969,8 +965,8 @@ def _read_at(builder, library, generator, kind_payload, element, nest_read):
         return code_snippet(builder, builder.sequence(*statements))
 
     return builder.sequence(
-        _port(builder, "port_position", "pos"),
-        _port(builder, "port_output", "output"),
+        *_port(builder, "port_position", "pos"),
+        *_port(builder, "port_output", "output"),
         *element_lets(builder, library, element),
         builder.let(
             "isolated",
@@ -984,9 +980,128 @@ def _read_at(builder, library, generator, kind_payload, element, nest_read):
     )
 
 
+def _scan_loop(builder, library, generator):
+    """Snippet statement: a scan node's search (`_read_scan`): each match of the signature backwards in `__window` from
+    `__next`, the element read from after it until one reads (`__found`, `__found_value`)."""
+    error_type = up(builder, builder.field(builder.use("error_record"), "type"))
+    signature_length = builder.field(lower_use(builder, "signature"), "len")
+    return library.while_(
+        "__scan",
+        builder.module_builder.operator_lt(builder.field(builder.use("__found"), "value"), builder.int_of(0)),
+        builder.let(
+            "__index",
+            dynamic_call(
+                builder,
+                "find_back",
+                builder.use("__window"),
+                lower_use(builder, "signature"),
+                builder.field(builder.use("__next"), "value"),
+            ),
+        ),
+        builder.if_only(
+            builder.module_builder.operator_lt(builder.use("__index"), builder.int_of(0)),
+            builder.module_builder.return_label("__scan"),
+        ),
+        builder.module_builder.set(builder.field(builder.use("__next"), "value"), builder.use("__index")),
+        builder.let("__at", builder.module_builder.operator_add(builder.use("__index"), signature_length)),
+        builder.let(
+            "__nested_reader",
+            _new_reader(
+                builder,
+                dynamic_call(
+                    builder,
+                    "sublist",
+                    builder.use("__window"),
+                    builder.use("__at"),
+                    builder.module_builder.operator_sub(
+                        builder.field(builder.use("__window"), "len"), builder.use("__at")
+                    ),
+                ),
+            ),
+        ),
+        *generator.nest_state(
+            "element",
+            builder.module_builder.operator_add(builder.use("__start"), builder.use("__at")),
+        ),
+        # a candidate that fails to parse (or leaves bytes after the region) is passed over
+        builder.module_builder.try_catch_finally(
+            builder.sequence(
+                generator.run("element", builder.use("__nested_reader"), False),
+                builder.if_only(
+                    builder.not_(
+                        builder.equal(
+                            builder.call_method_no_argument(builder.use("__nested_reader"), "position"),
+                            builder.call_method_no_argument(builder.use("__nested_reader"), "length"),
+                        )
+                    ),
+                    throw(
+                        builder,
+                        library,
+                        "unconsumed",
+                        [
+                            (
+                                "consumed",
+                                builder.call_method_no_argument(builder.use("__nested_reader"), "position"),
+                            ),
+                            (
+                                "length",
+                                builder.call_method_no_argument(builder.use("__nested_reader"), "length"),
+                            ),
+                        ],
+                        _offset(builder, builder.use("__element_state")),
+                    ),
+                ),
+                builder.let("__element_value", generator.element_value("element", "root_port")),
+                builder.module_builder.set(
+                    builder.field(builder.use("__found_value"), "value"),
+                    builder.call_method(
+                        builder.call(builder.module_builder.types_option(), lower_use(builder, "element_type")),
+                        "some",
+                        builder.use("__element_value"),
+                    ),
+                ),
+                builder.module_builder.set(builder.field(builder.use("__found"), "value"), builder.use("__index")),
+            ),
+            ("__error", error_type, builder.sequence()),
+            None,
+        ),
+    )
+
+
+def scan_loop_function(builder, library, top):
+    """`generate_scan_loop((codec, scope, node, state))`: a scan node's search loop (`_scan_loop`), in the reading
+    code of the node (`_read_scan`), whose bindings it reads and sets."""
+    generator = NodeGenerator(builder, library)
+    constant_function_implementation(
+        builder,
+        top,
+        "generate_scan_loop",
+        body(
+            builder,
+            *arguments(
+                builder,
+                "generate_scan_loop",
+                [("codec", "codec"), ("scope", "scope"), ("node", "node"), ("state", None)],
+            ),
+            builder.let("node_id", builder.field(builder.use("node"), "id")),
+            *element_lets(builder, library, first_element(builder)),
+            _net_type(builder, library, "root_port", "element_type"),
+            builder.let(
+                "signature",
+                builder.match_of(
+                    builder.field(builder.use("node"), "kind"),
+                    "__kind_payload",
+                    library.panic(builder.string("generate_scan_loop: not a scan node")),
+                    entry("scan_back", builder.field(builder.use("__kind_payload"), "signature")),
+                ),
+            ),
+            code_snippet(builder, _scan_loop(builder, library, generator)),
+        ),
+    )
+
+
 def _read_scan(builder, library, generator, kind_payload, element):
     io, state = generator.io, generator.state
-    error_type = up(builder, builder.field(builder.use("error_record"), "type"))
 
     def code(isolated):
         signature_length = builder.field(lower_use(builder, "signature"), "len")
@@ -1043,89 +1158,13 @@ def _read_scan(builder, library, generator, kind_payload, element):
                     )
                 ),
             ),
-            library.while_(
-                "__scan",
-                builder.module_builder.operator_lt(builder.field(builder.use("__found"), "value"), builder.int_of(0)),
-                builder.let(
-                    "__index",
-                    dynamic_call(
-                        builder,
-                        "find_back",
-                        builder.use("__window"),
-                        lower_use(builder, "signature"),
-                        builder.field(builder.use("__next"), "value"),
-                    ),
-                ),
-                builder.if_only(
-                    builder.module_builder.operator_lt(builder.use("__index"), builder.int_of(0)),
-                    builder.module_builder.return_label("__scan"),
-                ),
-                builder.module_builder.set(builder.field(builder.use("__next"), "value"), builder.use("__index")),
-                builder.let("__at", builder.module_builder.operator_add(builder.use("__index"), signature_length)),
-                builder.let(
-                    "__nested_reader",
-                    _new_reader(
-                        builder,
-                        dynamic_call(
-                            builder,
-                            "sublist",
-                            builder.use("__window"),
-                            builder.use("__at"),
-                            builder.module_builder.operator_sub(
-                                builder.field(builder.use("__window"), "len"), builder.use("__at")
-                            ),
-                        ),
-                    ),
-                ),
-                *generator.nest_state(
-                    "element",
-                    "initial_state",
-                    builder.module_builder.operator_add(builder.use("__start"), builder.use("__at")),
-                ),
-                # a candidate that fails to parse (or leaves bytes after the region) is passed over
-                builder.module_builder.try_catch_finally(
-                    builder.sequence(
-                        generator.run("element", builder.use("__nested_reader"), False),
-                        builder.if_only(
-                            builder.not_(
-                                builder.equal(
-                                    builder.call_method_no_argument(builder.use("__nested_reader"), "position"),
-                                    builder.call_method_no_argument(builder.use("__nested_reader"), "length"),
-                                )
-                            ),
-                            throw(
-                                builder,
-                                library,
-                                "unconsumed",
-                                [
-                                    (
-                                        "consumed",
-                                        builder.call_method_no_argument(builder.use("__nested_reader"), "position"),
-                                    ),
-                                    (
-                                        "length",
-                                        builder.call_method_no_argument(builder.use("__nested_reader"), "length"),
-                                    ),
-                                ],
-                                _offset(builder, builder.use("__element_state")),
-                            ),
-                        ),
-                        builder.let("__element_value", generator.element_value("element", "root_port")),
-                        builder.module_builder.set(
-                            builder.field(builder.use("__found_value"), "value"),
-                            builder.call_method(
-                                builder.call(builder.module_builder.types_option(), lower_use(builder, "element_type")),
-                                "some",
-                                builder.use("__element_value"),
-                            ),
-                        ),
-                        builder.module_builder.set(
-                            builder.field(builder.use("__found"), "value"), builder.use("__index")
-                        ),
-                    ),
-                    ("__error", error_type, builder.sequence()),
-                    None,
-                ),
+            constant_call(
+                builder,
+                "generate_scan_loop",
+                lower_use(builder, "codec"),
+                lower_bound_key(builder, "scope"),
+                lower_bound_key(builder, "node"),
+                state,
             ),
             builder.if_only(
                 builder.module_builder.operator_lt(builder.field(builder.use("__found"), "value"), builder.int_of(0)),
@@ -1162,7 +1201,7 @@ def _read_scan(builder, library, generator, kind_payload, element):
         return code_snippet(builder, builder.sequence(*statements))
 
     return builder.sequence(
-        _port(builder, "port_output", "output"),
+        *_port(builder, "port_output", "output"),
         *element_lets(builder, library, element),
         _net_type(builder, library, "root_port", "element_type"),
         builder.let("signature", builder.field(kind_payload, "signature")),
@@ -1185,8 +1224,9 @@ def _read_object(builder, library, generator, kind_payload):
         builder,
         builder.use("codec_graph"),
         builder.field(kind_payload, "type"),
-        lambda: snippet(builder, generator.value("field_port")),
-        lambda value: generator.assign("port_output", value, False),
+        # object_read binds the field and output ports without their keys
+        lambda: snippet(builder, generator.value("field_port", port_key=lower_key(builder, "field_port"))),
+        lambda value: generator.assign("port_output", value, False, port_key=lower_key(builder, "port_output")),
         None,
     )
 
@@ -1235,8 +1275,8 @@ def _read_int(builder, library, generator, kind_payload):
         )
 
     return builder.sequence(
-        _port(builder, "port_input", "input"),
-        _port(builder, "port_output", "output"),
+        *_port(builder, "port_input", "input"),
+        *_port(builder, "port_output", "output"),
         _net_type(builder, library, "port_output", "output_type"),
         builder.let("big", builder.field(kind_payload, "big")),
         builder.let("signed", builder.field(kind_payload, "signed")),
@@ -1287,8 +1327,8 @@ def _read_float(builder, library, generator, kind_payload):
         )
 
     return builder.sequence(
-        _port(builder, "port_input", "bytes"),
-        _port(builder, "port_output", "output"),
+        *_port(builder, "port_input", "bytes"),
+        *_port(builder, "port_output", "output"),
         builder.let("big", builder.field(kind_payload, "big")),
         builder.match_of(
             library.first(builder.field(inarybay_call(builder, "net_of", builder.use("port_input")), "type")),
@@ -1317,7 +1357,7 @@ def write_node(builder, library, top):
     def nest_write(payload, writer):
         """Snippet statements: the element scope run into `writer` with its root taking `payload`."""
         return [
-            *generator.nest_write_state("initial_state"),
+            *generator.nest_write_state("element"),
             generator.assign(
                 "root_port", payload, True, state=builder.use("__element_state"), scope_variable="element"
             ),
@@ -1330,8 +1370,8 @@ def write_node(builder, library, top):
         (
             "dynamic_bytes",
             builder.sequence(
-                _port(builder, "port_length", "len"),
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_length", "len"),
+                *_port(builder, "port_output", "output"),
                 *_length_lets(builder, library, "port_length"),
                 with_length(
                     builder,
@@ -1348,7 +1388,7 @@ def write_node(builder, library, top):
         (
             "delimited_bytes",
             builder.sequence(
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_output", "output"),
                 builder.let("delimiter", builder.field(kind_payload, "delimiter")),
                 code_snippet(
                     builder,
@@ -1366,14 +1406,14 @@ def write_node(builder, library, top):
         (
             "remaining_bytes",
             builder.sequence(
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_output", "output"),
                 code_snippet(builder, _segment_set(builder, library, state, generator.value("port_output"))),
             ),
         ),
         (
             "varint",
             builder.sequence(
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_output", "output"),
                 builder.if_else(
                     builder.field(kind_payload, "zigzag"),
                     code_snippet(
@@ -1408,8 +1448,8 @@ def write_node(builder, library, top):
         (
             "option",
             builder.sequence(
-                _port(builder, "port_present", "present"),
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_present", "present"),
+                *_port(builder, "port_output", "output"),
                 *element_lets(builder, library, element),
                 code_snippet(
                     builder,
@@ -1444,8 +1484,8 @@ def write_node(builder, library, top):
         (
             "sized",
             builder.sequence(
-                _port(builder, "port_length", "len"),
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_length", "len"),
+                *_port(builder, "port_output", "output"),
                 *element_lets(builder, library, element),
                 *_length_lets(builder, library, "port_length"),
                 with_length(
@@ -1466,8 +1506,8 @@ def write_node(builder, library, top):
         (
             "captured",
             builder.sequence(
-                _port(builder, "port_bytes", "bytes"),
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_bytes", "bytes"),
+                *_port(builder, "port_output", "output"),
                 *element_lets(builder, library, element),
                 code_snippet(
                     builder,
@@ -1485,7 +1525,7 @@ def write_node(builder, library, top):
         (
             "at",
             builder.sequence(
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_output", "output"),
                 *element_lets(builder, library, element),
                 code_snippet(
                     builder,
@@ -1501,7 +1541,7 @@ def write_node(builder, library, top):
         (
             "scan_back",
             builder.sequence(
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_output", "output"),
                 *element_lets(builder, library, element),
                 builder.let("signature", builder.field(kind_payload, "signature")),
                 code_snippet(
@@ -1596,7 +1636,7 @@ def write_node(builder, library, top):
         (
             "derive",
             builder.sequence(
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_output", "output"),
                 builder.let("function_code", builder.field(kind_payload, "code")),
                 code_snippet(
                     builder,
@@ -1627,7 +1667,7 @@ def write_node(builder, library, top):
         (
             "const_",
             builder.sequence(
-                _port(builder, "port_input", "input"),
+                *_port(builder, "port_input", "input"),
                 _net_type(builder, library, "port_input", "input_type"),
                 builder.let("tag_value", builder.field(kind_payload, "value")),
                 builder.let("literal", _tag_literal(builder, library, "input_type")),
@@ -1645,8 +1685,8 @@ def write_node(builder, library, top):
         (
             "bool_",
             builder.sequence(
-                _port(builder, "port_input", "int"),
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_input", "int"),
+                *_port(builder, "port_output", "output"),
                 _net_type(builder, library, "port_input", "input_type"),
                 code_snippet(
                     builder,
@@ -1668,8 +1708,8 @@ def write_node(builder, library, top):
         (
             "string_utf8",
             builder.sequence(
-                _port(builder, "port_input", "bytes"),
-                _port(builder, "port_output", "output"),
+                *_port(builder, "port_input", "bytes"),
+                *_port(builder, "port_output", "output"),
                 code_snippet(
                     builder,
                     builder.sequence(
@@ -1720,13 +1760,13 @@ def _write_array(builder, library, generator, kind_payload, element, nest_write)
         _segment_set(builder, library, state, builder.call_method_no_argument(nested_writer, "bytes")),
     ]
     return builder.sequence(
-        _port(builder, "port_output", "output"),
+        *_port(builder, "port_output", "output"),
         *element_lets(builder, library, element),
         builder.let("mode", builder.field(kind_payload, "mode")),
         builder.if_only(
             builder.equal(builder.use("mode"), builder.int_of(0)),
             builder.sequence(
-                _port(builder, "port_length", "len"),
+                *_port(builder, "port_length", "len"),
                 *_length_lets(builder, library, "port_length"),
                 with_length(
                     builder,
@@ -1776,7 +1816,7 @@ def _write_enum(builder, library, generator, kind_payload):
 
     def arm(tag_statements):
         return builder.sequence(
-            *generator.nest_write_state("initial_state"),
+            *generator.nest_write_state("variant_scope"),
             generator.assign(
                 "variant_root_port",
                 builder.use("__payload"),
@@ -1797,17 +1837,8 @@ def _write_enum(builder, library, generator, kind_payload):
 
     def variant_scope_lets(variant_scope_expression):
         return [
-            builder.let("variant_scope", variant_scope_expression),
-            builder.let(
-                "initial_state",
-                snippet(
-                    builder,
-                    constant_call(
-                        builder, "generate_init", lower_use(builder, "codec"), lower_key(builder, "variant_scope")
-                    ),
-                ),
-            ),
-            builder.let("variant_root_port", inarybay_call(builder, "root_port", builder.use("variant_scope"))),
+            *keyed_let(builder, "variant_scope", variant_scope_expression),
+            *keyed_let(builder, "variant_root_port", inarybay_call(builder, "root_port", builder.use("variant_scope"))),
         ]
 
     def link(arm_expression):
@@ -1826,8 +1857,8 @@ def _write_enum(builder, library, generator, kind_payload):
         )
 
     return builder.sequence(
-        _port(builder, "port_tag", "tag"),
-        _port(builder, "port_output", "output"),
+        *_port(builder, "port_tag", "tag"),
+        *_port(builder, "port_output", "output"),
         _net_type(builder, library, "port_tag", "tag_type"),
         builder.let("parent_state_type", builder.call_method(builder.use("codec"), "state", builder.use("scope"))),
         builder.let(
@@ -1849,7 +1880,8 @@ def _write_enum(builder, library, generator, kind_payload):
                     "variant_name",
                     builder.call_method_no_argument(builder.field(builder.use("default_variant"), "variant"), "name"),
                 ),
-                builder.let(
+                *keyed_let(
+                    builder,
                     "port_dummy",
                     inarybay_call(
                         builder,
@@ -1900,13 +1932,13 @@ def _write_enum(builder, library, generator, kind_payload):
 
 def _write_object(builder, library, generator):
     return builder.sequence(
-        _port(builder, "port_output", "output"),
+        *_port(builder, "port_output", "output"),
         builder.let("codes", library.new_list(code_type(builder))),
         builder.foreach(
             builder.field(builder.use("node"), "fields"),
             "node_field",
             builder.sequence(
-                builder.let("field_port", builder.field(builder.use("node_field"), "port")),
+                *keyed_let(builder, "field_port", builder.field(builder.use("node_field"), "port")),
                 builder.let(
                     "field_key",
                     key(
@@ -2010,8 +2042,8 @@ def _write_int(builder, library, generator, kind_payload):
         )
 
     return builder.sequence(
-        _port(builder, "port_input", "input"),
-        _port(builder, "port_output", "output"),
+        *_port(builder, "port_input", "input"),
+        *_port(builder, "port_output", "output"),
         _net_type(builder, library, "port_input", "input_type"),
         builder.let("big", builder.field(kind_payload, "big")),
         builder.let("signed", builder.field(kind_payload, "signed")),
@@ -2061,8 +2093,8 @@ def _write_float(builder, library, generator, kind_payload):
         )
 
     return builder.sequence(
-        _port(builder, "port_input", "bytes"),
-        _port(builder, "port_output", "output"),
+        *_port(builder, "port_input", "bytes"),
+        *_port(builder, "port_output", "output"),
         builder.let("big", builder.field(kind_payload, "big")),
         builder.match_of(
             library.first(builder.field(inarybay_call(builder, "net_of", builder.use("port_input")), "type")),
@@ -2078,6 +2110,23 @@ def _write_float(builder, library, generator, kind_payload):
             ),
         ),
     )
+
+
+# the node kinds whose stream phase appends the node's segment to the scope's output (`plain`)
+STREAM_PLAIN_KINDS = [
+    "fixed_range",
+    "dynamic_bytes",
+    "delimited_bytes",
+    "remaining_bytes",
+    "varint",
+    "array",
+    "enum_",
+    "option",
+    "sized",
+    "captured",
+    "call",
+    "serial_custom",
+]
 
 
 def stream_node(builder, library, top):
@@ -2128,23 +2177,6 @@ def stream_node(builder, library, top):
         [("length", builder.field(builder.use("__segment"), "len")), ("room", builder.use("__position"))],
     )
     arms = [
-        (tag, plain)
-        for tag in [
-            "fixed_range",
-            "dynamic_bytes",
-            "delimited_bytes",
-            "remaining_bytes",
-            "varint",
-            "array",
-            "enum_",
-            "option",
-            "sized",
-            "captured",
-            "call",
-            "serial_custom",
-        ]
-    ]
-    arms += [
         (
             "align",
             builder.sequence(
@@ -2163,7 +2195,7 @@ def stream_node(builder, library, top):
         (
             "at",
             builder.sequence(
-                _port(builder, "port_position", "pos"),
+                *_port(builder, "port_position", "pos"),
                 stream_root_state,
                 builder.if_else(
                     builder.field(kind_payload, "end"),
@@ -2234,6 +2266,9 @@ def stream_node(builder, library, top):
         body(
             builder,
             *node_prelude(builder, library, "generate_stream_node"),
+            builder.if_only(
+                variant_is(builder, builder.field(builder.use("node"), "kind"), *STREAM_PLAIN_KINDS), plain
+            ),
             builder.match_of(
                 builder.field(builder.use("node"), "kind"), "__kind_payload", nothing, *_kind_arms(builder, arms)
             ),

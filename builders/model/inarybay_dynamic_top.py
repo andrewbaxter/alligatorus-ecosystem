@@ -7,6 +7,7 @@ from .inarybay_dynamic_code import _new_writer, _offset
 from .inarybay_dynamic_codec import cell_set
 from .gen import constant_function_implementation
 from .inarybay_snippets import (
+    keyed_let,
     constant_call,
     snippet,
     arguments,
@@ -28,7 +29,7 @@ def _root_lets(builder, library):
     """Host lets: the scope's root port `root_port`, its slot key `root_key` and value type `root_type` (a root held
     in a serial range has no variable: a schema error, as in the crate)."""
     return [
-        builder.let("root_port", inarybay_call(builder, "root_port", builder.use("scope"))),
+        *keyed_let(builder, "root_port", inarybay_call(builder, "root_port", builder.use("scope"))),
         builder.let("root_net", inarybay_call(builder, "net_of", builder.use("root_port"))),
         builder.match_of(
             builder.field(builder.use("root_net"), "store"),
@@ -44,13 +45,6 @@ def _root_lets(builder, library):
             "root_key", library.call("slot_key", builder.string("net"), builder.field(builder.use("root_net"), "uid"))
         ),
         builder.let("root_type", library.call("net_type", builder.use("codec"), builder.use("root_net"))),
-        builder.let(
-            "initial_state",
-            snippet(
-                builder,
-                constant_call(builder, "generate_init", lower_use(builder, "codec"), lower_bound_key(builder, "scope")),
-            ),
-        ),
     ]
 
 
@@ -76,7 +70,12 @@ def tops(builder, library, top):
                 builder.module_builder.labeled(
                     "__top",
                     builder.sequence(
-                        builder.let("__state", graft(builder, builder.use("initial_state"))),
+                        builder.let(
+                            "__state",
+                            constant_call(
+                                builder, "generate_init", lower_use(builder, "codec"), lower_bound_key(builder, "scope")
+                            ),
+                        ),
                         constant_call(
                             builder,
                             "generate_scope",
@@ -93,7 +92,7 @@ def tops(builder, library, top):
                                 "generate_value",
                                 lower_use(builder, "codec"),
                                 lower_bound_key(builder, "scope"),
-                                lower_key(builder, "root_port"),
+                                lower_bound_key(builder, "root_port"),
                                 state,
                             ),
                         ),
@@ -119,7 +118,12 @@ def tops(builder, library, top):
             code_snippet(
                 builder,
                 builder.sequence(
-                    builder.let("__state", graft(builder, builder.use("initial_state"))),
+                    builder.let(
+                        "__state",
+                        constant_call(
+                            builder, "generate_init", lower_use(builder, "codec"), lower_bound_key(builder, "scope")
+                        ),
+                    ),
                     set_root(state, graft(builder, builder.use("value_code"))),
                     builder.let("__nested_writer", _new_writer(builder, library)),
                     constant_call(
@@ -220,7 +224,12 @@ def tops(builder, library, top):
                             "__arguments",
                             builder.module_builder.as_(argument_record, lower_use(builder, "arguments_type")),
                         ),
-                        builder.let("__state", graft(builder, builder.use("initial_state"))),
+                        builder.let(
+                            "__state",
+                            constant_call(
+                                builder, "generate_init", lower_use(builder, "codec"), lower_bound_key(builder, "scope")
+                            ),
+                        ),
                         builder.module_builder.set(
                             _offset(builder, state),
                             builder.module_builder.field(builder.use("__arguments"), builder.string("offset")),
@@ -257,7 +266,7 @@ def tops(builder, library, top):
                                             "generate_value",
                                             lower_use(builder, "codec"),
                                             lower_bound_key(builder, "scope"),
-                                            lower_key(builder, "root_port"),
+                                            lower_bound_key(builder, "root_port"),
                                             state,
                                         ),
                                     ),
@@ -294,7 +303,12 @@ def tops(builder, library, top):
                         "__arguments",
                         builder.module_builder.as_(argument_record, lower_use(builder, "arguments_type")),
                     ),
-                    builder.let("__state", graft(builder, builder.use("initial_state"))),
+                    builder.let(
+                        "__state",
+                        constant_call(
+                            builder, "generate_init", lower_use(builder, "codec"), lower_bound_key(builder, "scope")
+                        ),
+                    ),
                     constant_call(
                         builder,
                         "generate_parameters",

@@ -96,6 +96,7 @@ def module(builder):
     inarybay_dynamic_codec.values(builder, library, top)
     inarybay_dynamic_code.scopes(builder, library, top)
     inarybay_dynamic_nodes.read_node(builder, library, top)
+    inarybay_dynamic_nodes.scan_loop_function(builder, library, top)
     inarybay_dynamic_nodes.write_node(builder, library, top)
     inarybay_dynamic_nodes.stream_node(builder, library, top)
     inarybay_dynamic_nodes.function_arguments(builder, library, top)
