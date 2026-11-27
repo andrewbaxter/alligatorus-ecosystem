@@ -69,8 +69,6 @@ from ..target_builder import (
     append_code,
     must_ok,
     retag_code_value,
-    binary_operator_body,
-    compare_body,
     set_implementation,
     binding_implementation,
     drop_reversed,
@@ -1029,6 +1027,30 @@ def _current_module(builder):
     return _current_module_in(builder, builder.module_builder.types_code_value())
 
 
+def _operator_body(builder, host_function, operator_name, *extra):
+    """A binary operator's body: the host function `host_function` (it reads the current module) over the operator's
+    type (`type`, the self type), the operation `operator_name` and the two operands, plus the `extra` fields."""
+    return host_call_record(
+        builder,
+        host_function,
+        builder.entry("xx", xx(builder)),
+        builder.entry("loc", loc(builder)),
+        builder.entry("type", outer(builder)),
+        builder.entry("op", operator_name),
+        builder.entry("a", argument(builder, "base")),
+        builder.entry("b", argument(builder, "reference")),
+        *extra,
+    )
+
+
+def _binary_operator_body(builder, operator_name):
+    return _operator_body(builder, "host_binary_operator", operator_name, builder.entry("result", outer(builder)))
+
+
+def _compare_body(builder, operator_name):
+    return _operator_body(builder, "host_compare", operator_name)
+
+
 def _current_module_must(builder):
     """The current llvm module from `arg.xx`, in a host function that throws its errors."""
     return builder.call_method(
@@ -1382,20 +1404,41 @@ def _llvm_value_of(builder, code_value):
 
 
 def _llvm_value_new(builder, type_, ref):
-    return construct(
-        builder,
-        "llvm_value",
-        builder.entry("type", type_),
-        builder.entry("source", builder.call(builder.lower_use("source_ssa"), ref)),
-    )
+    """The llvm value of `type_` in the register `ref` (the module function `llvm_value_ssa`)."""
+    return _llvm_value_of_source(builder, "ssa", type_, ref)
 
 
 def _llvm_value_memory(builder, type_, pointer):
-    return construct(
+    """The llvm value of `type_` in memory at `pointer` (the module function `llvm_value_memory`)."""
+    return _llvm_value_of_source(builder, "memory", type_, pointer)
+
+
+def _llvm_value_of_source(builder, tag, type_, text):
+    """A call of the module function `llvm_value_<tag>`: the llvm value of `type_` whose source is `source_<tag>` of
+    the text `text`, every llvm value of that source made by it."""
+    return target_builder.module_function_call(
         builder,
-        "llvm_value",
+        target_builder.module_function(
+            builder,
+            "llvm_value_" + tag,
+            [("type", functools.partial(eval_type, builder)), ("text", functools.partial(string_type, builder))],
+            lambda: object_type(builder, "llvm_value"),
+            lambda: body(
+                builder,
+                builder.return_(
+                    construct(
+                        builder,
+                        "llvm_value",
+                        builder.entry("type", argument(builder, "type")),
+                        builder.entry(
+                            "source", builder.call(builder.lower_use("source_" + tag), argument(builder, "text"))
+                        ),
+                    )
+                ),
+            ),
+        ),
         builder.entry("type", type_),
-        builder.entry("source", builder.call(builder.lower_use("source_memory"), pointer)),
+        builder.entry("text", text),
     )
 
 
@@ -1920,17 +1963,17 @@ def _is_strict_float(builder, type_):
     )
 
 
-def _module_strict(builder):
-    """The function being compiled is strict (in a host form taking `module`)."""
-    return builder.call_method(argument(builder, "module"), "strict", builder.tuple())
+def _module_strict(builder, module):
+    """The function being compiled into the llvm module `module` is strict."""
+    return builder.call_method(module, "strict", builder.tuple())
 
 
-def _float_strict_check(builder, type_, operation):
+def _float_strict_check(builder, module, type_, operation):
     """A float format marked strict (its `strict`: results depend on a floating point environment the
     program sets, which the compiler leaves alone and need not keep anywhere else) only computes in a strict
     function."""
     return builder.if_only(
-        and_bool(builder, _is_strict_float(builder, type_), builder.not_(_module_strict(builder))),
+        and_bool(builder, _is_strict_float(builder, type_), builder.not_(_module_strict(builder, module))),
         fail_error(
             builder,
             loc(builder),
@@ -2064,25 +2107,19 @@ def _if_branch_statements(builder, code_value_name, fail):
 
 
 def _arms_body(builder, prologue, branches, skip_last, prelude, else_is_some, else_prelude):
-    """The target's `if` and `match`: a conditional branch per arm into its own block, every arm joining at `end`;
-    a value, when the arms yield one, goes through a slot loaded at `end`. `prologue` runs once `out` exists;
-    `prelude(br)` binds `c0` (the condition code value) and `b` (the body code value) of branch `br`; `else_prelude`
-    binds `b` for the else arm, present when `else_is_some`; when `skip_last`, the last branch is not emitted (the
-    else arm stands for it). Every arm's condition and body are checked before any failure leaves: the errors of all
-    of them are the hook's."""
-    arm_fail = target_builder.fail_collect(builder, "__arm_errors", builder.module_builder.return_label("__arm_leave"))
+    """The target's `if` and `match` (the module function `llvm_arms` over the arms and the else arm). `prologue` runs
+    once `out` exists; `prelude(br)` binds `arm_condition` (the condition code value) and `arm_body` (the body code
+    value) of branch `br`; `else_prelude` binds `arm_body` for the else arm, present when `else_is_some`; when
+    `skip_last`, the last branch is not an arm (the else arm stands for it)."""
     return body(
         builder,
         builder.let("module", _inner_module(builder)),
         builder.let("out", _instructions_new(builder)),
-        builder.let("i1", _integer_type(builder, "i1")),
-        builder.let("end", _fresh_label(builder, builder.use("module"))),
-        target_builder.arms_state(builder, builder.entry("slot", builder.string_constant(""))),
         *prologue,
+        builder.let("arms", builder.list_new(_arm_type(builder))),
         count_let(builder, "branch_count"),
         count_loop(builder, "branch_count", branches),
         builder.let("branch_index", builder.record(builder.entry("value", builder.int_of(0)))),
-        target_builder.gather_let(builder, "__arm_errors"),
         builder.foreach(
             branches,
             "branch",
@@ -2099,71 +2136,18 @@ def _arms_body(builder, prologue, branches, skip_last, prelude, else_is_some, el
                             ),
                         )
                     ),
-                    builder.module_builder.labeled(
-                        "__arm_leave",
-                        builder.sequence(
-                            *prelude("branch"),
-                            # a failed condition is reported with the arm's body (its branch is never emitted)
-                            target_builder.part_option(
-                                builder,
-                                "__arm_errors",
-                                "condition",
-                                code_value_type(builder),
-                                lambda c_fail: [
-                                    builder.let(
-                                        "condition",
-                                        target_builder.unwrap_or(
-                                            builder,
-                                            as_eresult(
-                                                builder,
-                                                _operand(
-                                                    builder,
-                                                    xx(builder),
-                                                    loc(builder),
-                                                    builder.use("module"),
-                                                    builder.use("i1"),
-                                                    builder.use("arm_condition"),
-                                                ),
-                                                code_value_type(builder),
-                                            ),
-                                            c_fail,
-                                        ),
-                                    )
-                                ],
-                            ),
-                            builder.if_only(
-                                builder.field(builder.use("condition_option"), "is_some"),
-                                append_code(
-                                    builder,
-                                    builder.use("out"),
-                                    code_value_code(builder, builder.field(builder.use("condition_option"), "value")),
+                    builder.sequence(
+                        *prelude("branch"),
+                        push(
+                            builder,
+                            builder.use("arms"),
+                            builder.record(
+                                builder.entry(
+                                    "condition",
+                                    builder.option_some(code_value_type(builder), builder.use("arm_condition")),
                                 ),
+                                builder.entry("body", builder.use("arm_body")),
                             ),
-                            builder.let("then_label", _fresh_label(builder, builder.use("module"))),
-                            builder.let("next_label", _fresh_label(builder, builder.use("module"))),
-                            builder.if_only(
-                                builder.field(builder.use("condition_option"), "is_some"),
-                                push(
-                                    builder,
-                                    builder.use("out"),
-                                    _instruction(
-                                        builder,
-                                        loc(builder),
-                                        "br_conditional",
-                                        builder.entry(
-                                            "condition",
-                                            _llvm_value_of(
-                                                builder, builder.field(builder.use("condition_option"), "value")
-                                            ),
-                                        ),
-                                        builder.entry("label_true", builder.use("then_label")),
-                                        builder.entry("label_false", builder.use("next_label")),
-                                    ),
-                                ),
-                            ),
-                            push(builder, builder.use("out"), _label_instruction(builder, builder.use("then_label"))),
-                            _if_branch_statements(builder, "arm_body", arm_fail),
-                            push(builder, builder.use("out"), _label_instruction(builder, builder.use("next_label"))),
                         ),
                     ),
                 ),
@@ -2171,61 +2155,210 @@ def _arms_body(builder, prologue, branches, skip_last, prelude, else_is_some, el
         ),
         builder.if_only(
             else_is_some,
-            builder.module_builder.labeled(
-                "__arm_else",
-                builder.sequence(
-                    *else_prelude(),
-                    _if_branch_statements(
-                        builder,
-                        "arm_body",
-                        target_builder.fail_collect(
-                            builder, "__arm_errors", builder.module_builder.return_label("__arm_else")
+            builder.sequence(
+                *else_prelude(),
+                push(
+                    builder,
+                    builder.use("arms"),
+                    builder.record(
+                        builder.entry("condition", builder.option_none(code_value_type(builder))),
+                        builder.entry("body", builder.use("arm_body")),
+                    ),
+                ),
+            ),
+        ),
+        builder.return_(
+            target_builder.module_function_call(
+                builder,
+                _llvm_arms(builder),
+                builder.entry("xx", xx(builder)),
+                builder.entry("loc", loc(builder)),
+                builder.entry("module", builder.use("module")),
+                builder.entry("out", builder.use("out")),
+                builder.entry("arms", builder.use("arms")),
+                builder.entry("has_else", else_is_some),
+            )
+        ),
+    )
+
+
+def _arm_type(builder):
+    """One arm of an `if`/`match`: its condition (none for the else arm, the last) and its body."""
+    return builder.record(
+        builder.entry("condition", builder.call(builder.module_builder.types_option(), code_value_type(builder))),
+        builder.entry("body", code_value_type(builder)),
+    )
+
+
+def _llvm_arms(builder):
+    """The module function: the arms `arms` (the else arm last, without a condition, when `has_else`) after the code in
+    `out`: a conditional branch per arm into its own block, every arm joining at `end`; a value, when the arms yield
+    one, goes through a slot loaded at `end`. Every arm's condition and body are checked before any failure leaves:
+    the errors of all of them are the hook's."""
+
+    def arms():
+        arm_fail = target_builder.fail_collect(
+            builder, "__arm_errors", builder.module_builder.return_label("__arm_leave")
+        )
+        return body(
+            builder,
+            builder.let("module", argument(builder, "module")),
+            builder.let("out", argument(builder, "out")),
+            builder.let("i1", _integer_type(builder, "i1")),
+            builder.let("end", _fresh_label(builder, builder.use("module"))),
+            target_builder.arms_state(builder, builder.entry("slot", builder.string_constant(""))),
+            target_builder.gather_let(builder, "__arm_errors"),
+            builder.foreach(
+                argument(builder, "arms"),
+                "branch",
+                builder.module_builder.labeled(
+                    "__arm_leave",
+                    builder.sequence(
+                        builder.let("arm_body", builder.field(builder.use("branch"), "body")),
+                        # the label after a conditioned arm (where the next arm's test starts)
+                        builder.let("next", builder.record(builder.entry("label", builder.string_constant("")))),
+                        builder.if_only(
+                            builder.field(builder.use("branch"), "condition", "is_some"),
+                            builder.sequence(
+                                builder.let(
+                                    "arm_condition", builder.field(builder.use("branch"), "condition", "value")
+                                ),
+                                # a failed condition is reported with the arm's body (its branch is never emitted)
+                                target_builder.part_option(
+                                    builder,
+                                    "__arm_errors",
+                                    "condition",
+                                    code_value_type(builder),
+                                    lambda c_fail: [
+                                        builder.let(
+                                            "condition",
+                                            target_builder.unwrap_or(
+                                                builder,
+                                                as_eresult(
+                                                    builder,
+                                                    _operand(
+                                                        builder,
+                                                        xx(builder),
+                                                        loc(builder),
+                                                        builder.use("module"),
+                                                        builder.use("i1"),
+                                                        builder.use("arm_condition"),
+                                                    ),
+                                                    code_value_type(builder),
+                                                ),
+                                                c_fail,
+                                            ),
+                                        )
+                                    ],
+                                ),
+                                builder.if_only(
+                                    builder.field(builder.use("condition_option"), "is_some"),
+                                    append_code(
+                                        builder,
+                                        builder.use("out"),
+                                        code_value_code(
+                                            builder, builder.field(builder.use("condition_option"), "value")
+                                        ),
+                                    ),
+                                ),
+                                builder.let("then_label", _fresh_label(builder, builder.use("module"))),
+                                builder.let("next_label", _fresh_label(builder, builder.use("module"))),
+                                builder.module_builder.set(
+                                    builder.field(builder.use("next"), "label"), builder.use("next_label")
+                                ),
+                                builder.if_only(
+                                    builder.field(builder.use("condition_option"), "is_some"),
+                                    push(
+                                        builder,
+                                        builder.use("out"),
+                                        _instruction(
+                                            builder,
+                                            loc(builder),
+                                            "br_conditional",
+                                            builder.entry(
+                                                "condition",
+                                                _llvm_value_of(
+                                                    builder, builder.field(builder.use("condition_option"), "value")
+                                                ),
+                                            ),
+                                            builder.entry("label_true", builder.use("then_label")),
+                                            builder.entry("label_false", builder.use("next_label")),
+                                        ),
+                                    ),
+                                ),
+                                push(
+                                    builder, builder.use("out"), _label_instruction(builder, builder.use("then_label"))
+                                ),
+                            ),
+                        ),
+                        _if_branch_statements(builder, "arm_body", arm_fail),
+                        builder.if_only(
+                            builder.field(builder.use("branch"), "condition", "is_some"),
+                            push(
+                                builder,
+                                builder.use("out"),
+                                _label_instruction(builder, builder.field(builder.use("next"), "label")),
+                            ),
                         ),
                     ),
                 ),
             ),
-        ),
-        target_builder.fail_gathered(builder, "__arm_errors", target_builder.fail_return(builder)),
-        builder.if_only(builder.not_(else_is_some), target_builder.arms_no_else(builder)),
-        builder.if_only(
-            builder.field(builder.use("arms_state"), "ended"),
-            return_method(
+            target_builder.fail_gathered(builder, "__arm_errors", target_builder.fail_return(builder)),
+            builder.if_only(builder.not_(argument(builder, "has_else")), target_builder.arms_no_else(builder)),
+            builder.if_only(
+                builder.field(builder.use("arms_state"), "ended"),
+                return_method(
+                    builder,
+                    ok_code_value(
+                        builder,
+                        builder.call(
+                            builder.eval_builtin("code_value_control_ended"),
+                            _code_of(builder, builder.use("out")),
+                        ),
+                    ),
+                ),
+            ),
+            push(builder, builder.use("out"), _label_instruction(builder, builder.use("end"))),
+            *target_builder.arms_finish(builder, _code_of(builder, builder.use("out")), "if"),
+            builder.let("result", _fresh(builder, builder.use("module"))),
+            push(
                 builder,
+                builder.use("out"),
+                _load_instruction(
+                    builder,
+                    loc(builder),
+                    builder.use("result"),
+                    builder.field(builder.use("arms_state"), "type", "value"),
+                    builder.field(builder.use("arms_state"), "slot"),
+                ),
+            ),
+            builder.return_(
                 ok_code_value(
                     builder,
-                    builder.call(
-                        builder.eval_builtin("code_value_control_ended"),
+                    code_value_of(
+                        builder,
                         _code_of(builder, builder.use("out")),
+                        _llvm_value_new(
+                            builder, builder.field(builder.use("arms_state"), "type", "value"), builder.use("result")
+                        ),
                     ),
-                ),
+                )
             ),
-        ),
-        push(builder, builder.use("out"), _label_instruction(builder, builder.use("end"))),
-        *target_builder.arms_finish(builder, _code_of(builder, builder.use("out")), "if"),
-        builder.let("result", _fresh(builder, builder.use("module"))),
-        push(
-            builder,
-            builder.use("out"),
-            _load_instruction(
-                builder,
-                loc(builder),
-                builder.use("result"),
-                builder.field(builder.use("arms_state"), "type", "value"),
-                builder.field(builder.use("arms_state"), "slot"),
-            ),
-        ),
-        builder.return_(
-            ok_code_value(
-                builder,
-                code_value_of(
-                    builder,
-                    _code_of(builder, builder.use("out")),
-                    _llvm_value_new(
-                        builder, builder.field(builder.use("arms_state"), "type", "value"), builder.use("result")
-                    ),
-                ),
-            )
-        ),
+        )
+
+    return target_builder.module_function(
+        builder,
+        "llvm_arms",
+        [
+            ("xx", functools.partial(xx_type, builder)),
+            ("loc", functools.partial(loc_type, builder)),
+            ("module", functools.partial(_llvm_module_type, builder)),
+            ("out", functools.partial(_instructions_type, builder)),
+            ("arms", lambda: builder.list_type(_arm_type(builder))),
+            ("has_else", functools.partial(bool_type, builder)),
+        ],
+        lambda: builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
+        arms,
     )
 
 
@@ -9247,7 +9380,6 @@ def module(builder, part="target"):
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
-            builder.entry("module", _llvm_module_type(builder)),
             builder.entry("type", eval_type(builder)),
             builder.entry("op", string_type(builder)),
             builder.entry("a", code_value_type(builder)),
@@ -9264,7 +9396,6 @@ def module(builder, part="target"):
         builder.record(
             builder.entry("xx", xx_type(builder)),
             builder.entry("loc", loc_type(builder)),
-            builder.entry("module", _llvm_module_type(builder)),
             builder.entry("type", eval_type(builder)),
             builder.entry("op", string_type(builder)),
             builder.entry("a", code_value_type(builder)),
@@ -10071,6 +10202,7 @@ def module(builder, part="target"):
         "host_binary_operator",
         body(
             builder,
+            builder.let("module", _current_module_must(builder)),
             builder.let("out", _instructions_new(builder)),
             *deferred(
                 builder,
@@ -10080,7 +10212,7 @@ def module(builder, part="target"):
                         builder,
                         xx(builder),
                         loc(builder),
-                        argument(builder, "module"),
+                        builder.use("module"),
                         argument(builder, "type"),
                         argument(builder, "a"),
                     ),
@@ -10092,7 +10224,7 @@ def module(builder, part="target"):
                         builder,
                         xx(builder),
                         loc(builder),
-                        argument(builder, "module"),
+                        builder.use("module"),
                         argument(builder, "type"),
                         argument(builder, "b"),
                     ),
@@ -10101,11 +10233,11 @@ def module(builder, part="target"):
             ),
             append_code(builder, builder.use("out"), code_value_code(builder, builder.use("left"))),
             append_code(builder, builder.use("out"), code_value_code(builder, builder.use("right"))),
-            builder.let("register", _fresh(builder, argument(builder, "module"))),
+            builder.let("register", _fresh(builder, builder.use("module"))),
             builder.let("is_float", has_aspect(builder, xx(builder), argument(builder, "type"), "aspect_float")),
-            _float_strict_check(builder, argument(builder, "type"), argument(builder, "op")),
+            _float_strict_check(builder, builder.use("module"), argument(builder, "type"), argument(builder, "op")),
             builder.if_else(
-                and_bool(builder, builder.use("is_float"), _module_strict(builder)),
+                and_bool(builder, builder.use("is_float"), _module_strict(builder, builder.use("module"))),
                 push(
                     builder,
                     builder.use("out"),
@@ -10152,6 +10284,7 @@ def module(builder, part="target"):
         "host_compare",
         body(
             builder,
+            builder.let("module", _current_module_must(builder)),
             builder.let("out", _instructions_new(builder)),
             *deferred(
                 builder,
@@ -10161,7 +10294,7 @@ def module(builder, part="target"):
                         builder,
                         xx(builder),
                         loc(builder),
-                        argument(builder, "module"),
+                        builder.use("module"),
                         argument(builder, "type"),
                         argument(builder, "a"),
                     ),
@@ -10173,7 +10306,7 @@ def module(builder, part="target"):
                         builder,
                         xx(builder),
                         loc(builder),
-                        argument(builder, "module"),
+                        builder.use("module"),
                         argument(builder, "type"),
                         argument(builder, "b"),
                     ),
@@ -10182,11 +10315,11 @@ def module(builder, part="target"):
             ),
             append_code(builder, builder.use("out"), code_value_code(builder, builder.use("left"))),
             append_code(builder, builder.use("out"), code_value_code(builder, builder.use("right"))),
-            builder.let("register", _fresh(builder, argument(builder, "module"))),
+            builder.let("register", _fresh(builder, builder.use("module"))),
             builder.let("is_float", has_aspect(builder, xx(builder), argument(builder, "type"), "aspect_float")),
             # `op` is the predicate: of `icmp` for ints, of `fcmp` (or the constrained fcmp) for floats.
             builder.if_else(
-                and_bool(builder, builder.use("is_float"), _module_strict(builder)),
+                and_bool(builder, builder.use("is_float"), _module_strict(builder, builder.use("module"))),
                 push(
                     builder,
                     builder.use("out"),
@@ -10577,8 +10710,8 @@ def module(builder, part="target"):
             append_code(builder, builder.use("out"), code_value_code(builder, builder.use("operand"))),
             builder.let("register", _fresh(builder, argument(builder, "module"))),
             builder.let("from", code_value_value_type(builder, builder.use("operand"))),
-            _float_strict_check(builder, builder.use("from"), argument(builder, "op")),
-            _float_strict_check(builder, argument(builder, "to"), argument(builder, "op")),
+            _float_strict_check(builder, argument(builder, "module"), builder.use("from"), argument(builder, "op")),
+            _float_strict_check(builder, argument(builder, "module"), argument(builder, "to"), argument(builder, "op")),
             builder.if_else(
                 and_bool(
                     builder,
@@ -10587,7 +10720,7 @@ def module(builder, part="target"):
                         has_aspect(builder, xx(builder), builder.use("from"), "aspect_float"),
                         has_aspect(builder, xx(builder), argument(builder, "to"), "aspect_float"),
                     ),
-                    _module_strict(builder),
+                    _module_strict(builder, argument(builder, "module")),
                 ),
                 push(
                     builder,
@@ -14227,7 +14360,7 @@ def module(builder, part="target"):
         NUMERIC_INTERFACES,
         as_eresult(
             builder,
-            binary_operator_body(builder, builder.string("add"), _current_module(builder)),
+            _binary_operator_body(builder, builder.string("add")),
             code_value_type(builder),
         ),
     )
@@ -14239,7 +14372,7 @@ def module(builder, part="target"):
         NUMERIC_INTERFACES,
         as_eresult(
             builder,
-            binary_operator_body(builder, builder.string("sub"), _current_module(builder)),
+            _binary_operator_body(builder, builder.string("sub")),
             code_value_type(builder),
         ),
     )
@@ -14251,7 +14384,7 @@ def module(builder, part="target"):
         NUMERIC_INTERFACES,
         as_eresult(
             builder,
-            binary_operator_body(builder, builder.string("mul"), _current_module(builder)),
+            _binary_operator_body(builder, builder.string("mul")),
             code_value_type(builder),
         ),
     )
@@ -14263,7 +14396,7 @@ def module(builder, part="target"):
         NUMERIC_INTERFACES,
         as_eresult(
             builder,
-            binary_operator_body(builder, _signed_operator(builder, "sdiv", "udiv"), _current_module(builder)),
+            _binary_operator_body(builder, _signed_operator(builder, "sdiv", "udiv")),
             code_value_type(builder),
         ),
     )
@@ -14275,7 +14408,7 @@ def module(builder, part="target"):
         NUMERIC_INTERFACES,
         as_eresult(
             builder,
-            binary_operator_body(builder, _signed_operator(builder, "srem", "urem"), _current_module(builder)),
+            _binary_operator_body(builder, _signed_operator(builder, "srem", "urem")),
             code_value_type(builder),
         ),
     )
@@ -14290,7 +14423,7 @@ def module(builder, part="target"):
             "and",
             as_eresult(
                 builder,
-                binary_operator_body(builder, builder.string("and"), _current_module(builder)),
+                _binary_operator_body(builder, builder.string("and")),
                 code_value_type(builder),
             ),
         ),
@@ -14306,7 +14439,7 @@ def module(builder, part="target"):
             "or",
             as_eresult(
                 builder,
-                binary_operator_body(builder, builder.string("or"), _current_module(builder)),
+                _binary_operator_body(builder, builder.string("or")),
                 code_value_type(builder),
             ),
         ),
@@ -14319,7 +14452,7 @@ def module(builder, part="target"):
         NUMERIC_INTERFACES,
         as_eresult(
             builder,
-            binary_operator_body(builder, builder.string("xor"), _current_module(builder)),
+            _binary_operator_body(builder, builder.string("xor")),
             code_value_type(builder),
         ),
     )
@@ -14330,7 +14463,7 @@ def module(builder, part="target"):
         "shl",
         as_eresult(
             builder,
-            binary_operator_body(builder, builder.string("shl"), _current_module(builder)),
+            _binary_operator_body(builder, builder.string("shl")),
             code_value_type(builder),
         ),
     )
@@ -14341,7 +14474,7 @@ def module(builder, part="target"):
         "shr",
         as_eresult(
             builder,
-            binary_operator_body(builder, _signed_operator(builder, "ashr", "lshr"), _current_module(builder)),
+            _binary_operator_body(builder, _signed_operator(builder, "ashr", "lshr")),
             code_value_type(builder),
         ),
     )
@@ -14352,7 +14485,7 @@ def module(builder, part="target"):
         "ushr",
         as_eresult(
             builder,
-            binary_operator_body(builder, builder.string("lshr"), _current_module(builder)),
+            _binary_operator_body(builder, builder.string("lshr")),
             code_value_type(builder),
         ),
     )
@@ -14362,9 +14495,7 @@ def module(builder, part="target"):
         "type_integer",
         "eq",
         NUMERIC_INTERFACES,
-        as_eresult(
-            builder, compare_body(builder, builder.string("eq"), _current_module(builder)), code_value_type(builder)
-        ),
+        as_eresult(builder, _compare_body(builder, builder.string("eq")), code_value_type(builder)),
     )
     number_operator(
         builder,
@@ -14372,9 +14503,7 @@ def module(builder, part="target"):
         "type_integer",
         "ne",
         NUMERIC_INTERFACES,
-        as_eresult(
-            builder, compare_body(builder, builder.string("ne"), _current_module(builder)), code_value_type(builder)
-        ),
+        as_eresult(builder, _compare_body(builder, builder.string("ne")), code_value_type(builder)),
     )
     number_operator(
         builder,
@@ -14384,7 +14513,7 @@ def module(builder, part="target"):
         NUMERIC_INTERFACES,
         as_eresult(
             builder,
-            compare_body(builder, _signed_operator(builder, "slt", "ult"), _current_module(builder)),
+            _compare_body(builder, _signed_operator(builder, "slt", "ult")),
             code_value_type(builder),
         ),
     )
@@ -14396,7 +14525,7 @@ def module(builder, part="target"):
         NUMERIC_INTERFACES,
         as_eresult(
             builder,
-            compare_body(builder, _signed_operator(builder, "sle", "ule"), _current_module(builder)),
+            _compare_body(builder, _signed_operator(builder, "sle", "ule")),
             code_value_type(builder),
         ),
     )
@@ -14408,7 +14537,7 @@ def module(builder, part="target"):
         NUMERIC_INTERFACES,
         as_eresult(
             builder,
-            compare_body(builder, _signed_operator(builder, "sgt", "ugt"), _current_module(builder)),
+            _compare_body(builder, _signed_operator(builder, "sgt", "ugt")),
             code_value_type(builder),
         ),
     )
@@ -14420,7 +14549,7 @@ def module(builder, part="target"):
         NUMERIC_INTERFACES,
         as_eresult(
             builder,
-            compare_body(builder, _signed_operator(builder, "sge", "uge"), _current_module(builder)),
+            _compare_body(builder, _signed_operator(builder, "sge", "uge")),
             code_value_type(builder),
         ),
     )
@@ -14440,7 +14569,6 @@ def module(builder, part="target"):
                                 "host_binary_operator",
                                 builder.entry("xx", xx(builder)),
                                 builder.entry("loc", loc(builder)),
-                                builder.entry("module", _current_module(builder)),
                                 builder.entry("type", outer(builder)),
                                 builder.entry("op", builder.string("sub")),
                                 builder.entry("a", _literal(builder, outer(builder), builder.string("0"))),
@@ -14470,7 +14598,6 @@ def module(builder, part="target"):
                                 "host_binary_operator",
                                 builder.entry("xx", xx(builder)),
                                 builder.entry("loc", loc(builder)),
-                                builder.entry("module", _current_module(builder)),
                                 builder.entry("type", outer(builder)),
                                 builder.entry("op", builder.string("xor")),
                                 builder.entry("a", argument(builder, "base")),
@@ -14676,7 +14803,7 @@ def module(builder, part="target"):
         NUMERIC_INTERFACES,
         as_eresult(
             builder,
-            binary_operator_body(builder, builder.string("fadd"), _current_module(builder)),
+            _binary_operator_body(builder, builder.string("fadd")),
             code_value_type(builder),
         ),
     )
@@ -14688,7 +14815,7 @@ def module(builder, part="target"):
         NUMERIC_INTERFACES,
         as_eresult(
             builder,
-            binary_operator_body(builder, builder.string("fsub"), _current_module(builder)),
+            _binary_operator_body(builder, builder.string("fsub")),
             code_value_type(builder),
         ),
     )
@@ -14700,7 +14827,7 @@ def module(builder, part="target"):
         NUMERIC_INTERFACES,
         as_eresult(
             builder,
-            binary_operator_body(builder, builder.string("fmul"), _current_module(builder)),
+            _binary_operator_body(builder, builder.string("fmul")),
             code_value_type(builder),
         ),
     )
@@ -14712,7 +14839,7 @@ def module(builder, part="target"):
         NUMERIC_INTERFACES,
         as_eresult(
             builder,
-            binary_operator_body(builder, builder.string("fdiv"), _current_module(builder)),
+            _binary_operator_body(builder, builder.string("fdiv")),
             code_value_type(builder),
         ),
     )
@@ -14724,7 +14851,7 @@ def module(builder, part="target"):
         NUMERIC_INTERFACES,
         as_eresult(
             builder,
-            binary_operator_body(builder, builder.string("frem"), _current_module(builder)),
+            _binary_operator_body(builder, builder.string("frem")),
             code_value_type(builder),
         ),
     )
@@ -14734,9 +14861,7 @@ def module(builder, part="target"):
         "type_float",
         "eq",
         NUMERIC_INTERFACES,
-        as_eresult(
-            builder, compare_body(builder, builder.string("oeq"), _current_module(builder)), code_value_type(builder)
-        ),
+        as_eresult(builder, _compare_body(builder, builder.string("oeq")), code_value_type(builder)),
     )
     number_operator(
         builder,
@@ -14744,9 +14869,7 @@ def module(builder, part="target"):
         "type_float",
         "ne",
         NUMERIC_INTERFACES,
-        as_eresult(
-            builder, compare_body(builder, builder.string("une"), _current_module(builder)), code_value_type(builder)
-        ),
+        as_eresult(builder, _compare_body(builder, builder.string("une")), code_value_type(builder)),
     )
     number_operator(
         builder,
@@ -14754,9 +14877,7 @@ def module(builder, part="target"):
         "type_float",
         "lt",
         NUMERIC_INTERFACES,
-        as_eresult(
-            builder, compare_body(builder, builder.string("olt"), _current_module(builder)), code_value_type(builder)
-        ),
+        as_eresult(builder, _compare_body(builder, builder.string("olt")), code_value_type(builder)),
     )
     number_operator(
         builder,
@@ -14764,9 +14885,7 @@ def module(builder, part="target"):
         "type_float",
         "le",
         NUMERIC_INTERFACES,
-        as_eresult(
-            builder, compare_body(builder, builder.string("ole"), _current_module(builder)), code_value_type(builder)
-        ),
+        as_eresult(builder, _compare_body(builder, builder.string("ole")), code_value_type(builder)),
     )
     number_operator(
         builder,
@@ -14774,9 +14893,7 @@ def module(builder, part="target"):
         "type_float",
         "gt",
         NUMERIC_INTERFACES,
-        as_eresult(
-            builder, compare_body(builder, builder.string("ogt"), _current_module(builder)), code_value_type(builder)
-        ),
+        as_eresult(builder, _compare_body(builder, builder.string("ogt")), code_value_type(builder)),
     )
     number_operator(
         builder,
@@ -14784,9 +14901,7 @@ def module(builder, part="target"):
         "type_float",
         "ge",
         NUMERIC_INTERFACES,
-        as_eresult(
-            builder, compare_body(builder, builder.string("oge"), _current_module(builder)), code_value_type(builder)
-        ),
+        as_eresult(builder, _compare_body(builder, builder.string("oge")), code_value_type(builder)),
     )
     inner_statements.append(
         builder.implement_interface(
@@ -15027,54 +15142,42 @@ def module(builder, part="target"):
         inner_statements,
         "type_pointer",
         "eq",
-        as_eresult(
-            builder, compare_body(builder, builder.string("eq"), _current_module(builder)), code_value_type(builder)
-        ),
+        as_eresult(builder, _compare_body(builder, builder.string("eq")), code_value_type(builder)),
     )
     operator(
         builder,
         inner_statements,
         "type_pointer",
         "ne",
-        as_eresult(
-            builder, compare_body(builder, builder.string("ne"), _current_module(builder)), code_value_type(builder)
-        ),
+        as_eresult(builder, _compare_body(builder, builder.string("ne")), code_value_type(builder)),
     )
     operator(
         builder,
         inner_statements,
         "type_pointer",
         "lt",
-        as_eresult(
-            builder, compare_body(builder, builder.string("ult"), _current_module(builder)), code_value_type(builder)
-        ),
+        as_eresult(builder, _compare_body(builder, builder.string("ult")), code_value_type(builder)),
     )
     operator(
         builder,
         inner_statements,
         "type_pointer",
         "le",
-        as_eresult(
-            builder, compare_body(builder, builder.string("ule"), _current_module(builder)), code_value_type(builder)
-        ),
+        as_eresult(builder, _compare_body(builder, builder.string("ule")), code_value_type(builder)),
     )
     operator(
         builder,
         inner_statements,
         "type_pointer",
         "gt",
-        as_eresult(
-            builder, compare_body(builder, builder.string("ugt"), _current_module(builder)), code_value_type(builder)
-        ),
+        as_eresult(builder, _compare_body(builder, builder.string("ugt")), code_value_type(builder)),
     )
     operator(
         builder,
         inner_statements,
         "type_pointer",
         "ge",
-        as_eresult(
-            builder, compare_body(builder, builder.string("uge"), _current_module(builder)), code_value_type(builder)
-        ),
+        as_eresult(builder, _compare_body(builder, builder.string("uge")), code_value_type(builder)),
     )
     inner_statements.append(
         builder.implement_interface(
