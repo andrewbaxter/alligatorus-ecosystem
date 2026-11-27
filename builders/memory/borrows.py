@@ -2377,46 +2377,44 @@ def _host_functions(builder, out):
     # when it is a plain value (a match arm binding nothing ends them in that arm: a payload-less variant's payload is
     # a unit value). Every result is a value (field and element accessors, borrow-returning methods and union
     # `extract` all yield one): one without is a static error.
-    function_definition(
-        builder,
-        out,
-        TARGET,
-        "host_wrap",
-        builder.record(
-            *xx_loc_fields(),
-            entry("access_result", code_value_type(builder)),
-            entry("capability", borrow_kind_type(builder)),
-            entry("origin", optional_origin_type(builder)),
-            entry("path", path_type(builder)),
-            entry("key", builder.module_builder.types_constkey()),
-            entry("held", optional_int_type(builder)),
-            entry("loans", builder.list_type(loan_type(builder))),
-        ),
-        code_value_type(builder),
+    out.append(
+        builder.let(
+            "host_wrap_argument",
+            builder.record(
+                *xx_loc_fields(),
+                entry("access_result", code_value_type(builder)),
+                entry("capability", borrow_kind_type(builder)),
+                entry("origin", optional_origin_type(builder)),
+                entry("path", path_type(builder)),
+                entry("key", builder.module_builder.types_constkey()),
+                entry("held", optional_int_type(builder)),
+                entry("loans", builder.list_type(loan_type(builder))),
+            ),
+        )
     )
+    function_definition(builder, out, TARGET, "host_wrap", builder.use("host_wrap_argument"), code_value_type(builder))
     function_fails(builder, "host_wrap")
 
     def hold(tracked, path):
-        """Expression (in host_wrap): `hold_expression`, the failing host function `host_wrap_hold`."""
+        """Expression (in host_wrap): `hold_expression`, the failing host function `host_wrap_hold` over host_wrap's
+        argument."""
         return host_call_record(
             builder,
             "host_wrap_hold",
             entry("xx", xx(builder)),
             entry("loc", loc(builder)),
-            entry("access_result", argument(builder, "access_result")),
-            entry("origin", argument(builder, "origin")),
-            entry("key", argument(builder, "key")),
-            entry("held", argument(builder, "held")),
+            entry("wrap", builder.use("arg")),
             entry("tracked", tracked),
             entry("path", path),
         )
 
-    def hold_expression(tracked, path):
+    def hold_expression(tracked, path, wrapped):
         """Expression (in host_wrap): the reservation the wrapped reference holds when it would bind tracked (`tracked`)
         and has a root: a new one derived from the one passed in (tracker `derive`: a shared stake on the access's
         path `path`; the loans the reference holds, a block landing's other roots, stay its as they are), which ends
         (the reference it came from is consumed by this access, so what stays reserved is only the part reached);
-        otherwise none, and the one passed in ends (a plain result is a copy nothing checks).
+        otherwise none, and the one passed in ends (a plain result is a copy nothing checks). `wrapped(name)` reads
+        host_wrap's argument field `name`.
         """
         return builder.if_else(
             and_bool(
@@ -2424,8 +2422,8 @@ def _host_functions(builder, out):
                 tracked,
                 and_bool(
                     builder,
-                    has_origin(builder, argument(builder, "origin")),
-                    _is_dynamic(builder, argument(builder, "access_result")),
+                    has_origin(builder, wrapped("origin")),
+                    _is_dynamic(builder, wrapped("access_result")),
                 ),
             ),
             builder.module_builder.labeled(
@@ -2442,20 +2440,18 @@ def _host_functions(builder, out):
                                 builder.record(
                                     entry("xx", xx(builder)),
                                     entry("loc", loc(builder)),
-                                    entry("root", origin_root(builder, argument(builder, "origin"))),
-                                    entry("from", argument(builder, "held")),
+                                    entry("root", origin_root(builder, wrapped("origin"))),
+                                    entry("from", wrapped("held")),
                                     entry("id", builder.use("__hold_id")),
                                     entry("path", path),
                                     entry("kind", borrow_kind(builder, False)),
-                                    entry(
-                                        "extension", _path_add(builder, empty_path(builder), argument(builder, "key"))
-                                    ),
+                                    entry("extension", _path_add(builder, empty_path(builder), wrapped("key"))),
                                     entry("how", builder.string("reached")),
                                 ),
                             ),
                         ),
                     ),
-                    _unreserve_call(builder, argument(builder, "origin"), argument(builder, "held")),
+                    _unreserve_call(builder, wrapped("origin"), wrapped("held")),
                     builder.module_builder.return_to(
                         "hold_new", builder.option_some(int_type(builder), builder.use("__hold_id"))
                     ),
@@ -2464,7 +2460,7 @@ def _host_functions(builder, out):
             builder.module_builder.labeled(
                 "hold_none",
                 builder.sequence(
-                    _unreserve_call(builder, argument(builder, "origin"), argument(builder, "held")),
+                    _unreserve_call(builder, wrapped("origin"), wrapped("held")),
                     builder.module_builder.return_to("hold_none", builder.option_none(int_type(builder))),
                 ),
             ),
@@ -2496,10 +2492,7 @@ def _host_functions(builder, out):
         "host_wrap_hold",
         builder.record(
             *xx_loc_fields(),
-            entry("access_result", code_value_type(builder)),
-            entry("origin", optional_origin_type(builder)),
-            entry("key", builder.module_builder.types_constkey()),
-            entry("held", optional_int_type(builder)),
+            entry("wrap", builder.use("host_wrap_argument")),
             entry("tracked", bool_type(builder)),
             entry("path", path_type(builder)),
         ),
@@ -2510,7 +2503,16 @@ def _host_functions(builder, out):
         builder,
         out,
         "host_wrap_hold",
-        body(builder, builder.return_(hold_expression(argument(builder, "tracked"), argument(builder, "path")))),
+        body(
+            builder,
+            builder.return_(
+                hold_expression(
+                    argument(builder, "tracked"),
+                    argument(builder, "path"),
+                    lambda name: argument(builder, "wrap", name),
+                )
+            ),
+        ),
     )
     function_implementation(
         builder,
