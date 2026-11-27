@@ -13,6 +13,8 @@ whose spec is a method (`function`), a declared type's class a `java_unit` whose
 carries the builder's items as its needs (`java_needs`, gathered transitively when the application assembles) and the
 location its assembly errors are reported at."""
 
+import functools
+
 from .. import target_builder
 from ..source_builder import entry
 from ..target_builder import (
@@ -344,12 +346,41 @@ def fresh_local(builder, module, type_):
 
 
 def store_into(builder, out, index, type_):
-    """Appends the store of the stack top into local `index` (a value of type `typ`)."""
-    return target_builder.push(
+    """Appends the store of the stack top into local `index` (a value of type `typ`): the module function
+    `java_store_into`."""
+    return target_builder.module_function_call(
         builder,
-        out,
-        host_call_record(
-            builder, "host_store", entry("index", index), entry("sort", sort_of(builder, xx(builder), type_))
+        target_builder.module_function(
+            builder,
+            "java_store_into",
+            [
+                ("xx", functools.partial(xx_type, builder)),
+                ("out", lambda: builder.list_type(builder.use("java_instruction_type"))),
+                ("index", functools.partial(target_builder.int_type, builder)),
+                ("type", functools.partial(eval_type, builder)),
+            ],
+            lambda: None,
+            functools.partial(_store_into_body, builder),
+        ),
+        entry("xx", xx(builder)),
+        entry("out", out),
+        entry("index", index),
+        entry("type", type_),
+    )
+
+
+def _store_into_body(builder):
+    return body(
+        builder,
+        target_builder.push(
+            builder,
+            argument(builder, "out"),
+            host_call_record(
+                builder,
+                "host_store",
+                entry("index", argument(builder, "index")),
+                entry("sort", sort_of(builder, xx(builder), argument(builder, "type"))),
+            ),
         ),
     )
 

@@ -448,11 +448,8 @@ def _binary_operator(builder, statements, shorthands, object_name, operator_name
                         target_builder.module_function_call(
                             builder,
                             _java_binary(builder, shorthands),
-                            entry("xx", xx(builder)),
-                            entry("loc", loc(builder)),
+                            entry("arg", builder.use("arg")),
                             entry("outer", outer(builder)),
-                            entry("base", argument(builder, "base")),
-                            entry("reference", argument(builder, "reference")),
                             entry("operation", builder.use("operation")),
                             entry("result_type", result_type),
                         )
@@ -525,7 +522,11 @@ def _java_binary(builder, shorthands):
     def binary():
         return body(
             builder,
+            # The operator method's own argument and the operation's parts, as the body reads them.
             builder.let("outer", argument(builder, "outer")),
+            builder.let("operation", argument(builder, "operation")),
+            builder.let("result_type", argument(builder, "result_type")),
+            builder.let("arg", argument(builder, "arg")),
             *target_builder.deferred_method(
                 builder,
                 code_value_type(builder),
@@ -542,24 +543,22 @@ def _java_binary(builder, shorthands):
             builder.let("out", instructions_new(builder)),
             append_code(builder, builder.use("out"), code_value_code(builder, builder.use("first_operand"))),
             append_code(builder, builder.use("out"), code_value_code(builder, builder.use("second_operand"))),
-            builder.let(
-                "__result_local", fresh_local(builder, builder.use("module"), argument(builder, "result_type"))
-            ),
+            builder.let("__result_local", fresh_local(builder, builder.use("module"), builder.use("result_type"))),
             load(builder, builder.use("out"), builder.use("first_operand")),
             load(builder, builder.use("out"), builder.use("second_operand")),
             builder.foreach(
-                argument(builder, "operation"),
+                builder.use("operation"),
                 "__instruction",
                 target_builder.push(builder, builder.use("out"), builder.use("__instruction")),
             ),
-            store_into(builder, builder.use("out"), builder.use("__result_local"), argument(builder, "result_type")),
+            store_into(builder, builder.use("out"), builder.use("__result_local"), builder.use("result_type")),
             builder.return_(
                 ok_code_value(
                     builder,
                     java_code_value(
                         builder,
                         code_of(builder, builder.use("out")),
-                        argument(builder, "result_type"),
+                        builder.use("result_type"),
                         shorthands.operand("local", index=builder.use("__result_local")),
                         True,
                     ),
@@ -571,16 +570,23 @@ def _java_binary(builder, shorthands):
         builder,
         "java_binary",
         [
-            ("xx", functools.partial(target_builder.xx_type, builder)),
-            ("loc", functools.partial(target_builder.loc_type, builder)),
+            ("arg", functools.partial(_operator_argument_type, builder)),
             ("outer", functools.partial(eval_type, builder)),
-            ("base", functools.partial(code_value_type, builder)),
-            ("reference", functools.partial(code_value_type, builder)),
             ("operation", functools.partial(_instructions_type, builder)),
             ("result_type", functools.partial(eval_type, builder)),
         ],
         lambda: builder.call(builder.module_builder.types_eresult(), code_value_type(builder)),
         binary,
+    )
+
+
+def _operator_argument_type(builder):
+    """The argument record of a binary operator method: `{xx, loc, base, reference}`."""
+    return builder.record(
+        entry("xx", target_builder.xx_type(builder)),
+        entry("loc", target_builder.loc_type(builder)),
+        entry("base", code_value_type(builder)),
+        entry("reference", code_value_type(builder)),
     )
 
 
