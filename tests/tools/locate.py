@@ -1,13 +1,10 @@
 """locate.py <atz> <expr id>: prints the ancestors of an expr (variant + string literals nearby) in a built module."""
 
 import json
-import pathlib
+import subprocess
 import sys
 
-sys.path.insert(0, str(pathlib.Path("builders").resolve().parent))
-from builders.build import _decompress  # noqa: E402
-
-tree = json.loads(_decompress(sys.argv[1]))
+tree = json.loads(subprocess.run(["zstd", "-d", "-q", "-c", sys.argv[1]], check=True, capture_output=True).stdout)
 target = int(sys.argv[2])
 
 
