@@ -1,14 +1,14 @@
 """The check of jiff-<kit>-test-now[-<triple>].att (`at test`; $OUT holds the built app, the target is the argument:
 the llvm app's triple, x86_64-unknown-linux-gnu or wasm32-unknown-wasi, or js): runs the app
-(builders/jiff/now_roots.py: `system_report`) under each `TZ` value of jiff_now_expected.json (builders/jiff/now.py's
-NOW_TZ, its expectations from the real jiff: the second oracle) and with `TZ` unset, in a scratch directory holding the
+(code/jiff/jiff_core_now.atz: `system_report`) under each `TZ` value of jiff_now_expected.json (its expectations
+from the real jiff: the second oracle) and with `TZ` unset, in a scratch directory holding the
 expected file's files and links, with nothing else in the environment, and checks its lines: `try_system` and `system`
 as expected, `monotonic` as the target has one (llvm, wasm32) or not (js), `now` a timestamp between two clock reads
 around the run, `zoned` an instant between them with the expected annotation (jiff's text at `zoned_at`: the zone's
 name, or the offset of an unnamed or POSIX zone).
 
 An unset `TZ` reads the zone of the machine the check runs on, so its expectation is computed here (`unset_expect`)
-by the port's rule (builders/jiff/now.py `system_get_force`, `system_read`): Linux reads `/etc/localtime` as jiff on
+by the port's rule (code/jiff/jiff_core_now.atz `system_get_force`, `system_read`): Linux reads `/etc/localtime` as jiff on
 Unix does (a link whose UTF-8 target has a `zoneinfo/` names the database zone after the last one; else the file's
 TZif data is an unnamed zone; else the system zone error), js looks node's `Intl` zone up in the database (else the
 error), WASI has no system zone (the error). A database zone's report is the oracle's (the
