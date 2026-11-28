@@ -1,5 +1,0 @@
-GET /hello.txt HTTP/1.1
-Host: 127.0.0.1:18081
-User-Agent: curl/8.22.0
-Accept: */*
-
