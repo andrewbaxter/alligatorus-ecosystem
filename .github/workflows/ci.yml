@@ -64,7 +64,7 @@ jobs:
           chmod +x "$HOME/bin/at"
           echo "$HOME/bin" >> "$GITHUB_PATH"
 
-      # zstd reads and writes the modules; the roots' artifacts need wat2wasm
+      # zstd reads the modules in test checks; the roots' artifacts need wat2wasm
       # (wabt) and wasm-as (binaryen) for the web and editor apps, clang and
       # llvm for the llvm apps, libpipewire for the synth, and wasmtime runs the
       # wasi apps under test. The browser checks run node and chromium.
@@ -74,11 +74,25 @@ jobs:
           sudo apt-get install -y zstd wabt binaryen clang llvm libpipewire-0.3-dev libsqlite3-dev
           curl -sSL https://github.com/bytecodealliance/wasmtime/releases/download/v27.0.0/wasmtime-v27.0.0-x86_64-linux.tar.xz | tar -xJ -C "$HOME/bin" --strip-components=1 wasmtime-v27.0.0-x86_64-linux/wasmtime
 
-      - name: Check the modules match their builders
-        run: python3 -m builders --check
+      # merman-tool reads and checks the modules: built from the compiler's
+      # merman submodule (the server's web assets are not needed by the tool,
+      # but the workspace embeds them, so empty ones stand in), configured by
+      # the submodule's merman.json (the alligatorus syntax for .atz).
+      - name: Build merman-tool
+        run: |
+          : > alligatorus/merman/server/static/merman_web.js
+          : > alligatorus/merman/server/static/merman_web_bg.wasm
+          cargo build --release -p merman_tool --manifest-path alligatorus/merman/Cargo.toml
+          echo "MERMAN_CONFIG=$GITHUB_WORKSPACE/alligatorus/merman/merman.json" >> "$GITHUB_ENV"
+          echo "$GITHUB_WORKSPACE/alligatorus/merman/target/release" >> "$GITHUB_PATH"
 
-      - name: Check the matrix tests match their kits
-        run: python3 -m builders.matrix --check
+      # Every module parses with its ids unique and assigned, and stays within
+      # the copied-subtree budget.
+      - name: Check the modules
+        run: merman-tool check code
+
+      - name: Check the modules for copied subtrees
+        run: merman-tool dups --budget code
 
       - name: Run the tests
         env:
