@@ -31,7 +31,7 @@ compiler; the compiler repo's `tools/merman-tool` builds and runs it, `tools/at`
 - read: `defs FILE` (top-level binds), `get FILE REF [--depth N]`, `context FILE REF` (the enclosing elements and
   their names), `names FILE REF`, `imports FILE|DIR`, `find FILE PATTERN [--within REF]`.
 - edit (syntax-checked, ids assigned, one atomic write; `--out COPY` writes a copy instead): `set`, `delete`,
-  `insert FILE REF before|after|into`, `replace FILE PATTERN TEMPLATE` (`"$name"` holes), `delete-matching`, `copy`,
+  `insert FILE REF before|after|into`, `replace FILE PATTERN TEMPLATE` (`{"$hole":"name"}` binds and substitutes, `{"$literal":V}` is V uninterpreted, all other JSON structural), `delete-matching`, `copy`,
   `move`, `extract FILE REF NAME [--all]`, and `batch FILE` (a JSON array of those operations on stdin, applied
   together or not at all).
 - errors: `at build X.atz | merman-tool errors` prints each error's site chain with the context of every site.
