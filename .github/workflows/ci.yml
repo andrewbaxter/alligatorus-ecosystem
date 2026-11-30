@@ -75,13 +75,10 @@ jobs:
           curl -sSL https://github.com/bytecodealliance/wasmtime/releases/download/v27.0.0/wasmtime-v27.0.0-x86_64-linux.tar.xz | tar -xJ -C "$HOME/bin" --strip-components=1 wasmtime-v27.0.0-x86_64-linux/wasmtime
 
       # merman-tool reads and checks the modules: built from the compiler's
-      # merman submodule (the server's web assets are not needed by the tool,
-      # but the workspace embeds them, so empty ones stand in), configured by
-      # the submodule's merman.json (the alligatorus syntax for .atz).
+      # merman submodule, configured by the submodule's merman.json (the
+      # alligatorus syntax for .atz).
       - name: Build merman-tool
         run: |
-          : > alligatorus/merman/server/static/merman_web.js
-          : > alligatorus/merman/server/static/merman_web_bg.wasm
           cargo build --release -p merman_tool --manifest-path alligatorus/merman/Cargo.toml
           echo "MERMAN_CONFIG=$GITHUB_WORKSPACE/alligatorus/merman/merman.json" >> "$GITHUB_ENV"
           echo "$GITHUB_WORKSPACE/alligatorus/merman/target/release" >> "$GITHUB_PATH"

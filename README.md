@@ -72,7 +72,7 @@ modules next to what they test, with their `.att` files under `tests/<project>/`
 | `http` | `http_protocol.atz`, `http.atz`, `http_instrumented.atz` |
 | `uv` | see below |
 | `postgres` | `postgres_protocol.atz` (the frontend/backend protocol as an inarybay schema), `postgres.atz` (a blocking client over `socket.atz`), `postgres_uv.atz` (the client on the uv executor) |
-| `ormning` | `good_ormning_pg.atz`, `good_ormning_mariadb.atz` `good_ormning_sqlite.atz`: the good-ormning query and migration libraries, with the port's test databases `good_ormning_*_db_*` |
+| `goodormning` | `good_ormning_pg.atz`, `good_ormning_mariadb.atz` `good_ormning_sqlite.atz`: the good-ormning query and migration libraries, with the port's test databases `good_ormning_*_db_*` |
 | `jiff` | the jiff port: `jiff_core_*.atz` (civil, duration, span, timestamp, zoned, tz/tzdb/tzif/posix/zic, the formatters) and `jiff_dynamic.atz` |
 | `web` | `webidl.atz` (with `_types`, `_host`, `_js`, `_llvm`, `_llvm_types`), `platform_browser.atz`, `crt_browser.atz`, `webgl_uniforms.atz`, and the apps `hello_web.atz`, `web_wiggle.atz` |
 | `editor`, `merman` | the calligraphy editor (`calligraphy.atz`, `editor_*`, `raster_*`, `vector_spline_*`, `image_png_*`) and the merman editor bindings (`merman_editor.atz`, `stylus_recorder.atz`) |
