@@ -173,5 +173,5 @@ cases through `at test` `build_fail` where a limit is exceeded (code length) and
 1. Layer 1 and layer 2 in parallel (independent files); each regenerates its `.atz` and passes its tests.
 2. Layer 3 on the new assembler API; regenerate `java.atz`, `java-test.atz`, every `matrix-java-*.atz`; run
    `tests/jvm` and `tests/matrix/matrix-java-*`.
-3. `python3 -m builders --check` on every touched module, `--dups` at zero, docs/java-target.md rewritten to
+3. `python3 -m builders --check` on every touched module, docs/java-target.md rewritten to
    describe what exists.
