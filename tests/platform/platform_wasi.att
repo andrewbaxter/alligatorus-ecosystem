@@ -1,0 +1,4 @@
+{
+  "module": "../../code/platform/platform_wasi.atz",
+  "mode": "build"
+}
