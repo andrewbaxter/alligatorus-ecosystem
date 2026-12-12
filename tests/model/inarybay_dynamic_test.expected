@@ -17,6 +17,7 @@ float32: 0000c03f 0000c03f
 bitfield_signed: 05 05
 const_bool: 01 01
 const_str: 6869 6869
+assert_eq: 0707 0707
 delimited_bytes: 313233343536373839300a0a68656c6f 313233343536373839300a0a68656c6f
 dynamic_bytes: 0568656c6c6f 0568656c6c6f
 dynamic_bytes_shared_len: 0568656c6c6f 0568656c6c6f
@@ -38,3 +39,5 @@ short: error eof at range0 0
 short: the input ended before 4 bytes (node range0 at offset 0)
 unknown_tag: error tag at august_val 1
 unknown_tag: unknown variant tag (node august_val at offset 1)
+assert_eq_mismatch: error mismatch at same 2
+assert_eq_mismatch: the two values differ (node same at offset 2)
