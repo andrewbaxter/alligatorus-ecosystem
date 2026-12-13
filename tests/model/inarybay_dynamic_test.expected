@@ -1,3 +1,5 @@
+writer_length: 3
+codec_schema: valid
 fixed_bytes: 010c0003 010c0003
 int_singlebyte: 1d 1d
 int_signed: 86 86
@@ -28,6 +30,8 @@ enum_default: 03 03
 enum_external_deps: 016b 016b
 string: 746865206c6173742074657374 746865206c6173742074657374
 dynamic_bytes: 00 00
+bitfield_at: 15 15
+varint_zigzag: c701 c701
 length_overflow: error range at f_val -
 npo2_max_plus_one: error range at f_val -
 npo2_max: ok ffff7f
