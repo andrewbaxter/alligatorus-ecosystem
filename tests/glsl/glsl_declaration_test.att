@@ -1,0 +1,5 @@
+{
+  "module": "../../code/glsl/glsl_declaration_test.atz",
+  "mode": "run",
+  "stdout": "#version 300 es\nprecision highp float;\nconst float declared_unit = 1.0;\nout vec4 color;\n"
+}
