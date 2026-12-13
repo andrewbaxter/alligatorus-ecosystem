@@ -1,3 +1,4 @@
 generates: generated
 value_provided_in_every_variant: generated
 context_port_reads_across_array_boundary: generated
+context_port_reads_across_array_boundary: 3 3 5 -> 6 10
