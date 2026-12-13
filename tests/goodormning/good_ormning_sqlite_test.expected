@@ -305,6 +305,47 @@ ret: title: Type { arr: false, opt: false, type_: SimpleType { custom: None, typ
 sql: select "value" from rarray(?1)
 arg: vals: Type { arr: true, opt: false, type_: SimpleType { custom: None, type_: String } }
 ret: value: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== select_body_sources
+sql: with "d" ( "v" ) as ( select "value" from rarray ( rarray(?1) ) ) , "c" ( "v" ) as ( select "d" . "v" from "d" ) select "c" . "v" from "c"
+arg: vals: Type { arr: true, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: v: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I32 } }
+== select_body_new_table
+sql: with "c" ( "a" , "b" ) as ( select "users" . "name" as "a" , "posts" . "title" as "b" from "users" inner join "posts" on "posts" . "author" = "users" . "id" where "users" . "points" > 0 group by "users" . "name" order by "users" . "name" asc limit 5 offset 1 union select "q" . "title" , "q" . "x" from ( select "posts" . "title" as "title" , 'y' as "x" from "posts" ) as "q" ) select "c" . "a" , "c" . "b" from "c"
+ret: a: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: b: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== select_new_table
+sql: select "users" . "name" as "name" from "users"
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== delete_hint
+sql: delete from "users" not indexed
+== insert_or_rollback
+sql: insert or rollback into "posts" ( "author" , "title" ) values ( 1 , 't' )
+== insert_or_fail
+sql: insert or fail into "posts" ( "author" , "title" ) values ( 1 , 't' )
+== insert_or_abort
+sql: insert or abort into "posts" ( "author" , "title" ) values ( 1 , 't' )
+== insert_or_replace
+sql: insert or replace into "posts" ( "author" , "title" ) values ( 1 , 't' )
+== select_field_lte
+sql: select "users" . "name" as "name" , "users" . "points" as "points" from "users" where "users" . "name" <= ?1
+arg: name_p: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: points: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== select_field_lt
+sql: select "users" . "name" as "name" , "users" . "points" as "points" from "users" where "users" . "name" < ?1
+arg: name_p: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: points: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== select_field_gte
+sql: select "users" . "name" as "name" , "users" . "points" as "points" from "users" where "users" . "name" >= ?1
+arg: name_p: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: points: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== select_field_gt
+sql: select "users" . "name" as "name" , "users" . "points" as "points" from "users" where "users" . "name" > ?1
+arg: name_p: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: points: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
 == index_hints
 sql: select "users" . "name" as "name" from "users" indexed by "users_name"
 ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
@@ -348,3 +389,59 @@ err: Query q/Returning 0/Bin op Multiply -- Operator arms types don't match: lef
 == err_fn_args
 err: Query q/Returning 0 -- length requires a string or bytes argument, but got I64
 err: Query q/Returning 1 -- abs requires a numeric argument, but got String
+== select_fixed_primitives
+sql: select random ( ) as "a" , random ( ) as "b" , random ( ) as "c" , random ( ) as "d" , random ( ) as "e" , random ( ) as "f" , random ( ) as "g" , random ( ) as "h" , random ( ) as "i" , random ( ) as "j"
+ret: a: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: AnyFloat } }
+ret: b: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: AnyInt } }
+ret: c: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Auto } }
+ret: d: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: e: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: Bytes } }
+ret: f: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: F32 } }
+ret: g: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: FixedOffsetTime } }
+ret: h: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I16 } }
+ret: i: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: U32 } }
+ret: j: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: UtcTimeS } }
+== select_return_fields_orders
+sql: select "users" . "name" as "name" , "users" . "points" as "points" from "users" order by "users" . "points" desc , "users" . "name" asc
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: points: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== select_body_return_fields_orders
+sql: with "c" ( "name" , "points" ) as ( select "users" . "name" as "name" , "users" . "points" as "points" from "users" order by "users" . "points" desc , "users" . "name" asc ) select "c" . "name" , "c" . "points" from "c"
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: points: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== insert_do_nothing_returning
+sql: insert into "posts" ( "author" , "title" ) values ( 1 , 't' ) on conflict do nothing returning "posts" . "author" , "posts" . "title" as "title"
+ret: author: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: title: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== update_set_field_returning
+sql: update "users" set "points" = ?1 returning "users" . "name" , "users" . "points" as "points"
+arg: p: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: points: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== delete_returning_fields
+sql: delete from "users" returning "users" . "name" , "users" . "points" as "points" , "users" . "nick" as "nick"
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: points: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: nick: Type { arr: false, opt: true, type_: SimpleType { custom: None, type_: String } }
+== insert_migration
+insert into "posts" ( "author" , "title" ) values ( 1 , 't' )
+== update_migration
+update "users" set "points" = 0
+== delete_migration
+delete from "users" where "users" . "points" < 0
+== select_returns
+sql: select "users" . "name" as "n" , "users" . "points" from "users"
+ret: n: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: points: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== select_body_returns
+sql: with "c" ( "name" ) as ( select "users" . "name" as "name" from "users" ) select "c" . "name" from "c"
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== insert_returns
+sql: insert into "posts" ( "author" , "title" ) values ( 1 , 't' ) returning "posts" . "author" as "a"
+ret: a: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== update_returns
+sql: update "users" set "points" = 0 returning "users" . "name"
+ret: name: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: String } }
+== delete_returns
+sql: delete from "users" returning "users" . "points" as "p"
+ret: p: Type { arr: false, opt: false, type_: SimpleType { custom: None, type_: I64 } }

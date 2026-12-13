@@ -1229,3 +1229,96 @@ sql arg: st
 sql:  )
 arg: d: Type { opt: true, type_: SimpleType { custom: None, type_: Date } }
 arg: st: Type { opt: false, type_: SimpleType { custom: Some("Stamp"), type_: Datetime } }
+== fns_fixed_primitives
+sql: select rand( ) as `a` , rand( ) as `b` , rand( ) as `c` , rand( ) as `d` , rand( ) as `e` , rand( ) as `f` , rand( ) as `g` , rand( ) as `h` , rand( ) as `i` , rand( ) as `j` , rand( ) as `k` , rand( ) as `l` , rand( ) as `m` , rand( ) as `n` , rand( ) as `o` , rand( ) as `p` , rand( ) as `q` from `users` as `users` 
+ret: a: Type { opt: false, type_: SimpleType { custom: None, type_: AnyDate } }
+ret: b: Type { opt: false, type_: SimpleType { custom: None, type_: AnyDatetime } }
+ret: c: Type { opt: false, type_: SimpleType { custom: None, type_: AnyDecimal } }
+ret: d: Type { opt: false, type_: SimpleType { custom: None, type_: AnyFloat } }
+ret: e: Type { opt: false, type_: SimpleType { custom: None, type_: AnyInt } }
+ret: f: Type { opt: false, type_: SimpleType { custom: None, type_: AnyTime } }
+ret: g: Type { opt: false, type_: SimpleType { custom: None, type_: Bool } }
+ret: h: Type { opt: false, type_: SimpleType { custom: None, type_: Bytes } }
+ret: i: Type { opt: false, type_: SimpleType { custom: None, type_: Datetime } }
+ret: j: Type { opt: false, type_: SimpleType { custom: None, type_: Decimal } }
+ret: k: Type { opt: false, type_: SimpleType { custom: None, type_: F32 } }
+ret: l: Type { opt: false, type_: SimpleType { custom: None, type_: I16 } }
+ret: m: Type { opt: false, type_: SimpleType { custom: None, type_: I8 } }
+ret: n: Type { opt: false, type_: SimpleType { custom: None, type_: Time } }
+ret: o: Type { opt: false, type_: SimpleType { custom: None, type_: U16 } }
+ret: p: Type { opt: false, type_: SimpleType { custom: None, type_: U64 } }
+ret: q: Type { opt: false, type_: SimpleType { custom: None, type_: U8 } }
+== select_orders
+sql: select `users` . `name` as `name` from `users` as `users`  order by `users` . `id` asc , `users` . `points` desc
+ret: name: Type { opt: false, type_: SimpleType { custom: None, type_: String } }
+== select_body_fields_orders
+sql: with `c` ( `id` , `name` ) as ( select `users` . `id` as `id` , `users` . `name` as `name` from `users` as `users`  order by `users` . `id` asc ) select `one` . `x` as `x` from `one` as `one` 
+ret: x: Type { opt: false, type_: SimpleType { custom: None, type_: I32 } }
+== insert_conflict_replace
+sql: replace into `posts` ( `id` , `author` , `title` ) values ( 4 , 1 , 'x' )
+== insert_return_methods
+sql: insert into `posts` ( `author` , `title` ) values ( 1 , 'x' ) returning `posts` . `id` , `posts` . `author` as `author` , `posts` . `title` as `t`
+ret: id: Type { opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: author: Type { opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: t: Type { opt: false, type_: SimpleType { custom: None, type_: String } }
+== delete_return_methods
+sql: delete from `users` returning `users` . `id` , `users` . `name` as `name` , `users` . `points` as `p`
+ret: id: Type { opt: false, type_: SimpleType { custom: None, type_: I64 } }
+ret: name: Type { opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: p: Type { opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== delete_orders
+sql: delete from `users` order by `users` . `points` asc , `users` . `id` desc
+== update_orders
+sql: update `users`  set `users` . `points` = 0 order by `users` . `id` desc
+== coalesce_widen_float
+sql: select coalesce( `users` . `score` , `users` . `points` ) as `a` from `users` as `users` 
+ret: a: Type { opt: false, type_: SimpleType { custom: None, type_: F64 } }
+== update_set_select_computed
+sql: update `posts`  set `posts` . `likes` = ( select `posts` . `author` + 1 as `v` from `posts` as `posts`  )
+== cte_delete_body
+sql: with `del` ( `x` ) as ( delete from `one` returning `one` . `x` as `x` ) select `one` . `x` as `x` from `one` as `one` 
+ret: x: Type { opt: false, type_: SimpleType { custom: None, type_: I32 } }
+== cte_update_body
+err: Query q/CTE 0 -- MariaDB doesn't support returning values from updates, but result count is Many
+== insert_migration
+insert into `one` ( `x` ) values ( 1 )
+== update_migration
+update `one`  set `one` . `x` = 2
+== delete_migration
+delete from `one`
+== select_returns
+sql: select `users` . `name` as `n` , `users` . `points` from `users` as `users` 
+ret: n: Type { opt: false, type_: SimpleType { custom: None, type_: String } }
+ret: points: Type { opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== select_body_returns
+sql: with `c` ( `name` ) as ( select `users` . `name` as `name` from `users` as `users`  ) select `one` . `x` as `x` from `one` as `one` 
+ret: x: Type { opt: false, type_: SimpleType { custom: None, type_: I32 } }
+== insert_returns
+sql: insert into `posts` ( `author` , `title` ) values ( 1 , 'x' ) returning `posts` . `author` as `a`
+ret: a: Type { opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== delete_returns
+sql: delete from `users` returning `users` . `points` as `p`
+ret: p: Type { opt: false, type_: SimpleType { custom: None, type_: I64 } }
+== default_exprs_good
+v0: create table if not exists `t` ( `a` bigint not null default ( 1 + 2 ) , `b` bigint not null default ( - 3 ) , `c` boolean not null default ( true and false ) , `d` boolean not null default ( not true ) )
+v0 hash: e4b26a6212abbec9
+v1 hash: cbf29ce484222325
+v2: alter table `t` modify column if exists `d` boolean not null default ( not false )
+v2: alter table `t` modify column if exists `c` boolean not null default ( true )
+v2: alter table `t` modify column if exists `b` bigint not null default ( - 4 )
+v2: alter table `t` modify column if exists `a` bigint not null default ( 1 - 2 )
+v2 hash: ada34b2d947adf9e
+v3: alter table `t` modify column if exists `c` boolean not null default ( false )
+v3 hash: 31c1b9c0f035c448
+== custom_type_rename_good
+v0: create table if not exists `t` ( `a` bigint not null )
+v0 hash: ad727d9dd1a0e77e
+v1 hash: cbf29ce484222325
+== fk_rename_good
+v0: create table if not exists `b` ( `y` int null )
+v0: create table if not exists `a` ( `x` int not null , primary key ( `x` ) )
+v0: alter table `b` add constraint `b_a` foreign key if not exists ( `y` ) references `a` ( `x` )
+v0 hash: e10010a47f5bbe29
+v1: alter table `b` drop foreign key if exists `b_a` , drop index if exists `b_a`
+v1: alter table `b` add constraint `b_a2` foreign key if not exists ( `y` ) references `a` ( `x` )
+v1 hash: 3c722acd37059583
