@@ -1,0 +1,4 @@
+{
+  "module": "../../code/llvm/llvm_integer_literal_test_error_range.atz",
+  "mode": "build_fail"
+}

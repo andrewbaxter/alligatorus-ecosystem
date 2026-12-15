@@ -1,11 +1,11 @@
 # JVM class files, an assembler and a java target
 
-Three layers, all in the ecosystem project `jvm` (`builders/jvm/`, `code/jvm/`, `tests/jvm/`), bottom up. Each
+Three layers, all in the ecosystem project `jvm` (`code/jvm/`, `tests/jvm/`), bottom up. Each
 layer is a dynamic-target library: it runs inside the compiler, as the llvm and js targets' rendering does, so
 the java target can emit class files at compile time, and a self-hosted compiler running on the JVM can reuse the
 same code for its own dynamic target (a class loader's `defineClass` host API is the one addition that needs).
 
-## jvm-jar.atz
+## jvm_jar.atz
 
 A jar writer as an inarybay schema with a write-only scope: local headers and data in order, the central
 directory, the end record. Offsets and sizes are computed by `jar_bytes({main_class, entries})` from the entries'
@@ -15,7 +15,7 @@ is written verbatim: `data` is the bytes as they sit in an archive, stored (`met
 the CRC-32 and both sizes the caller states, so an entry read out of another archive is re-emitted without inflating
 it (the writer never compresses); `stored_entry((name, data))` is the uncompressed entry of `data` with its CRC and
 sizes computed, `class_entry` the stored entry of a class. CRC-32 is crc32.atz's (the compress project,
-docs/compress.md), re-exported. Reading a jar is zip-read.atz's (the same project: the central directory, each
+docs/compress.md), re-exported. Reading a jar is zip_reader.atz's (the same project: the central directory, each
 entry's raw or decoded data, inflate.atz for the deflated ones); the writer reads nothing. The jar holds
 `META-INF/MANIFEST.MF` naming the main class (header lines continued every 72 bytes, as the JAR specification
 requires), then every class by its internal name plus `.class`. A jar with bytes prepended is still a jar (readers
@@ -23,7 +23,7 @@ find the central directory from the end and rebase the offsets), so `app_bytes` 
 `#!/bin/sh\nexec java -jar "$0" "$@"\n` + the jar and `app` the `builtins.app` of it, with no executor: `at run`
 executes it directly.
 
-## jvm-classfile.atz
+## jvm_class_file.atz
 
 The class file format (JVMS chapter 4) as a themodel model plus inarybay schemas, read and written byte for byte.
 
@@ -55,7 +55,7 @@ Tested by compiling Java sources with `javac` (through `builtins.exec`), reading
 summary (pool size, members, attribute names, instruction counts, frame counts) and writing them back
 byte-identical.
 
-## jvm-asm.atz
+## jvm_assembler.atz
 
 What ASM does for the compiler today, over the class file model:
 
@@ -96,11 +96,11 @@ past the limit (the captured error), an unmarked label and unreachable code (pan
 
 ## java.atz
 
-An output target over jvm-asm (`builders/jvm/java_core.py`, `java_types.py`, `java_decls.py`, `java_hooks.py`,
-`java.py`), structured as js-es2020.atz: every value has one JVM type, declarations are the target's own classes,
+An output target over jvm-asm (`code/jvm/java_types.atz`: the target's types, hooks and declaration functions, as
+its `inner_level`; `java.atz`: the target over it at host level), structured as js_es2020.atz: every value has one JVM type, declarations are the target's own classes,
 function dependencies are static methods, host APIs (JDK classes, interfaces, methods, fields, constructors, statics)
-are declared with their types. The value model applies (borrows are not materialized, as on js). Its matrix kit
-(`builders/matrix/kit_java.py`) is the definition of done; the app is the jar described above.
+are declared with their types. The value model applies (borrows are not materialized, as on js). Its matrix tests
+(`code/matrix/matrix_java_*.atz` over `matrix.atz`) are the definition of done; the app is the jar described above.
 
 ### Representation
 
@@ -120,9 +120,9 @@ are declared with their types. The value model applies (borrows are not material
 - Every value lives in a local between statements (the operand stack is empty at every landing and handler, so the
   frames the assembler computes are consistent); a `field` or `elem` source is a place (`getfield`/`putfield`,
   `*aload`/`*astore` by sort).
-- The builder (`vmod`) is one per function body (`child(id)`), with its locals counter, labels, exits, landings
+- The function-body builder (a `java_module` object, `new_module`) is one per function body (`child(id)`), with its locals counter, labels, exits, landings
   (`landing_classes`, `landing_parents`, `dest_used`, `catch_of`, `resolve_guards`), the function's exception class, the function
-  units it holds (`funcs`), the type class units it uses (`tunits`, `use_unit`) and the dependency cells it uses
+  units it holds (`funcs`), the type class units it uses (`type_units`, `use_unit`) and the dependency cells it uses
   (`uses`); `needs(())` is the record of the three, gathered transitively at `app`.
 
 ### Types
@@ -196,7 +196,7 @@ are declared with their types. The value model applies (borrows are not material
 
 ### Dependencies (jars)
 
-`builders/jvm/java_jar.py`. A jar on the class path of the application is a value made from the archive's bytes;
+In `java_types.atz` (`jar`, `maven_url`, `maven`). A jar on the class path of the application is a value made from the archive's bytes;
 nothing is resolved, fetched or scanned by the target itself.
 
 - How the bytes arrive: the compiler's `open` takes a source spec and yields a file handle (`.len`, `.read{offset,
@@ -218,12 +218,12 @@ nothing is resolved, fetched or scanned by the target itself.
   view other than `type`/`new`/`static` is a compile error naming what was asked.
 - Instance members: public methods and fields only (protected, private, package-private, synthetic and bridge members
   and `<clinit>` are skipped: the target cannot extend a host class, so application code could never legally reach a
-  protected member, and the JVM would refuse the call with `IllegalAccessError`; `java-jar-fail-protected.att` asks
+  protected member, and the JVM would refuse the call with `IllegalAccessError`; `java_jar_fail_protected.att` asks
   for one by its qualified key and is refused at compile time). Every member is keyed by its qualified key, a method by name and descriptor
   (`b."add(I)I"(3)`, `b."add(II)I"(1, 2)`), a field by `name:desc` (`count:I`), and by its plain name too when it is
   the only member of that name among the type's methods and fields (`b.count`, `b.greet("z")`); statics are keyed the
   same way among themselves. A plain name shared by overloads is a compile error naming the qualified keys to use
-  (`java-jar-fail-overload.att`).
+  (`java_jar_fail_overload.att`).
 - Inheritance: a class's view merges the instance members its superclasses and interfaces within the jar declare
   (`sub.add(4)` where `Sub extends Base`), invoked through the type's own class as Java does; supers and interfaces
   named in a class resolve through the jar when present and feed the application's class hierarchy (frame joins,
@@ -238,17 +238,17 @@ nothing is resolved, fetched or scanned by the target itself.
   verbatim (deflated stays deflated, with the original CRC and sizes), directories, `META-INF/MANIFEST.MF` and
   signature files (`META-INF/*.SF`, `*.RSA`, `*.DSA`, `*.EC`) left out. No tree-shaking: resources, `ServiceLoader`
   files and reflection keep working. Any other path present in two jars, or a jar entry named like a class of the
-  application, is a compile error (`java-jar-fail-dup.att`), never first-wins.
+  application, is a compile error (`java_jar_fail_duplicate.att`), never first-wins.
 - `java.maven_url{group, artifact, version}` -> the string
   `https://repo1.maven.org/maven2/<group with / for .>/<artifact>/<version>/<artifact>-<version>.jar`;
   `java.maven{group, artifact, version, sha256}` -> the `source.remote.http` spec of that URL with the hex digest (64
   digits, either case; another text is a compile error). It is a URL formatter: the transitive closure and the hashes
   come from outside (a lockfile of coordinates), one `maven`/`open`/`jar` per artifact.
-- Tests: `tests/jvm/java-jar-test.att` (statics, constructors by descriptor, overloads by key, fields, interface and
+- Tests: `tests/jvm/java_jar_test.att` (statics, constructors by descriptor, overloads by key, fields, interface and
   base casts, `is`, inherited members, a declared exception caught, an interface's static method and constant, a
-  hand-declared `static_interface_function` over `java/util/List.of`, `maven_url` printed), `java-jar-app-test.att` (the fat jar
-  listed: fixture resources present, no directories, one manifest; then run), `java-jar-fail-overload.att`,
-  `java-jar-fail-protected.att` and `java-jar-fail-dup.att`; the fixture `tests/jvm/jar-fixture.jar` is built from `tests/jvm/jar-fixture/`.
+  hand-declared `static_interface_function` over `java/util/List.of`, `maven_url` printed), `java_jar_app_test.att` (the fat jar
+  listed: fixture resources present, no directories, one manifest; then run), `java_jar_fail_overload.att`,
+  `java_jar_fail_protected.att` and `java_jar_fail_duplicate.att`; the fixture `tests/jvm/jar_fixture.jar` is built from `tests/jvm/jar-fixture/`.
 
 Not done: no Maven resolution (no POM reading, no transitive dependencies, no version ranges: the lockfile is
 external); the JDK is not imported from a jar or `jmod` (its classes stay hand-declared with `host_class` and
@@ -284,25 +284,23 @@ project `jvm`:
 
 | module | what | test |
 |---|---|---|
-| `jvm-classfile.atz` | the class file model and codecs (pool, members, every attribute body, every instruction) | `tests/jvm/jvm-classfile-test.att`: a javac-built class parsed, each attribute and method body re-encoded, the class written back byte-identical |
-| `jvm-jar.atz` | jar writer (write-only inarybay scope) and the executable stub | `jvm-jar-test.att`: a javac class packed, run with `java -jar`, exported as the module's app |
-| `jvm-asm.atz` | the assembler (pool interning, labels and `goto_w`, max stack/locals, frames by worklist fixpoint, class file limits as captured errors) | `jvm-asm-test.att`: four classes (constructors, a sealed hierarchy, a `supers` join, loops, both switches, nested handlers, a 34 KB jump, longs/doubles, dup forms, arrays, casts, invokedynamic, `invokeExact`), run by the JVM's verifier; `jvm-asm-fail-*.att` build_fail modules |
-| `java.atz` | the target (java_core/java_types/java_decls/java_hooks/java builders) | `java-test.att`, and the matrix kit `builders/matrix/kit_java.py`: 108 `matrix-java-*` tests, no exclusions, no gaps |
-| `java.atz` jar dependencies | `java_jar.py`: `jar` (the constant's fields `."pkg/Cls".type`/`.new."desc"`/`.static.key`), the fat jar in `app`, `maven_url`/`maven` | `java-jar-test.att`, `java-jar-app-test.att`, `java-jar-fail-overload.att`, `java-jar-fail-protected.att`, `java-jar-fail-dup.att` over `tests/jvm/jar-fixture.jar` |
+| `jvm_class_file.atz` | the class file model and codecs (pool, members, every attribute body, every instruction) | `tests/jvm/jvm_class_file_test.att`: a javac-built class parsed, each attribute and method body re-encoded, the class written back byte-identical |
+| `jvm_jar.atz` | jar writer (write-only inarybay scope) and the executable stub | `jvm_jar_test.att`: a javac class packed, run with `java -jar`, exported as the module's app |
+| `jvm_assembler.atz` | the assembler (pool interning, labels and `goto_w`, max stack/locals, frames by worklist fixpoint, class file limits as captured errors) | `jvm_assembler_test.att`: four classes (constructors, a sealed hierarchy, a `supers` join, loops, both switches, nested handlers, a 34 KB jump, longs/doubles, dup forms, arrays, casts, invokedynamic, `invokeExact`), run by the JVM's verifier; `jvm_assembler_fail_*.att` build_fail modules |
+| `java.atz` | the target (`java_types.atz` beneath it) | `java_test.att`, and the matrix modules `code/matrix/matrix_java_*.atz`: 108 `matrix-java-*` tests, no exclusions, no gaps |
+| `java.atz` jar dependencies | `java_types.atz`: `jar` (the constant's fields `."pkg/Cls".type`/`.new."desc"`/`.static.key`), the fat jar in `app`, `maven_url`/`maven` | `java_jar_test.att`, `java_jar_app_test.att`, `java_jar_fail_overload.att`, `java_jar_fail_protected.att`, `java_jar_fail_duplicate.att` over `tests/jvm/jar_fixture.jar` |
 
-`java-test.att` covers: arithmetic, a recursive function, function values (bound, passed, called through the handle),
+`java_test.att` covers: arithmetic, a recursive function, function values (bound, passed, called through the handle),
 `Integer.parseInt` through `function_throws` caught and rethrown, NaN comparisons, `args`, an int array, `char`,
 `null_of`/`is`/`cast`, a declared record (`toString` through `Object`, `equals` as `==`/`!=`, a field assigned and
 re-read), a declared exception thrown with a payload and caught (its field read), a `java/util/List` host interface
 over a `host_new` `ArrayList`, `java/awt/Point`'s instance fields through `members`, a tagged union matched through
 its variants, an implementation method over `inner` and a parameter.
 
-Shared with the js target (dupcheck at zero): `builders/matrix/kit_objects.py` is the matrix program over a
-per-target `Spec` (kit_js.py and kit_java.py are specs); `target_mb.py` gained `target_value_type`,
-`stand_in_dispatch`, `temp_place_value`, `reference_impl_kept`, `arm_stmts`, `fdep_type`, `raise_types` (explicit
-type-name prefix), `target_mod_of` (over the module's `target_obj_t` binding, bound after the target object's
-definition), `if_arms`, `match_arms`; `builders/jvm/test_utilities.py` holds the tests' `exec_`/`check`. The java
-builder's `J` subclasses jvm-asm's `A`.
+Shared with the js target: `code/matrix/matrix.atz` is the matrix program over a per-target spec, imported by
+every matrix module together with its target (`matrix_java_*` with `../jvm/java.atz`, `matrix_js_*` with
+`../javascript/js_es2020.atz`). `java_types.atz` builds on the lower layers through imports (`jvm_class_file.atz` as
+`class_file`, `jvm_assembler.atz` as `assembler`, `jvm_jar.atz` as `jar`, `../compress/zip_reader.atz`).
 
 Compiler change: `eval.bytes_from_list` / `eval.bytes_to_list` (list(byte) <-> array(byte)), SCHEMA_VERSION 126. The
 inarybay mirror gained `run_multi` (several schemas over one model). The assembler emits no Code attribute for
@@ -310,7 +308,7 @@ abstract methods.
 
 Design decisions taken while building: every value lives in a local (the operand stack is empty between
 statements, so landings and handlers are consistent for the verifier); `unit` is an int type for payload-less
-variants; units of declared types are gathered through a `tunits` list beside the builder's function units; the
+variants; units of declared types are gathered through a `type_units` list beside the function-body builder's function units (`funcs`); the
 switch `pad` field is read from the stream and written as given (an assembler sets it from the offset); record
 fields keep the language's key names (the `k_` form only for keys that are not plain identifiers); the
 `ObjectMethods` bootstrap is used on plain final classes (it does not require `Record`).

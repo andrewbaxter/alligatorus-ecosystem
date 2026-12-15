@@ -1,0 +1,11 @@
+{
+  "module": "../../code/goodormning/good_ormning_pg_test.atz",
+  "mode": "build",
+  "log": "log.txt",
+  "check": [
+    "sh",
+    "../tools/log_diff.sh",
+    "log.txt",
+    "good_ormning_pg_test.expected"
+  ]
+}

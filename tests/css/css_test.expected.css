@@ -88,5 +88,6 @@ body {
   color: #0af;
   padding: 1.5em 4px;
   width: calc(100% - 2rem);
+  max-width: calc((100% - 2rem) / 2);
 }
 /*# sourceMappingURL=style.css.map */

@@ -1,6 +1,6 @@
 # Compression: inflate, CRC-32 and a zip reader
 
-Project `compress` (`builders/compress/`, `code/compress/`, `tests/compress/`): dynamic-target libraries over
+Project `compress` (`code/compress/`, `tests/compress/`): dynamic-target libraries over
 `list(ubyte)` (the representation the jvm class file decoder takes, so a class read out of a jar feeds it with no
 conversion). Written for the java target's jar dependencies (a jar is opened, its central directory read, its
 `.class` entries inflated and decoded; `app` re-emits dependency entries verbatim), usable by anything else that
@@ -13,7 +13,7 @@ and `error.text(err)` for people. Tests match the kind structurally, never the t
 ## crc32.atz
 
 `crc32(bytes)` -> uint: the zip and PNG polynomial over a 256-entry table made once at the module level.
-jvm-jar.atz imports and re-exports it (the writer and the reader share one primitive).
+jvm_jar.atz imports and re-exports it (the writer and the reader share one primitive).
 
 ## inflate.atz
 
@@ -30,7 +30,7 @@ Error kinds: `truncated`, `block_type`, `stored_length`, `code_counts`, `code_le
 Not done: no zlib/gzip wrappers (Adler-32, gzip header), no streaming (the whole input is a list, the whole output is
 returned), no deflate (compression): the writers emit stored entries/blocks.
 
-## zip-read.atz
+## zip_reader.atz
 
 Reads an archive from its end, as zip readers do: `entries(bytes)` -> map(str, entry) finds the end of central
 directory record (scanning back over a comment), reads the central directory and yields each `entry {name, method,
@@ -51,8 +51,8 @@ locator), encryption (general purpose flag bit 0), multi-disk archives, any meth
 
 | test | what |
 |---|---|
-| `tests/compress/inflate-test.att` | streams made by Python's zlib as the module is built (stored, fixed, dynamic, several blocks with a sync flush, the empty input) decoded and compared (bytes and CRC-32); malformed streams (reserved block type, truncated, bad stored length, over-subscribed and incomplete code sets, a copy from before the output) each failing with the expected kind |
-| `tests/compress/zip-read-test.att` | the committed jar `tests/compress/zip-read-fixture.jar` (`javac` + `jar`: deflated class, manifest, resource, stored directories) and a zipfile-made archive with a comment, every entry's stored and decoded data compared with Python's reading; the jar damaged twelve ways, each failing with the expected kind |
+| `tests/compress/inflate_test.att` | streams made by Python's zlib, recorded in the module (stored, fixed, dynamic, several blocks with a sync flush, the empty input) decoded and compared (bytes and CRC-32); malformed streams (reserved block type, truncated, bad stored length, over-subscribed and incomplete code sets, a copy from before the output) each failing with the expected kind |
+| `tests/compress/zip_reader_test.att` | the committed jar `tests/compress/zip_reader_fixture.jar` (`javac` + `jar`: deflated class, manifest, resource, stored directories) and a zipfile-made archive with a comment, every entry's stored and decoded data compared with Python's reading; the jar damaged twelve ways, each failing with the expected kind |
 
-The builders embed the fixtures as hex string constants decoded as the module compiles (`builders/compress/test_utilities.py`);
-the zlib-made streams depend on the building Python's zlib output (a different zlib would regenerate the modules).
+The test modules (`inflate_test.atz`, `zip_reader_test.atz`) hold the fixtures as hex string constants decoded as the
+module compiles; the zlib-made streams are the output of the Python zlib that made them, recorded verbatim.

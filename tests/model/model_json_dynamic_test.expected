@@ -26,3 +26,11 @@ error type
 error unknown
 error type
 error range
+read {"byte":-128,"short":-32768,"ushort":65535,"uint":4294967295,"ulong":18446744073709551615,"single":1.5}
+error range
+error type
+read {"names":{"1":"one","-2":"two"}}
+error json
+read {"value":{"element":3}}
+read {"value":{"element":null}}
+read {}

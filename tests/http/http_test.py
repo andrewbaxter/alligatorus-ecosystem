@@ -22,7 +22,7 @@ a chunk line over the buffer; a well-formed version other than 1.x is 505, a cod
 head 431; an idle connection, a body stalled past the deadline and one cut by EOF are dropped without the server
 failing.
 
-`cost` (http_test_instrumented.atz, the server alone over http_instrumented.atz): a long head arriving a byte at a
+`cost` (http_test_instrumented.atz, the server alone over http.atz's library_instrumented): a long head arriving a byte at a
 time is parsed once (the server's `/cost`). Either server exits 0 on SIGTERM (its heap balanced: the test platform
 layer's check)."""
 

@@ -7,15 +7,15 @@ jar: META-INF/ META-INF/MANIFEST.MF fixture/ fixture/Hello.class fixture.propert
 zip: a.txt b.txt
   a.txt: method 0 12 -> 12 bytes, stored same, decoded same
   b.txt: method 8 89 -> 5800 bytes, stored same, decoded same
-crc: fails as expected
-method: fails as expected
-encrypted: fails as expected
-size: fails as expected
-truncated: fails as expected
-signature: fails as expected
-inflate: fails as expected
-zip64: fails as expected
-split: fails as expected
-no_end_record: fails as expected
-name_twice: fails as expected
-name_bytes: fails as expected
+crc: fails as expected: CRC-32 mismatch: the directory states 67305985, the data has 2421370410 at offset 229
+method: fails as expected: compression method 9 (not supported) at offset 229
+encrypted: fails as expected: an encrypted entry (not supported) at offset 229
+size: fails as expected: an entry's data is not the size the directory states, or a size beyond 2^31 - 1 at offset 229
+truncated: fails as expected: the archive ends before a structure, or an offset points past its end at offset 1287
+signature: fails as expected: a header has no signature at offset 229
+inflate: fails as expected: inflate: a block has the reserved type 3 at offset 1 at offset 229
+zip64: fails as expected: a ZIP64 archive (not supported) at offset 1269
+split: fails as expected: a multi-disk archive (not supported) at offset 1269
+no_end_record: fails as expected: no end of central directory record at offset 0
+name_twice: fails as expected: an entry name that is not UTF-8, or one the directory holds twice at offset 222
+name_bytes: fails as expected: an entry name that is not UTF-8, or one the directory holds twice at offset 268

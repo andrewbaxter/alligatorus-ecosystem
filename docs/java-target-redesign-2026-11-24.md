@@ -5,8 +5,8 @@ target's object model onto bytecode. The user decided: keep the class file, jar 
 compiler-facing hook plumbing; redo the target's declaration layer and host surface so each declaration lowers to
 what the JVM natively has. This document is the contract for that work. The project rules apply throughout: no
 placeholders, no fallbacks, one type has one representation, errors are panics (caller bugs) or captured
-`eresult`s (anything a user program can cause), reverse-specificity names, dupcheck at zero, every builder black
--l 120 formatted, generated `.atz` regenerated for every builder touched.
+`eresult`s (anything a user program can cause), reverse-specificity names, `merman-tool dups --budget` at zero; the `.atz` modules are the source, edited with
+`merman-tool`.
 
 ## Layer 1: jvm-classfile.atz (fixes)
 
@@ -21,7 +21,7 @@ placeholders, no fallbacks, one type has one representation, errors are panics (
   `InsnWideIinc`, `newarray_index` -> `newarray_type`, `short_frame` -> `same_frame` (the 0..127 variant).
 - Dedupe: `u`/`fields`/`_n` live once (in `iby_mirror` or a shared helper used by classfile, jar and
   postgres/proto); `run_multi` and `run_parts` share one implementation; the bytes->list(ubyte) loop and the
-  tests' exec/check helpers exist once (`jvm/test_utilities.py`).
+  tests' exec/check helpers exist once (one module in `code/jvm` the tests import).
 - Test fixture extended so every modeled attribute round-trips (`throws`, a generic local and `Signature`, a
   `record`, a nested class with `NestHost`/`NestMembers`/`InnerClasses`/`EnclosingMethod`, `sealed`/
   `PermittedSubclasses`, `-parameters`/`MethodParameters`, an annotation -> `Other`), still byte-identical.
@@ -59,7 +59,7 @@ Additions the target needs:
   with an arbitrary descriptor is an ordinary `invokevirtual` (the effect follows the descriptor).
 - Stats: `c.pool_slots(())` -> int (the slots used so far), for the target's holder packing check.
 
-Tests (asm_test.py, run by the JVM verifier): a constructor (`uninitializedThis`), `new`+`<init>` of another
+Tests (`jvm_assembler_test.atz`, run by the JVM verifier): a constructor (`uninitializedThis`), `new`+`<init>` of another
 class, two classes merging to a declared common superclass through `supers`, two marks at one offset with
 different incoming frames, a local index > 255 (`wide`), an interface method call, nested handlers, every `dup*`/
 `swap`/`pop2` form, arrays (`newarray`, `anewarray`, `aaload`, `arraylength`), `checkcast`/`instanceof`, double
@@ -160,9 +160,9 @@ cases through `at test` `build_fail` where a limit is exceeded (code length) and
 
 ### Matrix kit and tests
 
-- `kit_objects.Body.fail` reads `spec.exit_arg`; no target-name branching.
-- Matrix cases unchanged in meaning; regenerated.
-- `java-test.py` grows into the doc-claimed coverage: strings, throw/try with a declared exception and a host
+- A matrix case's failing exit reads the case's exit argument; no target-name branching.
+- Matrix cases unchanged in meaning; the `matrix_java_*.atz` modules updated.
+- `java_test.atz` grows into the doc-claimed coverage: strings, throw/try with a declared exception and a host
   exception (`Integer.parseInt` -> `NumberFormatException` via `fn_throws`), function values (bound, passed,
   stored in a record field), NaN comparisons, `args`, arrays, a host interface (`java/util/List` through
   `ArrayList`), `host_new`, instance fields, `null_of`/`is`/`cast`, `char`, records' `equals`/`toString`
@@ -170,8 +170,8 @@ cases through `at test` `build_fail` where a limit is exceeded (code length) and
 
 ## Order of work
 
-1. Layer 1 and layer 2 in parallel (independent files); each regenerates its `.atz` and passes its tests.
-2. Layer 3 on the new assembler API; regenerate `java.atz`, `java-test.atz`, every `matrix-java-*.atz`; run
-   `tests/jvm` and `tests/matrix/matrix-java-*`.
-3. `python3 -m builders --check` on every touched module, `--dups` at zero, docs/java-target.md rewritten to
+1. Layer 1 and layer 2 in parallel (independent files); each edits its `.atz` modules and passes its tests.
+2. Layer 3 on the new assembler API; update `java.atz`, `java_test.atz`, every `matrix_java_*.atz`; run
+   `tests/jvm` and `tests/matrix/matrix_java_*`.
+3. `merman-tool check` and `merman-tool dups --budget` on every touched module, docs/java-target.md rewritten to
    describe what exists.

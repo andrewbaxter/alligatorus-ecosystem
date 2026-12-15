@@ -1,0 +1,4 @@
+{
+  "module": "../../code/glsl/glsl_fail_overload.atz",
+  "mode": "build_fail"
+}
