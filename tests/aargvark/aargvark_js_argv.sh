@@ -1,11 +1,11 @@
 #!/usr/bin/env sh
-# The check of aargvark-js-argv.att: the built app's node entry point (aargvark-js's `main`, the Rust crate's
+# The check of aargvark_js_argv.att: the built app's node entry point (aargvark-js's `main`, the Rust crate's
 # `vark()`) over the readme syntax, run with real command lines: a value is returned (the app prints its debug text),
 # `-h` prints help and exits 0, an invalid line reports on stderr and exits 1, and `AARGVARK_COMPLETE` completes.
 set -eu
 M="$OUT/main.js"
 fail() {
-    echo "FAIL aargvark-js-argv: $*"
+    echo "FAIL aargvark_js_argv: $*"
     exit 1
 }
 # run EXPECTED_STATUS EXPECTED_STDOUT EXPECTED_STDERR_FIRST_LINE ARGS...: one run, stdout and stderr captured

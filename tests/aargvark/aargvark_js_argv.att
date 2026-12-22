@@ -1,5 +1,5 @@
 {
-  "module": "../../code/aargvark/aargvark-js-argv.atz",
+  "module": "../../code/aargvark/aargvark_js_argv.atz",
   "mode": "build",
   "files": {
     "main.js": [
@@ -8,6 +8,6 @@
   },
   "check": [
     "sh",
-    "aargvark-js-argv.sh"
+    "aargvark_js_argv.sh"
   ]
 }

@@ -1,12 +1,12 @@
 #!/usr/bin/env sh
-# The check of aargvark-wasm-argv.att: the built WASI app's entry point (aargvark-wasm's `main`, the Rust crate's
+# The check of aargvark_llvm_argv_wasm32_unknown_wasi.att: the built WASI app's entry point (aargvark_llvm's `main`, the Rust crate's
 # `vark()`) over the readme syntax, run by wasmtime with real command lines (the environment through `--env`): a value
 # is returned (the app prints its debug text), `-h` prints help and exits 0, an invalid line reports on stderr and
 # exits 1, and `AARGVARK_COMPLETE` completes.
 set -eu
-M="$OUT/main.wat"
+M="$OUT/app.wasm"
 fail() {
-    echo "FAIL aargvark-wasm-argv: $*"
+    echo "FAIL aargvark_llvm_argv_wasm32_unknown_wasi: $*"
     exit 1
 }
 # run EXPECTED_STATUS EXPECTED_STDOUT EXPECTED_STDERR_FIRST_LINE ENV ARGS...: one run (ENV: `--env` assignments, or

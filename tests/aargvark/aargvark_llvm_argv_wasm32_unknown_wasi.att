@@ -1,0 +1,11 @@
+{
+  "module": "../../code/aargvark/aargvark_llvm_argv_wasm32_unknown_wasi.atz",
+  "mode": "build",
+  "files": {
+    "app.wasm": []
+  },
+  "check": [
+    "sh",
+    "aargvark_llvm_argv_wasm32_unknown_wasi.sh"
+  ]
+}

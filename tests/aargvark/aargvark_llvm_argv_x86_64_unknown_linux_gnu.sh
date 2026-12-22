@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# The check of aargvark-llvm-argv.att: the built executable's entry point (aargvark-llvm's `main` over libc's `main`,
+# The check of aargvark_llvm_argv_x86_64_unknown_linux_gnu.att: the built executable's entry point (aargvark_llvm's `main` over libc's `main`,
 # the Rust crate's `vark()`) over the readme syntax, run with real command lines (the environment as it is): a value
 # is returned (the app prints its debug text), `-h` prints help and exits 0, an invalid line reports on stderr and
 # exits 1, and `AARGVARK_COMPLETE` completes.
@@ -7,7 +7,7 @@ set -eu
 M="$OUT/app"
 chmod +x "$M"
 fail() {
-    echo "FAIL aargvark-llvm-argv: $*"
+    echo "FAIL aargvark_llvm_argv_x86_64_unknown_linux_gnu: $*"
     exit 1
 }
 # run EXPECTED_STATUS EXPECTED_STDOUT EXPECTED_STDERR_FIRST_LINE ENV ARGS...: one run (ENV: an assignment, or
