@@ -10,18 +10,18 @@ stop: struct -- Stop all tasks, then stop the server.
   message: string -- Message to send users before stopping.
   force: bool -- Force the server to stop even if there are pending tasks.
 ultrathon_command: union
-  start: start -- Start the server.
-  restart: restart -- Restart the server.
-  stop: stop -- Stop all tasks, then stop the server.
+  start(start) -- Start the server.
+  restart(restart) -- Restart the server.
+  stop(stop) -- Stop all tasks, then stop the server.
 aargvark_mode: union -- how to parse: to a value, or completing the token at the end (a new one, or the last one, partly typed)
   run
   complete_empty
   complete_partial
 aargvark_result: union -- what a parse yields
-  value: ultrathon -- the parsed command line
-  help: aargvark_help -- help was asked for
-  complete: list(string) -- the candidates for the token at the cursor
-  error: aargvark_error -- the command line does not parse
+  value(ultrathon) -- the parsed command line
+  help(aargvark_help) -- help was asked for
+  complete(list(string)) -- the candidates for the token at the cursor
+  error(aargvark_error) -- the command line does not parse
 aargvark_help: struct -- a level's help
   usage: string
   description: string
@@ -47,12 +47,12 @@ aargvark_error: struct -- where and why a command line does not parse
   at: int32 -- the index of the token (the token count: the end)
   expected: aargvark_expected
 aargvark_expected: union -- what the parser expected
-  value: aargvark_expected_value -- a value of a positional or flag
-  subcommand: list(string) -- one of these subcommands
+  value(aargvark_expected_value) -- a value of a positional or flag
+  subcommand(list(string)) -- one of these subcommands
   end -- the end of the command line
-  flag_once: string -- the flag at most once
-  flag_required: string -- the flag
-  key_once: string -- the key at most once
+  flag_once(string) -- the flag at most once
+  flag_required(string) -- the flag
+  key_once(string) -- the key at most once
 aargvark_expected_value: struct -- a node's value
   node: string -- the node as help shows it
   shape: string
@@ -60,8 +60,8 @@ aargvark_line: struct -- a command line split into tokens
   tokens: list(string)
   mode: aargvark_mode
 aargvark_line_result: union -- a split line
-  ok: aargvark_line
-  unterminated: int32 -- the index of the open quote
+  ok(aargvark_line)
+  unterminated(int32) -- the index of the open quote
 ultrathon <server-name> <command> [flags]
   <server-name> <string> -- Name of server in config to run command on
   <command> start|restart|stop -- 
@@ -100,9 +100,9 @@ files: struct -- List files.
   env: map(string, string) -- Environment
   dirs: list(string) -- Directories
 tool_action: union -- What to do
-  draw: draw -- Draw points.
-  files: files -- List files.
-color: enum -- A color
+  draw(draw) -- Draw points.
+  files(files) -- List files.
+color: union -- A color
   red
   green
   blue
@@ -111,10 +111,10 @@ aargvark_mode: union -- how to parse: to a value, or completing the token at the
   complete_empty
   complete_partial
 aargvark_result: union -- what a parse yields
-  value: tool -- the parsed command line
-  help: aargvark_help -- help was asked for
-  complete: list(string) -- the candidates for the token at the cursor
-  error: aargvark_error -- the command line does not parse
+  value(tool) -- the parsed command line
+  help(aargvark_help) -- help was asked for
+  complete(list(string)) -- the candidates for the token at the cursor
+  error(aargvark_error) -- the command line does not parse
 aargvark_help: struct -- a level's help
   usage: string
   description: string
@@ -140,12 +140,12 @@ aargvark_error: struct -- where and why a command line does not parse
   at: int32 -- the index of the token (the token count: the end)
   expected: aargvark_expected
 aargvark_expected: union -- what the parser expected
-  value: aargvark_expected_value -- a value of a positional or flag
-  subcommand: list(string) -- one of these subcommands
+  value(aargvark_expected_value) -- a value of a positional or flag
+  subcommand(list(string)) -- one of these subcommands
   end -- the end of the command line
-  flag_once: string -- the flag at most once
-  flag_required: string -- the flag
-  key_once: string -- the key at most once
+  flag_once(string) -- the flag at most once
+  flag_required(string) -- the flag
+  key_once(string) -- the key at most once
 aargvark_expected_value: struct -- a node's value
   node: string -- the node as help shows it
   shape: string
@@ -153,8 +153,8 @@ aargvark_line: struct -- a command line split into tokens
   tokens: list(string)
   mode: aargvark_mode
 aargvark_line_result: union -- a split line
-  ok: aargvark_line
-  unterminated: int32 -- the index of the open quote
+  ok(aargvark_line)
+  unterminated(int32) -- the index of the open quote
 tool <mode> <ports> <action> [flags]
   <mode> red|green|blue -- The mode
   <ports> <uint16>[,...] -- Ports
@@ -214,18 +214,18 @@ msg: struct -- Message someone.
   urgent: bool -- Ring their bell
 quit: struct -- Leave.
 chat_command: union
-  join: join -- Join a room.
-  msg: msg -- Message someone.
-  quit: quit -- Leave.
+  join(join) -- Join a room.
+  msg(msg) -- Message someone.
+  quit(quit) -- Leave.
 aargvark_mode: union -- how to parse: to a value, or completing the token at the end (a new one, or the last one, partly typed)
   run
   complete_empty
   complete_partial
 aargvark_result: union -- what a parse yields
-  value: chat -- the parsed command line
-  help: aargvark_help -- help was asked for
-  complete: list(string) -- the candidates for the token at the cursor
-  error: aargvark_error -- the command line does not parse
+  value(chat) -- the parsed command line
+  help(aargvark_help) -- help was asked for
+  complete(list(string)) -- the candidates for the token at the cursor
+  error(aargvark_error) -- the command line does not parse
 aargvark_help: struct -- a level's help
   usage: string
   description: string
@@ -251,12 +251,12 @@ aargvark_error: struct -- where and why a command line does not parse
   at: int32 -- the index of the token (the token count: the end)
   expected: aargvark_expected
 aargvark_expected: union -- what the parser expected
-  value: aargvark_expected_value -- a value of a positional or flag
-  subcommand: list(string) -- one of these subcommands
+  value(aargvark_expected_value) -- a value of a positional or flag
+  subcommand(list(string)) -- one of these subcommands
   end -- the end of the command line
-  flag_once: string -- the flag at most once
-  flag_required: string -- the flag
-  key_once: string -- the key at most once
+  flag_once(string) -- the flag at most once
+  flag_required(string) -- the flag
+  key_once(string) -- the key at most once
 aargvark_expected_value: struct -- a node's value
   node: string -- the node as help shows it
   shape: string
@@ -264,8 +264,8 @@ aargvark_line: struct -- a command line split into tokens
   tokens: list(string)
   mode: aargvark_mode
 aargvark_line_result: union -- a split line
-  ok: aargvark_line
-  unterminated: int32 -- the index of the open quote
+  ok(aargvark_line)
+  unterminated(int32) -- the index of the open quote
 chat <command>
   <command> /join|/msg|/quit -- 
   child /join <room>
@@ -282,3 +282,98 @@ chat /msg <to> <text>... [flags]
   <to> <string> -- Who
   <text> <string> ... -- What
   -u, --urgent  -- Ring their bell
+point: struct -- A point.
+  x: int32
+  y: int32
+  label: option(string) -- A label
+color: union -- A color
+  red
+  green
+  blue
+draw: struct -- Draw points.
+  scale: option(float64) -- Scale
+  points: list(point) -- The points
+files: struct -- List files.
+  owner: string -- The owner
+  recursive: bool -- Into directories
+  env: map(string, string) -- Environment
+  dirs: list(string) -- The directories
+action: union -- What to do
+  draw(draw) -- Draw points.
+  files(files) -- List files.
+  quit -- Leave.
+tool: struct -- A tool.
+  verbose: bool -- Say more
+  define: map(string, int32) -- Definitions
+  mode: color -- The mode
+  action: action -- What to do
+aargvark_mode: union -- how to parse: to a value, or completing the token at the end (a new one, or the last one, partly typed)
+  run
+  complete_empty
+  complete_partial
+aargvark_result: union -- what a parse yields
+  value(tool) -- the parsed command line
+  help(aargvark_help) -- help was asked for
+  complete(list(string)) -- the candidates for the token at the cursor
+  error(aargvark_error) -- the command line does not parse
+aargvark_help: struct -- a level's help
+  usage: string
+  description: string
+  entries: list(aargvark_help_entry) -- the positionals, then the flags
+  children: list(aargvark_help_child) -- the subcommands
+  sections: list(aargvark_help_section) -- the levels below, unless they break help
+aargvark_help_entry: struct -- a positional or flag in help
+  name: string
+  shape: string
+  description: string
+  optional: bool
+  origin: option(string) -- the level an inherited flag belongs to
+aargvark_help_child: struct -- a subcommand in help
+  name: string
+  description: string
+  pattern: string -- its positionals, or ... when it breaks help
+aargvark_help_section: struct -- a level below the helped one, through a group or a subcommand
+  name: string
+  pattern: string
+  description: string
+  entries: list(aargvark_help_entry) -- its positionals, then its own flags
+aargvark_error: struct -- where and why a command line does not parse
+  at: int32 -- the index of the token (the token count: the end)
+  expected: aargvark_expected
+aargvark_expected: union -- what the parser expected
+  value(aargvark_expected_value) -- a value of a positional or flag
+  subcommand(list(string)) -- one of these subcommands
+  end -- the end of the command line
+  flag_once(string) -- the flag at most once
+  flag_required(string) -- the flag
+  key_once(string) -- the key at most once
+aargvark_expected_value: struct -- a node's value
+  node: string -- the node as help shows it
+  shape: string
+aargvark_line: struct -- a command line split into tokens
+  tokens: list(string)
+  mode: aargvark_mode
+aargvark_line_result: union -- a split line
+  ok(aargvark_line)
+  unterminated(int32) -- the index of the open quote
+tool <mode> <action> [flags]
+  <mode> red|green|blue -- The mode
+  <action> draw|files|quit -- What to do
+  --verbose  -- Say more
+  --define <string>=<int32> -- Definitions
+  child draw <points>... [flags]
+  child files <owner> <dirs>... [flags]
+  child quit 
+  section draw: <points>... [flags]
+    <points> <draw-points> ... -- The points
+    --scale <float64> -- Scale
+  section draw_points: <x> <y> [flags]
+    <x> <int32> -- 
+    <y> <int32> -- 
+    --label <string> -- A label
+  section files: <owner> <dirs>... [flags]
+    <owner> <string> -- The owner
+    <dirs> <string> ... -- The directories
+    --recursive  -- Into directories
+    --env <string>=<string> -- Environment
+  section quit: 

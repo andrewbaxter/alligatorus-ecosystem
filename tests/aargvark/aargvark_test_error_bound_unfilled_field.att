@@ -1,0 +1,4 @@
+{
+  "module": "../../code/aargvark/aargvark_test_error_bound_unfilled_field.atz",
+  "mode": "build_fail"
+}

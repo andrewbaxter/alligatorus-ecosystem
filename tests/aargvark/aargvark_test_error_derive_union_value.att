@@ -1,0 +1,4 @@
+{
+  "module": "../../code/aargvark/aargvark_test_error_derive_union_value.atz",
+  "mode": "build_fail"
+}

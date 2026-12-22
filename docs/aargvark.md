@@ -2,39 +2,69 @@
 
 Started 2026-11-13 (reworked 2026-11-14 as generated Python builders), ported to master's module conventions
 2026-12-22: the modules are the source (`code/aargvark/*.atz`, edited with `merman-tool`), tests in
-`tests/aargvark/`.
+`tests/aargvark/`. The same day the data types became themodel's, in both directions.
 
-The Rust crate aargvark derives a command-line syntax from a data type. This library goes the other way: a syntax is
-written with its documentation through a builder, `finish` checks it parses unambiguously and derives the data types
-it yields, and each target's layer lays those types out as its own and generates the functions that parse, complete
-and yield help. Nothing prints or exits in the core: every outcome is a value of `aargvark_result`. The environment
-(arguments, printing, exit statuses) is each layer's `main`. Neither direction uses themodel: the core declares its
-own value types (`vt`) and declarations (`decl`); a themodel connector is phase 2 (below).
+The Rust crate aargvark derives a command-line syntax from a data type. This library does both directions, and the data
+types are always a themodel model (`../model/themodel.atz`):
+
+- **Syntax -> types.** A syntax is written with its documentation through a builder; `finish({root, model})` checks
+  that it parses unambiguously and declares the types it yields into the model: a struct per level, a union per
+  subcommands node, a union of payload-less variants per enum shape, and aargvark's own types (`aargvark_result`,
+  `aargvark_help` and the rest, `aargvark_mode`, `aargvark_line`).
+- **Types -> syntax.** `derive({model, root, name})` builds a syntax from a struct of a model (the crate's derive
+  conventions, below) with every level, node, subcommand and enum bound to the model's types; `finish` then checks
+  the bindings instead of declaring (and still declares aargvark's own types into the model). A hand-written syntax
+  can be bound to an existing model the same way (`syntax.bind_level`, `bind_node`, `bind_choice`, `bind_enum`).
+
+Either way the caller owns the model: it may hold other types, and the caller finishes it after `finish`, then builds
+the target's graph (`themodel_js.build(model)`, `themodel_llvm.build(model)`) and hands it to the layer
+(`build({spec, graph})`). The parser writes values of those types as that graph lays them out, so a parsed command
+line is an ordinary value of the model on its target: `model_json` serializes it, other code built over the same graph
+reads it. One syntax per model (aargvark's own type names are fixed). Nothing prints or exits in the core: every
+outcome is a value of `aargvark_result`; the environment (arguments, printing, exit statuses) is each layer's `main`.
+
+## Derive conventions (`derive`)
+
+A struct's fields, in order:
+
+- `bool` -> a flag without a value (`--name`). A `bool` positional is written by hand (`shape.bool`).
+- `option(T)` -> an optional flag `--name <T>`.
+- `map(K, V)` -> a repeated flag `--name K=V` (keys are strings, ints, floats or bools).
+- `list(T)` -> a positional space list of `T`.
+- a struct -> a positional group (a level named `<level>_<field>`).
+- a union whose variants carry nothing -> a positional enum (`a|b|c`).
+- a union with payloads -> subcommands (the struct's last positional): one level per variant, named after it, bound
+  to the variant's struct; a variant without a payload is a subcommand without arguments (its level has no struct).
+- `string`, ints, floats -> positionals of those shapes; `bytes` and anything nested otherwise are a `derive` error.
+
+Flags are `scope: level` (the crate's: a flag belongs to its struct). `derive` returns `{syntax, root}`, so the syntax
+can be adjusted (short flags, help breaks, subcommand tokens) before `finish`.
 
 ## Modules
 
 - `aargvark.atz`: the core, no target. The builder (levels, positionals, flags, subcommands, shapes, a level's
-  subcommand token), `finish` (the checks, the declared types, per-level sites with help as host data), the type
-  description (`decl` structs, unions and enums over value types `vt`), the generator (`gen_parse`: constant
-  functions composing the parse over a layer's ops), and `op_field` (reading one op out of a layer's ops record, shared
-  by the layers).
+  subcommand token, the `bind_*` bindings), `derive`, `finish` (the checks, the model's types or the bindings' checks,
+  per-level sites with help as host data), the spec (the model and which type, field or variant each level, node and
+  shape is), the generator (`gen_parse`: constant functions composing the parse over a layer's ops), and `op_field`
+  (reading one op out of a layer's ops record, shared by the layers).
 - `aargvark_line.atz`: a typed line split into tokens (spaces, `'...'`, `"..."` with `\"`/`\\`, backslash outside
   quotes) with the cursor mapped to the completion mode, so a readline app feeds `parse` directly.
 - `aargvark_text.atz`: help as text laid out like the Rust crate's (usage, description, aligned entries,
   `Subcommands:`, sections; optionally styled with ANSI from `../term/ansi.atz`), the error report, completion
-  candidates one per line (shell-quoted), and `gen_debug`: any value as text from its declared type (the cross-target
+  candidates one per line (shell-quoted), and `gen_debug`: any value as text from its themodel type (the cross-target
   tests compare it).
 - `../term/ansi.atz` (project `term`, no target): SGR escape strings, a reusable library.
-- The layers, each `build({spec})` -> `{layout, parser, parse, line, help, error, complete, debug, debug_line, main}`:
-  - `aargvark_js.atz` over `../javascript/js_es2020.atz`: js objects, tagged unions, arrays and `Map`s; `main` is
-    node's (`process.argv`).
-  - `aargvark_llvm.atz`: the generic native layer, `of({llvm, vec, option, union, enum, slice, lifetimes,
-    destructor, libc})`; `aargvark_llvm_x86_64_unknown_linux_gnu.atz` and `aargvark_llvm_wasm32_unknown_wasi.atz`
-    give it the triple's modules (`llvm_ir_22_<arch>`, the `*_llvm_<arch>` collections, `libc_hosted_<triple>`).
-    Owned byte-vec strings, vecs, records, options, unions and enums of the collections libraries, maps as vecs of
-    `{key, value}`; `main(argc, argv)` over libc (`getenv`, `isatty`, `write`, `exit`, `strtod`, `snprintf`). The
-    module also exports its `strings` (type, new, `str_of`) for apps. The wasm32 variant is llvm over wasi-libc:
-    there is no WAT layer any more.
+- The layers, each `build({spec, graph})` -> `{graph, parser, parse, line, help, error, complete, debug, debug_line,
+  main}`:
+  - `aargvark_js.atz` over `../javascript/js_es2020.atz` and a `themodel_js` graph: the graph's js objects, tagged
+    unions, arrays and `Map`s; `main` is node's (`process.argv`).
+  - `aargvark_llvm.atz`: the generic native layer, `of({llvm, vec, slice, lifetimes, destructor, themodel_llvm,
+    libc})`; `aargvark_llvm_x86_64_unknown_linux_gnu.atz` and `aargvark_llvm_wasm32_unknown_wasi.atz` give it the
+    triple's modules (`llvm_ir_22_<arch>`, the `*_llvm_<arch>` collections, `themodel_llvm_<triple>`,
+    `libc_hosted_<triple>`). Values are the `themodel_llvm` graph's: records, the collections' vecs, options and
+    unions, `map_llvm` hash maps, boxes for recursive types; strings are owned byte vecs. `main(argc, argv)` over libc
+    (`getenv`, `isatty`, `write`, `exit`, `strtod`, `snprintf`). The module also exports its `strings` (type, new,
+    `str_of`) for apps. The wasm32 variant is llvm over wasi-libc.
 - Program arguments per platform, `aargvark_arguments_<triple>.atz` (`aargvark_arguments_linux.atz`,
   `aargvark_arguments_wasi.atz` over `{llvm, platform[, libc, wasm32, wasi]}`): `main({module, body})` declares the
   program entry so that `body` runs with `argc` (i32) and `argv` (ptr(ptr(u8))) bound. On linux the entry is libc's
@@ -47,12 +77,19 @@ own value types (`vt`) and declarations (`decl`); a themodel connector is phase 
 
 ## Tests (`at test tests/aargvark tests/term`)
 
-- `aargvark_test_syntax.atz`: the three shared syntaxes (`ultrathon`, `tool`, `chat`), each `{spec, <level>...}`.
-- `aargvark_test` logs the declared types and help of the shared syntaxes; nine `aargvark_test_error_*` syntaxes
-  must fail to build.
+- `aargvark_test_syntax.atz`: the shared syntaxes, each `{model, spec, <level>...}`: `ultrathon`, `tool` and `chat`
+  written with the builder (their types declared by `finish`), and `derived`, derived from a hand-written themodel
+  model (a struct with a bool, a map, an enum union and a union of subcommands, one of them without payload; a group
+  list; an option of a float).
+- `aargvark_test` logs each model (`themodel.model_text`) and help; twelve `aargvark_test_error_*` syntaxes must fail
+  to build (the syntax rules, a bound level with a field no node fills, a node whose shape is not its bound field's
+  type, `derive` of a union with payloads as a flag's value).
 - `aargvark_js_test`, `aargvark_llvm_test_<triple>` (x86_64, and wasm32 run by wasmtime through `platform_wasi`):
-  the same parse and line cases on each target, the same expected text (each value's debug text).
+  the same parse and line cases on each target, each value's debug text. The text is the same on every target except a
+  map's entry order, which is the target map's (insertion order of a js `Map`, slot order of `map_llvm`).
 - `aargvark_js_text_test`: help, error and completion text on js.
+- `aargvark_js_model_json_test`: values parsed by the derived syntax's parser written as JSON by `model_json_js` over
+  the same graph (a command line straight into the rest of the themodel ecosystem), and an `aargvark_result` error.
 - `aargvark_js_argv`, `aargvark_llvm_argv_<triple>`: each target's built app run with real command lines (values,
   help, errors, completion; styling on a pty and `NO_COLOR` on the native x86_64 app; the wasm32 app under
   `wasmtime run --env`).
@@ -81,8 +118,10 @@ outermost block: no exceptions on any target. A level's struct is assembled by t
 
 ## Design notes
 
-- **Flag `count`** (`optional | required | repeated`) instead of a repeat switch: a required flag is what the phase-2
-  connector needs for `#[vark(flag)]` on a non-optional field.
+- **Flag `count`** (`optional | required | repeated`) instead of a repeat switch: a required flag is the crate's
+  `#[vark(flag)]` on a non-optional field (bound by hand; `derive` makes positionals of required fields).
+- **A map's debug text is in the target map's order**: the native layer's maps are `map_llvm` hash maps (walked by
+  slot), the js layer's are `Map`s (insertion order).
 - **Help breaks per level**; **the help result carries the help document** (an app renders help at run time).
 - **Mode without a cursor index**: `run | complete_empty | complete_partial`, the crate's `CompleteCursorPosition`.
 - **Each level has one place in the syntax**: one site, one help, one set of state fields.
@@ -90,9 +129,9 @@ outermost block: no exceptions on any target. A level's struct is assembled by t
 - **Pairs are only map entries**; keys are strings, ints, floats or bools, compared by value.
 - **Value-less flags are optional only** (no counting flags).
 - **Strings on the native targets are bytes**: a line's cursor index is a byte index there (UTF-16 code units on js).
-- **The layer's integer is i32**; the collections index by `usize`, so lengths read from vecs and slices are cast to
-  i32 at the boundary and indices cast back (`numeric_cast`), and pointer-sized values (`isatty`/`getenv` null
-  checks, libc byte counts) are `usize`.
+- **16-bit ints are `i16`/`u16`** (themodel_llvm's layout); **the layer's integer is i32**; the collections index by
+  `usize`, so lengths read from vecs and slices are cast to i32 at the boundary and indices cast back
+  (`numeric_cast`), and pointer-sized values (`isatty`/`getenv` null checks, libc byte counts) are `usize`.
 
 ## Owned values in the generated code (the native layer)
 
@@ -116,24 +155,28 @@ outermost block: no exceptions on any target. A level's struct is assembled by t
 
 - `libc_hosted.atz`: `isatty` (2026-12-22, master).
 - `llvm_ir_22_types.atz`: a composite without parts (`{}`, a struct of no fields) materializes as its type's
-  `zeroinitializer` instead of panicking (2026-12-22, master; the 2026-11-14 fix of the retired builders).
+  `zeroinitializer` instead of panicking; the hash of a 64-bit integer that is not `i64` (`u64`, `usize` on x86_64)
+  wraps it to `i64` for siphash (it was a type error: a `u64` map key could not be hashed).
 - `js_es2020_types.atz`: the export hook's artifact id comes from `ix.artifact_id_next(())` (the compiler's
   per-compile counter of ec8008d6 removed `artifacts.reserve_id`; master's js target did not build before this).
+- `hash_table_llvm.atz` / `map_llvm.atz`: a slot cursor, `m.slot_next(i)` (the first occupied slot at or after `i`,
+  `m.cap` when none), `m.slot_key(i)` and `m.slot_value(i)` (borrows like `get`'s; a slot out of range or empty
+  traps): a map can be walked (entries in slot order). `hashmap_test` walks one.
+- `vec_llvm_sys.atz`: a vec hashes and compares by content (length and elements) when its element does: map and set
+  keys of owned strings (byte vecs) were compared by pointer, so equal strings were different keys. `hashmap_test`
+  has string keys built apart.
+- `themodel_llvm.atz`: an option's `some`/`none` constructors are kept as values (`builtins.eval.value`), not lowering
+  wrappers: the option module's constructors of a plain element (an option of an int) are no wrappers, so
+  `option_of` of one panicked. `inarybay_llvm.atz`'s per-net option information follows.
 - Not reproduced from the 2026-11-14 branch: the `tagged.py`/`destructor.py` assignment-in-loop fix (master's
   union/option libraries were rewritten since; the aargvark tests, which exercise assignment in loops, pass) and the
   WAT renderer fixes (the WAT target is gone).
 
 ## Open
 
-- The `merman-tool dups --budget` gate: the generated code still repeats inlined helpers (the native layer's byte
-  comparison, the text layer's help rendering, the result-match arms, per-case blocks in the test apps and
-  `ansi_test`); the op prologues (`define_kit.tuple_elements`, `const_argument.const_argument_object_as`), the op
-  lookups (`op_field`) and the test syntaxes (`aargvark_test_syntax`) are shared already. Every module of the project
-  is still over the 15% alpha-copy share.
+- The `merman-tool dups --budget` gate: the generated code still repeats inlined helpers (the per-op argument
+  prologues of the layers, the native layer's byte comparison, the text layer's help rendering, the result-match arms,
+  per-case blocks in the test apps and `ansi_test`); the op lookups (`op_field`), the generators' fixed-type lookups
+  (`spec.fixed_variant`/`fixed_field`/`fixed_payload`) and the test syntaxes (`aargvark_test_syntax`) are shared
+  already. Every module of the project is still over the 15% alpha-copy share.
 - Completion does not leave out a once-flag already given (the candidates are static per position).
-
-## Phase 2 (not started)
-
-A themodel -> aargvark connector reproducing the derive conventions (required field -> positional, option -> flag,
-`Option<()>` -> value-less flag, Vec -> list, enum -> subcommands, nested struct -> group, map -> repeated `K=V`
-flag). The node -> field table (`spec.field(node)`) is explicit for that.

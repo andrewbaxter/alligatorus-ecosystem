@@ -1,0 +1,5 @@
+{
+  "module": "../../code/aargvark/aargvark_js_model_json_test.atz",
+  "mode": "run",
+  "stdout": "{\"verbose\":false,\"define\":{},\"mode\":\"red\",\"action\":{\"draw\":{\"points\":[{\"x\":1,\"y\":2},{\"x\":3,\"y\":4,\"label\":\"p\"}]}}}\n{\"verbose\":true,\"define\":{\"a\":1},\"mode\":\"blue\",\"action\":{\"files\":{\"owner\":\"me\",\"recursive\":false,\"env\":{\"A\":\"1\"},\"dirs\":[\"d1\"]}}}\n{\"verbose\":false,\"define\":{},\"mode\":\"green\",\"action\":\"quit\"}\n{\"error\":{\"at\":0,\"expected\":{\"value\":{\"node\":\"<mode>\",\"shape\":\"red|green|blue\"}}}}\n"
+}
