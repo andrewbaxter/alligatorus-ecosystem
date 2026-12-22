@@ -86,8 +86,9 @@ can be adjusted (short flags, help breaks, subcommand tokens) before `finish`.
   type, `derive` of a union with payloads as a flag's value).
 - `aargvark_js_test`, `aargvark_llvm_test_<triple>` (x86_64, and wasm32 run by wasmtime through `platform_wasi`):
   the same parse and line cases on each target, each value's debug text. The text is the same on every target except a
-  map's entry order, which is the target map's (insertion order of a js `Map`, slot order of `map_llvm`).
-- `aargvark_js_text_test`: help, error and completion text on js.
+  map's entry order, which is the target map's (insertion order of a js `Map`, slot order of `map_llvm`). On js each
+  case also prints the text layer's output for a help, error or completion result (`show_<syntax>` functions), and one
+  case prints styled help.
 - `aargvark_js_model_json_test`: values parsed by the derived syntax's parser written as JSON by `model_json_js` over
   the same graph (a command line straight into the rest of the themodel ecosystem), and an `aargvark_result` error.
 - `aargvark_js_argv`, `aargvark_llvm_argv_<triple>`: each target's built app run with real command lines (values,
@@ -172,11 +173,25 @@ outermost block: no exceptions on any target. A level's struct is assembled by t
   union/option libraries were rewritten since; the aargvark tests, which exercise assignment in loops, pass) and the
   WAT renderer fixes (the WAT target is gone).
 
+## Shared pieces (the `merman-tool dups --budget` gate)
+
+- Core generators take `(parser, ops, ...)` and begin with `gen_arguments` (the argument tuple and the generator
+  context `g`: parser, target, spec, the fixed types, variants and refs, every op), then read `g.op_*`. Shared
+  generators: `gen_initial` (a state field's first value), `gen_error` (an error result at the state's index),
+  `gen_expected_value` (the expected-value payload). Repeated type expressions are bound once per module
+  (`type_eresult_code_value`, `type_list_string`, ...), lowered once per stage level at a use.
+- Text: `gen_entries_text` (an entry list, the level's and each section's), `gen_entry_label` (an entry's label,
+  plain when the colour is false, styled otherwise), `gen_style` (an ANSI code when colour is on).
+- Line: `gen_take_char` (one character of the text appended to the current token).
+- Layers: `op_args` decodes an op's tuple, graph, ref and, on llvm, its string operands (`str_operand`: owned as is,
+  else the string borrow); llvm's `parse_int`/`num_text` have one body per signedness, the string ops one body.
+- Tests: the core test loops over syntaxes and levels; the llvm test prints through one function; js cases go through
+  `show_<syntax>`; `ansi_test` loops over the codes; variants are looked up by name (`spec.fixed_variant`).
+- A module-level binding read inside a `graft` argument nested in two stages is not lowered (it is written inline):
+  `lower lower X` there compiles but misbehaves.
+
 ## Open
 
-- The `merman-tool dups --budget` gate: the generated code still repeats inlined helpers (the per-op argument
-  prologues of the layers, the native layer's byte comparison, the text layer's help rendering, the result-match arms,
-  per-case blocks in the test apps and `ansi_test`); the op lookups (`op_field`), the generators' fixed-type lookups
-  (`spec.fixed_variant`/`fixed_field`/`fixed_payload`) and the test syntaxes (`aargvark_test_syntax`) are shared
-  already. Every module of the project is still over the 15% alpha-copy share.
+- The `dups --budget` gate still flags the tiny `aargvark_test_error_*` modules (a shared `finish` line is a fifth of a
+  90-node module), as it does master's own `*_test_error_*` modules; the library and test-app modules pass it.
 - Completion does not leave out a once-flag already given (the candidates are static per position).
