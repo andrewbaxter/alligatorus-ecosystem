@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/owned_record_test_error_lifetime_two_inputs_set.atz",
+  "mode": "build_fail"
+}

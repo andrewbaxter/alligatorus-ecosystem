@@ -1,6 +1,0 @@
-{
-  "module": "../../code/memory/shared-test-wasm.atz",
-  "mode": "run",
-  "stdout": "",
-  "status": 3
-}

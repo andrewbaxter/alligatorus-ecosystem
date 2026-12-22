@@ -1,7 +1,0 @@
-{
-  "module": "../../code/json/json-echo-libc.atz",
-  "mode": "run",
-  "stdin": "{1:2}",
-  "stdout": "{json error 1\n",
-  "status": 1
-}

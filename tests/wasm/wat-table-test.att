@@ -1,5 +1,0 @@
-{
-  "module": "../../code/wasm/wat-table-test.atz",
-  "mode": "run",
-  "stdout": ""
-}

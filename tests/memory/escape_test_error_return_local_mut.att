@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/escape_test_error_return_local_mut.atz",
+  "mode": "build_fail"
+}

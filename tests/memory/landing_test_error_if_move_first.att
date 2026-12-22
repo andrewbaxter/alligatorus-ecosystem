@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/landing_test_error_if_move_first.atz",
+  "mode": "build_fail"
+}

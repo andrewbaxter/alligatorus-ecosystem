@@ -1,0 +1,14 @@
+empty: 0 bytes same crc 0
+stored: 3232 bytes same crc 2522172628
+fixed: 2101 bytes same crc 143366649
+dynamic: 10221 bytes same crc 447091706
+multi: 4864 bytes same crc 860515978
+block_type: fails as expected: a block has the reserved type 3 at offset 1
+truncated: fails as expected: the input ends inside a block at offset 614
+stored_length: fails as expected: a stored block's length and its complement disagree at offset 1
+oversubscribed: fails as expected: a code set is over-subscribed at offset 10
+incomplete: fails as expected: a code set is incomplete at offset 10
+distance: fails as expected: a copy from 2 bytes back with 1 bytes written at offset 3
+code_counts: fails as expected: a dynamic block declares more codes than the format has at offset 3
+code_lengths: fails as expected: a dynamic block's code lengths are malformed (a bad repeat, or no end-of-block code) at offset 4
+bad_code: fails as expected: bits matching no code, or a symbol the format does not define at offset 2

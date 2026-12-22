@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/record_test_error_take_use.atz",
+  "mode": "build_fail"
+}

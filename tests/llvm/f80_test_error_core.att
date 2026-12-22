@@ -1,0 +1,4 @@
+{
+  "module": "../../code/llvm/f80_test_error_core.atz",
+  "mode": "build_fail"
+}

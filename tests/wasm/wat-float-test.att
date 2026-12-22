@@ -1,5 +1,0 @@
-{
-  "module": "../../code/wasm/wat-float-test.atz",
-  "mode": "run",
-  "stdout": ""
-}

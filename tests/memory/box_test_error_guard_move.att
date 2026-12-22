@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/box_test_error_guard_move.atz",
+  "mode": "build_fail"
+}

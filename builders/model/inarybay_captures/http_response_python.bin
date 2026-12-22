@@ -1,8 +1,0 @@
-HTTP/1.0 200 OK
-Server: SimpleHTTP/0.6 Python/3.13.15
-Date: Tue, 27 Oct 2026 17:28:46 GMT
-Content-type: text/plain
-Content-Length: 26
-Last-Modified: Tue, 27 Oct 2026 17:28:44 GMT
-
-Hello from a real server.

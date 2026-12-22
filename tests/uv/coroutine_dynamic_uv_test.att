@@ -1,0 +1,6 @@
+{
+  "module": "../../code/uv/coroutine_dynamic_uv_test.atz",
+  "mode": "run",
+  "stdout": "",
+  "timeout": 30000
+}

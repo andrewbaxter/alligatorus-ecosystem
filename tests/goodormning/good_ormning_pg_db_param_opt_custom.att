@@ -1,0 +1,12 @@
+{
+  "module": "../../code/goodormning/good_ormning_pg_db_param_opt_custom.atz",
+  "mode": "build",
+  "files": {
+    "app": []
+  },
+  "check": [
+    "sh",
+    "../postgres/postgres_test.sh",
+    "good_ormning_pg_db_param_opt_custom"
+  ]
+}

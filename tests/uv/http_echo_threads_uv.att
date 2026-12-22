@@ -1,0 +1,12 @@
+{
+  "module": "../../code/uv/http_echo_threads_uv.atz",
+  "mode": "build",
+  "files": {
+    "app": []
+  },
+  "check": [
+    "python3",
+    "http_echo_threads_uv.py"
+  ],
+  "timeout": 120000
+}

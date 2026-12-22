@@ -1,0 +1,13 @@
+{
+  "module": "../../code/http/http_test_instrumented.atz",
+  "mode": "build",
+  "files": {
+    "app": []
+  },
+  "check": [
+    "python3",
+    "http_test.py",
+    "cost"
+  ],
+  "timeout": 180000
+}

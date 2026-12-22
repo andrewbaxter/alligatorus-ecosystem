@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/owned_record_test_error_lifetime_shared_as_mutable.atz",
+  "mode": "build_fail"
+}

@@ -1,0 +1,4 @@
+{
+  "module": "../../code/uv/executor_uv_test_error_pending.atz",
+  "mode": "build_fail"
+}

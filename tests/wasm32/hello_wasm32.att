@@ -1,0 +1,6 @@
+{
+  "module": "../../code/wasm32/hello_wasm32.atz",
+  "mode": "run",
+  "stdout": "hello wasm32!\n",
+  "status": 0
+}

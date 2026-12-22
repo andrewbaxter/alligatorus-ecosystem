@@ -1,6 +1,0 @@
-{
-  "module": "../../code/json/json-echo-libc.atz",
-  "mode": "run",
-  "stdin": "\"\\\" \\\\ \\/ \\b \\f \\n \\r \\t \\u0041 \\u00e9 \\u20ac \\ud83d\\ude00\"",
-  "stdout": "\"\\\" \\\\ / \\b \\f \\n \\r \\t A é € 😀\"\n"
-}

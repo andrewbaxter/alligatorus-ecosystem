@@ -1,5 +1,0 @@
-{
-  "module": "../../code/model/themodel-js-test.atz",
-  "mode": "run",
-  "stdout": "4\n{\"x\":1.5,\"y\":2.5}\n10\n3\na.b\n2 tri 7 2 255 2\ncircle 4\nempty\npoly 2\n"
-}

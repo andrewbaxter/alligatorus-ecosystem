@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/owned_record_test_error_field_move_twice.atz",
+  "mode": "build_fail"
+}

@@ -1,0 +1,4 @@
+{
+  "module": "../../code/uv/executor_uv_cancel_test_error_pending_stream.atz",
+  "mode": "build_fail"
+}

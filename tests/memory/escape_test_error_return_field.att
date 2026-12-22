@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/escape_test_error_return_field.atz",
+  "mode": "build_fail"
+}

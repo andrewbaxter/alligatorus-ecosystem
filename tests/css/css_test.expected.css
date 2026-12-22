@@ -1,0 +1,93 @@
+@import url("base.css");
+@font-face {
+  font-family: "Body";
+  font-weight: 400 700;
+  src: url("body.woff2") format("woff2"), local("Body");
+  unicode-range: U+0000-00FF, U+4??;
+  font-display: swap;
+}
+:root {
+  --gap: 8px;
+  color-scheme: light dark;
+}
+.ui-0 {
+  width: 15px;
+  z-index: 1;
+}
+.ui-1 {
+  width: 22.5px;
+  z-index: 2;
+}
+.ui-2 {
+  width: 33.75px;
+  z-index: 3;
+}
+.ui-3 {
+  display: inline flex;
+  gap: var(--gap);
+  background: rgb(255 0 0 / 50%);
+  border: 1px solid currentColor;
+  transition: opacity 200ms ease-in-out !important;
+}
+.ui-3:hover {
+  opacity: 0.75;
+}
+@media (max-width: 600px) {
+  .ui-3 {
+    flex-direction: column;
+    & > span {
+      margin: 0px auto;
+    }
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.sample {
+  grid-template-columns: repeat(3, 1fr);
+  transform: translate(10px, 20%) rotate(45deg);
+  box-shadow: 0 2px 4px rgb(0 0 0 / 20%), inset 0 0 0 1px #fff;
+  font: italic bold 12px / 1.5 "Helvetica", sans-serif;
+  margin: 0 auto;
+  flex: 1 1 0%;
+  aspect-ratio: 16 / 9;
+  animation: fade 1s ease-in-out infinite alternate;
+  background: url("a.png") no-repeat center / cover, linear-gradient(to right, red, blue);
+  grid-area: 1 / 2 / 3 / 4;
+  transition: opacity 0.3s, transform 0.3s ease;
+  content: "a" counter(item);
+  width: min(100%, 600px);
+  height: clamp(1rem, 2vw, 3rem);
+  color: hsl(120deg 50% 50%);
+  inset: 0;
+  position: sticky;
+  line-height: 1.5;
+  opacity: 50%;
+  cursor: pointer;
+  user-select: none;
+  border-radius: 4px / 2px;
+  outline: inherit;
+  animation-range-start: entry 10%;
+  clip: rect(1px, auto, 2px, 3px);
+  nav-up: #main current;
+  cursor: image-set("hand.png" 1x), auto;
+  voice-family: "valley girl", male;
+  animation-trigger: --t play pause;
+}
+.names::after {
+  content: "ui-0 ui-1 ui-2";
+}
+body {
+  margin: 0px;
+  font-family: "Helvetica Neue", sans-serif;
+  color: #0af;
+  padding: 1.5em 4px;
+  width: calc(100% - 2rem);
+  max-width: calc((100% - 2rem) / 2);
+}
+/*# sourceMappingURL=style.css.map */

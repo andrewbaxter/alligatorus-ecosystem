@@ -1,0 +1,13 @@
+{
+  "module": "../../code/javascript/js_declarations_app_test.atz",
+  "mode": "build",
+  "files": {
+    "main.js": [
+      "main.js"
+    ]
+  },
+  "check": [
+    "sh",
+    "js_declarations_app_test.sh"
+  ]
+}

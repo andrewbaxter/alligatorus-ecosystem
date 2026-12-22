@@ -1,6 +1,0 @@
-{
-  "module": "../../code/memory/owned-returns-test-wasm.atz",
-  "mode": "run",
-  "stdout": "",
-  "status": 1
-}

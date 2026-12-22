@@ -1,0 +1,5 @@
+{
+  "module": "../../code/memory/destructor_test_x86_64_unknown_linux_gnu.atz",
+  "mode": "run",
+  "stdout": "A\nA\nC\nD\nA2\nE\nE\nE\nE\n70 71\nG\nF\nend\npair dropped\nD2\nB\nA2\n"
+}

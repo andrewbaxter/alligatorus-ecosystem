@@ -1,5 +1,0 @@
-{
-  "module": "../../code/wasi/hello-wasi.atz",
-  "mode": "run",
-  "stdout": "hello wasi!\n"
-}

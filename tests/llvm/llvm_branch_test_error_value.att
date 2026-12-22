@@ -1,0 +1,4 @@
+{
+  "module": "../../code/llvm/llvm_branch_test_error_value.atz",
+  "mode": "build_fail"
+}

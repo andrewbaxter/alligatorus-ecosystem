@@ -1,0 +1,225 @@
+mqtt: rt same
+mqtt: flags = 0
+mqtt: payload.Connect.proto_name = MQTT
+mqtt: payload.Connect.level = 4
+mqtt: payload.Connect.username = false
+mqtt: payload.Connect.password = false
+mqtt: payload.Connect.will_retain = false
+mqtt: payload.Connect.will_qos = 0
+mqtt: payload.Connect.will_flag = false
+mqtt: payload.Connect.clean_session = true
+mqtt: payload.Connect.keep_alive = 60
+mqtt: payload.Connect.client_id = client
+mqtt_pingreq: rt same
+mqtt_pingreq: payload.Other.packet_type = 12
+mqtt_pingreq: payload.Other.data = 
+mqtt_long: out[0] = 16
+mqtt_long: out[1] = 212
+mqtt_long: out[2] = 1
+mqtt_long: len = 215
+mqtt_long: payload.Connect.client_id = xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+tcp: rt same
+tcp: src_port = 8080
+tcp: dst_port = 443
+tcp: seq = 1
+tcp: ack = 0
+tcp: reserved = 0
+tcp: syn = true
+tcp: ack_flag = false
+tcp: fin = false
+tcp: psh = false
+tcp: rst = false
+tcp: urg = false
+tcp: ece = false
+tcp: cwr = false
+tcp: window = 65535
+tcp: checksum = 4660
+tcp: options = 020405b4
+tcp: payload = 6869
+tcp: out[12] = 112
+tcp: options = 0101010101010101
+tcp: write error custom at opts_len -
+tcp: read error custom at opts_len 20
+tree_wide: rt same
+tree_wide: wide = true
+tree_wide: tree.value.Wide = 5
+tree_wide: tree.children.len = 2
+tree_wide: tree.children.0.value.Wide = 1
+tree_wide: tree.children.0.children.len = 0
+tree_wide: tree.children.1.value.Wide = 2
+tree_wide: tree.children.1.children.0.value.Wide = 3
+tree_wide: tree.children.1.children.0.children.len = 0
+tree_narrow: rt same
+tree_narrow: wide = false
+tree_narrow: tree.value.Narrow = 7
+tree_narrow: tree.children.0.value.Narrow = 8
+tree_narrow: tree.children.0.children.len = 0
+tree_inconsistent_param: write error inconsistent at value -
+expr_sum: rt same
+expr_sum: expr.Sum.len = 3
+expr_sum: expr.Sum.0.Lit = 5
+expr_sum: expr.Sum.1.Sum.len = 1
+expr_sum: expr.Sum.1.Sum.0.Lit = 7
+expr_sum: expr.Sum.2.Lit = 9
+lowheap: rt same
+lowheap: line = GET / HTTP/1.1
+lowheap: rest = 486f73743a20780d0a
+lowheap: read error unterminated at line_bytes 0
+lowheap: read error utf8 at line 4
+ipv4: rt same
+ipv4: total_len = 60
+ipv4: ident = 7238
+ipv4: flags = 2
+ipv4: frag_offset = 0
+ipv4: ttl = 64
+ipv4: protocol = 6
+ipv4: checksum = 45542
+ipv4: src = ac100a63
+ipv4: dst = ac100a0c
+ipv4: options = 
+ipv4: payload = dead
+ipv4_frag: rt same
+ipv4_frag: flags = 1
+ipv4_frag: frag_offset = 8191
+ipv4_frag: write error range at frag_offset -
+ipv4_frag: read error magic at version_check 1
+png: rt same
+png: chunks.len = 3
+png: chunks.0.body.Ihdr.width = 1
+png: chunks.0.body.Ihdr.height = 1
+png: chunks.0.body.Ihdr.bit_depth = 8
+png: chunks.0.body.Ihdr.color_type = 6
+png: chunks.0.body.Ihdr.compression = 0
+png: chunks.0.body.Ihdr.filter = 0
+png: chunks.0.body.Ihdr.interlace = 0
+png: chunks.0.crc = 521520265
+png: chunks.1.body.Other.kind = 49444154
+png: chunks.1.body.Other.data.len = 13
+png: chunks.2.body.Other.kind = 49454e44
+png: chunks.2.body.Other.data.len = 0
+png_errors: read error magic at sig 8
+png_errors: read error eof at data 16
+png_errors: read error unconsumed at data 16
+dns: rt same
+dns: id = 4660
+dns: qr = false
+dns: opcode = 0
+dns: rd = true
+dns: ra = false
+dns: rcode = 0
+dns: ancount = 0
+dns: questions.len = 1
+dns: questions.0.qtype = 1
+dns: questions.0.qclass = 1
+dns: questions.0.name.Part.text = example
+dns: questions.0.name.Part.next.Part.text = com
+dns: questions.0.name.Part.next.Part.next variant = End
+dns: rest = 
+dns_name_standalone: value variant = Part
+dns_name_standalone: out = 076578616d706c6503636f6d00
+png_crc: rt same
+png_crc: chunks.len = 3
+png_crc: chunks.0 variant = Ihdr
+png_crc: read error custom at crc_check 33
+png_crc: out = 89504e470d0a1a0a0000000d4948445200000002000000010806000000f4227f8a0000000d49444154789c63f8cfc0f01f00050001ff89993d1d0000000049454e44ae426082
+png_crc: chunks.len = 3
+png_crc: chunks.0.Ihdr.width = 2
+png_crc: chunks.1.Other.data = 789c63f8cfc0f01f00050001ff
+png_crc: chunks.2.Other.kind = 49454e44
+labels: rt same
+labels: labels.len = 3
+labels: labels.0.Part = example
+labels: labels.1.Part = com
+labels: labels.2 variant = End
+labels: read error eof at label_len_bytes 12
+table: rt same
+table: entries.len = 2
+table: entries.0.offset = 9
+table: entries.0.text = hello
+table: entries.1.offset = 16
+table: entries.1.text = abc
+table: rest = 000568656c6c6f0003616263
+table_sparse: len = 15
+table_sparse: out = 010000000c00000000000000000178
+table_sparse: entries.0.text = x
+trailer: rt same
+trailer: version = 7
+trailer: body = 68656c6c6f
+trailer: section.check = 4660
+trailer: section.data = 616263
+trailer_derived: out = 7879030000094654000201
+trailer_derived: version = 1
+trailer_derived: body = 7879
+trailer_derived: section.check = 9
+trailer_derived: section.data = 
+trailer_errors: read error before_start at footer 0
+trailer_errors: read error magic at footer_magic 14
+trailer_errors: read error unconsumed at section 6
+sized_at: rt same
+sized_at: pad = 9
+sized_at: section.first = 7
+sized_at: section.rest = 070808
+zip: rt same
+zip: eocd.comment = 6e6f746520504b05062066616b65
+zip: eocd.disk_entries = 2
+zip: cd_offset = 102
+zip: cd_size = 106
+zip: entries.len = 2
+zip: entries.0.name = 612e747874
+zip: entries.0.method = 0
+zip: entries.0.local_offset = 0
+zip: entries.0.local.name = 612e747874
+zip: entries.0.local.data = 68656c6c6f207a69700a
+zip: entries.0.size = 10
+zip: entries.0.crc = 1209125192
+zip: entries.1.name = 6469722f622e747874
+zip: entries.1.method = 8
+zip: entries.1.local_offset = 45
+zip: entries.1.size = 260
+zip: entries.1.local.data.len = 18
+zip: len = 238
+zip: out = 504b030414000000000000605b5d48c911480a0000000a00000005000000612e74787468656c6c6f207a69700a504b030414000000080001605b5dda401be31200000004010000090000006469722f622e7478744bcecf2d284a2d2ece4cca4955481e991c00504b0102140314000000000000605b5d48c911480a0000000a000000050000000000000000000000800100000000612e747874504b0102140314000000080001605b5dda401be3120000000401000009000000000000000000000080012d0000006469722f622e747874504b050600000000020002006a000000660000000800504b0506504b0506
+zip: eocd.comment = 504b0506504b0506
+zip: eocd.disk_entries = 2
+zip: cd_offset = 102
+zip: cd_size = 106
+zip: entries.0.local.data = 68656c6c6f207a69700a
+zip: entries.1.local.data.len = 18
+zip_errors: read error not_found at eocd 0
+zip_errors: read error not_found at eocd 0
+zip_errors: read error not_found at eocd 0
+sized_scan: rt same
+sized_scan: section.lead = 1
+sized_scan: section.value = 9
+sized_scan: after = 7
+sized_scan: read error unconsumed at section 1
+bench_msg: out = 4e47534d03009b40000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f1000000000000000000000000000000700000001076c6162656c2d310e00000000faffffff160000001500000001076c6162656c2d331c00000000f4ffffff2c0000002300000001076c6162656c2d352a00000000eeffffff420000003100000001076c6162656c2d373800000000e8ffffff580000003f00000001076c6162656c2d394600000000e2ffffff6e0000004d00000001086c6162656c2d31315400000000dcffffff840000005b00000001086c6162656c2d31336200000000d6ffffff9a0000006900000001086c6162656c2d3135
+bench_msg: version = 3
+bench_msg: compressed = 1
+bench_msg: priority = 5
+bench_msg: kind = 9
+bench_msg: records.len = 16
+bench_msg: records.3.id = 21
+bench_msg: records.3.payload.Label.text = label-3
+bench_msg: records.4.payload.Point.x = -12
+bench_msg: records.4.payload.Point.y = 44
+bench_msg: again = 4e47534d03009b40000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f1000000000000000000000000000000700000001076c6162656c2d310e00000000faffffff160000001500000001076c6162656c2d331c00000000f4ffffff2c0000002300000001076c6162656c2d352a00000000eeffffff420000003100000001076c6162656c2d373800000000e8ffffff580000003f00000001076c6162656c2d394600000000e2ffffff6e0000004d00000001086c6162656c2d31315400000000dcffffff840000005b00000001086c6162656c2d31336200000000d6ffffff9a0000006900000001086c6162656c2d3135
+websocket_masked: rt same
+websocket_masked: fin = true
+websocket_masked: rsv = 0
+websocket_masked: opcode = 1
+websocket_masked: mask.some = 37fa213d
+websocket_masked: ext variant = Small
+websocket_masked: payload = 7f9f4d5158
+websocket_unmasked: rt same
+websocket_unmasked: mask = none
+websocket_unmasked: payload = 48656c6c6f
+websocket_u16: rt same
+websocket_u16: opcode = 2
+websocket_u16: ext variant = U16
+websocket_u16: payload.len = 256
+websocket_u64: rt same
+websocket_u64: ext variant = U64
+websocket_u64: payload = 010203
+websocket_u64: read error eof at payload 10
+websocket_u64: write error custom at small_widen -

@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/leveled_test_error_readonly_drop.atz",
+  "mode": "build_fail"
+}

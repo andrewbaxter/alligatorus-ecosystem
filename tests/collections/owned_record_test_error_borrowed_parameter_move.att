@@ -1,0 +1,4 @@
+{
+  "module": "../../code/collections/owned_record_test_error_borrowed_parameter_move.atz",
+  "mode": "build_fail"
+}

@@ -1,0 +1,36 @@
+{"x":1.5,"y":-2.0}
+{"x":1.5,"y":-2.0}
+{"center":{"x":1.5,"y":-2.0},"radius":3.0}
+{"center":{"x":1.5,"y":-2.0},"radius":3.0}
+{"value":1,"next":{"value":-7}}
+{"value":1,"next":{"value":-7}}
+{"value":1,"next":{"value":-7,"next":null}}
+{"value":1,"next":{"value":-7,"next":null}}
+{"points":[{"x":1.5,"y":-2.0},{"x":1.5,"y":-2.0}],"name":"tri \"quoted\"","tags":{"n":7,"m":-1},"raw":[0,255],"flag":true,"sizes":[1,2],"extra":false}
+{"points":[{"x":1.5,"y":-2.0},{"x":1.5,"y":-2.0}],"name":"tri \"quoted\"","tags":{"n":7,"m":-1},"raw":[0,255],"flag":true,"sizes":[1,2],"extra":false}
+{"circle":{"center":{"x":1.5,"y":-2.0},"radius":3.0}}
+{"circle":{"center":{"x":1.5,"y":-2.0},"radius":3.0}}
+"empty"
+"empty"
+{"kind":"circle","data":{"center":{"x":1.5,"y":-2.0},"radius":3.0}}
+{"kind":"circle","data":{"center":{"x":1.5,"y":-2.0},"radius":3.0}}
+{"kind":"empty"}
+{"kind":"empty"}
+error missing
+error unknown
+error type
+error json
+error trailing
+read {"x":1.5,"y":2.5}
+error type
+error unknown
+error type
+error range
+read {"byte":-128,"short":-32768,"ushort":65535,"uint":4294967295,"ulong":18446744073709551615,"single":1.5}
+error range
+error type
+read {"names":{"1":"one","-2":"two"}}
+error json
+read {"value":{"element":3}}
+read {"value":{"element":null}}
+read {}
