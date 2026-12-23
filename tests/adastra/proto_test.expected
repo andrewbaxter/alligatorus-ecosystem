@@ -1,0 +1,25 @@
+enum demo.Kind
+  INVALID = 0
+  A = 1
+message demo.Outer.Inner
+  enum demo.Kind kind = 1
+  bytes data = 16
+message demo.Outer
+  int64 version = 1
+  repeated message demo.Outer.Inner items = 2
+  map<string, message demo.Outer.Inner> by_name = 3
+  enum demo.Kind kind = 4
+  message google.protobuf.Timestamp at = 5
+  optional bytes extra = 6
+  string name = 9 (oneof selector)
+  int64 index = 10 (oneof selector)
+message google.protobuf.Timestamp
+  int64 seconds = 1
+  int32 nanos = 2
+service demo.Svc
+  rpc Get(demo.Outer.Inner) returns (demo.Outer)
+  rpc Watch(demo.Outer) returns (stream demo.Outer.Inner)
+proto: unknown type 'Missing' in Broken
+proto: expected a num token but found ';'
+proto: only proto3 is supported, not 'proto2'
+proto: duplicate message A
