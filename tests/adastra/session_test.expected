@@ -1,0 +1,12 @@
+{ ok: true diagnostics: [ ] }
+{ ok: true diagnostics: [ ] }
+{ ok: true planned_state: { id: { $unknown: true } triggers: { a: "b" } } requires_replace: [ ] planned_private: "" diagnostics: [ ] }
+{ ok: true new_state: { id: <text> triggers: { a: "b" } } private: "" diagnostics: [ ] }
+{ ok: true new_state: { id: <text> triggers: { a: "b" } } private: "" diagnostics: [ ] }
+{ ok: true planned_state: { id: <text> triggers: { a: "c" } } requires_replace: [ [ { attribute: "triggers" } ] ] planned_private: "" diagnostics: [ ] }
+{ ok: true new_state: null private: "" diagnostics: [ ] }
+{ ok: true state: { has_computed_default: "default" id: <text> inputs: { x: "y" } outputs: { x: "y" } random: <text> } diagnostics: [ ] }
+{ ok: true upgraded_state: { id: <text> triggers: null } diagnostics: [ ] }
+{ ok: true imported: [ ] diagnostics: [ { severity: 1 summary: "Resource Import Not Implemented" detail: "This resource does not support import. Please contact the provider developer for additional information." } ] }
+{ ok: false code: -22 error: "unknown op" }
+{ ok: true }
