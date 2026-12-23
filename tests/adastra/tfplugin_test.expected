@@ -1,0 +1,928 @@
+enum tfplugin5.Diagnostic.Severity
+  INVALID = 0
+  ERROR = 1
+  WARNING = 2
+enum tfplugin5.StringKind
+  PLAIN = 0
+  MARKDOWN = 1
+enum tfplugin5.Schema.NestedBlock.NestingMode
+  INVALID = 0
+  SINGLE = 1
+  LIST = 2
+  SET = 3
+  MAP = 4
+  GROUP = 5
+enum tfplugin5.Deferred.Reason
+  UNKNOWN = 0
+  RESOURCE_CONFIG_UNKNOWN = 1
+  PROVIDER_CONFIG_UNKNOWN = 2
+  ABSENT_PREREQ = 3
+enum tfplugin6.Diagnostic.Severity
+  INVALID = 0
+  ERROR = 1
+  WARNING = 2
+enum tfplugin6.StringKind
+  PLAIN = 0
+  MARKDOWN = 1
+enum tfplugin6.Schema.NestedBlock.NestingMode
+  INVALID = 0
+  SINGLE = 1
+  LIST = 2
+  SET = 3
+  MAP = 4
+  GROUP = 5
+enum tfplugin6.Schema.Object.NestingMode
+  INVALID = 0
+  SINGLE = 1
+  LIST = 2
+  SET = 3
+  MAP = 4
+enum tfplugin6.Deferred.Reason
+  UNKNOWN = 0
+  RESOURCE_CONFIG_UNKNOWN = 1
+  PROVIDER_CONFIG_UNKNOWN = 2
+  ABSENT_PREREQ = 3
+message tfplugin5.DynamicValue
+  bytes msgpack = 1
+  bytes json = 2
+message tfplugin5.Diagnostic
+  enum tfplugin5.Diagnostic.Severity severity = 1
+  string summary = 2
+  string detail = 3
+  message tfplugin5.AttributePath attribute = 4
+message tfplugin5.FunctionError
+  string text = 1
+  optional int64 function_argument = 2
+message tfplugin5.AttributePath.Step
+  string attribute_name = 1 (oneof selector)
+  string element_key_string = 2 (oneof selector)
+  int64 element_key_int = 3 (oneof selector)
+message tfplugin5.AttributePath
+  repeated message tfplugin5.AttributePath.Step steps = 1
+message tfplugin5.Stop.Request
+message tfplugin5.Stop.Response
+  string Error = 1
+message tfplugin5.Stop
+message tfplugin5.RawState
+  bytes json = 1
+  map<string, string> flatmap = 2
+message tfplugin5.Schema.Block
+  int64 version = 1
+  repeated message tfplugin5.Schema.Attribute attributes = 2
+  repeated message tfplugin5.Schema.NestedBlock block_types = 3
+  string description = 4
+  enum tfplugin5.StringKind description_kind = 5
+  bool deprecated = 6
+  string deprecation_message = 7
+message tfplugin5.Schema.Attribute
+  string name = 1
+  bytes type = 2
+  string description = 3
+  bool required = 4
+  bool optional = 5
+  bool computed = 6
+  bool sensitive = 7
+  enum tfplugin5.StringKind description_kind = 8
+  bool deprecated = 9
+  bool write_only = 10
+  string deprecation_message = 11
+message tfplugin5.Schema.NestedBlock
+  string type_name = 1
+  message tfplugin5.Schema.Block block = 2
+  enum tfplugin5.Schema.NestedBlock.NestingMode nesting = 3
+  int64 min_items = 4
+  int64 max_items = 5
+message tfplugin5.Schema
+  int64 version = 1
+  message tfplugin5.Schema.Block block = 2
+message tfplugin5.ResourceIdentitySchema.IdentityAttribute
+  string name = 1
+  bytes type = 2
+  bool required_for_import = 3
+  bool optional_for_import = 4
+  string description = 5
+message tfplugin5.ResourceIdentitySchema
+  int64 version = 1
+  repeated message tfplugin5.ResourceIdentitySchema.IdentityAttribute identity_attributes = 2
+message tfplugin5.ResourceIdentityData
+  message tfplugin5.DynamicValue identity_data = 1
+message tfplugin5.ServerCapabilities
+  bool plan_destroy = 1
+  bool get_provider_schema_optional = 2
+  bool move_resource_state = 3
+  bool generate_resource_config = 4
+message tfplugin5.ClientCapabilities
+  bool deferral_allowed = 1
+  bool write_only_attributes_allowed = 2
+message tfplugin5.Function.Parameter
+  string name = 1
+  bytes type = 2
+  bool allow_null_value = 3
+  bool allow_unknown_values = 4
+  string description = 5
+  enum tfplugin5.StringKind description_kind = 6
+message tfplugin5.Function.Return
+  bytes type = 1
+message tfplugin5.Function
+  repeated message tfplugin5.Function.Parameter parameters = 1
+  message tfplugin5.Function.Parameter variadic_parameter = 2
+  message tfplugin5.Function.Return return = 3
+  string summary = 4
+  string description = 5
+  enum tfplugin5.StringKind description_kind = 6
+  string deprecation_message = 7
+message tfplugin5.ActionSchema
+  message tfplugin5.Schema schema = 1
+message tfplugin5.Deferred
+  enum tfplugin5.Deferred.Reason reason = 1
+message tfplugin5.GetMetadata.Request
+message tfplugin5.GetMetadata.Response
+  message tfplugin5.ServerCapabilities server_capabilities = 1
+  repeated message tfplugin5.Diagnostic diagnostics = 2
+  repeated message tfplugin5.GetMetadata.DataSourceMetadata data_sources = 3
+  repeated message tfplugin5.GetMetadata.ResourceMetadata resources = 4
+  repeated message tfplugin5.GetMetadata.FunctionMetadata functions = 5
+  repeated message tfplugin5.GetMetadata.EphemeralResourceMetadata ephemeral_resources = 6
+  repeated message tfplugin5.GetMetadata.ListResourceMetadata list_resources = 7
+  repeated message tfplugin5.GetMetadata.ActionMetadata actions = 9
+message tfplugin5.GetMetadata.FunctionMetadata
+  string name = 1
+message tfplugin5.GetMetadata.DataSourceMetadata
+  string type_name = 1
+message tfplugin5.GetMetadata.ResourceMetadata
+  string type_name = 1
+message tfplugin5.GetMetadata.EphemeralResourceMetadata
+  string type_name = 1
+message tfplugin5.GetMetadata.ListResourceMetadata
+  string type_name = 1
+message tfplugin5.GetMetadata.ActionMetadata
+  string type_name = 1
+message tfplugin5.GetMetadata
+message tfplugin5.GetProviderSchema.Request
+message tfplugin5.GetProviderSchema.Response
+  message tfplugin5.Schema provider = 1
+  map<string, message tfplugin5.Schema> resource_schemas = 2
+  map<string, message tfplugin5.Schema> data_source_schemas = 3
+  repeated message tfplugin5.Diagnostic diagnostics = 4
+  message tfplugin5.Schema provider_meta = 5
+  message tfplugin5.ServerCapabilities server_capabilities = 6
+  map<string, message tfplugin5.Function> functions = 7
+  map<string, message tfplugin5.Schema> ephemeral_resource_schemas = 8
+  map<string, message tfplugin5.Schema> list_resource_schemas = 9
+  map<string, message tfplugin5.ActionSchema> action_schemas = 11
+message tfplugin5.GetProviderSchema
+message tfplugin5.PrepareProviderConfig.Request
+  message tfplugin5.DynamicValue config = 1
+message tfplugin5.PrepareProviderConfig.Response
+  message tfplugin5.DynamicValue prepared_config = 1
+  repeated message tfplugin5.Diagnostic diagnostics = 2
+message tfplugin5.PrepareProviderConfig
+message tfplugin5.UpgradeResourceState.Request
+  string type_name = 1
+  int64 version = 2
+  message tfplugin5.RawState raw_state = 3
+message tfplugin5.UpgradeResourceState.Response
+  message tfplugin5.DynamicValue upgraded_state = 1
+  repeated message tfplugin5.Diagnostic diagnostics = 2
+message tfplugin5.UpgradeResourceState
+message tfplugin5.ValidateResourceTypeConfig.Request
+  string type_name = 1
+  message tfplugin5.DynamicValue config = 2
+  message tfplugin5.ClientCapabilities client_capabilities = 3
+message tfplugin5.ValidateResourceTypeConfig.Response
+  repeated message tfplugin5.Diagnostic diagnostics = 1
+message tfplugin5.ValidateResourceTypeConfig
+message tfplugin5.ValidateDataSourceConfig.Request
+  string type_name = 1
+  message tfplugin5.DynamicValue config = 2
+message tfplugin5.ValidateDataSourceConfig.Response
+  repeated message tfplugin5.Diagnostic diagnostics = 1
+message tfplugin5.ValidateDataSourceConfig
+message tfplugin5.Configure.Request
+  string terraform_version = 1
+  message tfplugin5.DynamicValue config = 2
+  message tfplugin5.ClientCapabilities client_capabilities = 3
+message tfplugin5.Configure.Response
+  repeated message tfplugin5.Diagnostic diagnostics = 1
+message tfplugin5.Configure
+message tfplugin5.ReadResource.Request
+  string type_name = 1
+  message tfplugin5.DynamicValue current_state = 2
+  bytes private = 3
+  message tfplugin5.DynamicValue provider_meta = 4
+  message tfplugin5.ClientCapabilities client_capabilities = 5
+  message tfplugin5.ResourceIdentityData current_identity = 6
+message tfplugin5.ReadResource.Response
+  message tfplugin5.DynamicValue new_state = 1
+  repeated message tfplugin5.Diagnostic diagnostics = 2
+  bytes private = 3
+  message tfplugin5.Deferred deferred = 4
+  message tfplugin5.ResourceIdentityData new_identity = 5
+message tfplugin5.ReadResource
+message tfplugin5.PlanResourceChange.Request
+  string type_name = 1
+  message tfplugin5.DynamicValue prior_state = 2
+  message tfplugin5.DynamicValue proposed_new_state = 3
+  message tfplugin5.DynamicValue config = 4
+  bytes prior_private = 5
+  message tfplugin5.DynamicValue provider_meta = 6
+  message tfplugin5.ClientCapabilities client_capabilities = 7
+  message tfplugin5.ResourceIdentityData prior_identity = 8
+message tfplugin5.PlanResourceChange.Response
+  message tfplugin5.DynamicValue planned_state = 1
+  repeated message tfplugin5.AttributePath requires_replace = 2
+  bytes planned_private = 3
+  repeated message tfplugin5.Diagnostic diagnostics = 4
+  bool legacy_type_system = 5
+  message tfplugin5.Deferred deferred = 6
+  message tfplugin5.ResourceIdentityData planned_identity = 7
+message tfplugin5.PlanResourceChange
+message tfplugin5.ApplyResourceChange.Request
+  string type_name = 1
+  message tfplugin5.DynamicValue prior_state = 2
+  message tfplugin5.DynamicValue planned_state = 3
+  message tfplugin5.DynamicValue config = 4
+  bytes planned_private = 5
+  message tfplugin5.DynamicValue provider_meta = 6
+  message tfplugin5.ResourceIdentityData planned_identity = 7
+message tfplugin5.ApplyResourceChange.Response
+  message tfplugin5.DynamicValue new_state = 1
+  bytes private = 2
+  repeated message tfplugin5.Diagnostic diagnostics = 3
+  bool legacy_type_system = 4
+  message tfplugin5.ResourceIdentityData new_identity = 5
+message tfplugin5.ApplyResourceChange
+message tfplugin5.ImportResourceState.Request
+  string type_name = 1
+  string id = 2
+  message tfplugin5.ClientCapabilities client_capabilities = 3
+  message tfplugin5.ResourceIdentityData identity = 4
+message tfplugin5.ImportResourceState.ImportedResource
+  string type_name = 1
+  message tfplugin5.DynamicValue state = 2
+  bytes private = 3
+  message tfplugin5.ResourceIdentityData identity = 4
+message tfplugin5.ImportResourceState.Response
+  repeated message tfplugin5.ImportResourceState.ImportedResource imported_resources = 1
+  repeated message tfplugin5.Diagnostic diagnostics = 2
+  message tfplugin5.Deferred deferred = 3
+message tfplugin5.ImportResourceState
+message tfplugin5.GenerateResourceConfig.Request
+  string type_name = 1
+  message tfplugin5.DynamicValue state = 2
+message tfplugin5.GenerateResourceConfig.Response
+  message tfplugin5.DynamicValue config = 1
+  repeated message tfplugin5.Diagnostic diagnostics = 2
+message tfplugin5.GenerateResourceConfig
+message tfplugin5.MoveResourceState.Request
+  string source_provider_address = 1
+  string source_type_name = 2
+  int64 source_schema_version = 3
+  message tfplugin5.RawState source_state = 4
+  string target_type_name = 5
+  bytes source_private = 6
+  message tfplugin5.RawState source_identity = 7
+  int64 source_identity_schema_version = 8
+message tfplugin5.MoveResourceState.Response
+  message tfplugin5.DynamicValue target_state = 1
+  repeated message tfplugin5.Diagnostic diagnostics = 2
+  bytes target_private = 3
+  message tfplugin5.ResourceIdentityData target_identity = 4
+message tfplugin5.MoveResourceState
+message tfplugin5.ReadDataSource.Request
+  string type_name = 1
+  message tfplugin5.DynamicValue config = 2
+  message tfplugin5.DynamicValue provider_meta = 3
+  message tfplugin5.ClientCapabilities client_capabilities = 4
+message tfplugin5.ReadDataSource.Response
+  message tfplugin5.DynamicValue state = 1
+  repeated message tfplugin5.Diagnostic diagnostics = 2
+  message tfplugin5.Deferred deferred = 3
+message tfplugin5.ReadDataSource
+message tfplugin5.GetProvisionerSchema.Request
+message tfplugin5.GetProvisionerSchema.Response
+  message tfplugin5.Schema provisioner = 1
+  repeated message tfplugin5.Diagnostic diagnostics = 2
+message tfplugin5.GetProvisionerSchema
+message tfplugin5.ValidateProvisionerConfig.Request
+  message tfplugin5.DynamicValue config = 1
+message tfplugin5.ValidateProvisionerConfig.Response
+  repeated message tfplugin5.Diagnostic diagnostics = 1
+message tfplugin5.ValidateProvisionerConfig
+message tfplugin5.ProvisionResource.Request
+  message tfplugin5.DynamicValue config = 1
+  message tfplugin5.DynamicValue connection = 2
+message tfplugin5.ProvisionResource.Response
+  string output = 1
+  repeated message tfplugin5.Diagnostic diagnostics = 2
+message tfplugin5.ProvisionResource
+message tfplugin5.GetFunctions.Request
+message tfplugin5.GetFunctions.Response
+  map<string, message tfplugin5.Function> functions = 1
+  repeated message tfplugin5.Diagnostic diagnostics = 2
+message tfplugin5.GetFunctions
+message tfplugin5.CallFunction.Request
+  string name = 1
+  repeated message tfplugin5.DynamicValue arguments = 2
+message tfplugin5.CallFunction.Response
+  message tfplugin5.DynamicValue result = 1
+  message tfplugin5.FunctionError error = 2
+message tfplugin5.CallFunction
+message tfplugin5.ValidateEphemeralResourceConfig.Request
+  string type_name = 1
+  message tfplugin5.DynamicValue config = 2
+message tfplugin5.ValidateEphemeralResourceConfig.Response
+  repeated message tfplugin5.Diagnostic diagnostics = 1
+message tfplugin5.ValidateEphemeralResourceConfig
+message tfplugin5.OpenEphemeralResource.Request
+  string type_name = 1
+  message tfplugin5.DynamicValue config = 2
+  message tfplugin5.ClientCapabilities client_capabilities = 3
+message tfplugin5.OpenEphemeralResource.Response
+  repeated message tfplugin5.Diagnostic diagnostics = 1
+  optional message google.protobuf.Timestamp renew_at = 2
+  message tfplugin5.DynamicValue result = 3
+  optional bytes private = 4
+  message tfplugin5.Deferred deferred = 5
+message tfplugin5.OpenEphemeralResource
+message tfplugin5.RenewEphemeralResource.Request
+  string type_name = 1
+  optional bytes private = 2
+message tfplugin5.RenewEphemeralResource.Response
+  repeated message tfplugin5.Diagnostic diagnostics = 1
+  optional message google.protobuf.Timestamp renew_at = 2
+  optional bytes private = 3
+message tfplugin5.RenewEphemeralResource
+message tfplugin5.CloseEphemeralResource.Request
+  string type_name = 1
+  optional bytes private = 2
+message tfplugin5.CloseEphemeralResource.Response
+  repeated message tfplugin5.Diagnostic diagnostics = 1
+message tfplugin5.CloseEphemeralResource
+message tfplugin5.GetResourceIdentitySchemas.Request
+message tfplugin5.GetResourceIdentitySchemas.Response
+  map<string, message tfplugin5.ResourceIdentitySchema> identity_schemas = 1
+  repeated message tfplugin5.Diagnostic diagnostics = 2
+message tfplugin5.GetResourceIdentitySchemas
+message tfplugin5.UpgradeResourceIdentity.Request
+  string type_name = 1
+  int64 version = 2
+  message tfplugin5.RawState raw_identity = 3
+message tfplugin5.UpgradeResourceIdentity.Response
+  message tfplugin5.ResourceIdentityData upgraded_identity = 1
+  repeated message tfplugin5.Diagnostic diagnostics = 2
+message tfplugin5.UpgradeResourceIdentity
+message tfplugin5.ListResource.Request
+  string type_name = 1
+  message tfplugin5.DynamicValue config = 2
+  bool include_resource_object = 3
+  int64 limit = 4
+message tfplugin5.ListResource.Event
+  message tfplugin5.ResourceIdentityData identity = 1
+  string display_name = 2
+  optional message tfplugin5.DynamicValue resource_object = 3
+  repeated message tfplugin5.Diagnostic diagnostic = 4
+message tfplugin5.ListResource
+message tfplugin5.ValidateListResourceConfig.Request
+  string type_name = 1
+  message tfplugin5.DynamicValue config = 2
+  message tfplugin5.DynamicValue include_resource_object = 3
+  message tfplugin5.DynamicValue limit = 4
+message tfplugin5.ValidateListResourceConfig.Response
+  repeated message tfplugin5.Diagnostic diagnostics = 1
+message tfplugin5.ValidateListResourceConfig
+message tfplugin5.ValidateActionConfig.Request
+  string action_type = 1
+  message tfplugin5.DynamicValue config = 2
+message tfplugin5.ValidateActionConfig.Response
+  repeated message tfplugin5.Diagnostic diagnostics = 1
+message tfplugin5.ValidateActionConfig
+message tfplugin5.PlanAction.Request
+  string action_type = 1
+  message tfplugin5.DynamicValue config = 2
+  message tfplugin5.ClientCapabilities client_capabilities = 3
+message tfplugin5.PlanAction.Response
+  repeated message tfplugin5.Diagnostic diagnostics = 1
+  message tfplugin5.Deferred deferred = 2
+message tfplugin5.PlanAction
+message tfplugin5.InvokeAction.Request
+  string action_type = 1
+  message tfplugin5.DynamicValue config = 2
+  message tfplugin5.ClientCapabilities client_capabilities = 3
+message tfplugin5.InvokeAction.Event.Progress
+  string message = 1
+message tfplugin5.InvokeAction.Event.Completed
+  repeated message tfplugin5.Diagnostic diagnostics = 1
+message tfplugin5.InvokeAction.Event
+  message tfplugin5.InvokeAction.Event.Progress progress = 1 (oneof type)
+  message tfplugin5.InvokeAction.Event.Completed completed = 2 (oneof type)
+message tfplugin5.InvokeAction
+message tfplugin6.DynamicValue
+  bytes msgpack = 1
+  bytes json = 2
+message tfplugin6.Diagnostic
+  enum tfplugin6.Diagnostic.Severity severity = 1
+  string summary = 2
+  string detail = 3
+  message tfplugin6.AttributePath attribute = 4
+message tfplugin6.FunctionError
+  string text = 1
+  optional int64 function_argument = 2
+message tfplugin6.AttributePath.Step
+  string attribute_name = 1 (oneof selector)
+  string element_key_string = 2 (oneof selector)
+  int64 element_key_int = 3 (oneof selector)
+message tfplugin6.AttributePath
+  repeated message tfplugin6.AttributePath.Step steps = 1
+message tfplugin6.StopProvider.Request
+message tfplugin6.StopProvider.Response
+  string Error = 1
+message tfplugin6.StopProvider
+message tfplugin6.RawState
+  bytes json = 1
+  map<string, string> flatmap = 2
+message tfplugin6.Schema.Block
+  int64 version = 1
+  repeated message tfplugin6.Schema.Attribute attributes = 2
+  repeated message tfplugin6.Schema.NestedBlock block_types = 3
+  string description = 4
+  enum tfplugin6.StringKind description_kind = 5
+  bool deprecated = 6
+  string deprecation_message = 7
+message tfplugin6.Schema.Attribute
+  string name = 1
+  bytes type = 2
+  message tfplugin6.Schema.Object nested_type = 10
+  string description = 3
+  bool required = 4
+  bool optional = 5
+  bool computed = 6
+  bool sensitive = 7
+  enum tfplugin6.StringKind description_kind = 8
+  bool deprecated = 9
+  bool write_only = 11
+  string deprecation_message = 12
+message tfplugin6.Schema.NestedBlock
+  string type_name = 1
+  message tfplugin6.Schema.Block block = 2
+  enum tfplugin6.Schema.NestedBlock.NestingMode nesting = 3
+  int64 min_items = 4
+  int64 max_items = 5
+message tfplugin6.Schema.Object
+  repeated message tfplugin6.Schema.Attribute attributes = 1
+  enum tfplugin6.Schema.Object.NestingMode nesting = 3
+  int64 min_items = 4
+  int64 max_items = 5
+message tfplugin6.Schema
+  int64 version = 1
+  message tfplugin6.Schema.Block block = 2
+message tfplugin6.ResourceIdentitySchema.IdentityAttribute
+  string name = 1
+  bytes type = 2
+  bool required_for_import = 3
+  bool optional_for_import = 4
+  string description = 5
+message tfplugin6.ResourceIdentitySchema
+  int64 version = 1
+  repeated message tfplugin6.ResourceIdentitySchema.IdentityAttribute identity_attributes = 2
+message tfplugin6.ResourceIdentityData
+  message tfplugin6.DynamicValue identity_data = 1
+message tfplugin6.Function.Parameter
+  string name = 1
+  bytes type = 2
+  bool allow_null_value = 3
+  bool allow_unknown_values = 4
+  string description = 5
+  enum tfplugin6.StringKind description_kind = 6
+message tfplugin6.Function.Return
+  bytes type = 1
+message tfplugin6.Function
+  repeated message tfplugin6.Function.Parameter parameters = 1
+  message tfplugin6.Function.Parameter variadic_parameter = 2
+  message tfplugin6.Function.Return return = 3
+  string summary = 4
+  string description = 5
+  enum tfplugin6.StringKind description_kind = 6
+  string deprecation_message = 7
+message tfplugin6.ActionSchema
+  message tfplugin6.Schema schema = 1
+message tfplugin6.ServerCapabilities
+  bool plan_destroy = 1
+  bool get_provider_schema_optional = 2
+  bool move_resource_state = 3
+  bool generate_resource_config = 4
+message tfplugin6.ClientCapabilities
+  bool deferral_allowed = 1
+  bool write_only_attributes_allowed = 2
+message tfplugin6.Deferred
+  enum tfplugin6.Deferred.Reason reason = 1
+message tfplugin6.GetMetadata.Request
+message tfplugin6.GetMetadata.Response
+  message tfplugin6.ServerCapabilities server_capabilities = 1
+  repeated message tfplugin6.Diagnostic diagnostics = 2
+  repeated message tfplugin6.GetMetadata.DataSourceMetadata data_sources = 3
+  repeated message tfplugin6.GetMetadata.ResourceMetadata resources = 4
+  repeated message tfplugin6.GetMetadata.FunctionMetadata functions = 5
+  repeated message tfplugin6.GetMetadata.EphemeralResourceMetadata ephemeral_resources = 6
+  repeated message tfplugin6.GetMetadata.ListResourceMetadata list_resources = 7
+  repeated message tfplugin6.GetMetadata.StateStoreMetadata state_stores = 8
+  repeated message tfplugin6.GetMetadata.ActionMetadata actions = 9
+message tfplugin6.GetMetadata.FunctionMetadata
+  string name = 1
+message tfplugin6.GetMetadata.DataSourceMetadata
+  string type_name = 1
+message tfplugin6.GetMetadata.ResourceMetadata
+  string type_name = 1
+message tfplugin6.GetMetadata.EphemeralResourceMetadata
+  string type_name = 1
+message tfplugin6.GetMetadata.ListResourceMetadata
+  string type_name = 1
+message tfplugin6.GetMetadata.StateStoreMetadata
+  string type_name = 1
+message tfplugin6.GetMetadata.ActionMetadata
+  string type_name = 1
+message tfplugin6.GetMetadata
+message tfplugin6.GetProviderSchema.Request
+message tfplugin6.GetProviderSchema.Response
+  message tfplugin6.Schema provider = 1
+  map<string, message tfplugin6.Schema> resource_schemas = 2
+  map<string, message tfplugin6.Schema> data_source_schemas = 3
+  repeated message tfplugin6.Diagnostic diagnostics = 4
+  message tfplugin6.Schema provider_meta = 5
+  message tfplugin6.ServerCapabilities server_capabilities = 6
+  map<string, message tfplugin6.Function> functions = 7
+  map<string, message tfplugin6.Schema> ephemeral_resource_schemas = 8
+  map<string, message tfplugin6.Schema> list_resource_schemas = 9
+  map<string, message tfplugin6.Schema> state_store_schemas = 10
+  map<string, message tfplugin6.ActionSchema> action_schemas = 11
+message tfplugin6.GetProviderSchema
+message tfplugin6.ValidateProviderConfig.Request
+  message tfplugin6.DynamicValue config = 1
+message tfplugin6.ValidateProviderConfig.Response
+  repeated message tfplugin6.Diagnostic diagnostics = 2
+message tfplugin6.ValidateProviderConfig
+message tfplugin6.UpgradeResourceState.Request
+  string type_name = 1
+  int64 version = 2
+  message tfplugin6.RawState raw_state = 3
+message tfplugin6.UpgradeResourceState.Response
+  message tfplugin6.DynamicValue upgraded_state = 1
+  repeated message tfplugin6.Diagnostic diagnostics = 2
+message tfplugin6.UpgradeResourceState
+message tfplugin6.ValidateResourceConfig.Request
+  string type_name = 1
+  message tfplugin6.DynamicValue config = 2
+  message tfplugin6.ClientCapabilities client_capabilities = 3
+message tfplugin6.ValidateResourceConfig.Response
+  repeated message tfplugin6.Diagnostic diagnostics = 1
+message tfplugin6.ValidateResourceConfig
+message tfplugin6.ValidateDataResourceConfig.Request
+  string type_name = 1
+  message tfplugin6.DynamicValue config = 2
+message tfplugin6.ValidateDataResourceConfig.Response
+  repeated message tfplugin6.Diagnostic diagnostics = 1
+message tfplugin6.ValidateDataResourceConfig
+message tfplugin6.ConfigureProvider.Request
+  string terraform_version = 1
+  message tfplugin6.DynamicValue config = 2
+  message tfplugin6.ClientCapabilities client_capabilities = 3
+message tfplugin6.ConfigureProvider.Response
+  repeated message tfplugin6.Diagnostic diagnostics = 1
+message tfplugin6.ConfigureProvider
+message tfplugin6.ReadResource.Request
+  string type_name = 1
+  message tfplugin6.DynamicValue current_state = 2
+  bytes private = 3
+  message tfplugin6.DynamicValue provider_meta = 4
+  message tfplugin6.ClientCapabilities client_capabilities = 5
+  message tfplugin6.ResourceIdentityData current_identity = 6
+message tfplugin6.ReadResource.Response
+  message tfplugin6.DynamicValue new_state = 1
+  repeated message tfplugin6.Diagnostic diagnostics = 2
+  bytes private = 3
+  message tfplugin6.Deferred deferred = 4
+  message tfplugin6.ResourceIdentityData new_identity = 5
+message tfplugin6.ReadResource
+message tfplugin6.PlanResourceChange.Request
+  string type_name = 1
+  message tfplugin6.DynamicValue prior_state = 2
+  message tfplugin6.DynamicValue proposed_new_state = 3
+  message tfplugin6.DynamicValue config = 4
+  bytes prior_private = 5
+  message tfplugin6.DynamicValue provider_meta = 6
+  message tfplugin6.ClientCapabilities client_capabilities = 7
+  message tfplugin6.ResourceIdentityData prior_identity = 8
+message tfplugin6.PlanResourceChange.Response
+  message tfplugin6.DynamicValue planned_state = 1
+  repeated message tfplugin6.AttributePath requires_replace = 2
+  bytes planned_private = 3
+  repeated message tfplugin6.Diagnostic diagnostics = 4
+  bool legacy_type_system = 5
+  message tfplugin6.Deferred deferred = 6
+  message tfplugin6.ResourceIdentityData planned_identity = 7
+message tfplugin6.PlanResourceChange
+message tfplugin6.ApplyResourceChange.Request
+  string type_name = 1
+  message tfplugin6.DynamicValue prior_state = 2
+  message tfplugin6.DynamicValue planned_state = 3
+  message tfplugin6.DynamicValue config = 4
+  bytes planned_private = 5
+  message tfplugin6.DynamicValue provider_meta = 6
+  message tfplugin6.ResourceIdentityData planned_identity = 7
+message tfplugin6.ApplyResourceChange.Response
+  message tfplugin6.DynamicValue new_state = 1
+  bytes private = 2
+  repeated message tfplugin6.Diagnostic diagnostics = 3
+  bool legacy_type_system = 4
+  message tfplugin6.ResourceIdentityData new_identity = 5
+message tfplugin6.ApplyResourceChange
+message tfplugin6.ImportResourceState.Request
+  string type_name = 1
+  string id = 2
+  message tfplugin6.ClientCapabilities client_capabilities = 3
+  message tfplugin6.ResourceIdentityData identity = 4
+message tfplugin6.ImportResourceState.ImportedResource
+  string type_name = 1
+  message tfplugin6.DynamicValue state = 2
+  bytes private = 3
+  message tfplugin6.ResourceIdentityData identity = 4
+message tfplugin6.ImportResourceState.Response
+  repeated message tfplugin6.ImportResourceState.ImportedResource imported_resources = 1
+  repeated message tfplugin6.Diagnostic diagnostics = 2
+  message tfplugin6.Deferred deferred = 3
+message tfplugin6.ImportResourceState
+message tfplugin6.GenerateResourceConfig.Request
+  string type_name = 1
+  message tfplugin6.DynamicValue state = 2
+message tfplugin6.GenerateResourceConfig.Response
+  message tfplugin6.DynamicValue config = 1
+  repeated message tfplugin6.Diagnostic diagnostics = 2
+message tfplugin6.GenerateResourceConfig
+message tfplugin6.MoveResourceState.Request
+  string source_provider_address = 1
+  string source_type_name = 2
+  int64 source_schema_version = 3
+  message tfplugin6.RawState source_state = 4
+  string target_type_name = 5
+  bytes source_private = 6
+  message tfplugin6.RawState source_identity = 7
+  int64 source_identity_schema_version = 8
+message tfplugin6.MoveResourceState.Response
+  message tfplugin6.DynamicValue target_state = 1
+  repeated message tfplugin6.Diagnostic diagnostics = 2
+  bytes target_private = 3
+  message tfplugin6.ResourceIdentityData target_identity = 4
+message tfplugin6.MoveResourceState
+message tfplugin6.ReadDataSource.Request
+  string type_name = 1
+  message tfplugin6.DynamicValue config = 2
+  message tfplugin6.DynamicValue provider_meta = 3
+  message tfplugin6.ClientCapabilities client_capabilities = 4
+message tfplugin6.ReadDataSource.Response
+  message tfplugin6.DynamicValue state = 1
+  repeated message tfplugin6.Diagnostic diagnostics = 2
+  message tfplugin6.Deferred deferred = 3
+message tfplugin6.ReadDataSource
+message tfplugin6.GetFunctions.Request
+message tfplugin6.GetFunctions.Response
+  map<string, message tfplugin6.Function> functions = 1
+  repeated message tfplugin6.Diagnostic diagnostics = 2
+message tfplugin6.GetFunctions
+message tfplugin6.CallFunction.Request
+  string name = 1
+  repeated message tfplugin6.DynamicValue arguments = 2
+message tfplugin6.CallFunction.Response
+  message tfplugin6.DynamicValue result = 1
+  message tfplugin6.FunctionError error = 2
+message tfplugin6.CallFunction
+message tfplugin6.ValidateEphemeralResourceConfig.Request
+  string type_name = 1
+  message tfplugin6.DynamicValue config = 2
+message tfplugin6.ValidateEphemeralResourceConfig.Response
+  repeated message tfplugin6.Diagnostic diagnostics = 1
+message tfplugin6.ValidateEphemeralResourceConfig
+message tfplugin6.OpenEphemeralResource.Request
+  string type_name = 1
+  message tfplugin6.DynamicValue config = 2
+  message tfplugin6.ClientCapabilities client_capabilities = 3
+message tfplugin6.OpenEphemeralResource.Response
+  repeated message tfplugin6.Diagnostic diagnostics = 1
+  optional message google.protobuf.Timestamp renew_at = 2
+  message tfplugin6.DynamicValue result = 3
+  optional bytes private = 4
+  message tfplugin6.Deferred deferred = 5
+message tfplugin6.OpenEphemeralResource
+message tfplugin6.RenewEphemeralResource.Request
+  string type_name = 1
+  optional bytes private = 2
+message tfplugin6.RenewEphemeralResource.Response
+  repeated message tfplugin6.Diagnostic diagnostics = 1
+  optional message google.protobuf.Timestamp renew_at = 2
+  optional bytes private = 3
+message tfplugin6.RenewEphemeralResource
+message tfplugin6.CloseEphemeralResource.Request
+  string type_name = 1
+  optional bytes private = 2
+message tfplugin6.CloseEphemeralResource.Response
+  repeated message tfplugin6.Diagnostic diagnostics = 1
+message tfplugin6.CloseEphemeralResource
+message tfplugin6.GetResourceIdentitySchemas.Request
+message tfplugin6.GetResourceIdentitySchemas.Response
+  map<string, message tfplugin6.ResourceIdentitySchema> identity_schemas = 1
+  repeated message tfplugin6.Diagnostic diagnostics = 2
+message tfplugin6.GetResourceIdentitySchemas
+message tfplugin6.UpgradeResourceIdentity.Request
+  string type_name = 1
+  int64 version = 2
+  message tfplugin6.RawState raw_identity = 3
+message tfplugin6.UpgradeResourceIdentity.Response
+  message tfplugin6.ResourceIdentityData upgraded_identity = 1
+  repeated message tfplugin6.Diagnostic diagnostics = 2
+message tfplugin6.UpgradeResourceIdentity
+message tfplugin6.ListResource.Request
+  string type_name = 1
+  message tfplugin6.DynamicValue config = 2
+  bool include_resource_object = 3
+  int64 limit = 4
+message tfplugin6.ListResource.Event
+  message tfplugin6.ResourceIdentityData identity = 1
+  string display_name = 2
+  optional message tfplugin6.DynamicValue resource_object = 3
+  repeated message tfplugin6.Diagnostic diagnostic = 4
+message tfplugin6.ListResource
+message tfplugin6.ValidateListResourceConfig.Request
+  string type_name = 1
+  message tfplugin6.DynamicValue config = 2
+  message tfplugin6.DynamicValue include_resource_object = 3
+  message tfplugin6.DynamicValue limit = 4
+message tfplugin6.ValidateListResourceConfig.Response
+  repeated message tfplugin6.Diagnostic diagnostics = 1
+message tfplugin6.ValidateListResourceConfig
+message tfplugin6.ValidateActionConfig.Request
+  string action_type = 1
+  message tfplugin6.DynamicValue config = 2
+message tfplugin6.ValidateActionConfig.Response
+  repeated message tfplugin6.Diagnostic diagnostics = 1
+message tfplugin6.ValidateActionConfig
+message tfplugin6.PlanAction.Request
+  string action_type = 1
+  message tfplugin6.DynamicValue config = 2
+  message tfplugin6.ClientCapabilities client_capabilities = 3
+message tfplugin6.PlanAction.Response
+  repeated message tfplugin6.Diagnostic diagnostics = 1
+  message tfplugin6.Deferred deferred = 2
+message tfplugin6.PlanAction
+message tfplugin6.InvokeAction.Request
+  string action_type = 1
+  message tfplugin6.DynamicValue config = 2
+  message tfplugin6.ClientCapabilities client_capabilities = 3
+message tfplugin6.InvokeAction.Event.Progress
+  string message = 1
+message tfplugin6.InvokeAction.Event.Completed
+  repeated message tfplugin6.Diagnostic diagnostics = 1
+message tfplugin6.InvokeAction.Event
+  message tfplugin6.InvokeAction.Event.Progress progress = 1 (oneof type)
+  message tfplugin6.InvokeAction.Event.Completed completed = 2 (oneof type)
+message tfplugin6.InvokeAction
+message tfplugin6.ValidateStateStoreConfig.Request
+  string type_name = 1
+  message tfplugin6.DynamicValue config = 2
+message tfplugin6.ValidateStateStoreConfig.Response
+  repeated message tfplugin6.Diagnostic diagnostics = 1
+message tfplugin6.ValidateStateStoreConfig
+message tfplugin6.ConfigureStateStore.Request
+  string type_name = 1
+  message tfplugin6.DynamicValue config = 2
+  message tfplugin6.StateStoreClientCapabilities capabilities = 3
+message tfplugin6.ConfigureStateStore.Response
+  repeated message tfplugin6.Diagnostic diagnostics = 1
+  message tfplugin6.StateStoreServerCapabilities capabilities = 2
+message tfplugin6.ConfigureStateStore
+message tfplugin6.StateStoreClientCapabilities
+  int64 chunk_size = 1
+message tfplugin6.StateStoreServerCapabilities
+  int64 chunk_size = 1
+message tfplugin6.ReadStateBytes.Request
+  string type_name = 1
+  string state_id = 2
+message tfplugin6.ReadStateBytes.ResponseChunk
+  bytes bytes = 1
+  int64 total_length = 2
+  message tfplugin6.StateByteRange range = 3
+  repeated message tfplugin6.Diagnostic diagnostics = 4
+message tfplugin6.ReadStateBytes
+message tfplugin6.WriteStateBytes.RequestChunk
+  optional message tfplugin6.RequestChunkMeta meta = 1
+  bytes bytes = 2
+  int64 total_length = 3
+  message tfplugin6.StateByteRange range = 4
+message tfplugin6.WriteStateBytes.Response
+  repeated message tfplugin6.Diagnostic diagnostics = 1
+message tfplugin6.WriteStateBytes
+message tfplugin6.RequestChunkMeta
+  string type_name = 1
+  string state_id = 2
+message tfplugin6.StateByteRange
+  int64 start = 1
+  int64 end = 2
+message tfplugin6.LockState.Request
+  string type_name = 1
+  string state_id = 2
+  string operation = 3
+message tfplugin6.LockState.Response
+  string lock_id = 1
+  repeated message tfplugin6.Diagnostic diagnostics = 2
+message tfplugin6.LockState
+message tfplugin6.UnlockState.Request
+  string type_name = 1
+  string state_id = 2
+  string lock_id = 3
+message tfplugin6.UnlockState.Response
+  repeated message tfplugin6.Diagnostic diagnostics = 1
+message tfplugin6.UnlockState
+message tfplugin6.GetStates.Request
+  string type_name = 1
+message tfplugin6.GetStates.Response
+  repeated string state_ids = 1
+  repeated message tfplugin6.Diagnostic diagnostics = 2
+message tfplugin6.GetStates
+message tfplugin6.DeleteState.Request
+  string type_name = 1
+  string state_id = 2
+message tfplugin6.DeleteState.Response
+  repeated message tfplugin6.Diagnostic diagnostics = 1
+message tfplugin6.DeleteState
+message google.protobuf.Timestamp
+  int64 seconds = 1
+  int32 nanos = 2
+service tfplugin5.Provider
+  rpc GetMetadata(tfplugin5.GetMetadata.Request) returns (tfplugin5.GetMetadata.Response)
+  rpc GetSchema(tfplugin5.GetProviderSchema.Request) returns (tfplugin5.GetProviderSchema.Response)
+  rpc GetResourceIdentitySchemas(tfplugin5.GetResourceIdentitySchemas.Request) returns (tfplugin5.GetResourceIdentitySchemas.Response)
+  rpc PrepareProviderConfig(tfplugin5.PrepareProviderConfig.Request) returns (tfplugin5.PrepareProviderConfig.Response)
+  rpc ValidateResourceTypeConfig(tfplugin5.ValidateResourceTypeConfig.Request) returns (tfplugin5.ValidateResourceTypeConfig.Response)
+  rpc ValidateDataSourceConfig(tfplugin5.ValidateDataSourceConfig.Request) returns (tfplugin5.ValidateDataSourceConfig.Response)
+  rpc UpgradeResourceState(tfplugin5.UpgradeResourceState.Request) returns (tfplugin5.UpgradeResourceState.Response)
+  rpc UpgradeResourceIdentity(tfplugin5.UpgradeResourceIdentity.Request) returns (tfplugin5.UpgradeResourceIdentity.Response)
+  rpc Configure(tfplugin5.Configure.Request) returns (tfplugin5.Configure.Response)
+  rpc ReadResource(tfplugin5.ReadResource.Request) returns (tfplugin5.ReadResource.Response)
+  rpc PlanResourceChange(tfplugin5.PlanResourceChange.Request) returns (tfplugin5.PlanResourceChange.Response)
+  rpc ApplyResourceChange(tfplugin5.ApplyResourceChange.Request) returns (tfplugin5.ApplyResourceChange.Response)
+  rpc ImportResourceState(tfplugin5.ImportResourceState.Request) returns (tfplugin5.ImportResourceState.Response)
+  rpc MoveResourceState(tfplugin5.MoveResourceState.Request) returns (tfplugin5.MoveResourceState.Response)
+  rpc ReadDataSource(tfplugin5.ReadDataSource.Request) returns (tfplugin5.ReadDataSource.Response)
+  rpc GenerateResourceConfig(tfplugin5.GenerateResourceConfig.Request) returns (tfplugin5.GenerateResourceConfig.Response)
+  rpc ValidateEphemeralResourceConfig(tfplugin5.ValidateEphemeralResourceConfig.Request) returns (tfplugin5.ValidateEphemeralResourceConfig.Response)
+  rpc OpenEphemeralResource(tfplugin5.OpenEphemeralResource.Request) returns (tfplugin5.OpenEphemeralResource.Response)
+  rpc RenewEphemeralResource(tfplugin5.RenewEphemeralResource.Request) returns (tfplugin5.RenewEphemeralResource.Response)
+  rpc CloseEphemeralResource(tfplugin5.CloseEphemeralResource.Request) returns (tfplugin5.CloseEphemeralResource.Response)
+  rpc ListResource(tfplugin5.ListResource.Request) returns (stream tfplugin5.ListResource.Event)
+  rpc ValidateListResourceConfig(tfplugin5.ValidateListResourceConfig.Request) returns (tfplugin5.ValidateListResourceConfig.Response)
+  rpc GetFunctions(tfplugin5.GetFunctions.Request) returns (tfplugin5.GetFunctions.Response)
+  rpc CallFunction(tfplugin5.CallFunction.Request) returns (tfplugin5.CallFunction.Response)
+  rpc ValidateActionConfig(tfplugin5.ValidateActionConfig.Request) returns (tfplugin5.ValidateActionConfig.Response)
+  rpc PlanAction(tfplugin5.PlanAction.Request) returns (tfplugin5.PlanAction.Response)
+  rpc InvokeAction(tfplugin5.InvokeAction.Request) returns (stream tfplugin5.InvokeAction.Event)
+  rpc Stop(tfplugin5.Stop.Request) returns (tfplugin5.Stop.Response)
+service tfplugin5.Provisioner
+  rpc GetSchema(tfplugin5.GetProvisionerSchema.Request) returns (tfplugin5.GetProvisionerSchema.Response)
+  rpc ValidateProvisionerConfig(tfplugin5.ValidateProvisionerConfig.Request) returns (tfplugin5.ValidateProvisionerConfig.Response)
+  rpc ProvisionResource(tfplugin5.ProvisionResource.Request) returns (stream tfplugin5.ProvisionResource.Response)
+  rpc Stop(tfplugin5.Stop.Request) returns (tfplugin5.Stop.Response)
+service tfplugin6.Provider
+  rpc GetMetadata(tfplugin6.GetMetadata.Request) returns (tfplugin6.GetMetadata.Response)
+  rpc GetProviderSchema(tfplugin6.GetProviderSchema.Request) returns (tfplugin6.GetProviderSchema.Response)
+  rpc GetResourceIdentitySchemas(tfplugin6.GetResourceIdentitySchemas.Request) returns (tfplugin6.GetResourceIdentitySchemas.Response)
+  rpc ValidateProviderConfig(tfplugin6.ValidateProviderConfig.Request) returns (tfplugin6.ValidateProviderConfig.Response)
+  rpc ValidateResourceConfig(tfplugin6.ValidateResourceConfig.Request) returns (tfplugin6.ValidateResourceConfig.Response)
+  rpc ValidateDataResourceConfig(tfplugin6.ValidateDataResourceConfig.Request) returns (tfplugin6.ValidateDataResourceConfig.Response)
+  rpc UpgradeResourceState(tfplugin6.UpgradeResourceState.Request) returns (tfplugin6.UpgradeResourceState.Response)
+  rpc UpgradeResourceIdentity(tfplugin6.UpgradeResourceIdentity.Request) returns (tfplugin6.UpgradeResourceIdentity.Response)
+  rpc ConfigureProvider(tfplugin6.ConfigureProvider.Request) returns (tfplugin6.ConfigureProvider.Response)
+  rpc ReadResource(tfplugin6.ReadResource.Request) returns (tfplugin6.ReadResource.Response)
+  rpc PlanResourceChange(tfplugin6.PlanResourceChange.Request) returns (tfplugin6.PlanResourceChange.Response)
+  rpc ApplyResourceChange(tfplugin6.ApplyResourceChange.Request) returns (tfplugin6.ApplyResourceChange.Response)
+  rpc ImportResourceState(tfplugin6.ImportResourceState.Request) returns (tfplugin6.ImportResourceState.Response)
+  rpc MoveResourceState(tfplugin6.MoveResourceState.Request) returns (tfplugin6.MoveResourceState.Response)
+  rpc ReadDataSource(tfplugin6.ReadDataSource.Request) returns (tfplugin6.ReadDataSource.Response)
+  rpc GenerateResourceConfig(tfplugin6.GenerateResourceConfig.Request) returns (tfplugin6.GenerateResourceConfig.Response)
+  rpc ValidateEphemeralResourceConfig(tfplugin6.ValidateEphemeralResourceConfig.Request) returns (tfplugin6.ValidateEphemeralResourceConfig.Response)
+  rpc OpenEphemeralResource(tfplugin6.OpenEphemeralResource.Request) returns (tfplugin6.OpenEphemeralResource.Response)
+  rpc RenewEphemeralResource(tfplugin6.RenewEphemeralResource.Request) returns (tfplugin6.RenewEphemeralResource.Response)
+  rpc CloseEphemeralResource(tfplugin6.CloseEphemeralResource.Request) returns (tfplugin6.CloseEphemeralResource.Response)
+  rpc ListResource(tfplugin6.ListResource.Request) returns (stream tfplugin6.ListResource.Event)
+  rpc ValidateListResourceConfig(tfplugin6.ValidateListResourceConfig.Request) returns (tfplugin6.ValidateListResourceConfig.Response)
+  rpc GetFunctions(tfplugin6.GetFunctions.Request) returns (tfplugin6.GetFunctions.Response)
+  rpc CallFunction(tfplugin6.CallFunction.Request) returns (tfplugin6.CallFunction.Response)
+  rpc ValidateActionConfig(tfplugin6.ValidateActionConfig.Request) returns (tfplugin6.ValidateActionConfig.Response)
+  rpc PlanAction(tfplugin6.PlanAction.Request) returns (tfplugin6.PlanAction.Response)
+  rpc InvokeAction(tfplugin6.InvokeAction.Request) returns (stream tfplugin6.InvokeAction.Event)
+  rpc ValidateStateStoreConfig(tfplugin6.ValidateStateStoreConfig.Request) returns (tfplugin6.ValidateStateStoreConfig.Response)
+  rpc ConfigureStateStore(tfplugin6.ConfigureStateStore.Request) returns (tfplugin6.ConfigureStateStore.Response)
+  rpc ReadStateBytes(tfplugin6.ReadStateBytes.Request) returns (stream tfplugin6.ReadStateBytes.ResponseChunk)
+  rpc WriteStateBytes(stream tfplugin6.WriteStateBytes.RequestChunk) returns (tfplugin6.WriteStateBytes.Response)
+  rpc LockState(tfplugin6.LockState.Request) returns (tfplugin6.LockState.Response)
+  rpc UnlockState(tfplugin6.UnlockState.Request) returns (tfplugin6.UnlockState.Response)
+  rpc GetStates(tfplugin6.GetStates.Request) returns (tfplugin6.GetStates.Response)
+  rpc DeleteState(tfplugin6.DeleteState.Request) returns (tfplugin6.DeleteState.Response)
+  rpc StopProvider(tfplugin6.StopProvider.Request) returns (tfplugin6.StopProvider.Response)
