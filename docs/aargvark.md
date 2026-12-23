@@ -181,10 +181,13 @@ outermost block: no exceptions on any target. A level's struct is assembled by t
   `gen_expected_value` (the expected-value payload). Repeated type expressions are bound once per module
   (`type_eresult_code_value`, `type_list_string`, ...), lowered once per stage level at a use.
 - Text: `gen_entries_text` (an entry list, the level's and each section's), `gen_entry_label` (an entry's label,
-  plain when the colour is false, styled otherwise), `gen_style` (an ANSI code when colour is on).
+  plain when the colour is false, styled otherwise; the shape part is computed once), `gen_style` (an ANSI code when
+  colour is on).
 - Line: `gen_take_char` (one character of the text appended to the current token).
 - Layers: `op_args` decodes an op's tuple, graph, ref and, on llvm, its string operands (`str_operand`: owned as is,
-  else the string borrow); llvm's `parse_int`/`num_text` have one body per signedness, the string ops one body.
+  else the string borrow); `parse_int` has one body on llvm (the ref's width and signedness set the bounds: a leading
+  `-` is only within bounds for a signed int) and two on js (bigint-valued 64-bit, number-valued narrower); llvm's
+  `num_text` has one body per signedness, the string ops one body each, `bytes_run_equal` compares a byte run.
 - Tests: the core test loops over syntaxes and levels; the llvm test prints through one function; js cases go through
   `show_<syntax>`; `ansi_test` loops over the codes; variants are looked up by name (`spec.fixed_variant`).
 - A module-level binding read inside a `graft` argument nested in two stages is not lowered (it is written inline):
