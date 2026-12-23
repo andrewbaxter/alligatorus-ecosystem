@@ -1,0 +1,11 @@
+{
+  "module": "../../code/aargvark/aargvark_llvm_argv_x86_64_unknown_linux_gnu.atz",
+  "mode": "build",
+  "files": {
+    "app": []
+  },
+  "check": [
+    "sh",
+    "aargvark_llvm_argv_x86_64_unknown_linux_gnu.sh"
+  ]
+}

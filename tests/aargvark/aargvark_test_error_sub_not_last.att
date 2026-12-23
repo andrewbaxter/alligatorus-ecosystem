@@ -1,0 +1,4 @@
+{
+  "module": "../../code/aargvark/aargvark_test_error_sub_not_last.atz",
+  "mode": "build_fail"
+}

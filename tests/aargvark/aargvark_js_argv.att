@@ -1,0 +1,13 @@
+{
+  "module": "../../code/aargvark/aargvark_js_argv.atz",
+  "mode": "build",
+  "files": {
+    "main.js": [
+      "main.js"
+    ]
+  },
+  "check": [
+    "sh",
+    "aargvark_js_argv.sh"
+  ]
+}

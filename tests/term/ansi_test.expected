@@ -1,0 +1,12 @@
+reset ESC[0m
+bold ESC[1m
+dim ESC[2m
+italic ESC[3m
+underline ESC[4m
+inverse ESC[7m
+strike ESC[9m
+fg.red ESC[31m
+fg.bright_blue ESC[94m
+bg.red ESC[41m
+bg.bright_blue ESC[104m
+sgr ESC[1;34m
