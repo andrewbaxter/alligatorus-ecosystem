@@ -1,0 +1,17 @@
+token: create
+  {"b64_std":{"$unknown":true},"b64_url":{"$unknown":true},"byte_length":4,"dec":{"$unknown":true},"hex":{"$unknown":true},"id":{"$unknown":true},"keepers":null,"prefix":null}
+file: create
+  {"content":{"$unknown":true},"content_base64":null,"content_base64sha256":{"$unknown":true},"content_base64sha512":{"$unknown":true},"content_md5":{"$unknown":true},"content_sha1":{"$unknown":true},"content_sha256":{"$unknown":true},"content_sha512":{"$unknown":true},"directory_permission":"0777","file_permission":"0777","filename":"out.txt","id":{"$unknown":true},"sensitive_content":null,"source":null}
+---
+token: create
+file: create
+---
+8
+token: no change
+file: no change
+---
+file: destroy
+token: destroy
+---
+{"resources":{}}
+
