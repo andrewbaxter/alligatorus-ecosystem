@@ -926,3 +926,7 @@ service tfplugin6.Provider
   rpc GetStates(tfplugin6.GetStates.Request) returns (tfplugin6.GetStates.Response)
   rpc DeleteState(tfplugin6.DeleteState.Request) returns (tfplugin6.DeleteState.Response)
   rpc StopProvider(tfplugin6.StopProvider.Request) returns (tfplugin6.StopProvider.Response)
+10
+11
+v5 lacks nested_type
+5
