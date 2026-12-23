@@ -1,0 +1,5 @@
+{"diagnostics":[],"ok":true}
+{"id":{"$unknown":true},"triggers":{"a":"b"}}
+id assigned
+{"a":"b"}
+
