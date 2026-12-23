@@ -1,0 +1,96 @@
+# adastra port plan (2026-12-23)
+
+One project `code/adastra/`. Two halves: `exterra` (llvm x86_64 CLI, owns the provider protocol) and `adastra`
+(jvm library: graph, state, plan/apply, dynamic resource types). Decisions in memory `project_adastra_port`.
+
+## Protocol facts (verified 2026-12-23)
+
+- Providers: `releases.hashicorp.com/terraform-provider-<n>/<v>/terraform-provider-<n>_<v>_linux_amd64.zip`
+  (zip: `LICENSE.txt` + `terraform-provider-<n>_v<v>_x5`). Pinned test providers:
+  - null 3.3.2 `d2855b922ea345dbd89ea287e4c6c4757e38bc0aaffeb2b79aa0b8004f9c53ff`
+  - random 3.9.1 `60b4f8a8ef18f52bf8e19215229dae408bee732825964092db7c989fd2de4097`
+  - local 2.9.1 `a8ea1c155bd5e0d695a28d3c0e2f542de8844e1791ea021f015a3f08e1c059e1`
+- Handshake: env `TF_PLUGIN_MAGIC_COOKIE=d602bf8f470bc67ca7faa0386276bbdd4330efaf76d1a219cb4d6991ca9872b2`,
+  `PLUGIN_PROTOCOL_VERSIONS=5,6`, `PLUGIN_UNIX_SOCKET_DIR=<dir>`; no `PLUGIN_CLIENT_CERT` → plaintext h2c.
+  Provider prints `1|5|unix|<socket path>|grpc|` on stdout (all three test providers choose protocol **5**).
+  SIGINT ignored by go-plugin; stop = `Stop`/`StopProvider` rpc then SIGKILL.
+- Protos pinned at terraform-plugin-go `3f479eb2c2acadd1540fd6dc26cb99f34de90f36`:
+  `tfprotov5/internal/tfplugin5/tfplugin5.proto` sha256 `3d9975526164cce8479755469220d54e7400e461b24a21997ccccef79e3f1e90`,
+  `tfprotov6/internal/tfplugin6/tfplugin6.proto` sha256 `412d678e0cc8c90e46e1c5eb87508008cdd677e0daec647ada5e8e08abd52a39`.
+  proto3; features used: nested messages, enums, repeated, optional, oneof, map<string,T>, `[deprecated=true]`,
+  `reserved`, `import google/protobuf/timestamp.proto` (Timestamp = int64 seconds=1, int32 nanos=2), streams.
+  v5 vs v6 rpc names: GetSchema/GetProviderSchema, PrepareProviderConfig/ValidateProviderConfig,
+  ValidateResourceTypeConfig/ValidateResourceConfig, ValidateDataSourceConfig/ValidateDataResourceConfig,
+  Configure/ConfigureProvider, Stop/StopProvider. v5 Attribute lacks `nested_type` (v6 field 10) and has
+  write_only=10/deprecation_message=11 (v6: 11/12). gRPC path = `/tfplugin5.Provider/<rpc>`.
+- cty msgpack: null=nil, bool, number = int64 if exact else float64 if exact else decimal string, string,
+  list/set/tuple = array, map/object = map (object attrs sorted), DynamicPseudoType = [type-json bin, value],
+  unknown = `d4 00 00` (fixext1 type 0), refined unknown = ext type 12 with map {1 nullness,2 string prefix,
+  3/4 number min/max [n,inclusive], 5/6 length min/max}. Decoding needs the cty type.
+- cty type JSON (`Attribute.type` bytes): `"string"|"number"|"bool"|"dynamic"`, `["list",T]`, `["set",T]`,
+  `["map",T]`, `["object",{a:T},[optional…]?]`, `["tuple",[T…]]` (verify against null provider schema).
+
+## Steps
+
+1. **protobuf** (`code/adastra/proto_*.atz`): proto3 text parser at const eval → descriptor records; wire
+   layer with inarybay (varint tag stream: `remaining_array` of {varint tag, enum_ on wire type → varint |
+   fixed 8 | sized(varint len) remaining_bytes | fixed 4}); generated message types (themodel) + fold/unfold
+   from the field stream, maps = repeated entry messages, oneof = union, enums = ints. Tests: dynamic +
+   llvm round trips on hand-built messages from tfplugin6 (GetProviderSchema.Response subset).
+2. **msgpack** (inarybay): type-byte dispatch enum, recursive procedure for arrays/maps, ext types. cty
+   value model {null, unknown(refinements), bool, number, string, list, map, object…} typed by cty type.
+3. **HTTP/2 client + HPACK + gRPC** on llvm over the uv executor + AF_UNIX socket: preface, SETTINGS,
+   one stream per unary call (HEADERS literal-no-index + DATA with 5-byte prefix, END_STREAM), HPACK decoder
+   with dynamic table for responses, trailers `grpc-status`/`grpc-message`. Test against a local
+   fixture: the null provider itself (`GetSchema`) — run-mode test with the provider zip opened by URL+hash.
+4. **exterra CLI**: `exterra schema --provider <path>` → JSON on stdout (both protocols, normalized to one
+   JSON shape); `exterra session --provider <path>` JSON-lines: configure, validate, plan, apply, read,
+   import, stop. Values as JSON with `{"$unknown":true}` marker.
+5. **adastra compile-time**: `provider({url, hash})` opens the zip, extracts, builds exterra (llvm app),
+   `exec`s `schema`, parses JSON → dynamic record types per resource/data source (cty→language types,
+   computed → Output<T>), node constructors.
+6. **adastra runtime (jvm)**: graph (nodes, strong/weak deps, roots), state (local JSON file), diff/plan/apply/
+   refresh, exterra subprocess via JDK host APIs (ProcessBuilder, pipes); tests with null/random/local.
+7. Later: custom resources via relocatable units in state; credentials manifest; IaaS deps.
+
+## Status 2026-12-23 (end of day)
+
+Done (eco branch `adastra`, 10 tests in `tests/adastra`): steps 1-4 of the plan with a generic protobuf wire tree
+instead of per-message codegen (`proto.atz` descriptors supply field numbers by name; `proto_access.atz` reads the
+tree), `process.atz`, `hpack.atz`, `grpc.atz` (blocking HTTP/2), `plugin.atz`, `exterra.atz` (schema + session),
+`jsonv.atz`/`msgpack.atz`, `json_java.atz`. Session protocol: one JSON object per line in, one per line out; see
+`.work/gen_exterra_session.py` for the request/response shapes. Not done: steps 5-7 (compile-time provider types,
+jvm runtime, custom resources / credentials manifest).
+
+## Status 2026-12-23 (night): steps 5 and 6 landed as a vertical slice
+
+- `adastra.atz` (compile time): `provider(archive)` (in its own module: imported values are constants), `program(())`,
+  `use({program, name, provider})`, `resource({program, id, provider, type, config})` (config keys/required/cty types
+  checked against the schema at compile time; `adastra.ref(node, "attr")` for cross-node references),
+  `app(program)` → jar. `adastra_engine.atz` (java): generic engine over the embedded graph + schema JSON.
+- Generated program CLI: `plan|apply|destroy|refresh STATE_FILE EXTERRA_PATH name=PROVIDER_PATH ...`.
+- Tests: `adastra_e2e` (null provider lifecycle), `adastra_fail_type`, `adastra_fail_attribute`.
+- Next: embed exterra and provider binaries in the jar (M2), provider configuration, data sources, typed outputs,
+  random/local coverage; later credentials manifest and custom resources.
+
+## Status 2026-12-24 (early): binaries embedded, provider configs, data sources, typed refs, three providers
+
+- `adastra.app` is a const function. It assembles a marker class `adastra/Resources` (jvm_assembler), packs it with the
+  exterra binary and every provider binary into a resource jar (jvm_jar), loads that jar with `java.jar` and references
+  the marker from the program so the jar ships with it. `adastra_resources.atz` (java) copies a resource to an
+  executable temporary file at startup; `adastra_engine.run` materializes exterra and the providers itself. Generated
+  CLI: `java -jar app.jar plan|apply|destroy|refresh STATE_FILE`.
+- `adastra.use({program, name, provider, config?})`: provider configuration checked against the provider schema block
+  (shared `encode_block`), emitted in the graph as `provider_configs`; the engine resolves references in it against the
+  state before configuring and refuses configs that still depend on unapplied resources.
+- `adastra.data({program, id, provider, type, config})`: data-source nodes (shared `node` builder with `resource`,
+  `kind` in the graph). Engine: read during plan/apply when the config is known (`read deferred` otherwise),
+  re-read on refresh, `forget` on destroy; stored in the state with `kind: "data"` so refs resolve uniformly.
+- Typed references: `adastra.ref(node, "attr")` returns a self-typed constant object (`ref_o`: type/identity/bind/ref
+  aspects, the pattern of `java jar`) carrying node, attribute and the attribute's cty type; `ref` checks the attribute
+  exists, `encode` checks cty compatibility with the destination (`cty_accepts`). The `$ref:` string convention is gone.
+  Node constants are `{id, program}`; program state keeps `node_blocks`/`node_types`.
+- `test_providers.atz` pins null 3.3.2, random 3.9.1, local 2.9.1 (URL + sha256); `adastra_random_local` drives
+  random_id -> local_file. 20 tests in `tests/adastra`, dups budget and check clean.
+- Not done: nested block types in configs (block_types are accepted by name but not typed), credentials manifest
+  (deferred by the user), custom resources via relocatable units, cloud providers, merge to master / full suite.
