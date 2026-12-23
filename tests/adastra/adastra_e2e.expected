@@ -1,0 +1,19 @@
+first: create
+  {"id":{"$unknown":true},"triggers":{"count":"2","kind":"root"}}
+second: create
+  {"id":{"$unknown":true},"triggers":{"flag":"yes","parent":{"$unknown":true}}}
+---
+first: create
+second: create
+---
+first: no change
+second: no change
+---
+first: refreshed
+second: refreshed
+---
+second: destroy
+first: destroy
+---
+{"resources":{}}
+
