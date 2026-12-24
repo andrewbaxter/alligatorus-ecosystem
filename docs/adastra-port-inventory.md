@@ -10,21 +10,48 @@ Rule: everything is the same as the Rust except (a) the changes the user listed 
 
 ## User-requested changes (not deviations)
 
-1. **Provider archives come from imports.** `builtins.open(remote.http(url, sha256))` in the providers
-   modules (`adastra_exterra_providers`, `adastra_example_providers`); no downloader, no lock/signers files,
-   no `exterra-adastra-download`. Consequence: `download.rs`, `bin/download.rs`, the signer/lock checks in
-   `null_provider.rs` (3 tests) and `fetch::platform` selection of the archive have no port; `migrate`'s
-   generated `providers.atz` carries a URL placeholder instead of a download command list.
-2. **Dynamic codegen at compile time.** `codegen.rs` text emission → `adastra_exterra_describe` (Java helper
+Quoted from the user's answers at the start of the port (2026-12-23), numbered as in that message:
+
+> "Downloading providers: I'd actually just use the hashicorp/tofu registry url directly, with the hash (open
+> url/file/download) - no program. Turning a version into a url and verifying signatures is an external concern
+> (although maybe a helper tool would be useful). And why not in the sqlite compile cache, they're just artifacts
+> no? 1. JVM. 2. Local only to start. 3. See earlier. 4. Defer, we'll do this later. 5. Ok. 6. Ok."
+
+1. **Provider archives come from imports** ("just use the ... registry url directly, with the hash ... no
+   program"). `builtins.open(remote.http(url, sha256))` in the providers modules; the compiler verifies the
+   imported bytes against the hash, which is what the Rust lock file's per-platform sha256 did. Consequence:
+   `download.rs`, `bin/download.rs` and the `downloads_*` tests in `null_provider.rs` have no port.
+2. **No signature verification** ("verifying signatures is an external concern"). The signers file
+   (`adastra-signers.json`, PGP key check of `*_SHA256SUMS.sig`) is not ported.
+3. **Target: JVM only** ("1. JVM").
+4. **State stores: local files only** ("2. Local only to start", answering the question about the GCS/S3 state
+   stores). `gcs.rs`, `s3.rs`, `tests/gcs.rs`, `tests/s3.rs` are not ported.
+5. **Dynamic codegen at compile time.** `codegen.rs` text emission → `adastra_exterra_describe` (Java helper
    jar run by `exec` at compile time: model JSON incl. docs) + `adastra_exterra_generate` (records and
    functions created in the compiler). Doc comments survive only as the `model`/`docs` data because
    generated functions have no doc slot.
-3. **No registration for inline/custom code.** `adastra_inline` / `adastra_custom` bundle the function into
+6. **No registration for inline/custom code.** `adastra_inline` / `adastra_custom` bundle the function into
    a relocatable JVM class set stored with the state (`state.types`), loaded by `adastra_bundle`. The bundle
    travels as a jar resource (not a string constant) because of the 64 KB class-constant limit.
-4. Credentials manifest dependency tracking: deferred by the user.
-5. IaaS library deps → adastra code: later.
-6. State stores: local files only (`store.rs`); `gcs.rs`/`s3.rs` and `tests/gcs.rs`/`tests/s3.rs` not ported.
+7. Credentials manifest dependency tracking: "4. Defer, we'll do this later."
+8. IaaS library deps → adastra code: "5. Ok" (later).
+
+## Target-forced change: the provider protocol relay
+
+The Rust crates talk tfplugin gRPC directly (tonic). On this target the protocol stack lives in the llvm CLI
+`exterra` (module `exterra`: go-plugin handshake, h2c, HPACK, gRPC framing, protobuf, msgpack) and the jvm
+program drives it as a subprocess over JSON lines (agreed with the user: "Maybe it should rely on `exterra`?
+Then it could just use `exec` exterra at compile time ... Yes to both"). Two consequences:
+
+- Requests to one provider are serialized through the pipe (ReentrantLock per session, configure and the
+  host provider pool); Rust issued concurrent gRPC calls with a `OnceCell` per provider. Results are the same,
+  only the overlap differs.
+- The handshake is plaintext h2c: the relay sets no `PLUGIN_CLIENT_CERT`, so go-plugin skips mTLS. The
+  ecosystem has no TLS implementation at all (`code/net` is raw sockets, `code/http` is plaintext; no module
+  mentions TLS), so a mutual-TLS client with ephemeral certificates would be a new cryptography stack, not a
+  port. The only observable difference found: go-plugin's single info-level log line ("configuring server
+  automatic mTLS") is never emitted, so `host_log_handlers_receive_classified_provider_output` asserts a
+  classified debug-level JSON log with fields from the `null` provider instead of an info-level one.
 
 ## Rust → port map
 
@@ -66,8 +93,8 @@ Rule: everything is the same as the Rust except (a) the changes the user listed 
 | `schema.rs` | `adastra_exterra_schema` | sources, maskoids, trim, hashing, `schema()`; plus the exterra crate's schemask/cty code. |
 | `codegen.rs` | `adastra_exterra_describe` (names, trim, model) + `adastra_exterra_generate` | naming identical (`camel`/`snake`/`ident` with the Rust keyword list, `Build<N>`, `<N>Input`, `<N>Ref`, setters, `_after`…`_add`, refs `_of`/`_base`/`_field`/`_<ident>`); list/map refs are `<ref>_<ident>` (base) + `<ref>_<ident>_get(ref, at)` instead of `ListRef<T>`/`MapRef<T>` generic types. |
 | `generate.rs`, `lib.rs::generate` | `gen.trim`, `gen.describe`, `gen.generate`, `gen.generate_fixtures`, `gen.describe_fixtures` | provider id must be an identifier (checked in the describe helper). |
-| `fetch.rs` | `adastra_exterra_describe` (archive extraction, describe), `adastra_exterra_migrate.platform` | download: change 1. |
-| `download.rs`, `bin/download.rs` | — | change 1. |
+| `fetch.rs` | `adastra_exterra_describe` (archive extraction, describe), `adastra_exterra_migrate.platform` | download: changes 1 and 2. |
+| `download.rs`, `bin/download.rs` | — | changes 1 and 2. |
 | `migrate.rs` | `adastra_exterra` (adopt, read_state, traversal, Address), `adastra_exterra_migrate` (found, providers, lock_versions, render, emit, generate, cli), `adastra_atz` (AST builders), `adastra_migrated` (runtime helpers of generated graphs) | emits `graph.atz` + `providers.atz` (change 1, 2). |
 | `bin/migrate.rs` | `adastra_exterra_migrate.main` (`TERRAFORM_DIR OUT_DIR ADASTRA_DIR`) | |
 | `testgen/` | `code/adastra/migrated_test/{graph,providers}.atz` golden + `adastra_exterra_migrated_test` | |
@@ -80,7 +107,7 @@ Rule: everything is the same as the Rust except (a) the changes the user listed 
 | `flatcar-https` | `adastra_example_flatcar_https` (+ `_test`) |
 | `nat-gateways` | `adastra_example_nat_gateways` (+ `_test`) |
 | `nixos-image` | `adastra_example_nixos_image` (+ `_test`; NixImage via `custom.register`, URL via `inline.node`) |
-| `adastra-lock.json` (google 8.12.0) | `adastra_example_providers` (releases.hashicorp.com URL + the lock's linux_amd64 sha256) |
+| `adastra-lock.json`, `adastra-signers.json` (google 8.12.0) | `adastra_example_providers` (releases.hashicorp.com URL + the lock's linux_amd64 sha256; changes 1 and 2) |
 
 Shared helpers: `adastra_example_kit` (field literals, mock registration, `exec`, CLI entry); `java_console.app_of_main` builds a program from its `main` function (replaces the per-module `module.run` boilerplate everywhere). The examples build their programs (`app`) against the real google
 provider schema at compile time; running them needs GCP credentials and is not part of the tests.
@@ -96,10 +123,10 @@ provider schema at compile time; running them needs GCP credentials and is not p
 | `tests/revisions.rs` | `adastra_revisions_test` (same 3 s scheduling budget) |
 | `tests/typed.rs` | `adastra_typed_test` |
 | `tests/common/mod.rs` | `adastra_test_kit` |
-| `tests/gcs.rs`, `tests/s3.rs` | — (change 6) |
+| `tests/gcs.rs`, `tests/s3.rs` | — (change 4) |
 | `exterra/src/tests/schema.rs` | `adastra_exterra_schema_test` + `adastra_exterra_schema_fail_*` (build failures; error texts are not asserted by rule) |
 | `exterra/src/tests/runtime_errors.rs` | `adastra_exterra_errors_test` |
-| `exterra/src/tests/null_provider.rs` | `adastra_exterra_provider_test` (null 3.2.4 / local 2.5.3 as the Rust lock). The log-handler test asserts debug-level classified JSON logs with fields instead of an info-level line: without mTLS go-plugin emits no info line (relay deviation above). The three `downloads_*` tests: change 1. |
+| `exterra/src/tests/null_provider.rs` | `adastra_exterra_provider_test` (null 3.2.4 / local 2.5.3 as the Rust lock). Log-handler test: see the relay section. The three `downloads_*` tests: changes 1 and 2. |
 | `exterra/src/tests/migrate.rs` | `adastra_exterra_migrate_test` |
 | `exterra/testgen/tests/generated.rs` | `adastra_exterra_gen_test`, `adastra_exterra_migrated_test` |
 | examples' `#[cfg(test)]` | `adastra_example_*_test` |
