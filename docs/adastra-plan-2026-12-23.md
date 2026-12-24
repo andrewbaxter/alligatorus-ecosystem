@@ -141,3 +141,9 @@ jvm runtime, custom resources / credentials manifest).
   Google's token endpoint rejects the key (`invalid_grant: account not found` for
   testing-editor@testing-513313.iam.gserviceaccount.com), reproduced outside adastra with a plain JWT exchange. The
   `.att` is not committed until the account works.
+- Resolved 2026-12-24: the user switched the test to the credentials the environment provides (`GOOGLE_APPLICATION_CREDENTIALS`,
+  project `global-513313`), which reach the provider through the environment passthrough; the provider config carries
+  only `region`. That account is read-only (no `*.create` permissions), so `adastra_gcp` exercises the google provider
+  with the data sources `google_project` and `google_client_config` feeding a null_resource (plan, apply, no change,
+  refresh, destroy). Nothing is created in the cloud; the bucket lifecycle needs an account with
+  `storage.buckets.create`. 25 tests in the group.

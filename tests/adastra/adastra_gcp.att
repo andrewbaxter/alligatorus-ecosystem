@@ -1,0 +1,11 @@
+{
+  "module": "../../code/adastra/adastra_gcp.atz",
+  "mode": "build",
+  "log": "log.txt",
+  "check": [
+    "sh",
+    "../tools/log_diff.sh",
+    "log.txt",
+    "adastra_gcp.expected"
+  ]
+}
