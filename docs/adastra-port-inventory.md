@@ -36,31 +36,28 @@ Quoted from the user's answers at the start of the port (2026-12-23), numbered a
 7. Credentials manifest dependency tracking: "4. Defer, we'll do this later."
 8. IaaS library deps → adastra code: "5. Ok" (later).
 
-## The provider protocol relay (user-agreed architecture) and its two open consequences
+## The provider protocol stack (exterra crate) on the JVM
 
-The Rust crates talk tfplugin gRPC directly (tonic, in-process, mTLS). On this port the protocol stack is the
-llvm CLI `exterra` (module `exterra`: go-plugin handshake, h2c, HPACK, gRPC framing, protobuf, msgpack) and
-the jvm program drives it as a subprocess over JSON lines. That split was proposed by the user ("Maybe it
-should rely on `exterra`? Then it could just use `exec` exterra at compile time to use the provider. In that
-case maybe we should make an exterra module too? Can `exec` exec code that we built?" → "Yes to both."). Two
-things follow from it that are NOT language differences and are awaiting the user's acceptance:
+The Rust crates talk tfplugin gRPC directly (tonic, in-process, go-plugin AutoMTLS). An earlier shape of this
+port drove an llvm CLI relay over JSON lines, which forced two deviations (one request at a time per provider,
+plaintext handshake without mTLS). The user resolved it: "if you just need a binary to avoid the sockets, you
+could do both parts of exterra in java (compile time and library)". The exterra crate is now ported natively
+to the JVM and used by both the compile-time describe helper and the runtime, so neither deviation remains:
 
-1. **Serialized requests per provider.** The relay is a blocking single-threaded program (the ecosystem's
-   HTTP/2 client is blocking; threads are on an unmerged branch), so it answers one request at a time and the
-   jvm side holds a ReentrantLock per session, around configure, and around the host's provider pool
-   (Rust: concurrent gRPC calls on one connection, `OnceCell` per provider). Results are identical; only
-   overlap differs. Making the relay multiplex would mean a concurrent HTTP/2 client in the relay.
-2. **Plaintext handshake (no go-plugin AutoMTLS).** The relay sets no `PLUGIN_CLIENT_CERT`, so go-plugin
-   skips mTLS; the connection is a unix socket in a private directory. The relay cannot do TLS itself: the
-   ecosystem has no TLS implementation (`code/net` raw sockets, `code/http` plaintext). The JVM does ship TLS,
-   but the connection is owned by the relay, so the JVM could only take part as a TLS-terminating proxy:
-   generate an ephemeral EC key and a self-signed X.509 certificate as hand-encoded DER (the JDK has no public
-   certificate generator), pass its PEM through the relay to the provider's environment, receive the server
-   certificate from the handshake line back from the relay, run `SSLEngine` over a `UnixDomainSocketAddress`
-   channel pumping bytes between the relay's plaintext socket and the provider, and do the same inside the
-   compile-time describe helper. Not done; the one observable difference is go-plugin's info-level log line
-   "configuring server automatic mTLS", so `host_log_handlers_receive_classified_provider_output` currently
-   asserts a classified debug-level JSON log with fields instead of an info-level entry.
+| Rust (`exterra` crate) | Port | Notes |
+|---|---|---|
+| `provider/mod.rs` spawn + handshake | `adastra_exterra_client` (`spawn`, `handshake`) | same env (`TF_PLUGIN_MAGIC_COOKIE`, `PLUGIN_PROTOCOL_VERSIONS=6,5`, `PLUGIN_CLIENT_CERT`, `PLUGIN_MIN_PORT`/`MAX_PORT`), stdin closed, stdout handshake line (≥6 `|` fields, `unix`/`tcp`, base64 server cert), stderr classified by `classify_log_line` on a daemon thread; same error texts. |
+| rcgen self-signed client cert, rustls pinned server cert, ALPN h2 | `adastra_exterra_tls` | EC P-256 key, hand-encoded DER X.509 v3 (the JDK has no public certificate generator), PKCS12 key store + trust store pinning the server DER, `SSLEngine` over a `SocketChannel` (unix or tcp), server name `localhost`. |
+| tonic/h2/hpack | `adastra_exterra_h2` | HTTP/2 client: preface, SETTINGS, flow control, HEADERS/CONTINUATION, HPACK decoder with dynamic table and canonical Huffman table, gRPC framing, `grpc-status`/`grpc-message` trailers. |
+| prost | `adastra_exterra_pb` | protobuf wire format; field numbers come from the tfplugin5/6 `.proto` files through `proto.field_number` at compile time (`tfplugin.atz`). |
+| rmpv | `adastra_exterra_msgpack` | `Value` ↔ msgpack with the Rust forms (sint/uint compact ints, f64, str8/16/32, fixext1 `0` = unknown, ext → unknown, bin → base64). |
+| `provider/v5.rs`, `v6.rs`, `v_.rs` | `adastra_exterra_client` (`get_schema`, `configure`, `plan`, `apply`, `read`, `import_`, `read_datasource`, `upgrade`, schema conversion) + `adastra_exterra_session` (`provider_*`, `ensure_configured`, diagnostics) | one connection per in-flight request from a pool (Rust: concurrent calls on one tonic channel); `OnceCell` configure = lock + atomic flag; `Drop` kills the process (`destroyForcibly` + wait). |
+| `encoding.rs` | `adastra_exterra_encoding` | |
+| `lib.rs` | `adastra_exterra_schema`, `adastra_exterra_session` | block → schemask, Provider ops, ApplyFailed/RequiresReplace texts. |
+| `bin/main.rs` (CLI) | — | the compile-time path is the describe helper jar (`provider ARCHIVE NAME TRIM [TYPES_JSON]`) calling the same library. |
+
+The only tests of these modules are end to end (`adastra_exterra_provider_test` against null 3.2.4 / local
+2.5.3), which also asserts go-plugin's info-level "configuring server automatic mTLS" line as the Rust test does.
 
 ## Rust → port map
 
@@ -98,7 +95,7 @@ things follow from it that are NOT language differences and are awaiting the use
 
 | Rust | Port | Notes |
 |---|---|---|
-| `runtime.rs` | `adastra_exterra` (+ `adastra_exterra_session` for the relay client) | Host, ExterraType, ops, logged decorator, register_all/register_generated, adopt helpers. The tfplugin gRPC stack is not reimplemented on the jvm: the llvm CLI `exterra` (module `exterra`) relays requests as JSON lines over a pipe. Consequences: one request at a time per session (ReentrantLock per session, configure and provider pool; Rust used concurrent gRPC calls and a `OnceCell` per provider), plaintext go-plugin handshake (no mTLS), so go-plugin's only info-level log line is never emitted (see tests). |
+| `runtime.rs` | `adastra_exterra` (+ `adastra_exterra_session` for the exterra-crate Provider) | Host, ExterraType, ops, logged decorator, register_all/register_generated, adopt helpers. The exterra crate itself is ported in the modules listed in the protocol-stack section above. The host keeps a lock around its provider pool only (Rust: `Mutex<HashMap>`). |
 | `schema.rs` | `adastra_exterra_schema` | sources, maskoids, trim, hashing, `schema()`; plus the exterra crate's schemask/cty code. |
 | `codegen.rs` | `adastra_exterra_describe` (names, trim, model) + `adastra_exterra_generate` | naming identical (`camel`/`snake`/`ident` with the Rust keyword list, `Build<N>`, `<N>Input`, `<N>Ref`, setters, `_after`…`_add`, refs `_of`/`_base`/`_field`/`_<ident>`); list/map refs are `<ref>_<ident>` (base) + `<ref>_<ident>_get(ref, at)` instead of `ListRef<T>`/`MapRef<T>` generic types. |
 | `generate.rs`, `lib.rs::generate` | `gen.trim`, `gen.describe`, `gen.generate`, `gen.generate_fixtures`, `gen.describe_fixtures` | provider id must be an identifier (checked in the describe helper). |
@@ -135,7 +132,7 @@ provider schema at compile time; running them needs GCP credentials and is not p
 | `tests/gcs.rs`, `tests/s3.rs` | — (change 4) |
 | `exterra/src/tests/schema.rs` | `adastra_exterra_schema_test` + `adastra_exterra_schema_fail_*` (build failures; error texts are not asserted by rule) |
 | `exterra/src/tests/runtime_errors.rs` | `adastra_exterra_errors_test` |
-| `exterra/src/tests/null_provider.rs` | `adastra_exterra_provider_test` (null 3.2.4 / local 2.5.3 as the Rust lock). Log-handler test: see the relay section. The three `downloads_*` tests: changes 1 and 2. |
+| `exterra/src/tests/null_provider.rs` | `adastra_exterra_provider_test` (null 3.2.4 / local 2.5.3 as the Rust lock). Log-handler test asserts the info-level line like Rust. The three `downloads_*` tests: changes 1 and 2. |
 | `exterra/src/tests/migrate.rs` | `adastra_exterra_migrate_test` |
 | `exterra/testgen/tests/generated.rs` | `adastra_exterra_gen_test`, `adastra_exterra_migrated_test` |
 | examples' `#[cfg(test)]` | `adastra_example_*_test` |
