@@ -1,0 +1,6 @@
+{
+  "module": "../../code/adastra/adastra_node_test.atz",
+  "mode": "run",
+  "stdout": "{\"a\":[true,null,{\"$unknown\":true},{\"$ref\":\"n.id\"}],\"m\":{\"k\":\"v\"},\"s\":\"x\",\"z\":1}\n{\"k\":\"v\"}\nnull\n{\"a\":\"hi\",\"b\":{\"$unknown\":true},\"c\":{\"a\":[true,null,{\"$unknown\":true},{\"$ref\":\"n.id\"}],\"m\":{\"k\":\"v\"},\"s\":\"x\",\"z\":1}}\nx\nnull\n",
+  "status": 0
+}
