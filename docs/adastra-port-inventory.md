@@ -59,13 +59,24 @@ to the JVM and used by both the compile-time describe helper and the runtime, so
 The only tests of these modules are end to end (`adastra_exterra_provider_test` against null 3.2.4 / local
 2.5.3), which also asserts go-plugin's info-level "configuring server automatic mTLS" line as the Rust test does.
 
-## Type-model review (2026-12-24)
+## Type-model review (2026-12-24) — applied
 
-The port's type modeling was reviewed in `docs/adastra-review-2026-12-24.md`: string discriminators, text numbers,
-flattened options, function-valued records for traits, the untyped field record, defensive copies and the pinned
-scheduler are all port choices to be reworked, with the verified java-target forms (per-type `some`/`none` unions,
-interfaces, `destructor.local(T).type` owned storage, `ref`/`mut`, `readonly`/`sealed`). Until that rework lands this
-inventory describes the current code.
+The port's type modeling was reviewed in `docs/adastra-review-2026-12-24.md` and the seven items were applied (see
+`docs/adastra-rework-conventions.md` for the resulting API): per-type `some`/`none` unions replace flattened options and
+`*_present` flags; tagged unions replace every string discriminator (numbers are `{uint, int, float}`); `ResourceType`,
+typed `Resource`, `Expander`, `Store`, the log handler and the exterra `Provider` operations are `java.object`
+interfaces; the describe/generate step emits `<Shape>Field` records and typed setters (Rust `Field<T>`); state, loaded
+store results and the engine are owned storage (`destructor.local(T).type`) with `ref`/`mut` borrows on signatures and
+`readonly.type` on `InstanceView`/`Prior`/the validated graph; the engine runs jobs as java-target coroutines
+(virtual-thread frames) on `executor_java` in launch order, and the process-wide scheduler pin is deleted. Earlier
+statements in this file that the JVM value model forbids ownership or that the java target has no option type were
+wrong (the probe used `destructor.local(T).own` where `.type` belongs; `builtins.types.option` is a dynamic-target type,
+the host form is a per-type union).
+
+Remaining documented deviations from Rust in the type model: host collections (`ArrayList`/`LinkedHashMap`) inside
+owned records are not borrow-tracked; `readonly.sealed` is not used (sealing is per binding, the port's frozen values
+cross function boundaries as readonly views or owned values); `&mut State` inside the engine struct is an explicit
+`st: state_mut` parameter because an owned value cannot be moved out of a record field on the JVM.
 
 ## Rust → port map
 
@@ -77,7 +88,7 @@ inventory describes the current code.
 | `refs.rs` | `adastra_typed` (`refs_of`, `ref_index`, `ref_key`, `ref_field`) | `Referable` is type-level dispatch; collection refs expose `_get` accessors (see generate). |
 | `node.rs` | `adastra_node` | NodeDef/NodeId/TypeId/Edge/EventRef/ChangePolicy/FieldOverride/Inline; `def_new` (expr) + `def_new_field` (copies a Field's overrides). `Inline` carries an optional `bundle` (change 3). NodeId segments joined by `\u0000` internally (a segment cannot contain NUL). |
 | `graph.rs` | `adastra_node` (`graph_*`, `validate_within`) | builders are mutating functions. |
-| `apply/engine.rs`, `ready.rs`, `resolve.rs`, `mod.rs`, `diff.rs` | `adastra_engine`, `adastra_report` | Futures → jobs on a virtual-thread executor pinned to one carrier (`jdk.virtualThreadScheduler.parallelism=1`) so synchronous operations complete in launch order like `FuturesUnordered` on one task; `parallelism` bounds in-flight jobs. `Outcome::store` → `outcome_store`/`refresh_outcome_store`. |
+| `apply/engine.rs`, `ready.rs`, `resolve.rs`, `mod.rs`, `diff.rs` | `adastra_engine`, `adastra_report` | Futures → coroutines (`java.coroutine_declare`, virtual-thread frames) spawned on an `executor_java` set and resumed in launch order like `FuturesUnordered` on one task; Rust's IO awaits are `executor.run_io(ctx.io, …)` calls (the call runs on its own virtual thread while the job yields); `parallelism` bounds in-flight jobs. `Outcome::store` → `outcome_store`/`refresh_outcome_store`. |
 | `error.rs` | `adastra_node` (`apply_error_type` kinds), `adastra_resource` (`op_error_type`) | texts identical. |
 | `state.rs` | `adastra_state` | STATE_VERSION 4, strict decoding (`need_*`), `types` map (change 3). |
 | `store.rs` | `adastra_store` | file store, lock, revision, conflict texts. |
