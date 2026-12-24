@@ -36,22 +36,31 @@ Quoted from the user's answers at the start of the port (2026-12-23), numbered a
 7. Credentials manifest dependency tracking: "4. Defer, we'll do this later."
 8. IaaS library deps → adastra code: "5. Ok" (later).
 
-## Target-forced change: the provider protocol relay
+## The provider protocol relay (user-agreed architecture) and its two open consequences
 
-The Rust crates talk tfplugin gRPC directly (tonic). On this target the protocol stack lives in the llvm CLI
-`exterra` (module `exterra`: go-plugin handshake, h2c, HPACK, gRPC framing, protobuf, msgpack) and the jvm
-program drives it as a subprocess over JSON lines (agreed with the user: "Maybe it should rely on `exterra`?
-Then it could just use `exec` exterra at compile time ... Yes to both"). Two consequences:
+The Rust crates talk tfplugin gRPC directly (tonic, in-process, mTLS). On this port the protocol stack is the
+llvm CLI `exterra` (module `exterra`: go-plugin handshake, h2c, HPACK, gRPC framing, protobuf, msgpack) and
+the jvm program drives it as a subprocess over JSON lines. That split was proposed by the user ("Maybe it
+should rely on `exterra`? Then it could just use `exec` exterra at compile time to use the provider. In that
+case maybe we should make an exterra module too? Can `exec` exec code that we built?" → "Yes to both."). Two
+things follow from it that are NOT language differences and are awaiting the user's acceptance:
 
-- Requests to one provider are serialized through the pipe (ReentrantLock per session, configure and the
-  host provider pool); Rust issued concurrent gRPC calls with a `OnceCell` per provider. Results are the same,
-  only the overlap differs.
-- The handshake is plaintext h2c: the relay sets no `PLUGIN_CLIENT_CERT`, so go-plugin skips mTLS. The
-  ecosystem has no TLS implementation at all (`code/net` is raw sockets, `code/http` is plaintext; no module
-  mentions TLS), so a mutual-TLS client with ephemeral certificates would be a new cryptography stack, not a
-  port. The only observable difference found: go-plugin's single info-level log line ("configuring server
-  automatic mTLS") is never emitted, so `host_log_handlers_receive_classified_provider_output` asserts a
-  classified debug-level JSON log with fields from the `null` provider instead of an info-level one.
+1. **Serialized requests per provider.** The relay is a blocking single-threaded program (the ecosystem's
+   HTTP/2 client is blocking; threads are on an unmerged branch), so it answers one request at a time and the
+   jvm side holds a ReentrantLock per session, around configure, and around the host's provider pool
+   (Rust: concurrent gRPC calls on one connection, `OnceCell` per provider). Results are identical; only
+   overlap differs. Making the relay multiplex would mean a concurrent HTTP/2 client in the relay.
+2. **Plaintext handshake (no go-plugin AutoMTLS).** The relay sets no `PLUGIN_CLIENT_CERT`, so go-plugin
+   skips mTLS; the connection is a unix socket in a private directory. The relay cannot do TLS itself: the
+   ecosystem has no TLS implementation (`code/net` raw sockets, `code/http` plaintext). The JVM does ship TLS,
+   but the connection is owned by the relay, so the JVM could only take part as a TLS-terminating proxy:
+   generate an ephemeral EC key and a self-signed X.509 certificate as hand-encoded DER (the JDK has no public
+   certificate generator), pass its PEM through the relay to the provider's environment, receive the server
+   certificate from the handshake line back from the relay, run `SSLEngine` over a `UnixDomainSocketAddress`
+   channel pumping bytes between the relay's plaintext socket and the provider, and do the same inside the
+   compile-time describe helper. Not done; the one observable difference is go-plugin's info-level log line
+   "configuring server automatic mTLS", so `host_log_handlers_receive_classified_provider_output` currently
+   asserts a classified debug-level JSON log with fields instead of an info-level entry.
 
 ## Rust → port map
 
