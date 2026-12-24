@@ -51,13 +51,38 @@ do not apply at the host level.
    read-only signatures and `mut` where Rust takes `&mut`; `sealed` for build-then-freeze values (graph validation,
    state after load, plan), `readonly` for views (`InstanceView`, `Prior`); delete the defensive `value.copy` calls
    the tracker makes unnecessary.
-6. **Engine**: see the decision below. In either outcome the process-wide property goes away.
+6. **Engine**: coroutines on the java target as virtual-thread frames (decided 2026-12-24, below). Jobs become
+   coroutines resumed by an executor module in launch order (`FuturesOrdered`/`FuturesUnordered` shape); blocking
+   operations inside a body run on their own virtual thread while the body suspends; the process-wide
+   `jdk.virtualThreadScheduler.parallelism` property and the completion-service executor go away.
 7. **Inventory**: `docs/adastra-port-inventory.md` is corrected to the table above (the "value model forbids
    ownership on the JVM" and "no option type" statements were wrong).
 
-Order: 2 and 1 first (mechanical, tests as oracle), then 3, then 5, then 4, then 6.
+Order: 2 and 1 first (mechanical, tests as oracle), then 3, then 5, then 4, then 6 (target coroutines first, then
+the engine).
 
-## DECISION: coroutines on the java target
+## DECIDED 2026-12-24: coroutines on the java target as virtual-thread frames
+
+The user accepted the virtual-thread representation ("add virtual thread frames to the plan"). Plan:
+
+1. `java.atz`: `coroutine_function{name, parameters, type, body}` → `{frame_t, init, resume, destroy, result, await}`
+   with the llvm contract (`resume` → bool, `result` read once, `await` = `loop { if resume(fr) break; suspend() }`,
+   `exception_type` of `await` = the resume type's `throws`); `java.suspend` callable inside a coroutine body only.
+2. Frame runtime: one host helper class emitted by the assembler (`Coro`: state field, body thread, `LockSupport`
+   handshake, stored result/throwable, destroy signal) with the body compiled as a static method the thread runs;
+   `destroy` of a suspended frame makes `suspend` throw an internal throwable that user `catch` slots cannot name, so the
+   compiler's cleanup landings run the open scopes' drops, then joins; `destroy` of a finished frame is a no-op; `init`
+   on a suspended frame is the executor's bug (as on llvm).
+3. `code/jvm/java_coroutine_test.atz` mirroring `llvm_coroutine_test` (count, outer, sumr, held, held_loop, thrower,
+   awaiter) plus the matrix cases if the matrix gains a coroutine row.
+4. Executor module (`code/jvm/executor_java.atz`): ordered and unordered sets of frames, `spawn`, `run_until_idle`,
+   `block_on(frame, blocking_fn)` = run a blocking call on a fresh virtual thread and suspend until it completes.
+5. adastra engine: jobs as coroutines on that executor; exterra operations suspend around socket IO through
+   `block_on`; the ordering tests (operations, patterns, revisions) are the oracle; the scheduler property is deleted.
+
+Estimate as below: 2–3 days for 1–3, 1–2 days for 4–5.
+
+### Options considered
 
 Where the coroutine code lives today: the decomposition (`split_tail`: one pass building blocks, CFG edges, defs,
 use blocks, slot accesses, escapes; frame = params + slots/registers live across a suspend; `switch` dispatch;
