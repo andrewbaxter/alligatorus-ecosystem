@@ -1,0 +1,9 @@
+ok first apply succeeds
+ok second apply succeeds
+ok a new config touches three operations
+ok the new vm is created first
+ok the instance group is updated second
+ok the old vm is deleted last
+ok destroy succeeds
+ok state is empty
+

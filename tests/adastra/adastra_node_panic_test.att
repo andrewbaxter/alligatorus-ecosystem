@@ -1,0 +1,11 @@
+{
+  "module": "../../code/adastra/adastra_node_panic_test.atz",
+  "mode": "build",
+  "log": "log.txt",
+  "check": [
+    "sh",
+    "../tools/log_contains.sh",
+    "log.txt",
+    "inputs that are not a map"
+  ]
+}
