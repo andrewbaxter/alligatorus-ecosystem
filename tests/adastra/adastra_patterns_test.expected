@@ -1,0 +1,103 @@
+ok ami from snapshot collects snapshot after ami exists
+ok ami snapshot gone
+ok ami teardown log
+ok ami state empty
+ok asymmetric create order
+ok asymmetric teardown orders dns before cert
+ok changed delete params apply to the current instance
+ok temporary def unchanged
+ok temporary def dirties consumer
+ok temporary def order
+ok reference order report
+ok creates in reference order
+ok reference stored
+ok idempotent report
+ok idempotent no log
+ok delete before create
+ok create before delete
+ok dbc under cbd is a cycle
+ok dbc under cbd touched nothing
+ok dbc under cbd restored
+ok dbc under cbd state unchanged
+ok descriptor changes are free
+ok descriptor recorded
+ok descriptor change not planned
+ok empty teardown report
+ok empty graph tears down in reverse holding order
+ok empty teardown state empty
+ok env created three
+ok env create log
+ok the value is stored as a hash only
+ok env node outputs
+ok env diff empty
+ok a rotated variable dirties the reader
+ok env failures kind
+ok env failures mention both variables
+ok env failures count
+ok env failures blocked
+ok fresh variables fail to plan on their own
+ok fanout report
+ok fanout log
+ok fanout outputs
+ok fanout roots
+ok fanout idempotent report
+ok fanout idempotent no log
+ok fanout grow diff count
+ok fanout grow diff lines
+ok fanout grow report
+ok fanout grow log
+ok fanout shrink report
+ok fanout shrink log
+ok children leave state with their instances
+ok fanout teardown report
+ok fanout teardown log
+ok fanout teardown state empty
+ok unknown pool log
+ok expander with unknown inputs leaves children alone in diffs
+ok unknown pool replace report
+ok unknown pool replace log
+ok nested created
+ok nested log
+ok nested expansion stored
+ok nested deleted
+ok nested teardown order
+ok nested state empty
+ok expiring outputs are refetched not reused
+ok failed create error
+ok failed create net id
+ok failed create net previous
+ok failed create vm id
+ok failed create vm restored
+ok failed create resume report
+ok failed create resume log
+ok inert override ignores changes
+ok inert no log
+ok inert override hydrates stored value
+ok overriding policy to update is rejected
+ok reference cycles are rejected before anything runs
+ok reference cycle no provider calls
+ok removing a node from the graph deletes it
+ok removing log
+ok replacing a strongly depended on instance replaces strong dependents and orders deletes
+ok rolling replacement replaces one member at a time
+ok state round trips through json
+ok temporary credential report
+ok temporary credential log
+ok temporary credential demanded
+ok temporary credential collected
+ok temporary credential token not stored
+ok temporary credential input expired
+ok temporary credential created event redacts
+ok temporary credential idempotent
+ok temporary credential teardown report
+ok temporary credential is recreated for delete
+ok temporary credential state empty
+ok unwanted but defined nodes are not created
+ok unwanted not in state
+ok update policy on reference updates instead of replacing
+ok update policy updates in place
+ok in place log
+ok in place id kept
+ok replace policy replaces
+ok replace policy log
+ok replace policy state
