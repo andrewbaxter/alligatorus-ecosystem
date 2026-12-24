@@ -1,0 +1,83 @@
+ok build record
+ok own provider record when providers differ
+ok no shared provider when providers differ
+ok null provider record without fields
+ok optional inputs are setters
+ok required inputs are not setters
+ok keyword field is escaped
+ok list refs have get
+ok map refs have get
+ok nested record refs
+ok nested input builders
+ok nested optional setters
+ok users setter
+ok add
+ok type id constant
+ok null type id constant
+ok shared provider record
+ok no per-type provider when shared
+ok nested optional input excluded
+ok nested output excluded too
+ok required sibling stays
+ok labels setter excluded
+ok labels ref excluded
+ok provider field excluded
+ok other fields stay
+ok hash is of the full schema
+ok output excluded
+ok required provider field stays
+ok optional provider field not included
+ok required input's output stays
+ok included nested field
+ok required field of an included block stays
+ok included output
+ok labels setter not included
+ok labels ref not included
+ok type setter not included
+ok output-only fields need including too
+ok whole block included
+ok exclude applies after include
+ok provider untouched without include
+ok tuple output ref
+ok shared provider across types
+ok replica generation ref
+ok schemas list both types
+ok name is required
+ok size_gb optional and computed
+ok password sensitive and write-only
+ok type description
+ok token is sensitive
+ok documentation is not shape
+ok a flag is shape
+ok a type is shape
+ok type id
+ok generated schemas carry the hash
+ok replica hash differs
+ok unknown kind rejected
+ok extra key rejected
+ok bad flag in schema
+ok bad flag in fields
+ok not a record
+ok union has no schema
+ok default registry
+ok explicit registry
+ok bare name rejected
+ok too many parts rejected
+ok empty version rejected
+ok parsed reference
+ok parsed text
+ok default reference
+ok reference needs a version
+ok password policy is update
+ok the provider is not an input
+ok sensitive provider config
+ok sensitive provider config path
+ok write-only is sensitive
+ok nested secret is sensitive
+ok nested login is not sensitive
+ok admin password output sensitive
+ok nested output secret sensitive
+ok container holding a sensitive leaf
+ok endpoint not sensitive
+ok no expiring outputs
+

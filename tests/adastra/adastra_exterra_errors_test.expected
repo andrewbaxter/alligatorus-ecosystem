@@ -1,0 +1,17 @@
+ok logged output
+ok quiet output
+ok unresolved provider
+ok null provider
+ok no plan provider
+ok predicted provider state
+ok predicted name
+ok predicted id unknown
+ok redacted provider simulates
+ok redacted input simulates
+ok a plan asks the provider
+ok corrupt provider state
+ok bare import id
+ok import needs provider
+ok registered ids
+ok registered twice
+

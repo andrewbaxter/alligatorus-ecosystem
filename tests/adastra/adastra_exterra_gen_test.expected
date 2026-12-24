@@ -1,0 +1,29 @@
+ok type id
+ok graph root count
+ok graph root
+ok graph node is the def
+ok def id
+ok def type
+ok def descriptor
+ok provider is not an input
+ok provider config
+ok name input
+ok type input
+ok password input
+ok users input
+ok strong refs in inputs
+ok strong refs in provider
+ok overrides
+ok endpoint ref
+ok id weak ref
+ok users[0].login ref
+ok users[0].secret ref
+ok users ref as field
+ok labels.env ref
+ok ref of
+ok whole ref
+ok null type
+ok null inputs
+ok null provider config
+shape schema {"inputs":[[["token"],{"policy":null,"sensitive":true}]],"outputs":[[["admin_password"],{"expiring":false,"sensitive":true}],[["users",null,"secret"],{"expiring":false,"sensitive":true}]],"sensitive_provider_config":[]}
+

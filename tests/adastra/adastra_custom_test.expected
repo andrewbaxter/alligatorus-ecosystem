@@ -1,23 +1,15 @@
-hello: create
-  {"content":"hi there","path":"hello.txt","size":{"$unknown":true}}
-marker: create
-  {"id":{"$unknown":true},"triggers":{"size":{"$unknown":true}}}
----
-hello: create
-marker: create
----
-hi there
-hello: no change
-marker: no change
----
-hello: gone
-marker: refreshed
----
-hello: create
-marker: no change
----
-marker: destroy
-hello: destroy
----
-{"code":{},"resources":{}}
+ok custom report
+ok custom length
+ok state records the type bundle
+ok custom failure message
+ok reloaded state keeps the type bundle
+ok refresh through the stored bundle
+ok refresh report
+ok planned actions through the stored bundle
+ok update report
+ok updated length
+ok fresh registry stays untouched
+ok destroy report
+ok state empty
+ok type bundle dropped with its last node
 

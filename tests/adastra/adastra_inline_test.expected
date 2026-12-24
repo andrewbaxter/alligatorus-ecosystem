@@ -1,0 +1,13 @@
+ok inline report
+ok holder size from inline
+ok inline total
+ok bundle stored
+ok bundle has jar
+ok reloaded node has no implementation
+ok reloaded node keeps the bundle
+ok refresh via bundle ok
+ok refresh report
+ok inline destroy report
+ok inline state empty
+ok inline failure message
+
