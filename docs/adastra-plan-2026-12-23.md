@@ -124,3 +124,20 @@ jvm runtime, custom resources / credentials manifest).
   apply, no change, drift -> `gone`, re-create, destroy from a program without the definition), `adastra_tls`
   (tls_private_key -> tls_self_signed_cert with a `subject` block), build_fail `adastra_fail_custom_data`,
   `adastra_fail_nested_type`. Group: 24 tests.
+
+## Status 2026-12-24 (cloud provider attempt)
+
+- exterra now passes its own environment through to the provider (`process.environment_inherit`, read from
+  `/proc/self/environ`; the plugin variables, PATH and HOME override inherited ones). Without this the google provider
+  could not find CA certificates (`SSL_CERT_FILE` is how NixOS points at them).
+- Graph and schema texts travel as jar resources `adastra/graph` and `adastra/schemas` (the google schema is 8 MB; a
+  JVM string constant stops at 64 KB).
+- `proposed_new` follows Terraform's ProposedNew: a computed attribute with a null config keeps the prior value
+  (null on create); marking computed attributes unknown is the provider's job. The old "null -> unknown" made the
+  google provider panic (`setLabelsFields`: nil map from an unknown `effective_labels`). Custom resources, where
+  adastra is the provider, mark their computed nulls unknown in the plan (`plan_unknowns`).
+- `gcp_provider.atz` pins google 6.14.1 and reads `gcp-testing-key.json` from the compiler checkout root (outside the
+  repo); `adastra_gcp` drives random_id -> google_storage_bucket -> google_storage_bucket_object with destroy. BLOCKED:
+  Google's token endpoint rejects the key (`invalid_grant: account not found` for
+  testing-editor@testing-513313.iam.gserviceaccount.com), reproduced outside adastra with a plain JWT exchange. The
+  `.att` is not committed until the account works.
