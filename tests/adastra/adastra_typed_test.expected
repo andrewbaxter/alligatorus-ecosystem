@@ -1,0 +1,47 @@
+ok build adds a root
+ok typed references name outputs
+ok typed references descend into maps
+ok an option output keeps the option in its type
+ok weak references
+ok whole references
+ok typed create report
+ok typed bucket log
+ok typed object log
+ok token is expiring
+ok typed provider state
+ok empty provider state
+ok expiring input stored as a hash
+ok typed update report
+ok typed update log
+ok typed generation two
+ok typed settled
+ok inert token is fetched for the replacement
+ok replacement reads the fresh token
+ok typed teardown count
+ok typed delete log
+ok typed teardown state
+ok delete parameters are typed
+ok delete failure
+ok failed delete keeps the instance
+ok a known sibling stays known
+ok dry outputs keep unknowns below the top level
+ok inputs that do not fit the type fail the operation
+ok bad inputs leave no node
+ok provider configuration resolves references
+ok a provider configuration change is not an input change
+ok delete resolves the stored definition's configuration
+ok provider veto escalates to replacement
+ok veto log
+ok veto outputs
+ok refresh goes through typed observed
+ok refreshed typed inputs
+ok drift diffs as an update
+ok vanished typed
+ok import goes through typed observed
+ok import records the cfg reference
+ok unsupported import
+ok tuples carry element schemas
+ok empty accepts only no fields
+ok typed node type
+ok typed node inputs resolve references
+
