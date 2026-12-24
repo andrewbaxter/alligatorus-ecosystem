@@ -1,0 +1,23 @@
+hello: create
+  {"content":"hi there","path":"hello.txt","size":{"$unknown":true}}
+marker: create
+  {"id":{"$unknown":true},"triggers":{"size":{"$unknown":true}}}
+---
+hello: create
+marker: create
+---
+hi there
+hello: no change
+marker: no change
+---
+hello: gone
+marker: refreshed
+---
+hello: create
+marker: no change
+---
+marker: destroy
+hello: destroy
+---
+{"code":{},"resources":{}}
+

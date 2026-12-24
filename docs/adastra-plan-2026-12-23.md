@@ -94,3 +94,33 @@ jvm runtime, custom resources / credentials manifest).
   random_id -> local_file. 20 tests in `tests/adastra`, dups budget and check clean.
 - Not done: nested block types in configs (block_types are accepted by name but not typed), credentials manifest
   (deferred by the user), custom resources via relocatable units, cloud providers, merge to master / full suite.
+
+## Status 2026-12-24 (later): custom resources stored with the state, nested block types, tls provider
+
+- **Custom resources** (`adastra.custom({program, name, attributes, create, read, update, delete})`): the four functions are
+  java-target functions typed `adastra.create_type` etc. (over `adastra.value` JSON values, throwing
+  `adastra.failure_type`); they must come from an imported module (a const function only consumes constants). `attributes`
+  declares the resource's block (cty type as a constant: `"string"`, `("list", "string")`, …; `required`/`optional`/
+  `computed` flags). The definition is compiled into a **relocatable bundle**: `java_module.bundle` (new in the java target,
+  beside the shared `package` that `app` now uses) compiles an entry function `entry(op, first, second) -> string`
+  (JSON envelope `{"ok":true,"value":…}` / `{"ok":false,"error":…}`) and packs it with everything it reaches into class
+  entries; adastra turns them into a jar (`adastra/custom/<name>` in the resource jar). The resource is used like a
+  provider type: `adastra.resource({program, id, provider: "<name>", type: "<name>", config})` (graph kind `custom`).
+- **Runtime** (`adastra_custom.atz`): a bundle is loaded in a `URLClassLoader` with a null parent (isolated from the app's
+  own classes, only the JDK visible) and called by reflection; its SHA-256 (hex) names it. On create/update the engine
+  stores the bundle (base64) under `code[<hash>]` in the state document and the resource record carries `code: <hash>`;
+  destroy and refresh of an entry load the bundle **from the state**, so a program that no longer defines the resource
+  (or defines it differently) still destroys it with the code that created it. Unreferenced code is pruned. State
+  document: `{"resources": {...}, "code": {...}}`.
+- **Nested block types**: compile time `encode_nested` (single/group = record, list/set = tuple of records with
+  `min_items`/`max_items`, map = record of records; nested blocks with `min_items > 0` are required);
+  `adastra.ref(node, "<block>")` resolves nested blocks to `["list"|"set"|"map", ["object", {...}]]` (`jv.text` added for
+  this). Runtime `complete_nested`/`proposed_nested` complete and propose recursively (absent list/set blocks are
+  `[]`, absent maps `{}`; set elements correlate with prior elements by their non-computed attributes); provider
+  configs are completed against the provider block too (the tls provider's `proxy` block made that necessary).
+- **Coercion**: referenced values are coerced to the destination cty type at runtime (`coerce`: number/bool -> string,
+  element-wise for list/set/tuple/map/object), matching the compile-time `cty_accepts`.
+- Provider pins add **tls 4.1.0** (`2fb9fe7a…faa8`); tests: `adastra_custom_test` (custom text_file resource: plan,
+  apply, no change, drift -> `gone`, re-create, destroy from a program without the definition), `adastra_tls`
+  (tls_private_key -> tls_self_signed_cert with a `subject` block), build_fail `adastra_fail_custom_data`,
+  `adastra_fail_nested_type`. Group: 24 tests.
