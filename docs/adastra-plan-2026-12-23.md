@@ -147,3 +147,8 @@ jvm runtime, custom resources / credentials manifest).
   with the data sources `google_project` and `google_client_config` feeding a null_resource (plan, apply, no change,
   refresh, destroy). Nothing is created in the cloud; the bucket lifecycle needs an account with
   `storage.buckets.create`. 25 tests in the group.
+- 2026-12-24: the environment account can write in project `testing-513313` (Pub/Sub create/get/update/delete, bucket
+  create/delete but no bucket get or object create). `adastra_gcp_pubsub` creates random_id -> google_pubsub_topic ->
+  google_pubsub_subscription (nested `expiration_policy` block) there, applies, refreshes and destroys; verified with
+  gcloud that no topic or subscription remains. A first attempt left one topic behind after a 400 on the subscription
+  (retention > ttl); deleted by hand. 26 tests in the group; the two gcp tests need the environment's credentials.
