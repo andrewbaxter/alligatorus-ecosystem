@@ -59,6 +59,14 @@ to the JVM and used by both the compile-time describe helper and the runtime, so
 The only tests of these modules are end to end (`adastra_exterra_provider_test` against null 3.2.4 / local
 2.5.3), which also asserts go-plugin's info-level "configuring server automatic mTLS" line as the Rust test does.
 
+## Type-model review (2026-12-24)
+
+The port's type modeling was reviewed in `docs/adastra-review-2026-12-24.md`: string discriminators, text numbers,
+flattened options, function-valued records for traits, the untyped field record, defensive copies and the pinned
+scheduler are all port choices to be reworked, with the verified java-target forms (per-type `some`/`none` unions,
+interfaces, `destructor.local(T).type` owned storage, `ref`/`mut`, `readonly`/`sealed`). Until that rework lands this
+inventory describes the current code.
+
 ## Rust → port map
 
 ### adastra crate (`src/`)
