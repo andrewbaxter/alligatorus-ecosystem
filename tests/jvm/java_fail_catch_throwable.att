@@ -1,0 +1,4 @@
+{
+  "module": "../../code/jvm/java_fail_catch_throwable.atz",
+  "mode": "build_fail"
+}

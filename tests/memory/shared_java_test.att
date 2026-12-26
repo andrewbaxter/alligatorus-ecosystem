@@ -1,0 +1,6 @@
+{
+  "module": "../../code/memory/shared_java_test.atz",
+  "mode": "run",
+  "stdout": "3\n2\n3\ntake_holder end\n2\ntake_holder end\n1\nshared_parts end\ndrop part 1\n2\nshared_engines end\ndrop part 10\ndrop part 11\n",
+  "status": 0
+}

@@ -1,0 +1,6 @@
+{
+  "module": "../../code/jvm/java_mut_replace_test.atz",
+  "mode": "run",
+  "stdout": "drop part 10\ndrop part 11\nreplaced\n20\n20\ndrop part 20\ndrop part 21\nrebuilt\n50\n31\n3\n4\nmain end\ndrop part 30\ndrop part 31\n",
+  "status": 0
+}

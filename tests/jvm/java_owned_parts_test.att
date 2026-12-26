@@ -1,0 +1,6 @@
+{
+  "module": "../../code/jvm/java_owned_parts_test.atz",
+  "mode": "run",
+  "stdout": "take part\ndrop part 10\n10\n10\nmove_one end\ndrop part 11\ntake part\ndrop part 21\n21\ntake part\ndrop part 20\n20\nmove_two end\ndrop part 31\ntake part\ndrop part 30\n30\nmove_temporary end\ntake part\ndrop part 41\n41\nmove_nested end\ndrop part 40\ndrop part 42\ndrop part 60\ndrop part 61\ndiscard_parts end\ndrop_whole end\ndrop part 50\ndrop part 51\n",
+  "status": 0
+}

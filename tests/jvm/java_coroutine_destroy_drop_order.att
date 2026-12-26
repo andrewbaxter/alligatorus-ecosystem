@@ -1,0 +1,6 @@
+{
+  "module": "../../code/jvm/java_coroutine_destroy_drop_order.atz",
+  "mode": "run",
+  "stdout": "suspended\nfailing dropping\nkept dropped\n",
+  "status": 1
+}

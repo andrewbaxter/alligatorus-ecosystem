@@ -1,0 +1,6 @@
+{
+  "module": "../../code/memory/shared_java_test_threads.atz",
+  "mode": "run",
+  "stdout": "1\nshared_threads end\ndrop part 7\n",
+  "status": 0
+}

@@ -1,0 +1,4 @@
+{
+  "module": "../../code/jvm/java_owned_parts_fail_moved.atz",
+  "mode": "build_fail"
+}

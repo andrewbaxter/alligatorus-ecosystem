@@ -1,0 +1,4 @@
+{
+  "module": "../../code/jvm/java_mut_replace_fail_moved.atz",
+  "mode": "build_fail"
+}

@@ -1,0 +1,4 @@
+{
+  "module": "../../code/jvm/java_coroutine_fail_await_guard.atz",
+  "mode": "build_fail"
+}
