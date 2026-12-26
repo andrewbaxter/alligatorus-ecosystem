@@ -71,7 +71,10 @@ sources of those modules for the exact API before converting a dependent module.
    `observe.log_stderr()`, `observe.collect_log(c)`); `engine.checkpoint_type` has `record(state)`.
    `typed`: `typed.resource_iface` (create/delete/fetch/import_/refresh/update over decoded values) wrapped by
    `typed.typed_type {type_id, inputs, outputs, provider_state, delete_params, resource}` → `typed.typed_resource(typed)`;
-   `typed.expand_iface` + `typed.typed_expander_type {type_id, inputs, outputs, expander}`.
+   `typed.expand_iface` + `typed.typed_expander_type {type_id, inputs, outputs, expander}`. Typed resources with
+   compile-time types: `typed.resource({...})` / `typed.records({...})` / `inline.outputs({...})` generate the record
+   families, `<N>Resource` interface and `<n>_typed`/`<n>_resource_iface` wrappers (worked examples:
+   `adastra_typed_test`, `adastra_custom_test`, `adastra_inline_test`; API notes in `.claude/handoff-typed.md`).
 6. Observe events: `started/failed {action: node.op_type, instance: long option}`, `replace_intent {forced, reason: string option}`.
    Report: `change {after: value option, before: value option, path, sensitive}`, `create_action.replaces: long option`,
    `report.closure_type` (`closure_exact/dependencies/dependents`). Render: `render.kind_type`
@@ -80,14 +83,18 @@ sources of those modules for the exact API before converting a dependent module.
    provider_state, refs}`, `instance_ref.instance: long option`, `node_state.last_inputs: value option`,
    `state {next_instance, nodes, redaction: redaction_option_type {salt}, salt: string option, types, version}`;
    `state.state_current/ns_current/ns_instance/ns_take_*` → `instance_option_type`; `state.state_node` → node_state option.
-   Store: `store.store_error_type {error: store_error_kind_type (conflict | corrupt(apply_error) | locked(string) | storage(string))}`,
+   Store: `store.store_type` (`java.object` `AdastraStateStore`, methods `load() → loaded_owned`, `lock(holder)`,
+   `save(st: state_ref, revision) → revision`, `unlock()`, all throwing `store_error_type`; `file_store_new(path)`),
+   `store.store_error_type {error: store_error_kind_type (conflict | corrupt(apply_error) | locked(string) | storage(string))}`,
    `store.revision_type = value.string_option_type`.
 8. Engine: `engine.options_type {cancel: atomic option, checkpoint: checkpoint option, log, parallelism, protect, replace, scope: scope option}`,
    `engine.outcome_type {error: apply_error option, report, state}`, `refresh_outcome_type` likewise,
    `engine.plan_type`, `engine.error_text = node.apply_error_text`; `engine.error_of` is gone (use `node.error_of`).
    App: `app.command_type` union (`command_apply/destroy/diff/refresh({format: format option})`,
-   `command_render_diff({format, plan})`, `command_unlock()`), `app.format_type`, `app.app_error_type {error: app_error_kind_type}`
-   (apply | failed{count} | plan{path, source} | saved{fallback, source} | store | unsaved{attempts, source} | usage(string)).
+   `command_render_diff({format, plan})`, `command_unlock()`), `app.format_type`: the `themodel_java` graph's types of the
+   aargvark-derived CLI model (`adastra_app_cli`), parsed by `app.command_vark` (aargvark_java `main`);
+   `app.app_error_type {error: app_error_kind_type}`
+   (apply | failed{count} | plan{path, source} | saved{fallback, source} | store | unsaved{attempts, source}).
 9. Where the port still compares strings that the Rust code models as enums, make a union. Where a record carries an
    untyped `object_type` + cast for something Rust types, type it. Keep texts, hashes, orderings and state JSON exactly
    as they are (they are oracle-checked); only the in-memory representation changes.
@@ -104,10 +111,35 @@ sources of those modules for the exact API before converting a dependent module.
     gen.XField)` (Rust `Field::lit`, a blind cast), untyped core is read with `.field`. `node.field_type` stays the
     untyped core (inline-node args, `typed.inline_arg`, `node.field_strong/weak/replace` wrapped into the shape at use).
 11. Ownership (review item 5): `state.state_owned` (`destructor.local(state_type).type`), `state.state_mut`/`state_ref`
-    (`lifetimes` borrows), same for `store.loaded_owned`, `engine.engine_owned/engine_mut/engine_ref`. Rules learned on
-    the JVM: an owned value cannot be moved out of a record field, so the engine record has no `state` field and every
-    engine function takes `(engine: engine_mut|engine_ref, st: state_mut|state_ref, …)`; outcomes carry no `state`
-    (the caller's `st` is the state); owned locals are returned with `x.move()`; owned temporaries are bound before
+    (`lifetimes` borrows), same for `store.loaded_owned`, `engine.engine_owned/engine_mut/engine_ref`. Rust's
+    `Outcome { error, report, state }` (apply/refresh take `State` by value and hand it back; `into_parts`/`store` move it
+    out) maps to `into_parts()`: on an owned binding whose type is a `destructor.local` record (no destroy body),
+    `x.into_parts()` consumes `x` (later uses: `use of a moved owned value`; a still-borrowed `x`: a borrow error) and
+    yields a record of its fields; owned fields are fresh owned values (`move()`, borrow as `mut`/`ref`, pass on) and
+    each unmoved one drops exactly once at the end of the parts binding's scope (a temporary access
+    `x.into_parts().state` drops the other owned fields); plain fields read directly; an owned field that is itself a
+    `destructor.local` record splits again. Splitting a `destructor.type` record (has a destroy body) is a compile error
+    (Rust E0509). `x.f.move()` and `values.element_take(x.f)` stay errors: a field reached through an owned root is a
+    `mut` borrow, partial moves of a root are not tracked. The Rust shape is therefore:
+    `let parts = engine.into_parts(); return (({state: parts.state.move(), n: parts.count} as lower outcome_type) as
+    lower outcome_own).move();` and on the consumer side `let parts = o.into_parts(); let from = parts.state.move();`
+    (tests: `tests/jvm/java_owned_parts_test.att`, `java_owned_parts_fail_{moved,destructor,borrowed}.att`). An owned
+    record that is not split drops its owned fields once (`destructor` `host_destroy`, declaration order; on java a
+    discarded language record drops its owned parts through the target `drop` hook). The engine has the Rust shape:
+    `Engine` borrows the state (`&'a mut State` → explicit `st: state_mut` on every engine function);
+    `apply`/`apply_with`/`refresh`/`refresh_with` take `state: state_owned` by value and return an owned
+    `engine.outcome_owned`/`refresh_outcome_owned` (`{error, report, state}`, `destructor.local`), built as
+    `let outcome = (({error: ran.error, report: ran.report, state: state.move()} as lower outcome_type) as lower
+    outcome_own); return outcome.move();`; `diff`/`diff_with` borrow (`st: state_ref`) and throw. `Outcome::into_parts`
+    → `engine.outcome_into_parts(o)` returning an owned `{state, result}` (`result`: `engine.report_result_type`, a
+    `{ok: report, err: apply_error}` union; refresh: `refresh_*`), `Outcome::store` → `engine.outcome_store(o, into)`
+    (throws the error). `std::mem::take(&mut State)` → `state.state_take(st)` (moves the fields out, leaves
+    `State::default()`), `*into = state` → `state.state_assign(into, state)` (`into := state.move()` on the `mut` parameter:
+    the whole-value replace drops the old owned fields and moves the new value in). Consumers: `let (state, result) = apply_with(…).into_parts();` →
+    `let o = (lower engine.apply_with)(g, st.move(), reg, opts); let split = (lower engine.outcome_into_parts)(o.move());
+    let parts = split.into_parts();` then `parts.result` / `parts.state.move()` (examples, app); the test kit's
+    `run`/`run_collect`/`refresh`/`refresh_with` are Rust's `apply(graph, take(state), reg).store(state)` helpers.
+    Every engine function takes `(engine: engine_mut|engine_ref, st: state_mut|state_ref, …)`; owned locals are returned with `x.move()`; owned temporaries are bound before
     being passed (`let r = (lower t.reload)(st); f(r)`); primitive fields read out of an owned/borrowed record are
     copy-cast (`(st.next_instance as lower java.long)`), object fields are cast to their type before a host call
     (`(st.types as lower value.map_type)`); `mut` is used exactly where Rust takes `&mut` (alloc, salt, rename, merge,
@@ -117,20 +149,63 @@ sources of those modules for the exact API before converting a dependent module.
     sealing is a per-binding static state and the port's build-then-freeze values (validated graph, loaded state, plan)
     cross function boundaries as values, so they are either readonly views or owned storage.
 12. Coroutines (review item 6): `java.coroutine_declare({name, parameters, type})` returns `{frame_type, init, resume,
-    destroy, result, new, await, yield, type, …}` with the llvm contract (`resume → bool`, `result` read once, `await`
-    loops resume/suspend); `java.coroutine_implementation({coroutine, body})` supplies the body (`java.suspend` inside
-    it, `(lower c.await)(frame)` to await another frame). `c.yield(core)` suspends the frame whose core is passed from
-    any code running on that frame's thread (the nested-call form of `suspend`; the core is `frame.core`). Frames are
-    virtual threads with a semaphore handshake (`CoroutineCore`); `destroy` of a suspended frame throws an internal
-    `CoroutineCancel` at the suspension point so the compiler's drop landings run, then joins. `executor_java` runs sets
-    of frames (`set_new/spawn/count/run_next/destroy_all`) and models Rust's IO awaits: `executor.io_type` is
-    `framed {set, core, yield} | direct`, `executor.run_io(io, call_handle)` runs the call on its own virtual thread
-    while the frame yields until it completes (`direct` = call inline, used outside an executor). The engine's jobs are
-    coroutines on that executor (`adastra_job`, body = `run_job` inline, so synchronous ops complete in launch order
-    exactly like `FuturesUnordered` on one task); `resource.context_type.io` carries the job's `io` (port-internal
-    field; `io_direct()` in contexts built outside the engine), the test kit's gated/latency waits and every exterra
-    provider call (`io_create/io_delete/…`, `io_provider_of` in `adastra_exterra`) go through `run_io`. The
-    completion-service executor and the `jdk.virtualThreadScheduler.parallelism` property are gone.
+    destroy, result, new, await, type, …}` with the llvm contract (`resume → bool`, `result` read once, `await`
+    loops resume/suspend). `java.coroutine_implementation({coroutine, body})` supplies the body (`java.suspend` inside
+    it, `(lower c.await)(frame)` to await another frame). `java.coroutine_yield(core)` suspends the frame that owns
+    `core` (`frame.core`, type `java.coroutine_core_type`) from any plain function running on that frame's thread.
+    `java.suspend`, `await` and every call of a suspending function run the compile-time suspend check (no guard or
+    borrow live across them). Suspension is an effect in the function type (Rust async): `java.suspending(FN_TYPE)`
+    marks a function type; only coroutine bodies, functions declared with a suspending type and implementation methods
+    whose object signature suspends may call suspending functions (`coroutine_yield`, `io_begin`, `run_io_of`'s
+    function, resource methods declared suspending). The only boundary is the program root:
+    `executor.block_on_of({type: SUSPENDING_FN_TYPE})` → plain `(fn, args…) → R throws E`, runs fn to completion on the
+    current thread (use `io_direct()`) and panics on a coroutine frame thread. It is built on the java target's
+    `java.coroutine_block_call({type})`, the only plain→suspending crossing (frame-thread check, then the call);
+    nothing but `block_on_of` uses it. The effect cannot be stripped elsewhere: `java.cast` rejects casts that change
+    suspends (suspending function values, or arrays of them, to plain function types or `java/lang/Object` and back),
+    function-type conversions compare suspends, and `java.members` rejects suspending methods on host objects (host
+    code calls them plainly). Recipe in `.claude/handoff-yield.md`.
+    Frames are virtual threads with a semaphore handshake (`CoroutineCore`). `destroy` of a suspended frame throws an
+    internal `CoroutineCancel` at the suspension point, so the compiler's unwind landings (catch-all rows that run the
+    drops and rethrow) run the drops in every frame on the stack. An `await` that is cancelled destroys the awaited
+    frame first. A drop that throws during destroy becomes a panic from `destroy`. `java/lang/Throwable` can be neither
+    declared nor caught (compile error), because catching it would swallow the cancel. Catch the declared exception
+    type instead. Panics (`java.panic`, JVM Errors/RuntimeExceptions) propagate through `resume`/`run_next`.
+    `executor_java` runs sets of frames: `executor.set_of({coroutine: CO})` → `{set_type, set_new, slot_of, spawn,
+    count, run_next, destroy_all}` (`slot_of` before `init`, `spawn` after; `run_next` blocks on a wake queue and
+    rethrows CO's exception typed after removing the frame). IO: `executor.io_type` is `framed(slot) | direct`.
+    `executor.run_io_of({type: FN_TYPE})` → `(io, fn, args…) → R throws E` runs `fn` on its own virtual thread
+    (`java.offload_start`) while the frame yields through `coroutine_yield`; FN_TYPE must be plain, the built function suspends. Its `on_done` and `run_next` follow the
+    `slot.phase` wake protocol, so the frame is queued once, after the IO has finished (`direct` = call inline,
+    used outside an executor). `executor.catch_unwind_of({type: FN_TYPE})` → `(fn, args…) → {ok, panicked}` turns
+    panics into a value and leaves `E` and the cancel to propagate (it suspends iff FN_TYPE suspends; a suspending fn
+    runs through `java.unwind_run_suspending` over a `java.unwind_body_suspending_type` task, never a Runnable). `java.implementation_*` accept
+    `java.host_interface` objects (`Runnable` tasks and wakers). The engine's jobs are coroutines on that executor
+    (`adastra_job`, body = `run_job` inline, so synchronous ops complete in launch order exactly like
+    `FuturesUnordered` on one task). `resource.context_type.io` carries the job's `io` (port-internal field) or, on
+    the engine's own paths (`fetch_live`, `act_expander`), the caller's `io` that `apply`/`diff`/`refresh` received
+    (stored as `engine.io`). The test kit's gated/latency waits and every exterra provider
+    call (`io_provider_of` in `adastra_exterra`) go through `run_io_of`. The completion-service executor and the
+    `jdk.virtualThreadScheduler.parallelism` property are gone. The call-site recipes are in
+    `.claude/handoff-jvm.md` (compiler worktree).
+13. Suspends mirrors Rust `async` exactly: a function (or interface method) is `java.suspending` iff its Rust
+    counterpart is `async`. Suspending: `resource.resource_type` create/delete/fetch/import_/plan/refresh/update
+    (schema plain), `resource.expander_type.expand`, `typed.resource_iface` + `typed.expand_iface` methods and the
+    generated `<Name>Resource` methods (`gen_kit.suspending_type`), `store.store_type` load/lock/save/unlock,
+    `resource.default_*`/`unless_dry` (and its `f`), the engine's resolve/prior/fetch/plan/launch/run paths and
+    `apply`/`diff`/`refresh` (+ `_with`), `fixup.import_`/`import_with`, exterra `host_provider`/`host_describe`/
+    `host_list`/`register_generated` (and the generated `register`), `adopt`, the `io_*` provider wrappers, app
+    `run`/`run_command`, the test kit's run/diff/refresh helpers and mock ops. Rust's ambient runtime is the explicit
+    `io` parameter: every suspending entry point that needs IO takes `io: executor.io_type` first. The blocking
+    provider/session/client code runs through `run_io_of` (plain functions on their own thread; their Rust futures
+    are the leaves `run_io_of` awaits). `executor.block_on_of` appears only at program roots (Rust `block_on` /
+    `#[tokio::main]` / `#[tokio::test]`), always with `io_direct()`: app `main_code`, the app's saver thread, the
+    example mains, the describe and migrate helper mains, a custom bundle's `entry` (a separately loaded program), the
+    test kit's `t.run_test` (and `ex.run_test`, plus a local `block_test` in tests whose bodies throw a checked error:
+    `schema.error_type` in the exterra errors/provider/host tests, `node.apply_error_type` in the custom and state tests),
+    and test threads standing in for `tokio::spawn`. Nothing else crosses: no `java.cast` between suspending and plain
+    function types (compile error), and `java.coroutine_block_call` is used only by `block_on_of`. Plain Rust functions (`inline_fn`, `schema`, sync `#[test]`s)
+    stay plain.
 
 ## Mechanics learned
 
@@ -146,3 +221,14 @@ sources of those modules for the exact API before converting a dependent module.
   fields need `take_fields` to mark `place: true`.
 - The examples were retyped by `.scratch/tools/typed_examples.py` (AST rewrite over the
   dumped provider models, the probe source `.scratch/probe/model_dump.txt` logs `providers.X.model()`).
+- Ctrl-C in `adastra_app` (`run_interruptible`/`interrupt_run`): one shutdown hook per locked run, never removed.
+  `java.function_declare` has no description slot, so the design lives here. The hook returns at once when the run's
+  `CountDownLatch` is already at 0 (normal exit: nothing printed); otherwise it marks `interrupted`, prints
+  "interrupted; finishing the operations in progress, then saving the state", sets `cancel` and awaits the latch. The
+  latch is counted down only after the final save and the unlock, so the JVM's shutdown waits for both (the hook owns
+  finish + save + unlock). `main` never calls `System.exit` while the hook can be running: it computes an exit code,
+  then `Runtime.halt(code)` when `interrupted` is set (shutdown already in progress — `exit` would block forever and
+  the default SIGINT status would be 130 instead of Rust's result-derived code) and `System.exit(code)` for a
+  non-zero code otherwise. `adastra_app_test` covers it by sending SIGINT to a child process running the app. Owned
+  values may be tagged-variant payloads (`AdastraSaverItem.snapshot: state_owned`);
+  the payload is borrowed out of the union with `match`, never moved out.

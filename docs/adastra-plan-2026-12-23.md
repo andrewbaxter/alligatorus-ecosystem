@@ -3,6 +3,18 @@
 One project `code/adastra/`. Two halves: `exterra` (llvm x86_64 CLI, owns the provider protocol) and `adastra`
 (jvm library: graph, state, plan/apply, dynamic resource types). Decisions in memory `project_adastra_port`.
 
+**Superseded.** This plan and its status entries describe the first design (an llvm `exterra` CLI driven over JSON
+lines, a compile-time `adastra.atz` DSL, a generic engine over embedded graph/schema JSON). None of its modules
+(`adastra.atz`, `adastra_resources.atz`, `process.atz`, `hpack.atz`, `grpc.atz`, `plugin.atz`, `exterra.atz`,
+`jsonv.atz`, `msgpack.atz`, `proto_access.atz`, `test_providers.atz`, `gcp_provider.atz`) or tests (`adastra_e2e`,
+`adastra_tls`, `adastra_gcp`, …) exist any more; `proto.atz`, `tfplugin.atz` and `jv.atz` remain. The code is now the
+faithful port of the Rust crates on the JVM described in `docs/adastra-port-inventory.md`: the exterra crate is ported
+natively (go-plugin AutoMTLS with `PLUGIN_CLIENT_CERT` and `PLUGIN_PROTOCOL_VERSIONS=6,5`, one multiplexed HTTP/2
+connection per provider, protobuf field numbers per protocol from the `.proto` descriptors including map-entry
+messages), test providers are null 3.2.4 / local 2.5.3 and google 8.12.0 for the examples (the Rust lock), and custom
+resources are `custom.register` bundles (change 6 of the inventory). The protocol facts below (handshake without
+`PLUGIN_CLIENT_CERT` = plaintext h2c, pinned versions) describe that first design only.
+
 ## Protocol facts (verified 2026-12-23)
 
 - Providers: `releases.hashicorp.com/terraform-provider-<n>/<v>/terraform-provider-<n>_<v>_linux_amd64.zip`

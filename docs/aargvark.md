@@ -17,7 +17,7 @@ types are always a themodel model (`../model/themodel.atz`):
   can be bound to an existing model the same way (`syntax.bind_level`, `bind_node`, `bind_choice`, `bind_enum`).
 
 Either way the caller owns the model: it may hold other types, and the caller finishes it after `finish`, then builds
-the target's graph (`themodel_js.build(model)`, `themodel_llvm.build(model)`) and hands it to the layer
+the target's graph (`themodel_js.build(model)`, `themodel_llvm.build(model)`, `themodel_java.build(model)`) and hands it to the layer
 (`build({spec, graph})`). The parser writes values of those types as that graph lays them out, so a parsed command
 line is an ordinary value of the model on its target: `model_json` serializes it, other code built over the same graph
 reads it. One syntax per model (aargvark's own type names are fixed). Nothing prints or exits in the core: every
@@ -65,6 +65,20 @@ can be adjusted (short flags, help breaks, subcommand tokens) before `finish`.
     unions, `map_llvm` hash maps, boxes for recursive types; strings are owned byte vecs. `main(argc, argv)` over libc
     (`getenv`, `isatty`, `write`, `exit`, `strtod`, `snprintf`). The module also exports its `strings` (type, new,
     `str_of`) for apps. The wasm32 variant is llvm over wasi-libc.
+  - `aargvark_java.atz` over `../jvm/java.atz` and a `themodel_java` graph (`../model/themodel_java.atz`): `build`
+    also returns `tokens_new` (an empty token list: the tests push tokens). The graph's java records and tagged
+    unions; a `list(T)` is a java object `{push, size, get}` over a record of an array and a count, a `map(K, V)` an
+    object `{put, has, get, size, key(i), value(i)}` over parallel arrays (insertion order, keys compared with `eq`:
+    bools, ints, floats and strings only), an `option(T)` a tagged `{some: T, none}`; ints 8/16/32/64 are
+    byte/short/int/long (unsigned ones the same width, Java's convention), floats float/double, strings
+    `java/lang/String`. `parse_int` range-checks through `java.math.BigInteger` and narrows with its
+    `byteValue`/`shortValue`/`intValue`/`longValue`; `num_text` prints unsigned values through
+    `Integer`/`Long.toUnsignedString` and floats like js `String(n)` (`Double.toString` without a trailing `.0`).
+    `main(arguments: String[])` is the crate's `vark()` (`System.getenv`, stdout a terminal when
+    `/proc/self/fd/1` links to `/dev/pts/*` or `/dev/tty*`, `System.exit`). Every op and every `themodel_java`
+    helper (`type_of`, `list_of`, `option_of`, `map_of`, `function_type`, `evaluated*`) returns an `eresult` and
+    declares no exception (the core calls ops from functions without one); the java library's throwing
+    `implementation_method`/`function_implementation` are caught there into the result's errors.
 - Program arguments per platform, `aargvark_arguments_<triple>.atz` (`aargvark_arguments_linux.atz`,
   `aargvark_arguments_wasi.atz` over `{llvm, platform[, libc, wasm32, wasi]}`): `main({module, body})` declares the
   program entry so that `body` runs with `argc` (i32) and `argv` (ptr(ptr(u8))) bound. On linux the entry is libc's
@@ -84,16 +98,19 @@ can be adjusted (short flags, help breaks, subcommand tokens) before `finish`.
 - `aargvark_test` logs each model (`themodel.model_text`) and help; twelve `aargvark_test_error_*` syntaxes must fail
   to build (the syntax rules, a bound level with a field no node fills, a node whose shape is not its bound field's
   type, `derive` of a union with payloads as a flag's value).
-- `aargvark_js_test`, `aargvark_llvm_test_<triple>` (x86_64, and wasm32 run by wasmtime through `platform_wasi`):
-  the same parse and line cases on each target, each value's debug text. The text is the same on every target except a
+- `aargvark_js_test`, `aargvark_java_test`, `aargvark_llvm_test_<triple>` (x86_64, and wasm32 run by wasmtime
+  through `platform_wasi`): the same parse and line cases on each target, each value's debug text (the java test's
+  stdout is the js test's: both maps keep insertion order). The text is the same on every target except a
   map's entry order, which is the target map's (insertion order of a js `Map`, slot order of `map_llvm`). On js each
   case also prints the text layer's output for a help, error or completion result (`show_<syntax>` functions), and one
   case prints styled help.
 - `aargvark_js_model_json_test`: values parsed by the derived syntax's parser written as JSON by `model_json_js` over
   the same graph (a command line straight into the rest of the themodel ecosystem), and an `aargvark_result` error.
-- `aargvark_js_argv`, `aargvark_llvm_argv_<triple>`: each target's built app run with real command lines (values,
-  help, errors, completion; styling on a pty and `NO_COLOR` on the native x86_64 app; the wasm32 app under
-  `wasmtime run --env`).
+- `aargvark_js_argv`, `aargvark_java_argv`, `aargvark_llvm_argv_<triple>`: each target's built app run with real
+  command lines (values, help, errors, completion; styling on a pty and `NO_COLOR` on the node, jar and native x86_64
+  apps; the wasm32 app under `wasmtime run --env`). The java app is a jar (`sh app.jar ARGS`).
+- `../model/themodel_java_test` (project `model`): `themodel_java` alone (structs, unions, lists, options, maps,
+  `make`).
 
 ## How the generated parser works
 
@@ -130,6 +147,8 @@ outermost block: no exceptions on any target. A level's struct is assembled by t
 - **Pairs are only map entries**; keys are strings, ints, floats or bools, compared by value.
 - **Value-less flags are optional only** (no counting flags).
 - **Strings on the native targets are bytes**: a line's cursor index is a byte index there (UTF-16 code units on js).
+- **Users**: adastra's CLI (`../adastra/adastra_app_cli.atz`, derived from the Rust app's `Command` types, parsed by
+  aargvark_java in `adastra_app`).
 - **16-bit ints are `i16`/`u16`** (themodel_llvm's layout); **the layer's integer is i32**; the collections index by
   `usize`, so lengths read from vecs and slices are cast to i32 at the boundary and indices cast back
   (`numeric_cast`), and pointer-sized values (`isatty`/`getenv` null checks, libc byte counts) are `usize`.

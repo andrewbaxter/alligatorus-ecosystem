@@ -2,15 +2,16 @@
 
 Review of the faithful port (`code/adastra`, eco branch `adastra`, 52690de60) after the exterra crate was ported
 natively to the JVM. The engine semantics, texts and state format are faithful and oracle-checked; the type model is
-not. Every item below was decided in this review and is to be done on the port. Nothing here is a compiler change
-except where marked DECISION.
+not. Every item below was decided in this review; all seven are applied (2026-12-25, see
+`docs/adastra-port-inventory.md` for the resulting map and the remaining deviations, `docs/adastra-rework-conventions.md`
+for the API). The language-level additions the port needed are listed in §Language additions below.
 
-## Findings (what is wrong today, and why)
+## Findings (the port at 52690de60, before the rework)
 
 All of these are port choices, not java-target limits. The target was probed for each (small modules built with
 `at build`); the results are recorded here so the limits are not misremembered again.
 
-| Port today | Rust | Verified java-target form |
+| Port at 52690de60 | Rust | Verified java-target form |
 |---|---|---|
 | `Value.number` holds the JSON text | `serde_json::Number` = PosInt / NegInt / Float | tagged union `{uint: long, int: long, float: double}`; the zmij/serde formatter applies at output |
 | `Value.redacted` + `Value.redacted_hash` (flattened) | `Redacted(Option<Hash>)` | per-type option = tagged union `{some: hash, none: unit}` (the matrix's D7/D10 form: `optional` in `matrix_java_harness`) |
@@ -33,7 +34,7 @@ How the java target decides: `aspect_lookup(type, aspect_java_type)`. Wrapper ty
 the wrapped java type shows through. `builtins.types.option` and `builtins.types.eresult` are dynamic-target types and
 do not apply at the host level.
 
-## Changes to make (port)
+## Changes (decided, applied)
 
 1. **Options**: declare a `some`/`none` union per element type wherever Rust has `Option`: the redacted hash, the
    node's `inline`, `prior`, schema version, provider private bytes, every `*_present: bool` + value pair in records
@@ -44,22 +45,42 @@ do not apply at the host level.
    `kind_text` family becomes `desc` on the union. Delete the `kind_*` and other string constants.
 3. **Interfaces**: `ResourceType` (create/delete/fetch/import/plan/refresh/update), typed `Resource`, `Expander`,
    `Store`, the log handler, the exterra `Provider` operations; implementations over an `inner` record; Rust default
-   methods as shared functions.
+   methods as shared functions. Applied: `AdastraDynResourceType`, `AdastraResource`, `AdastraDynExpander`/
+   `AdastraExpand`, `AdastraStateStore` (`store.store_type`), `AdastraCheckpoint`, `AdastraLog`, `ExterraLogHandler`.
+   The exterra provider stays a record whose protocol is a `{v5, v6}` union, because Rust's `ProviderInner` is an enum
+   (static dispatch), not a trait object.
 4. **Typed fields**: the describe/generate step emits `<Name>Field` records and typed setters so `Field<T>`'s static
    check comes back; `field_type` stays only as the untyped core the generated records convert to.
 5. **Ownership**: graph, node defs, state, engine, store, provider pool and provider as owned storage; `ref` on
    read-only signatures and `mut` where Rust takes `&mut`; `sealed` for build-then-freeze values (graph validation,
    state after load, plan), `readonly` for views (`InstanceView`, `Prior`); delete the defensive `value.copy` calls
-   the tracker makes unnecessary.
+   the tracker makes unnecessary. Applied: state, loaded store results, the engine, the engine outcome and the exterra
+   host are owned; engine functions take `engine_mut|engine_ref` and `state_mut|state_ref` matching Rust's
+   `&mut self`/`&self` and whether the state is written; the outcome is Rust's `Outcome { error, report, state }`, split
+   with the owned `into_parts()`. The provider pool is a plain shared record held by the resource types (the JVM target
+   has no shared-ownership wrapper), so the host's destructor closes the providers and a later use of the pool fails
+   with "the exterra host is closed". `readonly.sealed` is not used (see the inventory).
 6. **Engine**: coroutines on the java target as virtual-thread frames (decided 2026-12-24, below). Jobs become
    coroutines resumed by an executor module in launch order (`FuturesOrdered`/`FuturesUnordered` shape); blocking
    operations inside a body run on their own virtual thread while the body suspends; the process-wide
-   `jdk.virtualThreadScheduler.parallelism` property and the completion-service executor go away.
-7. **Inventory**: `docs/adastra-port-inventory.md` is corrected to the table above (the "value model forbids
-   ownership on the JVM" and "no option type" statements were wrong).
+   `jdk.virtualThreadScheduler.parallelism` property and the completion-service executor go away. Applied (`adastra_job`
+   on `executor.set_of`, IO through `executor.run_io_of`, panics through `executor.catch_unwind_of`).
+7. **Inventory**: `docs/adastra-port-inventory.md` describes the reworked port.
 
-Order: 2 and 1 first (mechanical, tests as oracle), then 3, then 5, then 4, then 6 (target coroutines first, then
-the engine).
+## Language additions made for this port
+
+- Owned `into_parts()`: on an owned binding of a `destructor.local` record, consumes it and yields its fields (owned
+  fields as fresh owned values, unmoved ones dropped once); splitting a record with a destroy body is a compile error
+  (Rust E0509). Used for Rust's `Outcome` (`let parts = o.into_parts(); parts.state.move()`).
+- Place-base release (`aspect_place.release`): when the value of a `set` throws, the pending place base is released,
+  not dropped, so the owner is dropped exactly once while unwinding (compiler test T0291; the adastra shape is
+  `state_salt`).
+- Unwind guards on the java target: drop cleanups on paths without a typed catch are catch-all exception-table rows
+  that run the drops and rethrow; a user `catch` landing `checkcast`s to its class; `java.unwind_run` is the raw guard
+  behind `executor.catch_unwind_of`.
+- Drops carry their outcome: drop contracts return a code value (control may end inside a drop), and a panicking drop
+  still runs the remaining drops on unwinding targets (`tests/jvm/java_function_panic_drops`,
+  `java_coroutine_destroy_drop_fails`).
 
 ## DECIDED 2026-12-24: coroutines on the java target as virtual-thread frames
 
@@ -75,10 +96,49 @@ The user accepted the virtual-thread representation ("add virtual thread frames 
    on a suspended frame is the executor's bug (as on llvm).
 3. `code/jvm/java_coroutine_test.atz` mirroring `llvm_coroutine_test` (count, outer, sumr, held, held_loop, thrower,
    awaiter) plus the matrix cases if the matrix gains a coroutine row.
-4. Executor module (`code/jvm/executor_java.atz`): ordered and unordered sets of frames, `spawn`, `run_until_idle`,
-   `block_on(frame, blocking_fn)` = run a blocking call on a fresh virtual thread and suspend until it completes.
-5. adastra engine: jobs as coroutines on that executor; exterra operations suspend around socket IO through
-   `block_on`; the ordering tests (operations, patterns, revisions) are the oracle; the scheduler property is deleted.
+4. Executor module (`code/jvm/executor_java.atz`), as built (2026-12-25):
+   - `executor.set_of({coroutine: CO})` is a const factory over one `java.coroutine_declare` record and returns
+     `{set_type, set_new(ordered), slot_of((set, frame)), spawn((set, frame, slot)), count(set), run_next(set),
+     destroy_all(set)}`. `slot_of` is called before `init` so the frame's `io` can be built from the slot. `run_next`
+     blocks on the set's wake queue (no polling) and returns frames in completion order (unordered set) or spawn order
+     (ordered set). When the body throws CO's declared exception, `run_next` removes that frame from the set and rethrows
+     the exception typed. `destroy_all` destroys every unfinished frame and empties the set.
+   - IO: `executor.io_type = framed(slot) | direct`. `executor.run_io_of({type: FN_TYPE})` (const factory,
+     `FN_TYPE = java.function(_throws)`) returns `(io, fn, p0..pn) -> R throws E`. `direct` calls `fn` inline.
+     `framed` runs `fn` on its own virtual thread (`java.offload_start(body, on_done)`) and suspends the frame from
+     inside this plain function with `java.coroutine_yield(slot.core)`. After the frame is resumed, a panic in `fn` is
+     re-raised (`java.offload_rethrow`), `E` is rethrown typed, and otherwise `R` is returned.
+   - Wake protocol (`slot.waiting`, `slot.phase`): the IO's `on_done` and `run_next`'s return from `resume` race. A
+     frame that suspended without IO is queued again at once. Otherwise `run_next` sets phase 2 and `on_done` sets
+     phase 1 (both with `getAndSet`), and whichever is second puts the slot on the ready queue. A frame is queued exactly
+     once per completion and is never resumed before its IO has finished.
+   - Panic capture: `executor.catch_unwind_of({type: FN_TYPE})` returns `(fn, p0..pn) -> {ok: R | unit, panicked:
+     string} throws E`. It runs `fn` inline, so IO inside `fn` still suspends the calling frame. `java/lang/Error` and
+     `java/lang/RuntimeException` (`java.panic`, JVM errors) become `panicked` (`Throwable.toString()`), and `E` is
+     rethrown typed. The coroutine cancel is not caught: destroying a frame suspended inside `fn` unwinds through it
+     and runs the drops. The guard is the raw unit `java.unwind_run(Runnable, CoroutineUnwind)V`, whose exception
+     rows are cancel → rethrow and Error/RuntimeException → record.
+   - Host interfaces: `java.implementation_declare/implementation_method/implementation_new` accept
+     `java.host_interface` objects (methods from `java.members`). The executor's IO tasks and wakers are `Runnable`
+     implementations.
+   - `java/lang/Throwable` can be neither declared (`function_throws`) nor caught (`try … catch`). Both are compile
+     errors (`code/jvm/java_fail_catch_throwable.atz`), because catching it would swallow the cancel.
+   - Unwind landings: drop cleanups on paths with no typed catch are catch-all exception-table rows that run the
+     drops and rethrow. A user `catch` landing `checkcast`s to its class before storing the binding, because a
+     cleanup that jumps on to it carries a value typed as `Throwable`. `await` checks the cancel flag after each
+     suspend; when the awaiting frame is destroyed it destroys the awaited frame (whose drops run) before it rethrows
+     the cancel.
+   - Cancellation is uncatchable and complete: destroying a frame suspended at any depth (also inside a plain function
+     through `coroutine_yield`, e.g. in `run_io_of`) runs the drops of every owned binding in every frame on its stack
+     exactly once; a drop that throws during destroy becomes a panic from `destroy`.
+   - Compile-time suspend check: `java.suspend` and `await` run `values.suspend_check` (no borrow may be live across
+     the suspension). `java.coroutine_yield` suspends from a plain function and runs no such check, so the IO calls
+     through `run_io_of` are not checked.
+5. adastra engine, as built: jobs are coroutines (`adastra_job`) on an `executor.set_of` set; each job's `ctx.io` is
+   `io_framed(slot)`, and exterra provider calls and the test kit's waits go through `executor.run_io_of`; `run_job`
+   wraps the operation in `executor.catch_unwind_of`, so a panicking operation fails with "operation panicked" (Rust
+   `catch_unwind` in `run_job`). The ordering tests (operations, patterns, revisions) are the oracle; there is no
+   scheduler property.
 
 Estimate as below: 2–3 days for 1–3, 1–2 days for 4–5.
 
@@ -116,5 +176,4 @@ destroy, result, await}`, `resume` → bool, `await` = `loop { if resume(fr) bre
 
 Recommendation: virtual-thread frames. The thread is the JVM's own frame; the semantics the port needs (one task
 polling many frames in order, drops on destroy, exceptions through resume/await) hold, and the engine loses the
-process-wide scheduler property. Open for the user: accept the thread-backed representation as the java target's
-coroutine, or require the instruction split.
+process-wide scheduler property. The user accepted the thread-backed representation (DECIDED above).
