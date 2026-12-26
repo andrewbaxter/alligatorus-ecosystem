@@ -1,0 +1,11 @@
+{
+  "module": "../../code/aargvark/aargvark_java_argv.atz",
+  "mode": "build",
+  "files": {
+    "app.jar": []
+  },
+  "check": [
+    "sh",
+    "aargvark_java_argv.sh"
+  ]
+}
