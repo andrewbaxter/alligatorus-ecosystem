@@ -7,6 +7,7 @@
     "../tools/migrate_check.sh",
     "log.txt",
     "adastra_exterra_migrate_test.expected",
-    "../../code/adastra/migrated_test/graph.atz"
+    "../../code/adastra/migrated_test/graph.atz",
+    "../../code/adastra/migrated_test/providers.generated.atz"
   ]
 }

@@ -44,4 +44,8 @@ ok tuples carry element schemas
 ok empty accepts only no fields
 ok typed node type
 ok typed node inputs resolve references
+ok recursive records convert
+ok recursive shapes check nested values
+ok recursive shapes round trip
+ok decoded recursive shapes check nested values
 

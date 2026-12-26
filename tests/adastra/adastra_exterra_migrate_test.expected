@@ -10,40 +10,31 @@ ok shown attributes
 ok version 3 is an error
 ok db id length
 ok db build
-ok db descriptor
-ok db provider region
-ok db provider region value
-ok db name
 ok set size_gb
-ok size_gb value
 ok set type env
-ok type env name
-ok type env field
-ok id ref
 ok id ref required
-ok provider module bind
 ok provider module generate
 ok build has no download
+ok build opens the archive placeholder
 ok build describes fake
-ok build resource fake_db_instance
-ok build resource null_resource
-ok build trim
 ok users list
-ok users record
-ok users login
 ok todo for function call
-ok escaped literal key
+ok todo count
 ok escaped literal
+ok null id length
 ok null build
-ok null descriptor
-ok null provider
+ok db address
 ok count not translated
 ok note bogus
 ok note prevent_destroy
 ok note count
-ok db id in build record
-ok null id length
 ok ids differ
+ok nested list reference
+ok nested map reference
+ok nested todo count
+ok note create_before_destroy
+ok note prevent_destroy false
+ok non-string alias matches
 ok missing description
 ok provider count
 ok google from lock

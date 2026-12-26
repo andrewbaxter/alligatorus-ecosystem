@@ -1,8 +1,10 @@
 ok node count
 ok address count
 ok address node 0
+ok id segments 0
 ok id length 0
 ok address node 1
+ok id segments 1
 ok id length 1
 ok address 0
 ok address 1

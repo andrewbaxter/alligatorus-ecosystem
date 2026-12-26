@@ -4,6 +4,12 @@ enum demo.Kind
 message demo.Outer.Inner
   enum demo.Kind kind = 1
   bytes data = 16
+message demo.Outer.ByNameEntry
+  string key = 1
+  message demo.Outer.Inner value = 2
+message demo.Outer.SnakeCase2mapEntry
+  int32 key = 1
+  enum demo.Kind value = 2
 message demo.Outer
   int64 version = 1
   repeated message demo.Outer.Inner items = 2
@@ -11,6 +17,7 @@ message demo.Outer
   enum demo.Kind kind = 4
   message google.protobuf.Timestamp at = 5
   optional bytes extra = 6
+  map<int32, enum demo.Kind> snake_case_2map = 11
   string name = 9 (oneof selector)
   int64 index = 10 (oneof selector)
 message google.protobuf.Timestamp
@@ -19,7 +26,11 @@ message google.protobuf.Timestamp
 service demo.Svc
   rpc Get(demo.Outer.Inner) returns (demo.Outer)
   rpc Watch(demo.Outer) returns (stream demo.Outer.Inner)
+1
+2
+2
 proto: unknown type 'Missing' in Broken
 proto: expected a num token but found ';'
 proto: only proto3 is supported, not 'proto2'
 proto: duplicate message A
+proto: duplicate message A.BEntry

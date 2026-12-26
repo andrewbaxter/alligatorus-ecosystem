@@ -9,9 +9,15 @@ ok list refs have get
 ok map refs have get
 ok nested record refs
 ok nested input builders
+ok nested record emitted once
 ok nested optional setters
 ok users setter
 ok add
+ok outputs record
+ok list ref record
+ok list ref getter
+ok map ref getter
+ok tuple shape
 ok type id constant
 ok null type id constant
 ok shared provider record
@@ -42,12 +48,17 @@ ok tuple output ref
 ok shared provider across types
 ok replica generation ref
 ok schemas list both types
+ok reserved ident is suffixed
+ok keyword ident is suffixed
+ok digit-first ident is prefixed
+ok camel splits on dots and underscores
 ok name is required
 ok size_gb optional and computed
 ok password sensitive and write-only
 ok type description
 ok token is sensitive
 ok documentation is not shape
+ok key order is not shape
 ok a flag is shape
 ok a type is shape
 ok type id

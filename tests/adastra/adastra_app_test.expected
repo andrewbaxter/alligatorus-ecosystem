@@ -84,4 +84,12 @@ ok finished operations are saved while the run goes on
 ok a fresh store has no revision
 ok saving over a newer state is a conflict
 ok saving with the current revision
+ok sigint child blocks in an operation
+ok sigint sent
+ok sigint prints the interrupted notice
+ok sigint run ends cancelled
+ok sigint exit code
+ok sigint saves the finished operation
+ok sigint starts nothing new
+ok sigint releases the lock
 

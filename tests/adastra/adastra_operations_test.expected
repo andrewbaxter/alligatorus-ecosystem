@@ -104,6 +104,7 @@ ok partial create error
 ok partial create recorded
 ok partial create id
 ok partial create replaces next time
+ok partial create change has no after value
 ok partial create retry report
 ok partial create retry log
 ok partial create cleared
@@ -183,4 +184,9 @@ ok refused planned reason
 ok refused no previous
 ok refused id
 ok refused size
+ok panicked create is a failed create
+ok panicked create text
+ok panicked create leaves no instance
+ok panicked create retry report
+ok malformed node id in state is corrupt
 

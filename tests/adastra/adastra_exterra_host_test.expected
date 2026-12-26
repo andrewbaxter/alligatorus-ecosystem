@@ -1,0 +1,6 @@
+ok provider process alive while the host lives
+ok provider process gone after the host is dropped
+ok provider process alive while a registered resource type holds the host
+ok provider process still alive after the host handle is dropped
+ok provider process gone after the registry is dropped
+

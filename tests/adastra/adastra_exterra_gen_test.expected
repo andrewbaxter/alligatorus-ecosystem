@@ -22,6 +22,8 @@ ok users ref as field
 ok labels.env ref
 ok ref of
 ok whole ref
+ok lists[0][1] ref
+ok maps[k][0] ref
 ok null type
 ok null inputs
 ok null provider config
