@@ -16,10 +16,9 @@ ok strong refs in provider
 ok overrides
 ok endpoint ref
 ok id weak ref
-ok users[0].login ref
-ok users[0].secret ref
-ok users ref as field
-ok labels.env ref
+ok computed attributes are always set after apply, so they are not optional
+ok a list block is always in state, so it can be navigated
+ok labels ref
 ok ref of
 ok whole ref
 ok lists[0][1] ref
@@ -27,5 +26,5 @@ ok maps[k][0] ref
 ok null type
 ok null inputs
 ok null provider config
-shape schema {"inputs":[[["token"],{"policy":null,"sensitive":true}]],"outputs":[[["admin_password"],{"expiring":false,"sensitive":true}],[["users",null,"secret"],{"expiring":false,"sensitive":true}]],"sensitive_provider_config":[]}
+shape schema {"inputs":[[["token"],{"ephemeral":false,"policy":null,"sensitive":true,"unordered":false}]],"outputs":[[["admin_password"],{"ephemeral":false,"sensitive":true}],[["users",null,"secret"],{"ephemeral":false,"sensitive":true}]],"sensitive_provider_config":[]}
 

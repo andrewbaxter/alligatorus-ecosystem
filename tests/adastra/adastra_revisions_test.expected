@@ -4,33 +4,41 @@ ok dry runs gather failures
 ok dry failures count and blocked
 ok independent work is still planned
 ok applies still halt at the first failure
-ok expiring inline log
-ok expiring outputs are not stored
-ok expiring inline diff empty
-ok expiring inline outputs are recomputed on every run
-ok expiring inline recreate log
-ok inert reader ignores the rotated token
-ok the token rotates on fetch
-ok plan reads the live value
-ok token not stored
+ok ephemeral stateless log
+ok ephemeral outputs are not stored
+ok ephemeral stateless diff empty
+ok nothing reruns tick unless a reader acts
+ok an acting reader reruns tick
+ok and is replaced by the recomputed value
+ok ephemeral stateless recreate log
+ok ephemeral stateless refresh ok
+ok refreshing needs no graph
+ok deleting needs no graph
+ok expired created at
+ok not yet expired
+ok expired update log
+ok updating is not creating
+ok expired nodes are replaced
+ok expired replacement planned
+ok expired replacement log
+ok replacement created at
+ok replacement not yet expired
 ok generation one
 ok generation input
 ok generation diff empty
 ok generation pseudo output triggers replacement
 ok generation two
 ok generation log
-ok inline resources compute in diffs
-ok inline diff asks type
-ok net is not wanted; the inline node and vm are
-ok inline apply log
-ok inline settled
-ok inline nodes delete without their implementation
-ok inline sensitive outputs
-ok declared sensitive outputs redact their readers
-ok sanitized inline
 ok list insertions report one change at the inserted index
 ok list removal
 ok positional edit of a port replaces
+ok new ephemeral diff empty
+ok a producer that has not acted still has the token its readers hold
+ok the producer is replaced
+ok an inert reader ignores the new token
+ok the new token dirties the reader
+ok diffs do not act
+ok token not stored
 ok protect refuses deletes in diff
 ok protect refuses deletes before any provider call
 ok protect refuses teardown
@@ -62,5 +70,14 @@ ok cancellation
 ok uncancelled created
 ok update failure error
 ok update failure event
+ok stateless resources compute in diffs
+ok stateless diff asks type
+ok net is not wanted; the inline node and vm are
+ok stateless apply log
+ok stateless settled
+ok stateless nodes delete through their registered type
+ok stateless sensitive outputs
+ok declared sensitive outputs redact their readers
+ok sanitized stateless
 ok type change diff redacts sensitive inputs
 

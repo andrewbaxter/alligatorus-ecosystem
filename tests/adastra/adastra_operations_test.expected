@@ -142,7 +142,10 @@ ok temporary refresh report
 ok temporary refresh log count
 ok temporary refresh order
 ok temporary collected again
-ok temporary token expired
+ok temporary token ephemeral
+ok outputs drift refresh report
+ok outputs drift output stored
+ok outputs drift input absent
 ok registering a type twice is an error
 ok rename removes old
 ok rename ref

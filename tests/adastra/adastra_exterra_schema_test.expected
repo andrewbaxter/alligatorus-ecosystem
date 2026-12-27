@@ -6,7 +6,7 @@ ok optional inputs are setters
 ok required inputs are not setters
 ok keyword field is escaped
 ok list refs have get
-ok map refs have get
+ok an optional map is a field
 ok nested record refs
 ok nested input builders
 ok nested record emitted once
@@ -16,7 +16,6 @@ ok add
 ok outputs record
 ok list ref record
 ok list ref getter
-ok map ref getter
 ok tuple shape
 ok type id constant
 ok null type id constant
@@ -45,6 +44,7 @@ ok whole block included
 ok exclude applies after include
 ok provider untouched without include
 ok tuple output ref
+ok tuple output is not optional
 ok shared provider across types
 ok replica generation ref
 ok schemas list both types
@@ -83,12 +83,41 @@ ok password policy is update
 ok the provider is not an input
 ok sensitive provider config
 ok sensitive provider config path
-ok write-only is sensitive
+ok marked sensitive
+ok write-only is ephemeral
 ok nested secret is sensitive
 ok nested login is not sensitive
 ok admin password output sensitive
 ok nested output secret sensitive
 ok container holding a sensitive leaf
 ok endpoint not sensitive
-ok no expiring outputs
+ok no ephemeral outputs
+ok write-only alone is not sensitive
+ok data sources store their outputs like any resource
+ok a changed argument is read again, not replaced
+ok admin_password is ephemeral
+ok endpoint is ephemeral
+ok id is ephemeral
+ok labels is ephemeral
+ok name is ephemeral
+ok size_gb is ephemeral
+ok type is ephemeral
+ok users is ephemeral
+ok ephemeral outputs are ephemeral fields
+ok ephemeral endpoint ref
+ok zones is unordered
+ok zones setter takes an optional set
+ok sets are not indexed
+ok zones ref
+ok required block is a record
+ok disk setter takes an optional record
+ok required in params, so always set
+ok disk output is an optional record
+ok params blocks become lists
+ok an empty block list is no block
+ok a state block list is never null
+ok terraform path gains the block index
+ok adastra path drops the block index
+ok the whole block
+ok boot is an input
 

@@ -23,5 +23,5 @@ ok policy override net
 ok schema json
 ok schema round trip
 ok no policy
-ok strip expiring
+ok strip ephemeral
 

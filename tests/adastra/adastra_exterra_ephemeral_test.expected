@@ -1,0 +1,5 @@
+ok local_command is an ephemeral type
+ok opened stdout
+ok no renewal time
+ok renewal reaches the provider, which has nothing to renew
+

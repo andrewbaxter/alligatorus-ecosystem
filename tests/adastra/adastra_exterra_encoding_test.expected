@@ -1,3 +1,5 @@
+ok state
+ok params
 ok encode nested blocks
 ok encoding must not produce unknowns
 ok legacy null blocks normalize like terraform

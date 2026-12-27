@@ -30,12 +30,39 @@ ok env create log
 ok the value is stored as a hash only
 ok env node outputs
 ok env diff empty
-ok a rotated variable dirties the reader
+ok nothing rereads the variable unless a reader acts
+ok an acting reader rereads the variable
+ok and picks up the rotated value
 ok env failures kind
 ok env failures mention both variables
 ok env failures count
 ok env failures blocked
 ok fresh variables fail to plan on their own
+ok an unregistered env type is unknown
+ok reread refresh ok
+ok reread refresh log
+ok the variable is reread, not taken from state
+ok reread teardown log
+ok reread state empty
+ok ephemeral inputs create log
+ok ephemeral input stored as a hash
+ok same ephemeral input diff empty
+ok changed ephemeral input updates
+ok ephemeral inputs update log
+ok ephemeral inputs refresh ok
+ok the value no longer exists, so refresh sees it as not first
+ok refreshed ephemeral input stays a hash
+ok refreshing keeps the stored hash
+ok an unchanged ephemeral input is not sent again
+ok ephemeral inputs teardown log
+ok ephemeral inputs state empty
+ok ephemeral outputs create log
+ok updating does not need the token again, so cred does not act
+ok a new vm needs the token first, so cred acts again to produce one
+ok deleting does not need the token
+ok ephemeral inputs cannot nest
+ok siblings are fine
+ok wildcards cover what they match
 ok fanout report
 ok fanout log
 ok fanout outputs
@@ -62,7 +89,6 @@ ok nested expansion stored
 ok nested deleted
 ok nested teardown order
 ok nested state empty
-ok expiring outputs are refetched not reused
 ok failed create error
 ok failed create net id
 ok failed create net previous
@@ -70,9 +96,17 @@ ok failed create vm id
 ok failed create vm restored
 ok failed create resume report
 ok failed create resume log
+ok a diff opens nothing
+ok held values log
+ok what is held is never stored
+ok released even when the run fails
 ok inert override ignores changes
 ok inert no log
 ok inert override hydrates stored value
+ok current states mark ephemeral values
+ok nothing expires on upgrade
+ok version 5 migrates
+ok version 4 migrates env types
 ok overriding policy to update is rejected
 ok reference cycles are rejected before anything runs
 ok reference cycle no provider calls
@@ -86,12 +120,15 @@ ok temporary credential log
 ok temporary credential demanded
 ok temporary credential collected
 ok temporary credential token not stored
-ok temporary credential input expired
+ok temporary credential input ephemeral
 ok temporary credential created event redacts
 ok temporary credential idempotent
 ok temporary credential teardown report
 ok temporary credential is recreated for delete
 ok temporary credential state empty
+ok a reordered set is the same set
+ok different elements are a change
+ok so are different counts
 ok unwanted but defined nodes are not created
 ok unwanted not in state
 ok update policy on reference updates instead of replacing

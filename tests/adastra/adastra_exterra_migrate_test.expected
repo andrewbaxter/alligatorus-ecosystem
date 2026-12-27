@@ -12,10 +12,12 @@ ok db id length
 ok db build
 ok set size_gb
 ok set type env
-ok id ref required
+ok register env
+ok id ref
 ok provider module generate
 ok build has no download
 ok build opens the archive placeholder
+ok build pins the fake provider
 ok build describes fake
 ok users list
 ok todo for function call
@@ -44,6 +46,7 @@ ok no password literal
 ok no secret literal
 ok password env
 ok password env name
+ok password ephemeral
 ok secret env
 ok secret env name
 ok note password env
@@ -65,6 +68,9 @@ ok type key
 ok name
 ok index
 ok address text
+ok ephemeral
+ok ephemeral type key
+ok ephemeral address text
 ok bare type is an error
 ok extra segment is an error
 ok empty directory
