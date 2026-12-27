@@ -1,0 +1,11 @@
+{
+  "module": "../../code/adastra/adastra_exterra_host_test.atz",
+  "mode": "build",
+  "log": "log.txt",
+  "check": [
+    "sh",
+    "../tools/log_diff.sh",
+    "log.txt",
+    "adastra_exterra_host_test.expected"
+  ]
+}

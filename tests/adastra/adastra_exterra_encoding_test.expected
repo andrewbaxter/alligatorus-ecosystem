@@ -1,0 +1,13 @@
+ok state
+ok params
+ok encode nested blocks
+ok encoding must not produce unknowns
+ok legacy null blocks normalize like terraform
+ok proposed new follows terraform rule
+ok omitted param is absent not prior
+ok proposed new without prior
+ok private bytes stored as base64
+ok private bytes round trip
+ok schema version round trip
+ok state is the view outputs
+

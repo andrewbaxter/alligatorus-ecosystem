@@ -1,0 +1,195 @@
+ok batch failure is a create op error
+ok batch a created
+ok batch b missing
+ok batch c created
+ok batch retry creates the rest
+ok no policy error
+ok inert < update
+ok update < replace
+ok a diff saves nothing
+ok checkpoints follow each operation
+ok a strongly depends on b, so b's delete can never see an a
+ok delete params create order
+ok delete params read the reader
+ok delete params state empty
+ok diff asks type
+ok asks type no log
+ok asks type diff-update vm
+ok asks type replace net
+ok inert reader is not planned by the type
+ok nested one update
+ok nested changes carry typed paths
+ok output missing
+ok matches apply empty diff
+ok matches apply lines
+ok replace net before replace vm
+ok replace vm before delete vm
+ok delete vm before delete net
+ok a deleted node is not also forgotten
+ok matches apply report
+ok matches apply log count
+ok matches apply diff count
+ok fresh diff lists creates in order
+ok fresh diff touches no provider
+ok fresh diff leaves state empty
+ok dry known output
+ok dry unknown output
+ok dry runs perform nothing
+ok dry outputs settled
+ok the type says id survives the update
+ok dry outputs update b
+ok delete-before-create under create-before-delete dependent reports a cycle
+ok dry run waits for ordered completions before launching more
+ok escalated report
+ok refuse before create
+ok create vm before delete vm-2
+ok delete app-3 before delete vm-2
+ok export removes vm
+ok export has vm
+ok export has net def without instances
+ok renumbered past b's own ids
+ok merged ref node
+ok merged diff creates net
+ok export leaves a with no changes
+ok forced replace line
+ok vm holds net's id with replace policy
+ok forced replace line count
+ok forced report
+ok forced planned event
+ok forced net id
+ok forced vm input
+ok replace names an unknown node
+ok forced replace of a forgotten node creates
+ok forget count
+ok forget recreate report
+ok forget recreate log
+ok forget report
+ok forget leaves the resource alone
+ok nid segments
+ok a string is one segment, never parsed
+ok nid starts with
+ok nid ab not prefix a
+ok nid json
+ok nid parse
+ok nid a//b is an error
+ok slash id invalid
+ok states migrate from version two
+ok import ok
+ok import log
+ok import instance id
+ok import output id
+ok import refs
+ok import event count
+ok import started event
+ok import imported event
+ok import diff
+ok import reconcile report
+ok import reconcile log
+ok import twice is invalid
+ok parallel report
+ok parallel max in flight
+ok parallel is faster than serial
+ok parallel node count
+ok parallel ids
+ok parallel teardown in flight
+ok parallel chain in flight
+ok 2048.0 == 2048
+ok 2048.5 != 2048
+ok integral floats and integers are the same number
+ok merging a differently defined node is an error
+ok nodes without a descriptor are invalid
+ok threaded diff
+ok operations run on spawned tasks
+ok partial create error
+ok partial create recorded
+ok partial create id
+ok partial create replaces next time
+ok partial create change has no after value
+ok partial create retry report
+ok partial create retry log
+ok partial create cleared
+ok partial update is not partial
+ok inputs stay at the last complete update
+ok outputs hold what the provider reported
+ok partial update generation
+ok partial update retry report
+ok partial update retry log
+ok partial update settled
+ok redacted inputs plan as unchanged
+ok redacted inputs plan as unchanged against sanitized
+ok renamed redacted line count
+ok renamed redacted replace
+ok fresh redacted create
+ok hidden apply no changes
+ok hidden fresh apply is an op error
+ok vanished refresh ok
+ok vanished refresh report
+ok vanished node gone
+ok vanished recreate report
+ok vanished recreate log
+ok drift refresh report
+ok drift refresh log count
+ok drift refresh diff empty
+ok drift refresh report 2
+ok drift refreshed event
+ok drift input
+ok drift output
+ok drift diff
+ok drift reconcile report
+ok drift reconcile log
+ok temporary collected
+ok temporary refresh report
+ok temporary refresh log count
+ok temporary refresh order
+ok temporary collected again
+ok temporary token ephemeral
+ok outputs drift refresh report
+ok outputs drift output stored
+ok outputs drift input absent
+ok registering a type twice is an error
+ok rename removes old
+ok rename ref
+ok rename def
+ok rename diff empty
+ok rename apply no changes
+ok rename no log
+ok rename clash
+ok report text
+ok report default text
+ok refresh report text
+ok refresh report default text
+ok sanitize hides the secret
+ok sanitize redacts readers of sensitive outputs
+ok sanitize outputs diff empty
+ok is sanitized
+ok sanitized hides hunter2
+ok sanitized redacts input, output and provider state
+ok sanitized apply error
+ok sanitized refresh error
+ok sanitized still diffs
+ok sanitized diff count
+ok sanitized diff line
+ok only the initial create
+ok sanitized reload equal
+ok sanitize is idempotent
+ok corrupt reload equal
+ok state missing a field is corrupt
+ok unversioned state is corrupt
+ok log in progress error
+ok log starts
+ok log middle
+ok log middle counts
+ok log last
+ok refused report
+ok refused first log
+ok refused creates
+ok refused planned reason
+ok refused no previous
+ok refused id
+ok refused size
+ok panicked create is a failed create
+ok panicked create text
+ok panicked create leaves no instance
+ok panicked create retry report
+ok malformed node id in state is corrupt
+

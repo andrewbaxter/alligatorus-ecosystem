@@ -1,0 +1,12 @@
+ok first apply succeeds
+ok upload is deleted once the image exists
+ok second apply succeeds
+ok nothing is recreated
+ok changed apply succeeds
+ok a new derivation rebuilds through a temporary bucket
+ok upload is gone
+ok bucket is gone
+ok destroy succeeds
+ok destroy order
+ok state is empty
+

@@ -1,0 +1,4 @@
+{
+  "module": "../../code/jvm/java_suspends_fail_plain_caller.atz",
+  "mode": "build_fail"
+}

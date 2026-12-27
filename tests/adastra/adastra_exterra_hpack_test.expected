@@ -1,0 +1,41 @@
+ok C.3 1
+ok C.3 1 size
+ok C.3 2
+ok C.3 2 size
+ok C.3 3
+ok C.3 3 size
+ok C.3 3 entries
+ok C.4 1
+ok C.4 1 size
+ok C.4 2
+ok C.4 2 size
+ok C.4 3
+ok C.4 3 size
+ok C.4 3 entries
+ok C.5 1
+ok C.5 1 size
+ok C.5 2
+ok C.5 2 size
+ok C.5 2 entries
+ok C.5 3
+ok C.5 3 size
+ok C.5 3 entries
+ok C.6 1
+ok C.6 1 size
+ok C.6 2
+ok C.6 2 size
+ok C.6 2 entries
+ok C.6 3
+ok C.6 3 size
+ok C.6 3 entries
+ok size update then literal
+ok size update max
+ok size update evicts
+ok size update above limit
+ok integer overflow
+ok bad table index
+ok huffman decode
+ok huffman padding zero bits
+ok huffman padding too long
+ok huffman eos
+

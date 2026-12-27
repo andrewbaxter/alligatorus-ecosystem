@@ -1,0 +1,83 @@
+ok deposed instance is deleted after updating strong dependents
+ok strong dependents are replaced when updating would cycle
+ok dry runs gather failures
+ok dry failures count and blocked
+ok independent work is still planned
+ok applies still halt at the first failure
+ok ephemeral stateless log
+ok ephemeral outputs are not stored
+ok ephemeral stateless diff empty
+ok nothing reruns tick unless a reader acts
+ok an acting reader reruns tick
+ok and is replaced by the recomputed value
+ok ephemeral stateless recreate log
+ok ephemeral stateless refresh ok
+ok refreshing needs no graph
+ok deleting needs no graph
+ok expired created at
+ok not yet expired
+ok expired update log
+ok updating is not creating
+ok expired nodes are replaced
+ok expired replacement planned
+ok expired replacement log
+ok replacement created at
+ok replacement not yet expired
+ok generation one
+ok generation input
+ok generation diff empty
+ok generation pseudo output triggers replacement
+ok generation two
+ok generation log
+ok list insertions report one change at the inserted index
+ok list removal
+ok positional edit of a port replaces
+ok new ephemeral diff empty
+ok a producer that has not acted still has the token its readers hold
+ok the producer is replaced
+ok an inert reader ignores the new token
+ok the new token dirties the reader
+ok diffs do not act
+ok token not stored
+ok protect refuses deletes in diff
+ok protect refuses deletes before any provider call
+ok protect refuses teardown
+ok protect names an unknown node
+ok protect allows an unchanged apply
+ok reader of replaced node it holds is classified without waiting
+ok strong reader net/vm par 1
+ok strong reader net/vm par 4
+ok strong reader z_net/a_vm par 1
+ok strong reader z_net/a_vm par 4
+ok weak reader net/vm par 1
+ok weak reader net/vm par 4
+ok weak reader z_net/a_vm par 1
+ok weak reader z_net/a_vm par 4
+ok scope exact
+ok scope dependents
+ok scope dependencies
+ok scope all
+ok scope refreshed count
+ok scope names an unknown node
+ok sanitize redacts sensitive delete parameters
+ok sanitized params diff empty
+ok scheduling independent diff empty
+ok scheduling chain state empty
+ok scheduling is near linear
+ok state version
+ok newer version rejected
+ok cancellation
+ok uncancelled created
+ok update failure error
+ok update failure event
+ok stateless resources compute in diffs
+ok stateless diff asks type
+ok net is not wanted; the inline node and vm are
+ok stateless apply log
+ok stateless settled
+ok stateless nodes delete through their registered type
+ok stateless sensitive outputs
+ok declared sensitive outputs redact their readers
+ok sanitized stateless
+ok type change diff redacts sensitive inputs
+

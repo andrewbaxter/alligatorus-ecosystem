@@ -1,0 +1,63 @@
+ok build adds a root
+ok typed references name outputs
+ok typed references descend into maps
+ok an ephemeral output keeps the ephemerality in its type
+ok an option output is referenced as a whole, keeping the option in its type
+ok weak references
+ok whole references
+ok typed create report
+ok typed bucket log
+ok typed object log
+ok token is ephemeral
+ok typed provider state
+ok empty provider state
+ok ephemeral input stored as a hash
+ok typed update report
+ok typed update log
+ok typed generation two
+ok typed settled
+ok the bucket acts again to produce its token
+ok replacement reads the regenerated token
+ok typed teardown count
+ok typed delete log
+ok typed teardown state
+ok delete parameters are typed
+ok delete failure
+ok failed delete keeps the instance
+ok a known sibling stays known
+ok dry outputs keep unknowns below the top level
+ok inputs that do not fit the type fail the operation
+ok bad inputs leave no node
+ok provider configuration resolves references
+ok a provider configuration change is not an input change
+ok delete resolves the stored definition's configuration
+ok provider veto escalates to replacement
+ok veto log
+ok veto outputs
+ok refresh goes through typed observed
+ok refreshed typed inputs
+ok drift diffs as an update
+ok vanished typed
+ok import goes through typed observed
+ok import records the cfg reference
+ok unsupported import
+ok tuples carry element schemas
+ok empty accepts only no fields
+ok typed node type
+ok typed node inputs resolve references
+ok recursive records convert
+ok recursive shapes check nested values
+ok recursive shapes round trip
+ok decoded recursive shapes check nested values
+ok records carry ephemeral inputs
+ok records carry ephemeral outputs
+ok a value that is not stored no longer exists
+ok implementations return the plain value
+ok ephemerality reaches through records and containers
+ok plain shapes are not ephemeral
+ok sets compare regardless of order
+ok sets with a repeated element differ
+ok set inputs are unordered
+ok set fields are lists of their items
+ok an ephemeral reference converts to a plain one
+

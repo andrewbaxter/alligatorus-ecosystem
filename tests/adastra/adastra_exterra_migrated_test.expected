@@ -1,0 +1,22 @@
+ok node count
+ok address count
+ok address node 0
+ok id segments 0
+ok id length 0
+ok address node 1
+ok id segments 1
+ok id length 1
+ok address 0
+ok address 1
+ok db provider config
+ok db name
+ok db size_gb
+db users {"list":[{"map":{"login":{"lit":"admin"}}},{"map":{"login":{"lit":"main"},"secret":{"lit":"x"}}}]}
+db type {"lit":"postgres"}
+db labels {"map":{"env":{"lit":"prod"}}}
+db edges [{"after":{"previous_delete":"41d0292f-9e7b-a5b3-36ce-da005223225a"},"before":{"node":"41d0292f-9e7b-a5b3-36ce-da005223225a"}}]
+db overrides [{"path":["labels"],"policy":"inert","sensitive":null}]
+ok n inputs
+n edges [{"after":{"node":"19edad46-31d0-51c5-bec3-06efc87347b8"},"before":{"node":"41d0292f-9e7b-a5b3-36ce-da005223225a"}}]
+ok n provider config
+

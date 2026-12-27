@@ -1,0 +1,30 @@
+ok type id
+ok graph root count
+ok graph root
+ok graph node is the def
+ok def id
+ok def type
+ok def descriptor
+ok provider is not an input
+ok provider config
+ok name input
+ok type input
+ok password input
+ok users input
+ok strong refs in inputs
+ok strong refs in provider
+ok overrides
+ok endpoint ref
+ok id weak ref
+ok computed attributes are always set after apply, so they are not optional
+ok a list block is always in state, so it can be navigated
+ok labels ref
+ok ref of
+ok whole ref
+ok lists[0][1] ref
+ok maps[k][0] ref
+ok null type
+ok null inputs
+ok null provider config
+shape schema {"inputs":[[["token"],{"ephemeral":false,"policy":null,"sensitive":true,"unordered":false}]],"outputs":[[["admin_password"],{"ephemeral":false,"sensitive":true}],[["users",null,"secret"],{"ephemeral":false,"sensitive":true}]],"sensitive_provider_config":[]}
+

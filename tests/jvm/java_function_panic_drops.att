@@ -1,0 +1,6 @@
+{
+  "module": "../../code/jvm/java_function_panic_drops.atz",
+  "mode": "run",
+  "stdout": "body\nfailing dropping\nkept dropped\n",
+  "status": 1
+}

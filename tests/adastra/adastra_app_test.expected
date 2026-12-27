@@ -1,0 +1,95 @@
+ok lock someone else
+ok a held lock stops other runs
+ok nothing ran
+ok unlock
+created 1
+ok apply after unlock
+ok lock released after the run
++ a (a): create
++     size: 1
+
++ b (b): create
++     size: 2
+ok diff command
++ a (a): create
++     size: 1
+
++ b (b): create
++     size: 2
+ok render-diff 
+[32m+ a (a): create[0m
+[32m+     size: 1[0m
+
+[32m+ b (b): create[0m
+[32m+     size: 2[0m
+ok render-diff ansi
++ a (a): create
++     size: 1
+
++ b (b): create
++     size: 2
+ok render-diff plain
+```diff
++ a (a): create
++     size: 1
+
++ b (b): create
++     size: 2
+```
+ok render-diff markdown
+{
+  "actions": [
+    {
+      "action": "create",
+      "changes": [],
+      "descriptor": "a",
+      "forced": false,
+      "inputs": {
+        "size": 1
+      },
+      "node": "a",
+      "replaces": null
+    },
+    {
+      "action": "create",
+      "changes": [],
+      "descriptor": "b",
+      "forced": false,
+      "inputs": {
+        "size": 2
+      },
+      "node": "b",
+      "replaces": null
+    }
+  ]
+}
+ok render-diff json
+ok a broken plan is a plan error
+ok diff does not save
+created 2
+ok apply command
+ok apply creates
+ok apply saves
+refreshed 1, vanished 1
+ok refresh command
+ok refresh forgets what vanished
+deleted 1
+ok destroy command
+ok destroy empties
+ok failed operations are summarized once the run ends
+ok lock released after failure
+created 2
+ok progress apply
+ok finished operations are saved while the run goes on
+ok a fresh store has no revision
+ok saving over a newer state is a conflict
+ok saving with the current revision
+ok sigint child blocks in an operation
+ok sigint sent
+ok sigint prints the interrupted notice
+ok sigint run ends cancelled
+ok sigint exit code
+ok sigint saves the finished operation
+ok sigint starts nothing new
+ok sigint releases the lock
+

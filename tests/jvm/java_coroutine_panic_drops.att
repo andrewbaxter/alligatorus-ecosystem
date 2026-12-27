@@ -1,0 +1,6 @@
+{
+  "module": "../../code/jvm/java_coroutine_panic_drops.atz",
+  "mode": "run",
+  "stdout": "suspended\ndropped\n",
+  "status": 1
+}

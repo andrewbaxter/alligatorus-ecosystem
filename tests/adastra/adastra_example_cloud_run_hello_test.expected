@@ -1,0 +1,8 @@
+ok apply succeeds
+ok verification record is created before the verification
+ok verification is created before the domain mapping
+ok destroy succeeds
+ok verification record is deleted before the verification
+ok domain mapping is deleted before the verification
+ok state is empty
+

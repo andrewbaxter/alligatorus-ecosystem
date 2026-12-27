@@ -1,0 +1,59 @@
+ok varint bytes
+ok varint 300
+ok varint negative int64
+ok varint zero present
+ok varint fallback
+ok flag true
+ok flag false
+ok varint too long
+ok zigzag 0
+ok zigzag -1
+ok zigzag 1
+ok zigzag -2
+ok zigzag min
+ok zigzag max
+ok zigzag decode 1
+ok zigzag decode 4294967294
+ok zigzag decode -1
+ok zigzag round trip
+ok fixed64 little endian
+ok fixed32 unsigned
+ok fixed64 truncated
+ok length delimited bytes
+ok string field
+ok bytes field
+ok empty bytes field present
+ok has empty field
+ok missing string is empty
+ok invalid utf8 string
+ok invalid utf8 surrogate
+ok valid utf8 option
+ok map bytes
+ok map entry count
+ok map entry key
+ok map entry value
+ok oneof set member
+ok oneof other member
+ok last varint wins
+ok last string wins
+ok last bytes wins
+ok first_bytes alias is last wins
+ok message occurrences merge
+ok merged message field one
+ok merged message field two
+ok missing message is empty
+ok field after group
+ok group not recorded
+ok decoded field count
+ok unknown field kept
+ok unterminated group
+ok mismatched end group
+ok stray end group
+ok unsupported wire type
+ok zero tag
+ok truncated length delimited
+ok truncated varint
+ok missing length
+ok oversized length
+ok empty input
+

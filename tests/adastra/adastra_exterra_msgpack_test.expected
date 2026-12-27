@@ -1,0 +1,99 @@
+ok int 0
+ok int round trip 0
+ok int 127
+ok int round trip 127
+ok int 128
+ok int round trip 128
+ok int 255
+ok int round trip 255
+ok int 256
+ok int round trip 256
+ok int 65535
+ok int round trip 65535
+ok int 65536
+ok int round trip 65536
+ok int 4294967295
+ok int round trip 4294967295
+ok int 4294967296
+ok int round trip 4294967296
+ok int -1
+ok int round trip -1
+ok int -32
+ok int round trip -32
+ok int -33
+ok int round trip -33
+ok int -128
+ok int round trip -128
+ok int -129
+ok int round trip -129
+ok int -32768
+ok int round trip -32768
+ok int -32769
+ok int round trip -32769
+ok int -2147483648
+ok int round trip -2147483648
+ok int -2147483649
+ok int round trip -2147483649
+ok uint64 max
+ok uint64 max round trip
+ok uint32 form decodes signed
+ok int8 form
+ok f64 encode
+ok f64 integral stays float
+ok f64 integral text
+ok f64 round trip
+ok f64 fraction
+ok f32 is float
+ok f32 value
+ok f64 nan is null
+ok f64 inf is null
+ok f64 -inf is null
+ok f32 nan is null
+ok fixstr
+ok fixstr decode
+ok empty str
+ok fixstr utf8 length in bytes
+ok fixstr max
+ok str8
+ok str8 decode
+ok str16
+ok str16 round trip
+ok str32
+ok str32 round trip
+ok invalid utf8 str
+ok invalid utf8 str8
+ok truncated str
+ok bin8 base64
+ok bin16 base64
+ok bin32 base64
+ok bin8 empty
+ok fixext1 type 0 is unknown
+ok unknown encodes as fixext1
+ok null sentinel
+ok refined unknown ext8 type 12
+ok refined unknown fixext8 type 12
+ok ext16 is unknown
+ok ext32 is unknown
+ok fixext16 is unknown
+ok truncated ext
+ok nil
+ok true
+ok false
+ok nested list map object
+ok nested exact bytes
+ok object with unknown in list
+ok array16
+ok array16 decode
+ok map16 prefix
+ok map16 round trip
+ok array32 decode
+ok map32 decode
+ok dynamic pseudo type pair
+ok map key invalid utf8
+ok map key str8 invalid utf8
+ok map key not string
+ok truncated map
+ok truncated array16 length
+ok reserved byte
+ok empty input
+

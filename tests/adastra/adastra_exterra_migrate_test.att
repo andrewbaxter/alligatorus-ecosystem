@@ -1,0 +1,13 @@
+{
+  "module": "../../code/adastra/adastra_exterra_migrate_test.atz",
+  "mode": "build",
+  "log": "log.txt",
+  "check": [
+    "sh",
+    "../tools/migrate_check.sh",
+    "log.txt",
+    "adastra_exterra_migrate_test.expected",
+    "../../code/adastra/migrated_test/graph.atz",
+    "../../code/adastra/migrated_test/providers.generated.atz"
+  ]
+}

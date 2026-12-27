@@ -1,0 +1,5 @@
+{
+  "module": "../../code/model/themodel_java_test.atz",
+  "mode": "run",
+  "stdout": "4.0\n10.0\n3\na.b\n2 tri 9 2 255 2 2 m=8\nmissing absent, has m\n11 8.0\ncircle 4.0\nempty\npoly 11\nempty\n"
+}

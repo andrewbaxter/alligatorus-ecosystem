@@ -1,0 +1,4 @@
+{
+  "module": "../../code/memory/shared_java_test_error_get_set.atz",
+  "mode": "build_fail"
+}

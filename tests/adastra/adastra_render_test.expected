@@ -1,0 +1,9 @@
+ok diffs render as signed trees
+ok markdown
+ok plans round-trip through json
+ok delete action json
+ok colored update
+ok context lines are not coloured
+ok no changes
+ok markdown fences outlast backticks in values
+

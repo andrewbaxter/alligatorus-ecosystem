@@ -1,0 +1,19 @@
+ok markers round trip
+ok contains marker
+ok c is plain
+ok marker on deep path
+ok leaves
+ok integral float
+ok set into null
+ok path text
+ok pattern covers
+ok pattern covers longer
+ok pattern reachable
+ok pattern not reachable
+ok pattern text
+ok pretty
+ok escape
+ok remove pattern
+ok same
+ok malformed marker
+

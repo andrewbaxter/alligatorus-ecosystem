@@ -1,0 +1,4 @@
+{
+  "module": "../../code/adastra/adastra_exterra_schema_fail_exclude_missing.atz",
+  "mode": "build_fail"
+}

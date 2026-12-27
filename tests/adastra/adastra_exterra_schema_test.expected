@@ -1,0 +1,123 @@
+ok build record
+ok own provider record when providers differ
+ok no shared provider when providers differ
+ok null provider record without fields
+ok optional inputs are setters
+ok required inputs are not setters
+ok keyword field is escaped
+ok list refs have get
+ok an optional map is a field
+ok nested record refs
+ok nested input builders
+ok nested record emitted once
+ok nested optional setters
+ok users setter
+ok add
+ok outputs record
+ok list ref record
+ok list ref getter
+ok tuple shape
+ok type id constant
+ok null type id constant
+ok shared provider record
+ok no per-type provider when shared
+ok nested optional input excluded
+ok nested output excluded too
+ok required sibling stays
+ok labels setter excluded
+ok labels ref excluded
+ok provider field excluded
+ok other fields stay
+ok hash is of the full schema
+ok output excluded
+ok required provider field stays
+ok optional provider field not included
+ok required input's output stays
+ok included nested field
+ok required field of an included block stays
+ok included output
+ok labels setter not included
+ok labels ref not included
+ok type setter not included
+ok output-only fields need including too
+ok whole block included
+ok exclude applies after include
+ok provider untouched without include
+ok tuple output ref
+ok tuple output is not optional
+ok shared provider across types
+ok replica generation ref
+ok schemas list both types
+ok reserved ident is suffixed
+ok keyword ident is suffixed
+ok digit-first ident is prefixed
+ok camel splits on dots and underscores
+ok name is required
+ok size_gb optional and computed
+ok password sensitive and write-only
+ok type description
+ok token is sensitive
+ok documentation is not shape
+ok key order is not shape
+ok a flag is shape
+ok a type is shape
+ok type id
+ok generated schemas carry the hash
+ok replica hash differs
+ok unknown kind rejected
+ok extra key rejected
+ok bad flag in schema
+ok bad flag in fields
+ok not a record
+ok union has no schema
+ok default registry
+ok explicit registry
+ok bare name rejected
+ok too many parts rejected
+ok empty version rejected
+ok parsed reference
+ok parsed text
+ok default reference
+ok reference needs a version
+ok password policy is update
+ok the provider is not an input
+ok sensitive provider config
+ok sensitive provider config path
+ok marked sensitive
+ok write-only is ephemeral
+ok nested secret is sensitive
+ok nested login is not sensitive
+ok admin password output sensitive
+ok nested output secret sensitive
+ok container holding a sensitive leaf
+ok endpoint not sensitive
+ok no ephemeral outputs
+ok write-only alone is not sensitive
+ok data sources store their outputs like any resource
+ok a changed argument is read again, not replaced
+ok admin_password is ephemeral
+ok endpoint is ephemeral
+ok id is ephemeral
+ok labels is ephemeral
+ok name is ephemeral
+ok size_gb is ephemeral
+ok type is ephemeral
+ok users is ephemeral
+ok ephemeral outputs are ephemeral fields
+ok ephemeral endpoint ref
+ok zones is unordered
+ok zones setter takes an optional set
+ok sets are not indexed
+ok zones ref
+ok required block is a record
+ok disk setter takes an optional record
+ok required in params, so always set
+ok disk output is an optional record
+ok params blocks become lists
+ok an empty block list is no block
+ok a state block list is never null
+ok terraform path gains the block index
+ok adastra path drops the block index
+ok the whole block
+ok boot is an input
+

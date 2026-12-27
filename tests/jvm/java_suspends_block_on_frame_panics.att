@@ -1,0 +1,6 @@
+{
+  "module": "../../code/jvm/java_suspends_block_on_frame_panics.atz",
+  "mode": "run",
+  "stdout": "start\n2\n",
+  "status": 1
+}

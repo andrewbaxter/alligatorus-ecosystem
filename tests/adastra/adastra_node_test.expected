@@ -1,0 +1,27 @@
+ok nid text
+ok nid segments
+ok nid parse
+ok nid starts with
+ok nid not prefix
+ok nid empty segment
+ok def json
+ok def round trip
+ok strong ref nodes
+ok weakened
+ok weak ref nodes
+ok validate ok
+ok duplicate
+ok cycle
+ok descriptor
+ok update override
+ok unwanted
+ok delete param cycle
+ok policy size
+ok policy other
+ok policy override
+ok policy override net
+ok schema json
+ok schema round trip
+ok no policy
+ok strip ephemeral
+

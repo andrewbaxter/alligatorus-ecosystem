@@ -1,0 +1,7 @@
+ok apply succeeds
+ok all routes are created before the client
+ok replacement succeeds
+ok gateways are replaced one at a time
+ok addresses are kept
+ok destroying protected addresses fails
+
