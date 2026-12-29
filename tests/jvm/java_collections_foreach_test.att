@@ -1,0 +1,6 @@
+{
+  "module": "../../code/jvm/java_collections_foreach_test.atz",
+  "mode": "run",
+  "stdout": "15\n3\n15\n9\n4\n9\n2\naa\nab\nba\nbb\namy\nzed\n50\namy20\nzed30\ndone\n",
+  "status": 0
+}

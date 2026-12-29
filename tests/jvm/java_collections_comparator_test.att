@@ -1,0 +1,6 @@
+{
+  "module": "../../code/jvm/java_collections_comparator_test.atz",
+  "mode": "run",
+  "stdout": "3\n7\n5\n2\n6=2\n21=7\n15=5\n",
+  "status": 0
+}

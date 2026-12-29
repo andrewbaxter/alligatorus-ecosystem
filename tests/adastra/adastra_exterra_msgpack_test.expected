@@ -96,4 +96,25 @@ ok truncated map
 ok truncated array16 length
 ok reserved byte
 ok empty input
+ok depth 511 arrays
+ok depth limit
+ok read error wins over conversion
+ok truncated uint16
+ok truncated bin
+ok key debug escapes
+ok key debug invalid utf8
+ok key debug floats
+ok key debug ints
+ok key debug bin ext map
+ok key debug utf8 none and escapes
+ok key debug float forms
+ok key debug surrogate and short
+ok key debug subnormal and extreme floats
+ok key debug combining marks at start and middle
+ok key debug grapheme extend spacing mark
+ok key debug default ignorable letters
+ok key debug newer unicode
+ok key debug unassigned
+ok key debug white space
+ok key debug private use tags and halfwidth
 

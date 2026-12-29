@@ -1,0 +1,6 @@
+{
+  "module": "../../code/jvm/java_collections_test.atz",
+  "mode": "run",
+  "stdout": "3\n8\n15\n2\na\nb\n20\nnone\namy20\nzed30\n",
+  "status": 0
+}

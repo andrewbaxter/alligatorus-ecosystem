@@ -1,0 +1,4 @@
+{
+  "module": "../../code/jvm/java_collections_fail_key.atz",
+  "mode": "build_fail"
+}

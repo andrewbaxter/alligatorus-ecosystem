@@ -1,0 +1,6 @@
+{
+  "module": "../../code/jvm/java_cast_borrow_test.atz",
+  "mode": "run",
+  "stdout": "1\n1\n",
+  "status": 0
+}

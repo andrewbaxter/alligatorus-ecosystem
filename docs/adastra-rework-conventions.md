@@ -1,16 +1,15 @@
-# adastra rework conventions (2026-12-24)
+# adastra rework conventions (2026-12-24, updated 2026-12-29)
 
 Working rules for converting the remaining `code/adastra` modules to the type model decided in
 `docs/adastra-review-2026-12-24.md`. The converted core (value, node, resource, report, state, store, render,
-observe, typed, bundle, engine, fixup, sanitize, test_kit, app) is the reference; read the `.scratch/<module>.txt`
-sources of those modules for the exact API before converting a dependent module.
+observe, typed, bundle, engine, fixup, sanitize, test_kit, app) is the reference; read those modules
+(`merman-tool get FILE REF --sexpr`) for the exact API before converting a dependent module.
 
 ## Workflow
 
-- Sources are `ecosystem/.scratch/<module>.txt`; the module is `ecosystem/code/adastra/<module>.atz`.
-  Convert: `python3 /mnt/home-dev/r/alligs/allig3/.work/atxt.py json .scratch/X.txt | ../tools/merman-tool set code/adastra/X.atz '#.'`
-  (run from the ecosystem worktree `/mnt/home-dev/r/alligs/allig3/.work/compiler-adastra/ecosystem`).
-- Build one module: `PATH=/mnt/home-dev/.cargo_target/release:$PATH TMPDIR=/mnt/home-dev/r/alligs/allig3/.work/tmp ALLIG_CACHE_DIR=/mnt/home-dev/r/alligs/allig3/.work/tmp/cache_<yourname> ../tools/at build code/adastra/X.atz > /tmp/X.out 2>/tmp/X.err; ../tools/merman-tool errors < /tmp/X.out`.
+- The modules are the source: read and edit `code/adastra/<module>.atz` with `merman-tool` (`--sexpr` for reading
+  and writing statements), one statement at a time; never rewrite a whole module.
+- Build one module: `PATH=/mnt/home-dev/.cargo_target/release:$PATH TMPDIR=/mnt/home-dev/r/alligs/allig3/.work/tmp ALLIG_CACHE_DIR=/mnt/home-dev/r/alligs/allig3/.work/tmp/cache_<yourname> ../tools/at build code/adastra/X.atz 2>/tmp/X.err` (stdout: the errors with their context).
   Use your own `ALLIG_CACHE_DIR` (never share one with another agent). One `at` command at a time per cache.
 - Test: `... ../tools/at test tests/adastra/X_test.att` (same env). `at test` caches program output: use a fresh
   `ALLIG_CACHE_DIR` after changing modules. Expected files `tests/adastra/*.expected` are the oracle; do not edit
@@ -21,17 +20,36 @@ sources of those modules for the exact API before converting a dependent module.
 
 ## Type-model rules
 
-1. No `*_present: bool` + value pairs. Every Rust `Option<T>` is a tagged union `{some: T, none: unit}` declared once
-   per element type (reuse the existing one: `value.option_type` (Value), `value.string_option_type`,
-   `value.long_option_type`, `value.int_option_type`, `value.bool_option_type`, `value.list_option_type`,
-   `value.map_option_type`, `value.hash_option_type`, `value.number_option_type`, `node.policy_option_type`,
-   `node.inline_option_type`, `node.implementation_option_type`, `node.apply_error_option_type`,
-   `node.observed_option_type`, `node.view_option_type`, `node.prior_option_type`, `state.instance_option_type`,
+1. No `*_present: bool` + value pairs. Every Rust `Option<T>` is a tagged union `{some: T, none: unit}`, ONE per
+   element type, made by the factory in `adastra_option.atz`: `X_option = option.declare({name: "AdastraXOption",
+   some: x_type})` → `{type, some, none}` (staged `java.tagged_declare` + `tagged_implementation` + the two
+   `java.variant`s; never hand-write the four statements). Declare it in the module that declares the element type,
+   use it there as `X_option.type` / `X_option.some` / `X_option.none`, and export the keys `X_option_type`, `X_some`,
+   `X_none`. Before declaring, reuse the one that exists for the element type (two declarations of an option of the
+   same element type are two types): `value.option_type` (Value), `value.string_option_type` (also Rust hashes:
+   `value.string_some/none`), `value.long_option_type`, `value.int_option_type`, `value.bool_option_type`,
+   `value.list_option_type` (raw host lists), `value.string_list_option_type` (`value.string_list`), `node.nid_option_type`
+   (NodeIds, `AdastraNidOption`), `value.array_option_type`/`object_option_type` (typed payloads), `value.number_option_type`, `value.redacted_option_type`, `node.policy_option_type`,
+   `node.implementation_option_type`, `node.apply_error_option_type`, `node.observed_option_type`,
+   `node.view_option_type`, `node.prior_option_type`, `node.duration_option_type`, `state.instance_option_type`,
    `state.node_state_option_type`, `state.expansion_option_type`, `state.redaction_option_type`,
-   `observe.intent_option_type`, `engine.checkpoint_option_type`, `engine.atomic_option_type`,
-   `engine.scope_option_type`, `app.format_option_type`, `store.bytes_option_type`, `resource.*_option_type` aliases).
-   Constructors: `(lower value.some)(v)`, `(lower value.none)()`, `(lower value.string_some)(s)`, …
-   Read with `match x as y { some => ..., none => ... }`.
+   `observe.intent_option_type`, `observe.line_option_type`, `engine.checkpoint_option_type`,
+   `engine.atomic_option_type`, `engine.scope_option_type`, `app.format_option_type`, `store.bytes_option_type`,
+   `resource.*_option_type` aliases). Constructors: `(lower value.some)(v)`, `(lower value.none)()`,
+   `(lower value.string_some)(s)`, … Read with `match x as y { some => ..., none => ... }`.
+   Ephemeral values (`Ephemeral<T>`: the first value seen, or "not the first") follow the same shape with
+   `adastra_ephemeral.atz`: `ephemeral.declare({name, first: x_type})` → `{type, first, nonfirst}`; the typed layer's
+   seven runtime representations are `typed.ephemeral_<rep>_type/_first/_nonfirst` (declared in
+   `adastra_typed_convert.atz`).
+   Collections: the port uses the typed JVM collections of the java target (`java.list{element}`, `java.map{key,
+   value}` (TreeMap, typed `SortedMap`), `java.set{element}` (TreeSet), constructors `java.list_new{element}` /
+   `map_new{key, value}` / `set_new{element}` / `map_new_with` / `set_new_with` with a comparator; snake-case methods
+   `xs.size ()`, `m.contains_key k`; `m.get k` returns `java.option{some: V}` matched some/none; `foreach` over a list,
+   set or iterator, over a map's `keys ()` / `values ()` / `entries ()`; primitive elements box). No `java.cast` per
+   element read and no `to_object` per write. Every module is converted (value payloads `value.value_list`/
+   `value_map`, NodeIds `value.string_list`, engine maps/stacks/item sets, typed `t_list`/`t_map`); what stays a raw
+   host object (tuples as `Object[]`, comparators, host APIs that take `java/util/List`) is cast ONCE at that boundary.
+   Details: `.claude/handovers/jvm-typed-collections.md`, tests `tests/jvm/java_collections_*`.
 2. No string discriminators. Every Rust enum is a `java.tagged_declare` union matched with `match`; unit variants are
    called as `(lower node.policy_inert)()`. Decoding a serialized discriminator from JSON (`"kind": "create"`) is the
    only place string compares remain (`node.need_string` + `eq` + a final `node.corrupt_error("unknown variant …")`).
@@ -40,8 +58,8 @@ sources of those modules for the exact API before converting a dependent module.
    `value.string_of/bool_of/long_of/items/entries` no longer exist. Numbers: `value.number_type` union
    `{uint: long (unsigned bits), int: long, float: double}`; `value.number(n)` builds the Value, `value.number_from_text`,
    `value.number_of_long/of_double`, `value.number_text`, `value.of_int/of_long/of_double` unchanged.
-   Redacted: `value.redacted(hash_option)` — `(lower value.redacted)((lower value.hash_none)())` for the plain marker,
-   `(lower value.hash_some)(h)` for a hashed one; `value.redacted_hash` is gone.
+   Redacted: `value.redacted(string_option)` — `(lower value.redacted)((lower value.string_none)())` for the plain
+   marker, `(lower value.string_some)(h)` for a hashed one; `value.redacted_hash` is gone.
 4. `node`: errors are `node.apply_error_type` (exception with one field `error: node.apply_error_kind_type`), built with
    `node.error_of(kind)` / thrown with `node.fail(kind)`; kinds `node.ae_*` (cancelled, corrupt(string), cycle(list),
    duplicate_type, failures{blocked, errors}, invalid, looping{count,node}, no_policy{node,path}, not_a_resource,
@@ -50,13 +68,12 @@ sources of those modules for the exact API before converting a dependent module.
    `node.invalid(msg)` throw; `node.corrupt_error(msg)` builds. Op errors: `node.op_error_type` exception with
    `error: node.op_error_kind_type` (`oe_failed/oe_partial{created,error}/oe_requires_replace/oe_unsupported`);
    `resource.op_failed/op_unsupported/op_requires_replace/op_partial(created, msg)` build the exception,
-   `resource.op_error_text(e)` renders it. Ops: `node.op_type` (`op_create/op_delete/op_expand/op_fetch/op_import/
-   op_refresh/op_update`, `node.op_text`). Policies: `node.policy_type` + `node.policy_option_type`;
+   `resource.op_error_text(e)` renders it. Ops: `node.op_type` (`op_create/op_delete/op_expand/op_import/op_refresh/
+   op_release/op_update`, `node.op_text`). Policies: `node.policy_type` + `node.policy_option_type`;
    `node.schema_input(schema, pattern, policy_type)`; overrides `{path, policy: option, sensitive: bool option}`;
    schema entries `node.schema_input_type {pattern, attrs: {policy option, sensitive}}` /
-   `node.schema_output_type {pattern, attrs: {expiring, sensitive}}` (`to_schema_input`/`to_schema_output`).
-   Inline: `node.inline_type {implementation: implementation_option_type, schema, bundle: value.option_type}`,
-   `def.inline: node.inline_option_type` (`inline_some`/`inline_none`). `node.need(v, key)`, `need_string/need_bool/
+   `node.schema_output_type {pattern, attrs: {ephemeral, sensitive}}` (`to_schema_input`/`to_schema_output`).
+   `node.need(v, key)`, `need_string/need_bool/
    need_long/need_array/need_object` throw corrupt. `node.nid_check` → string option.
 5. Interfaces replace records of function values. `resource.resource_type` (= `node.resource_object`) has methods
    `create(ctx, inputs)`, `delete(ctx, view, params)`, `fetch(ctx, view)`, `import_(ctx, id)`,
@@ -72,9 +89,13 @@ sources of those modules for the exact API before converting a dependent module.
    `typed`: `typed.resource_iface` (create/delete/fetch/import_/refresh/update over decoded values) wrapped by
    `typed.typed_type {type_id, inputs, outputs, provider_state, delete_params, resource}` → `typed.typed_resource(typed)`;
    `typed.expand_iface` + `typed.typed_expander_type {type_id, inputs, outputs, expander}`. Typed resources with
-   compile-time types: `typed.resource({...})` / `typed.records({...})` / `inline.outputs({...})` generate the record
+   compile-time types: `typed.resource({...})` / `typed.records({...})` generate the record
    families, `<N>Resource` interface and `<n>_typed`/`<n>_resource_iface` wrappers (worked examples:
-   `adastra_typed_test`, `adastra_custom_test`, `adastra_inline_test`; API notes in `.claude/handoff-typed.md`).
+   `adastra_typed_test`, `adastra_custom_test`). `adastra_typed` is the compile-time generator only; the runtime it
+   emits calls lives in `adastra_typed_shape`, `adastra_typed_runtime`, `adastra_typed_ref`, `adastra_typed_env` and
+   `adastra_typed_convert` (all re-exported as `typed.*`). Generator functions report a compile error with
+   `builtins.throw((lower gk.error)({loc, message}))` (`gk.error` returns the `list(expr_err)`), so the throw ends
+   control flow at the call site and needs no unreachable return after it.
 6. Observe events: `started/failed {action: node.op_type, instance: long option}`, `replace_intent {forced, reason: string option}`.
    Report: `change {after: value option, before: value option, path, sensitive}`, `create_action.replaces: long option`,
    `report.closure_type` (`closure_exact/dependencies/dependents`). Render: `render.kind_type`
@@ -109,7 +130,7 @@ sources of those modules for the exact API before converting a dependent module.
     setter take the member's exact shape; `<rec>_field(input) → <Rec>Field`; `<refs>_<ident>` ref accessors return the
     member shape with nested options collapsed to one; literal fields are `({field: (lower node.field_lit)(v)} as lower
     gen.XField)` (Rust `Field::lit`, a blind cast), untyped core is read with `.field`. `node.field_type` stays the
-    untyped core (inline-node args, `typed.inline_arg`, `node.field_strong/weak/replace` wrapped into the shape at use).
+    untyped core (`node.field_strong/weak/replace` wrapped into the shape at use).
 11. Ownership (review item 5): `state.state_owned` (`destructor.local(state_type).type`), `state.state_mut`/`state_ref`
     (`lifetimes` borrows), same for `store.loaded_owned`, `engine.engine_owned/engine_mut/engine_ref`. Rust's
     `Outcome { error, report, state }` (apply/refresh take `State` by value and hand it back; `into_parts`/`store` move it
@@ -207,6 +228,17 @@ sources of those modules for the exact API before converting a dependent module.
     function types (compile error), and `java.coroutine_block_call` is used only by `block_on_of`. Plain Rust functions (`inline_fn`, `schema`, sync `#[test]`s)
     stay plain.
 
+14. Pipe chains (review 2026-12-28): a call whose first argument is itself a call is written as a pipe,
+    `(f a) | g b` = `g(f(a), b)`: sexpr `(pipe (call f a) g (tuple [b]))` instead of
+    `(call g (tuple [(call f a) b]))`, left-nested for longer chains (the examples and their tests). The pipe's argument
+    is spliced when it is a record or tuple value, so a single java-record argument stays wrapped: `x | f (graph,)`
+    (`(tuple [graph])`). `x | f ()` passes a 1-tuple, which a single-parameter java function does not accept, so
+    one-argument wrappers (`*_field`, `option_*_of`) stay plain calls.
+15. Shared code lives in its project, not in `code/adastra`: json on the java target `code/json/json_java.atz`, const
+    JSON values `code/json/json_dynamic_value.atz`, `code/jvm/java_console.atz` (program builders) and
+    `code/jvm/java_system.atz` (host `System` calls), `code/protobuf`, `code/tfplugin`. Host declarations used by more
+    than one module go there instead of being copied (`merman-tool dups --budget`).
+
 ## Mechanics learned
 
 - `java.members` for a `java.object` must be declared in the module that declares the object (members do not travel
@@ -219,8 +251,6 @@ sources of those modules for the exact API before converting a dependent module.
   preceding code already ended control (ConstEval.java, `reachable` parameter); owned parameters are dropped by the
   java target at function end (`lower` appends `drop_scope(fork:false)`); writes through `mut` borrows of record
   fields need `take_fields` to mark `place: true`.
-- The examples were retyped by `.scratch/tools/typed_examples.py` (AST rewrite over the
-  dumped provider models, the probe source `.scratch/probe/model_dump.txt` logs `providers.X.model()`).
 - Ctrl-C in `adastra_app` (`run_interruptible`/`interrupt_run`): one shutdown hook per locked run, never removed.
   `java.function_declare` has no description slot, so the design lives here. The hook returns at once when the run's
   `CountDownLatch` is already at 0 (normal exit: nothing printed); otherwise it marks `interrupted`, prints
