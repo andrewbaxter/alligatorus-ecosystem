@@ -1,11 +1,11 @@
 {
-  "module": "../../code/adastra/proto_test.atz",
+  "module": "../../code/tfplugin/tfplugin_test.atz",
   "mode": "build",
   "log": "log.txt",
   "check": [
     "sh",
     "../tools/log_diff.sh",
     "log.txt",
-    "proto_test.expected"
+    "tfplugin_test.expected"
   ]
 }

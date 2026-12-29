@@ -1,4 +1,5 @@
 ok logged output
+ok base64 errors
 ok quiet output
 ok unresolved provider
 ok null provider
@@ -14,4 +15,17 @@ ok bare import id
 ok import needs provider
 ok registered ids
 ok registered twice
+ok json warn line
+ok json level is case insensitive
+ok json without a level is debug
+ok bracket debug
+ok timestamped bracket warn
+ok bracket error
+ok plain chatter is debug
+ok panic is error
+ok lines after a panic are error
+ok a tagged line ends the panic
+ok levels are ordered
+ok json message
+ok json fields
 

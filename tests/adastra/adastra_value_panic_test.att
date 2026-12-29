@@ -1,0 +1,11 @@
+{
+  "module": "../../code/adastra/adastra_value_panic_test.atz",
+  "mode": "build",
+  "log": "log.txt",
+  "check": [
+    "sh",
+    "../tools/log_contains.sh",
+    "log.txt",
+    "cannot index Array([Number(Number(1)), Object({\"k\": String(\"q\\\"\\n\\t\\\\é\\u{1}\"), \"n\": Null}), Array([Null]), Object({})]) by key"
+  ]
+}

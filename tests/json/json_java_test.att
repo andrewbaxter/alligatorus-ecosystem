@@ -1,5 +1,5 @@
 {
-  "module": "../../code/adastra/json_java_test.atz",
+  "module": "../../code/json/json_java_test.atz",
   "mode": "run",
   "stdout": "{\"a\":[1,2.5,-3],\"b\":\"xéy\\n\",\"c\":true,\"d\":null,\"e\":{},\"f\":12345678901234}\n[7,4503599627370497,\"q\\\"\\\\\"]\nerror\n",
   "status": 0

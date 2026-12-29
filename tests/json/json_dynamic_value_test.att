@@ -1,11 +1,11 @@
 {
-  "module": "../../code/adastra/jv_test.atz",
+  "module": "../../code/json/json_dynamic_value_test.atz",
   "mode": "build",
   "log": "log.txt",
   "check": [
     "sh",
     "../tools/log_diff.sh",
     "log.txt",
-    "jv_test.expected"
+    "json_dynamic_value_test.expected"
   ]
 }

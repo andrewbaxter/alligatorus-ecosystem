@@ -60,4 +60,27 @@ ok different shape rejected
 ok not registered on mismatch
 ok generated register
 ok listed types
+ok datasource reads the file
+ok create failure is apply failed
+ok plan create creates no file
+ok plan create changed
+ok plan create requires no replace
+ok plan create content
+ok plan create filename
+ok plan create file_permission
+ok plan create id and content_md5 unknown
+ok plan create id null
+ok plan create with unknown content keeps the filename
+ok plan create content and content_md5 unknown
+ok plan of an unknown data source is wholly unknown
+ok unknown data source path is the root
+ok plan modify leaves the file
+ok plan modify changed
+ok plan modify requires replacing content
+ok plan modify content
+ok plan modify with unknown content changed
+ok plan modify content unknown
+ok plan modify with unknown content keeps the filename
+ok refresh reads the content
+ok refresh after an external delete is null
 

@@ -5,6 +5,10 @@ ok marker on deep path
 ok leaves
 ok integral float
 ok set into null
+ok cell null root
+ok cell nested path
+ok cell null member
+ok debug text
 ok path text
 ok pattern covers
 ok pattern covers longer

@@ -42,6 +42,11 @@ ok provider count
 ok google from lock
 ok fake pinned
 ok no exact version
+ok empty interpolation
+ok unclosed interpolation
+ok unicode lock whitespace
+ok pin equals stripped
+ok pin equals trimmed once
 ok no password literal
 ok no secret literal
 ok password env
