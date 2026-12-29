@@ -1,0 +1,55 @@
+{
+  "module": "../../code/color/color_swatch.atz",
+  "mode": "build",
+  "files": {
+    "main.js": [
+      "editor",
+      "files",
+      "main.js"
+    ],
+    "main.js.map": [
+      "editor",
+      "files",
+      "main.js.map"
+    ],
+    "main.js.frames.json": [
+      "editor",
+      "files",
+      "main.js.frames.json"
+    ],
+    "main.wasm": [
+      "editor",
+      "files",
+      "main.wasm"
+    ],
+    "main.wasm.map": [
+      "editor",
+      "files",
+      "main.wasm.map"
+    ],
+    "frames.json": [
+      "editor",
+      "files",
+      "frames.json"
+    ],
+    "editor_name": [
+      "editor",
+      "name"
+    ],
+    "hook_type_0": [
+      "hooks",
+      "0",
+      "node",
+      "types",
+      "0",
+      "name"
+    ]
+  },
+  "check": [
+    "sh",
+    "color_swatch.sh"
+  ],
+  "exclusive": [
+    "chromium"
+  ]
+}
